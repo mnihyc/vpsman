@@ -1,11 +1,18 @@
+import { AlertDefinitions } from "./AlertDefinitions";
 import { useMemo, useRef, useState, type FormEvent } from "react";
 import { useConsole } from "../../console/ConsoleContext";
 import { useUnsavedGuard } from "../../console/navigation";
 import { ConfirmationPrompt } from "../../components/ConfirmationPrompt";
 import { ServerPicker } from "../../components/ServerPicker";
 import type { FleetAlertPolicyRecord } from "../../types";
-import { Button, Checkbox, Field, TextArea, TextInput } from "../../ui/controls";
-import { Empty, LoadingRows } from "../../ui/display";
+import {
+  Button,
+  Checkbox,
+  Field,
+  TextArea,
+  TextInput,
+} from "../../ui/controls";
+import { Empty } from "../../ui/display";
 import { Sheet } from "../../ui/overlays";
 import { Disclosure, ListRow } from "../../ui/page";
 import { focusFirstMistake } from "../../ui/firstMistake";
@@ -79,21 +86,16 @@ export function RuleEditor({
       />
     );
   }
-  const loaded =
-    dashboard.fleetAlertPolicies.length > 0 ||
-    dashboard.fleetAlertsEvidenceAvailable;
   return (
     <Sheet onClose={rest.onClose} open size="lg" title="Rule">
-      {loaded ? (
+      <AlertDefinitions source="fleet alert policies" requireCurrent>
         <Empty
           actions={<Button onClick={rest.onClose}>Show all rules</Button>}
           title="This rule does not exist"
         >
           It may have been deleted.
         </Empty>
-      ) : (
-        <LoadingRows label="Loading the rule" rows={4} />
-      )}
+      </AlertDefinitions>
     </Sheet>
   );
 }
@@ -113,7 +115,9 @@ function RuleForm({
   const [base, setBase] = useState(rule);
   const otherNames = useMemo(
     () =>
-      new Set(rules.filter(({ id }) => id !== base?.id).map(({ name }) => name)),
+      new Set(
+        rules.filter(({ id }) => id !== base?.id).map(({ name }) => name),
+      ),
     [base?.id, rules],
   );
   const [start, setStart] = useState<RuleDraft | null>(() =>
@@ -319,7 +323,8 @@ function RuleForm({
             <Button
               busy={save.step === "checking"}
               onClick={() => {
-                if (complete(trialProblems(problems))) void save.checkNow(draft);
+                if (complete(trialProblems(problems)))
+                  void save.checkNow(draft);
               }}
               size="sm"
             >
@@ -345,7 +350,9 @@ function RuleForm({
           {Boolean(shownInForm) && (
             <SaveProblem
               text={alertErrorText(save.error)}
-              title={base ? "The rule was not saved" : "The rule was not created"}
+              title={
+                base ? "The rule was not saved" : "The rule was not created"
+              }
             />
           )}
         </form>
@@ -421,7 +428,13 @@ function nameAfter(
 ): string {
   const was = before && checkMeasure(before);
   const is = checkMeasure(after);
-  if (draft.id !== null || draft.checks.length > 1 || !was || !is || was === is) {
+  if (
+    draft.id !== null ||
+    draft.checks.length > 1 ||
+    !was ||
+    !is ||
+    was === is
+  ) {
     return draft.name;
   }
   return draft.name === freeName(defaultTexts(was).name, taken)
@@ -433,7 +446,9 @@ function nameAfter(
 function earlyProblems(problems: RuleProblems): RuleProblems {
   return {
     checks: {},
-    servers: problems.servers?.startsWith("Jobs") ? problems.servers : undefined,
+    servers: problems.servers?.startsWith("Jobs")
+      ? problems.servers
+      : undefined,
   };
 }
 
@@ -456,7 +471,8 @@ function withAnswers(
   const next = { ...problems, checks };
   const field = save.error ? alertErrorField(save.error) : null;
   const text = field && alertErrorText(save.error);
-  if (field === "name") return { placed: true, problems: { ...next, name: text ?? undefined } };
+  if (field === "name")
+    return { placed: true, problems: { ...next, name: text ?? undefined } };
   if (field === "servers") {
     return { placed: true, problems: { ...next, servers: text ?? undefined } };
   }

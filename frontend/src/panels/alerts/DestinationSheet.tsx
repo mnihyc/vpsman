@@ -1,3 +1,4 @@
+import { AlertDefinitions } from "./AlertDefinitions";
 import { Ellipsis } from "lucide-react";
 import { useConsole } from "../../console/ConsoleContext";
 import { useServers } from "../../console/navigation";
@@ -32,10 +33,6 @@ export function DestinationSheet({
   const destination =
     destinations.find((candidate) => candidate.id === id) ?? null;
   const broken = Boolean(destination?.configuration_error);
-  const loaded =
-    destinations.length > 0 ||
-    dashboard.fleetAlertsEvidenceAvailable ||
-    Boolean(dashboard.apiError);
   return (
     <Sheet
       actions={
@@ -90,15 +87,15 @@ export function DestinationSheet({
           {actions.failure}
           <DestinationDetail destination={destination} />
         </div>
-      ) : loaded ? (
-        <Empty
-          actions={<Button onClick={onClose}>Show all destinations</Button>}
-          title="This destination does not exist"
-        >
-          It may have been deleted. Its messages are still in the log.
-        </Empty>
       ) : (
-        <LoadingRows label="Loading the destination" rows={4} />
+        <AlertDefinitions source="notification channels" requireCurrent>
+          <Empty
+            actions={<Button onClick={onClose}>Show all destinations</Button>}
+            title="This destination does not exist"
+          >
+            It may have been deleted. Its messages are still in the log.
+          </Empty>
+        </AlertDefinitions>
       )}
     </Sheet>
   );

@@ -1,3 +1,4 @@
+import { AlertDefinitions } from "./AlertDefinitions";
 import { useEffect, useRef, useState } from "react";
 import { useConsole } from "../../console/ConsoleContext";
 import type {
@@ -16,7 +17,11 @@ import { useOpenNotification } from "./notificationPart";
 import { testSendPreview, testSendRequest } from "./sendReview";
 import { TestEventFields } from "./TestEventFields";
 import { useTestEvents } from "./useTestEvents";
-import { addressHost, draftFromWebhook, webhookPreviewRequest } from "./webhookDraft";
+import {
+  addressHost,
+  draftFromWebhook,
+  webhookPreviewRequest,
+} from "./webhookDraft";
 import { readWebhookFilter } from "./webhookFilter";
 import { nothingSentReason, previewOutcome } from "./webhookTest";
 
@@ -29,20 +34,20 @@ export function WebhookTestSheet({
   onClose: () => void;
 }) {
   const { dashboard } = useConsole();
-  const webhook = dashboard.webhookRules.find((candidate) => candidate.id === id);
+  const webhook = dashboard.webhookRules.find(
+    (candidate) => candidate.id === id,
+  );
   if (webhook) return <TestForm onClose={onClose} webhook={webhook} />;
   return (
     <Sheet onClose={onClose} open size="lg" title="Test webhook">
-      {dashboard.fleetAlertsEvidenceAvailable ? (
+      <AlertDefinitions source="webhook rules" requireCurrent>
         <Empty
           actions={<Button onClick={onClose}>Show all webhooks</Button>}
           title="This webhook does not exist"
         >
           It may have been deleted.
         </Empty>
-      ) : (
-        <LoadingRows label="Loading the webhook" rows={3} />
-      )}
+      </AlertDefinitions>
     </Sheet>
   );
 }
@@ -211,7 +216,9 @@ function TestForm({
             servers={row.matched_vps}
           />
         ) : (
-          busy === "preview" && <LoadingRows label="Loading the message" rows={3} />
+          busy === "preview" && (
+            <LoadingRows label="Loading the message" rows={3} />
+          )
         )}
       </div>
     </Sheet>

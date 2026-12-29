@@ -1,3 +1,4 @@
+import { AlertDefinitions } from "./AlertDefinitions";
 import { useMemo, useRef, useState, type FormEvent } from "react";
 import {
   alertCategoryLabel,
@@ -19,7 +20,7 @@ import {
   TextArea,
   TextInput,
 } from "../../ui/controls";
-import { Empty, LoadingRows, toast } from "../../ui/display";
+import { Empty, toast } from "../../ui/display";
 import { Sheet } from "../../ui/overlays";
 import { Disclosure } from "../../ui/page";
 import { focusFirstMistake } from "../../ui/firstMistake";
@@ -78,16 +79,16 @@ export function DestinationEditor({
   }
   return (
     <Sheet onClose={rest.onClose} open size="lg" title="Destination">
-      {destinations.length > 0 || dashboard.fleetAlertsEvidenceAvailable ? (
+      <AlertDefinitions source="notification channels" requireCurrent>
         <Empty
-          actions={<Button onClick={rest.onClose}>Show all destinations</Button>}
+          actions={
+            <Button onClick={rest.onClose}>Show all destinations</Button>
+          }
           title="This destination does not exist"
         >
           It may have been deleted.
         </Empty>
-      ) : (
-        <LoadingRows label="Loading the destination" rows={4} />
-      )}
+      </AlertDefinitions>
     </Sheet>
   );
 }
@@ -113,7 +114,9 @@ function DestinationForm({
   const otherNames = useMemo(
     () =>
       new Set(
-        destinations.filter(({ id }) => id !== base?.id).map(({ name }) => name),
+        destinations
+          .filter(({ id }) => id !== base?.id)
+          .map(({ name }) => name),
       ),
     [base?.id, destinations],
   );

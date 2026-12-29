@@ -176,8 +176,6 @@ export function ManualPart({ parts, sheet: asked }: NotificationPartProps) {
             chosen.every(({ configuration_error }) => configuration_error),
         },
   );
-  const loaded =
-    destinations.length > 0 || dashboard.fleetAlertsEvidenceAvailable;
 
   return (
     <>
@@ -226,7 +224,6 @@ export function ManualPart({ parts, sheet: asked }: NotificationPartProps) {
         fill
         getRowId={(destination) => destination.id}
         itemLabel="destinations"
-        loading={!loaded && !dashboard.apiError}
         onOpenRow={(destination) =>
           open({ id: destination.id, kind: "destination" })
         }

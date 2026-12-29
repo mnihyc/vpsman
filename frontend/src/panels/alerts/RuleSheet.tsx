@@ -1,3 +1,4 @@
+import { AlertDefinitions } from "./AlertDefinitions";
 import { Ellipsis } from "lucide-react";
 import { useMemo } from "react";
 import { alertSeverityLabel, alertSeverityTone } from "../../alertPresentation";
@@ -10,14 +11,7 @@ import {
 } from "../../console/navigation";
 import type { FleetAlertPolicyRecord, PolicyRuleRecord } from "../../types";
 import { Button, IconButton, Menu, Switch } from "../../ui/controls";
-import {
-  CopyValue,
-  Empty,
-  Facts,
-  LoadingRows,
-  Status,
-  Time,
-} from "../../ui/display";
+import { CopyValue, Empty, Facts, Status, Time } from "../../ui/display";
 import { Sheet } from "../../ui/overlays";
 import { Disclosure } from "../../ui/page";
 import { formatTime } from "../../utils";
@@ -50,10 +44,6 @@ export function RuleSheet({
   const rule =
     dashboard.fleetAlertPolicies.find((candidate) => candidate.id === id) ??
     null;
-  const loaded =
-    dashboard.fleetAlertPolicies.length > 0 ||
-    dashboard.fleetAlertsEvidenceAvailable ||
-    Boolean(dashboard.apiError);
   const open = (tab: "copy" | "edit") =>
     go("Observability", "alerts", { item: id, tab });
   return (
@@ -105,15 +95,15 @@ export function RuleSheet({
           {actions.failure}
           <RuleDetail rule={rule} />
         </div>
-      ) : loaded ? (
-        <Empty
-          actions={<Button onClick={onClose}>Show all rules</Button>}
-          title="This rule does not exist"
-        >
-          It may have been deleted. Its past alerts are still in the history.
-        </Empty>
       ) : (
-        <LoadingRows label="Loading the rule" rows={4} />
+        <AlertDefinitions source="fleet alert policies" requireCurrent>
+          <Empty
+            actions={<Button onClick={onClose}>Show all rules</Button>}
+            title="This rule does not exist"
+          >
+            It may have been deleted. Its past alerts are still in the history.
+          </Empty>
+        </AlertDefinitions>
       )}
     </Sheet>
   );
@@ -247,8 +237,11 @@ function Told({ rule }: { rule: FleetAlertPolicyRecord }) {
     >
       {!mayReadWebhooks ? (
         <p className="muted">
-          Your account cannot see webhooks. This needs the permission jobs:read.
+          Your account cannot see webhooks. Viewing them requires both
+          integrations:read and jobs:read.
         </p>
+      ) : dashboard.fleetListReads["webhook rules"]?.error !== null ? (
+        <p>Webhook coverage is unavailable.</p>
       ) : listeners.length === 0 ? (
         <p>Nobody. Its alerts only show up in this console.</p>
       ) : (

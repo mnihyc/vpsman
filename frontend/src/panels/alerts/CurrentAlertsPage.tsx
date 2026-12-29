@@ -49,6 +49,7 @@ import {
   useAlertActions,
 } from "./useAlertActions";
 import { useListState } from "./useListState";
+import { useMayReadWebhooks } from "./useMayReadWebhooks";
 import { useOlderAlertSearch } from "./useOlderAlerts";
 
 const HIDDEN_AT_FIRST = { category: false, rule: false };
@@ -402,6 +403,9 @@ function NothingHere({
   const { fleetAlertPolicies, fleetAlertsEvidenceAvailable, webhookRules } =
     dashboard;
   const { complete, pending } = useAlertCoverage();
+  const webhooksKnown =
+    useMayReadWebhooks() &&
+    dashboard.fleetListReads["webhook rules"]?.error === null;
   const fleetAlertsTruncated = !complete;
   if (!fleetAlertsEvidenceAvailable) {
     return <Empty title="Alerts are not available right now" />;
@@ -431,6 +435,12 @@ function NothingHere({
     );
   }
   if (showAll) return <Empty actions={showAll} title={EMPTY_TITLES[view]} />;
+  if (dashboard.fleetListReads["fleet alert policies"]?.error !== null)
+    return (
+      <Empty title="Nothing needs attention">
+        Rule coverage could not be verified.
+      </Empty>
+    );
   const checks = fleetAlertPolicies
     .filter((rule) => rule.enabled)
     .reduce((sum, rule) => sum + rule.enabled_rule_count, 0);
@@ -452,6 +462,7 @@ function NothingHere({
   return (
     <Empty
       actions={
+        webhooksKnown &&
         !told && (
           <RouteButton subpage="webhooks" tab="new" view="Observability">
             Add webhook
@@ -462,7 +473,8 @@ function NothingHere({
     >
       {checks} {checks === 1 ? "check watches" : "checks watch"} {agents.length}{" "}
       {agents.length === 1 ? "server" : "servers"}.
-      {!told &&
+      {webhooksKnown &&
+        !told &&
         " Nobody is told when that changes. Add a webhook to get messages."}
     </Empty>
   );

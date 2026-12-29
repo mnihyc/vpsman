@@ -24,6 +24,8 @@ export function ReactionWords({
   return (
     <>
       {parts.length > 0 && `${what} ${parts.join(" and ")}. `}
+      {dashboard.fleetListReads["webhook rules"]?.error !== null &&
+        "Webhooks may react to these alerts. The complete list is unavailable. "}
       {(!dashboard.schedulesEvidenceAvailable ||
         dashboard.schedulesTruncated) &&
         (dashboard.schedulesLoading

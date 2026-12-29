@@ -1766,6 +1766,7 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     loadOlderFleetAlertEvents: fleet.loadOlderFleetAlertEvents,
     searchOlderFleetAlertEvents: fleet.searchOlderFleetAlertEvents,
     syncFleetAlertEvents: fleet.syncFleetAlertEvents,
+    fleetListReads: fleet.fleetListReads,
     fleetAlertPolicies: fleet.fleetAlertPolicies,
     vpsRuleEvidenceAvailable: fleet.vpsRuleEvidenceAvailable,
     fleetCoreEvidenceAvailable: fleet.fleetCoreEvidenceAvailable,

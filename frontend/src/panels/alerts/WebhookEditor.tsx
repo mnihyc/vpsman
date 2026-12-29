@@ -1,3 +1,4 @@
+import { AlertDefinitions } from "./AlertDefinitions";
 import { useMemo, useRef, useState, type FormEvent } from "react";
 import { ConfirmationPrompt } from "../../components/ConfirmationPrompt";
 import { useConsole } from "../../console/ConsoleContext";
@@ -11,7 +12,7 @@ import {
   TextArea,
   TextInput,
 } from "../../ui/controls";
-import { Empty, LoadingRows, Notice, toast } from "../../ui/display";
+import { Empty, Notice, toast } from "../../ui/display";
 import { Sheet } from "../../ui/overlays";
 import { Disclosure } from "../../ui/page";
 import { focusFirstMistake } from "../../ui/firstMistake";
@@ -60,33 +61,51 @@ export function WebhookEditor({
   // The list keeps refreshing behind the sheet; the editor keeps what it opened.
   const opened = useRef(current);
   opened.current ??= current;
-  const loaded =
-    webhookRules.length > 0 ||
-    dashboard.fleetAlertPolicies.length > 0 ||
-    dashboard.fleetAlertsEvidenceAvailable;
-  // The rule a new webhook is about comes with the same data.
-  if (mode === "new" ? id === null || loaded : opened.current) {
+  // A rule-specific link must never turn into a webhook for every alert
+  // if the list has not loaded, is unavailable or the rule disappeared.
+  const sourceRule = dashboard.fleetAlertPolicies.find(
+    (rule) => rule.id === id,
+  );
+  const startedWithRule = useRef(false);
+  if (
+    sourceRule &&
+    dashboard.fleetListReads["fleet alert policies"]?.error === null
+  )
+    startedWithRule.current = true;
+  if (mode === "new" && id && !startedWithRule.current) {
+    return (
+      <Sheet title="New webhook" open size="lg" onClose={rest.onClose}>
+        <AlertDefinitions source="fleet alert policies" requireCurrent>
+          <Empty
+            title="This rule is no longer available"
+            actions={<Button onClick={rest.onClose}>Show all webhooks</Button>}
+          >
+            Choose an existing rule to add a webhook for it.
+          </Empty>
+        </AlertDefinitions>
+      </Sheet>
+    );
+  }
+  if (mode === "new" || opened.current) {
     return (
       <WebhookForm
         {...rest}
         ruleId={mode === "new" ? id : null}
-        source={opened.current ?? null}
+        source={mode === "new" ? null : (opened.current ?? null)}
         stored={mode === "edit"}
       />
     );
   }
   return (
     <Sheet onClose={rest.onClose} open size="lg" title="Webhook">
-      {loaded ? (
+      <AlertDefinitions source="webhook rules" requireCurrent>
         <Empty
           actions={<Button onClick={rest.onClose}>Show all webhooks</Button>}
           title="This webhook does not exist"
         >
           It may have been deleted.
         </Empty>
-      ) : (
-        <LoadingRows label="Loading the webhook" rows={4} />
-      )}
+      </AlertDefinitions>
     </Sheet>
   );
 }
@@ -117,13 +136,19 @@ function WebhookForm({
   const [start, setStart] = useState<WebhookDraft>(() => {
     if (base) return draftFromWebhook(base);
     if (source) {
-      return duplicateWebhook(source, freeName(`${source.name} copy`, otherNames));
+      return duplicateWebhook(
+        source,
+        freeName(`${source.name} copy`, otherNames),
+      );
     }
     const rule = dashboard.fleetAlertPolicies.find(({ id }) => id === ruleId);
     const filter = defaultWebhookFilter("alerts");
     return rule && filter.topic === "alerts"
       ? {
-          ...newWebhookDraft({ ...filter, rule: { id: rule.id, kind: "rule" } }),
+          ...newWebhookDraft({
+            ...filter,
+            rule: { id: rule.id, kind: "rule" },
+          }),
           name: freeName(rule.name, otherNames),
         }
       : newWebhookDraft();
@@ -233,23 +258,26 @@ function WebhookForm({
           onSubmit={submit}
           ref={form}
         >
-          {base && theirs && theirs.updated_at !== base.updated_at && !saving && (
-            <ChangedMeanwhile
-              noun="webhook"
-              onLoad={() => {
-                const next = draftFromWebhook(theirs);
-                setBase(theirs);
-                setStart(next);
-                setDraft(next);
-                setAttempted(false);
-                setError(null);
-              }}
-            />
-          )}
+          {base &&
+            theirs &&
+            theirs.updated_at !== base.updated_at &&
+            !saving && (
+              <ChangedMeanwhile
+                noun="webhook"
+                onLoad={() => {
+                  const next = draftFromWebhook(theirs);
+                  setBase(theirs);
+                  setStart(next);
+                  setDraft(next);
+                  setAttempted(false);
+                  setError(null);
+                }}
+              />
+            )}
           {source?.signing_secret_set && !base && (
             <Notice tone="info">
-              The signing key is not copied. Add one below if the receiver checks
-              it.
+              The signing key is not copied. Add one below if the receiver
+              checks it.
             </Notice>
           )}
           <Field error={shown.name} label="Name">
@@ -315,8 +343,8 @@ function WebhookForm({
           detail={
             <>
               <p>
-                From now on messages leave this console, with names of servers and
-                what happened to them:
+                From now on messages leave this console, with names of servers
+                and what happened to them:
               </p>
               <p>
                 <WebhookWhen expression={asking.expression} />
@@ -402,7 +430,10 @@ const FIELD_OF_ERROR = {
 } as const;
 
 /** Adds what the control plane said at the field it is about. */
-function withAnswer(problems: WebhookProblems, error: unknown): WebhookProblems {
+function withAnswer(
+  problems: WebhookProblems,
+  error: unknown,
+): WebhookProblems {
   const field = error ? alertErrorField(error) : null;
   return field
     ? { ...problems, [FIELD_OF_ERROR[field]]: alertErrorText(error) }

@@ -119,11 +119,7 @@ export function WebhooksPart({ parts, sheet }: NotificationPartProps) {
       },
       {
         cell: (webhook) =>
-          webhook.signing_secret_set ? (
-            "Signed"
-          ) : (
-            <Nothing />
-          ),
+          webhook.signing_secret_set ? "Signed" : <Nothing />,
         header: "Signature",
         id: "signed",
         searchValue: (webhook) => (webhook.signing_secret_set ? "Signed" : ""),
@@ -150,7 +146,6 @@ export function WebhooksPart({ parts, sheet }: NotificationPartProps) {
     [allowed, busy, latest, names, setEnabled],
   );
   const gridActions = configurationGridActions(actions);
-  const loaded = webhooks.length > 0 || dashboard.fleetAlertsEvidenceAvailable;
 
   return (
     <>
@@ -192,7 +187,6 @@ export function WebhooksPart({ parts, sheet }: NotificationPartProps) {
         fill
         getRowId={(webhook) => webhook.id}
         itemLabel="webhooks"
-        loading={!loaded && !dashboard.apiError}
         onOpenRow={(webhook) => open({ id: webhook.id, kind: "webhook" })}
         rowActions={[
           {

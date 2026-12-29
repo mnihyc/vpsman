@@ -9,7 +9,7 @@ import { useNavigation } from "../../console/navigation";
 import type { ConsoleRoute } from "../../console/routes";
 import type { FleetAlertPolicyRecord } from "../../types";
 import { Button, Segmented } from "../../ui/controls";
-import { Empty, Notice, Time } from "../../ui/display";
+import { Empty, Time } from "../../ui/display";
 import { PageActions, PageSummary } from "../../ui/page";
 import { severityCounts } from "./alertList";
 import { Nothing } from "./Nothing";
@@ -38,16 +38,14 @@ export function RulesPage() {
   const { dashboard } = useConsole();
   const { go, href, route } = useNavigation();
   const { alerts, complete } = useAlertCoverage();
-  const mayReadWebhooks = useMayReadWebhooks();
+  const mayReadWebhooks =
+    useMayReadWebhooks() &&
+    dashboard.fleetListReads["webhook rules"]?.error === null;
   const actions = useRuleActions();
   const [view, setView] = useListState<RuleView>("alerts:rules", "all");
   const { fleetAlertPolicies: rules, webhookRules } = dashboard;
   const open = useMemo(() => openAlertsByRule(alerts), [alerts]);
   const on = rules.filter((rule) => rule.enabled).length;
-  const loaded =
-    rules.length > 0 ||
-    dashboard.fleetAlertsEvidenceAvailable ||
-    dashboard.fleetAlertHistoryEvidenceAvailable;
   const rows = useMemo(
     () =>
       view === "all"
@@ -182,8 +180,6 @@ export function RulesPage() {
       force: true,
       item: rules.find(({ id }) => id === route.item)?.id,
     });
-  // A zero is a claim, so there is none before the rules are here.
-  const counted = (count: number) => (loaded ? count : undefined);
   return (
     <>
       {rules.length > 0 && (
@@ -202,27 +198,8 @@ export function RulesPage() {
           </Button>
         )}
       </PageActions>
-      {((!route.item && actions.failure) ||
-        (!loaded && dashboard.apiError)) && (
-        <div className="pageNotice alertNotices">
-          {!route.item && actions.failure}
-          {!loaded && dashboard.apiError && (
-            <Notice
-              action={
-                <Button
-                  onClick={() => void dashboard.loadFleet(true)}
-                  size="sm"
-                >
-                  Try again
-                </Button>
-              }
-              title="Rules could not be loaded"
-              tone="bad"
-            >
-              {dashboard.apiError}
-            </Notice>
-          )}
-        </div>
+      {!route.item && actions.failure && (
+        <div className="pageNotice alertNotices">{actions.failure}</div>
       )}
       <ConsoleDataGrid
         actions={configurationGridActions(actions)}
@@ -250,7 +227,6 @@ export function RulesPage() {
         fill
         getRowId={(rule) => rule.id}
         itemLabel="rules"
-        loading={!loaded && !dashboard.apiError}
         onOpenRow={(rule) => go("Observability", "alerts", { item: rule.id })}
         pageResetKey={view}
         rowActions={[
@@ -282,9 +258,9 @@ export function RulesPage() {
             label="Show"
             onChange={setView}
             options={[
-              { count: counted(rules.length), label: "All", value: "all" },
-              { count: counted(on), label: "On", value: "on" },
-              { count: counted(rules.length - on), label: "Off", value: "off" },
+              { count: rules.length, label: "All", value: "all" },
+              { count: on, label: "On", value: "on" },
+              { count: rules.length - on, label: "Off", value: "off" },
             ]}
             value={view}
           />

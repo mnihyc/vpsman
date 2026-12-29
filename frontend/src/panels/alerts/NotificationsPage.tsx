@@ -2,6 +2,7 @@ import { useConsole } from "../../console/ConsoleContext";
 import { useNavigation } from "../../console/navigation";
 import { Segmented } from "../../ui/controls";
 import { Empty } from "../../ui/display";
+import { AlertDefinitions } from "./AlertDefinitions";
 import { LogPart } from "./LogPart";
 import { ManualPart } from "./ManualPart";
 import { useOpenNotification } from "./notificationPart";
@@ -46,7 +47,9 @@ export function NotificationsPage() {
     );
   if (part === "webhooks") {
     return mayReadWebhooks ? (
-      <WebhooksPart parts={parts} sheet={sheet} />
+      <AlertDefinitions source="webhook rules" toolbar={parts}>
+        <WebhooksPart parts={parts} sheet={sheet} />
+      </AlertDefinitions>
     ) : (
       <>
         <div className="toolbar">{parts}</div>
@@ -57,6 +60,10 @@ export function NotificationsPage() {
       </>
     );
   }
-  const Part = part === "log" ? LogPart : ManualPart;
-  return <Part parts={parts} sheet={sheet} />;
+  if (part === "log") return <LogPart parts={parts} sheet={sheet} />;
+  return (
+    <AlertDefinitions source="notification channels" toolbar={parts}>
+      <ManualPart parts={parts} sheet={sheet} />
+    </AlertDefinitions>
+  );
 }

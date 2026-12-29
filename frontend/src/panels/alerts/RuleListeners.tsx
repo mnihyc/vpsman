@@ -9,6 +9,12 @@ export function RuleListeners({ draft }: { draft: RuleDraft }) {
   const { dashboard } = useConsole();
   const mayRead = useMayReadWebhooks();
   if (!mayRead) return null;
+  if (dashboard.fleetListReads["webhook rules"]?.error !== null)
+    return (
+      <SheetPart title="Who is told">
+        <p>Webhook coverage is unavailable.</p>
+      </SheetPart>
+    );
   // Ids that no stored webhook can name, because these do not exist yet.
   const listeners = listenersOf(
     { id: draft.id ?? "new", name: draft.name.trim() },

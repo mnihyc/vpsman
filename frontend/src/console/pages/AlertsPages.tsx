@@ -1,3 +1,4 @@
+import { AlertDefinitions } from "../../panels/alerts/AlertDefinitions";
 import { AlertHistoryPage } from "../../panels/alerts/AlertHistoryPage";
 import { CurrentAlertsPage } from "../../panels/alerts/CurrentAlertsPage";
 import { NotificationsPage } from "../../panels/alerts/NotificationsPage";
@@ -21,7 +22,11 @@ function AlertPage() {
     case "alerts.history":
       return <AlertHistoryPage />;
     case "alerts.rules":
-      return <RulesPage />;
+      return (
+        <AlertDefinitions source="fleet alert policies">
+          <RulesPage />
+        </AlertDefinitions>
+      );
     case "alerts.notifications":
       return <NotificationsPage />;
     default:

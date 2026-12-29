@@ -1,14 +1,9 @@
+import { AlertDefinitions } from "./AlertDefinitions";
 import { Ellipsis } from "lucide-react";
 import { useConsole } from "../../console/ConsoleContext";
 import type { WebhookRuleRecord } from "../../types";
 import { Button, IconButton, Menu, Switch } from "../../ui/controls";
-import {
-  CodeBlock,
-  CopyValue,
-  Empty,
-  Facts,
-  LoadingRows,
-} from "../../ui/display";
+import { CodeBlock, CopyValue, Empty, Facts } from "../../ui/display";
 import { Sheet } from "../../ui/overlays";
 import { Disclosure } from "../../ui/page";
 import { DEFAULT_WEBHOOK_BODY_TEMPLATE } from "../../webhookTemplate";
@@ -36,10 +31,6 @@ export function WebhookSheet({
   const { open } = useOpenNotification();
   const webhook =
     dashboard.webhookRules.find((candidate) => candidate.id === id) ?? null;
-  const loaded =
-    dashboard.webhookRules.length > 0 ||
-    dashboard.fleetAlertsEvidenceAvailable ||
-    Boolean(dashboard.apiError);
   return (
     <Sheet
       actions={
@@ -99,15 +90,15 @@ export function WebhookSheet({
           {actions.failure}
           <WebhookDetail webhook={webhook} />
         </div>
-      ) : loaded ? (
-        <Empty
-          actions={<Button onClick={onClose}>Show all webhooks</Button>}
-          title="This webhook does not exist"
-        >
-          It may have been deleted. Its messages are still in the log.
-        </Empty>
       ) : (
-        <LoadingRows label="Loading the webhook" rows={4} />
+        <AlertDefinitions source="webhook rules" requireCurrent>
+          <Empty
+            actions={<Button onClick={onClose}>Show all webhooks</Button>}
+            title="This webhook does not exist"
+          >
+            It may have been deleted. Its messages are still in the log.
+          </Empty>
+        </AlertDefinitions>
       )}
     </Sheet>
   );

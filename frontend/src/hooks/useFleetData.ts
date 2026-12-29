@@ -208,9 +208,12 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
   const fleetSourceErrors = useRef<
     Partial<Record<FleetErrorSource, SourceProblem[]>>
   >({});
-  const fleetDetailListErrors = useRef<
-    Partial<Record<FleetDetailListErrorSource, string>>
+  // An empty successful read is different from a missing list. Preserve
+  // availability per source, including while a later refresh is failing.
+  const listReads = useRef<
+    Partial<Record<FleetDetailListErrorSource, { known: boolean; error: string | null }>>
   >({});
+  const [fleetListReads, setFleetListReads] = useState(listReads.current);
   const fleetDetailErrors = useRef<
     Partial<Record<FleetDetailErrorSource, string>>
   >({});
@@ -342,15 +345,16 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
 
   const publishFleetDetailListError = useCallback(
     (source: FleetDetailListErrorSource, error: string | null) => {
-      if (error) {
-        fleetDetailListErrors.current[source] = error;
-      } else {
-        delete fleetDetailListErrors.current[source];
+      const before = listReads.current[source];
+      if (before?.error !== error) {
+        const known = error === null || (error !== "forbidden" && !!before?.known);
+        listReads.current = { ...listReads.current, [source]: { known, error } };
+        setFleetListReads(listReads.current);
       }
       publishFleetError(
         "detail-list",
         FLEET_DETAIL_LIST_ERROR_SOURCE_ORDER.flatMap((key) => {
-          const reason = fleetDetailListErrors.current[key];
+          const reason = listReads.current[key]?.error;
           return reason ? [{ reason, what: SOURCE_NAMES[key] }] : [];
         }),
       );
@@ -823,7 +827,8 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
               core: nothingRead("Operator login required"),
             };
             fleetDetailErrors.current = {};
-            fleetDetailListErrors.current = {};
+            listReads.current = {};
+            setFleetListReads(listReads.current);
             setApiError("Operator login required");
             return;
           }
@@ -973,7 +978,8 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
               core: nothingRead("Operator login required"),
             };
             fleetDetailErrors.current = {};
-            fleetDetailListErrors.current = {};
+            listReads.current = {};
+            setFleetListReads(listReads.current);
             setApiError("Operator login required");
             return;
           }
@@ -2158,7 +2164,8 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
     fleetAlertEventSearchItemsRef.current = [];
     fleetSourceErrors.current = {};
     fleetDetailErrors.current = {};
-    fleetDetailListErrors.current = {};
+    listReads.current = {};
+    setFleetListReads(listReads.current);
     deletedClientIds.current.clear();
     fleetAlertNotificationsRef.current = [];
     fleetAlertNotificationsTruncatedRef.current = false;
@@ -2209,6 +2216,7 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
     clearFleet,
     vpsRuleEvidenceAvailable,
     fleetAlertsEvidenceAvailable,
+    fleetListReads,
     fleetAlerts,
     fleetAlertsTruncated,
     fleetAlertHistory,
