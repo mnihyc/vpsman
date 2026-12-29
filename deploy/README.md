@@ -107,6 +107,32 @@ request.
 containers through `/run/secrets/...` or read-only secret mounts. Keep these
 files private.
 
+## Checking a deployment
+
+From a versioned deployment directory, run `./update.sh status` for the
+installed server, frontend and CLI release, the previous release, container
+state, the live API health and release, and the served console tag. Older
+frontend bundles have only the installed manifest. The check is local and
+read-only. A stopped service, inconsistent manifests, an unexpected reported
+release or an interrupted release transaction produces a nonzero exit.
+Compare release tags across components. Their build counters are independent.
+
+After changing a startup setting in **Settings > Control plane**, use the
+command shown there. For example, `./update.sh restart api worker` restarts
+only the two selected application services and waits for readiness. Valid
+names are `api`, `gateway`, `worker` and `frontend`. Restarting the gateway
+disconnects agents and interrupts terminals. The release lock protects
+updates, backups and restarts from overlapping.
+
+The command restarts existing containers with the same environment. Changes
+to `.env` or `compose.yml` need container recreation. In this bundle the
+environment sets both bind addresses and the PostgreSQL URL. Update the
+host publication settings or database configuration in the deployment
+directory for those changes. Preserve existing database credentials and data
+when changing the connection. Payload upgrades leave the host updater script
+alone. Compare the script from the release bundle if these commands are
+missing.
+
 ## Release Payloads
 
 `update.sh first-start latest` installs release assets into

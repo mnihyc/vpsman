@@ -145,6 +145,10 @@ case "${1:-}" in
   config)
     exit 0
     ;;
+  restart)
+    [[ "${2:-}" == "--no-deps" && $# -gt 2 ]] || exit 75
+    exit 0
+    ;;
   stop)
     if [[ "${VPSMAN_SMOKE_FAIL_STOP:-0}" == "1" ]]; then
       exit 76
@@ -177,6 +181,9 @@ case "${1:-}" in
         ;;
       http://127.0.0.1/api/v1/auth/bootstrap-status)
         printf '{}\n'
+        ;;
+      http://127.0.0.1/build-info.json)
+        printf '{"component":"frontend","release_tag":"%s"}\n' "${VPSMAN_SMOKE_CONSOLE_TAG:-$VPSMAN_SMOKE_BUILD_TAG}"
         ;;
       http://127.0.0.1/api/v1/build-info)
         printf '{"release_tag":"%s"}\n' "$VPSMAN_SMOKE_BUILD_TAG"
@@ -458,7 +465,7 @@ release_state_digest() {
 assert_no_service_mutation() {
   local deployment="$1"
   local label="$2"
-  if grep -Eq '^(stop|up)( |$)' "$deployment/docker.log"; then
+  if grep -Eq '^(stop|up|restart)( |$)' "$deployment/docker.log"; then
     fail "$label stopped or started services"
   fi
 }
@@ -542,6 +549,49 @@ grep -Fq \
 if grep -Fq 'updater-super-password-must-not-print' "$FIRST_START/update.log"; then
   fail "first-start printed the super password"
 fi
+
+OPERATE="$SMOKE_ROOT/operations"
+cp -a "$FIRST_START" "$OPERATE"
+: >"$OPERATE/docker.log"
+printf '%s\n' '{"component":"frontend","release_tag":"v9.8.7","build_number":"1"}' \
+  >"$OPERATE/runtime/frontend/current/dist/build-info.json"
+mkdir "$OPERATE/runtime/transactions/.cleanup.keep"
+before_status="$(release_state_digest "$OPERATE")"
+run_updater "$OPERATE" status >"$OPERATE/status.log" 2>&1
+grep -Fq 'Served console reports v9.8.7' "$OPERATE/status.log" || fail "status missed the served console"
+grep -Fq 'Host CLI reports v9.8.7' "$OPERATE/status.log" || fail "status missed the deployed CLI"
+grep -Fq 'Live API is healthy and reports v9.8.7' "$OPERATE/status.log" || fail "status missed the live API"
+if VPSMAN_SMOKE_CONSOLE_TAG=v8.7.6 run_updater "$OPERATE" status >"$OPERATE/mixed.log" 2>&1; then
+  fail "a stale served console looked current"
+fi
+grep -Fq 'Served console did not report' "$OPERATE/mixed.log" || fail "no explanation for stale console"
+if VPSMAN_SMOKE_STOPPED_SERVICE=worker run_updater "$OPERATE" status >"$OPERATE/stopped.log" 2>&1; then
+  fail "status accepted a stopped worker"
+fi
+grep -Fq 'worker is stopped or missing' "$OPERATE/stopped.log" || fail "status did not name the stopped service"
+for invalid in postgres --all ; do
+  if run_updater "$OPERATE" restart "$invalid" >"$OPERATE/invalid.log" 2>&1; then
+    fail "restart accepted a non-application service"
+  fi
+done
+if run_updater "$OPERATE" restart >"$OPERATE/empty.log" 2>&1; then
+  fail "restart requires named services"
+fi
+assert_no_service_mutation "$OPERATE" "status or refused request"
+: >"$OPERATE/docker.log"
+run_updater "$OPERATE" restart api worker api >"$OPERATE/restart.log" 2>&1
+[[ "$(grep '^restart ' "$OPERATE/docker.log")" == 'restart --no-deps api worker' ]] ||
+  fail "restart must run once for each selected service only"
+grep -Fq 'Restart complete' "$OPERATE/restart.log" || fail "restart did not check readiness"
+[[ -d "$OPERATE/runtime/transactions/.cleanup.keep" ]] || fail "routine operation cleaned transaction evidence"
+[[ "$before_status" == "$(release_state_digest "$OPERATE")" ]] || fail "status or restart changed installed files"
+: >"$OPERATE/docker.log"
+mkdir "$OPERATE/runtime/transactions/update.pending"
+if run_updater "$OPERATE" restart gateway >"$OPERATE/interrupted.log" 2>&1; then
+  fail "restart bypassed release recovery"
+fi
+grep -Fq './update.sh recover' "$OPERATE/interrupted.log" || fail "missing recovery instruction"
+assert_no_service_mutation "$OPERATE" "interrupted operation"
 
 MANUAL_BACKUP="$SMOKE_ROOT/manual-backup"
 cp -a "$FIRST_START" "$MANUAL_BACKUP"
@@ -1147,4 +1197,4 @@ grep -Fq 'unsafe server archive path' "$MALICIOUS/update.log" ||
   fail "path-traversal archive escaped its transaction directory"
 
 printf '%s\n' \
-  '{"deploy_updater_smoke":"ok","checks":["first_start","first_start_gateway_public_key_output","first_start_privilege_salt_output","manual_database_backup","version_manifest_asset_selection","atomic_validated_backup","successful_version_update","successful_rollback","finalization_mutation_failure_guard","finalization_mutation_failure_recovery","same_release_recovery_guard","same_tag_payload_drift_guard","same_tag_missing_payload_guard","same_tag_stopped_service_guard","same_tag_unready_service_guard","exact_same_release_noop","latest_same_release_noop","failed_first_start_database_restore","pg_dump_partial_cleanup","backup_validation_failure_cleanup","backup_collision_refusal","abandoned_backup_partial_cleanup","suspicious_backup_partial_refusal","missing_backup_recovery_guard","recovery_stop_failure_guard","interrupted_activation_recovery","healthy_finalize_recovery","finalized_journal_cleanup","abandoned_staging_cleanup","placeholder_password_refusal","invalid_tag_refusal","zero_padded_core_tag_refusal","noncanonical_health_timeout_refusal","unsafe_asset_refusal","archive_path_traversal_refusal"]}'
+  '{"deploy_updater_smoke":"ok","checks":["status","console_version_drift","targeted_restart","first_start","first_start_gateway_public_key_output","first_start_privilege_salt_output","manual_database_backup","version_manifest_asset_selection","atomic_validated_backup","successful_version_update","successful_rollback","finalization_mutation_failure_guard","finalization_mutation_failure_recovery","same_release_recovery_guard","same_tag_payload_drift_guard","same_tag_missing_payload_guard","same_tag_stopped_service_guard","same_tag_unready_service_guard","exact_same_release_noop","latest_same_release_noop","failed_first_start_database_restore","pg_dump_partial_cleanup","backup_validation_failure_cleanup","backup_collision_refusal","abandoned_backup_partial_cleanup","suspicious_backup_partial_refusal","missing_backup_recovery_guard","recovery_stop_failure_guard","interrupted_activation_recovery","healthy_finalize_recovery","finalized_journal_cleanup","abandoned_staging_cleanup","placeholder_password_refusal","invalid_tag_refusal","zero_padded_core_tag_refusal","noncanonical_health_timeout_refusal","unsafe_asset_refusal","archive_path_traversal_refusal"]}'

@@ -290,6 +290,15 @@ runner. A schema application failure aborts readiness.
 
 ## Upgrade and Rollback
 
+Use `./update.sh status` in the deployment directory to compare the
+installed release manifests, CLI version, four application service states,
+API response and served console. It does not download assets, modify release
+records or restart anything. The gateway and worker lines report container
+state. Their process health still needs **Settings > Health** and service
+logs. After changing a startup setting, run `./update.sh restart` with
+the affected application names, for example `./update.sh restart api worker`.
+See the deployment README for details.
+
 Before every production upgrade:
 
 1. Read the target release notes, this runbook, and `SECURITY.md`.

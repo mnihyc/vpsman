@@ -20,6 +20,8 @@ Usage:
   ./update.sh first-start [latest|vX.Y.Z]
   ./update.sh latest
   ./update.sh vX.Y.Z
+  ./update.sh status
+  ./update.sh restart SERVICE [SERVICE...]   # api, gateway, worker, frontend
   ./update.sh backup
   ./update.sh rollback
   ./update.sh recover
@@ -59,7 +61,20 @@ target="${1:-latest}"
 operator_privilege_salt=""
 gateway_public_key_hex=""
 
-if [[ "$target" == "first-start" ]]; then
+services=()
+if [[ "$target" == "restart" ]]; then
+  shift
+  (($# > 0)) || fail "restart requires at least one of api, gateway, worker, frontend"
+  for service in "$@"; do
+    case "$service" in
+      api | gateway | worker | frontend) ;;
+      *) fail "restart accepts only api, gateway, worker, frontend" ;;
+    esac
+    if [[ " ${services[*]} " != *" $service "* ]]; then
+      services+=("$service")
+    fi
+  done
+elif [[ "$target" == "first-start" ]]; then
   mode="first-start"
   target="${2:-latest}"
   if [[ $# -gt 2 ]]; then
@@ -80,13 +95,13 @@ valid_release_tag() {
 }
 
 case "$target" in
-  latest | backup | rollback | recover) ;;
+  latest | backup | rollback | recover | status | restart) ;;
   *)
     valid_release_tag "$target" ||
-      fail "release target must be latest, backup, rollback, recover, or an exact vX.Y.Z tag"
+      fail "release target must be latest, status, restart, backup, rollback, recover, or an exact vX.Y.Z tag"
     ;;
 esac
-if [[ "$mode" == "first-start" && ( "$target" == "backup" || "$target" == "rollback" || "$target" == "recover" ) ]]; then
+if [[ "$mode" == "first-start" && "$target" != "latest" ]] && ! valid_release_tag "$target"; then
   fail "first-start accepts only latest or an exact release tag"
 fi
 
@@ -530,7 +545,10 @@ except json.JSONDecodeError:
 raise SystemExit(0 if payload.get("release_tag") == sys.argv[1] else 1)
 PY
         then
-          return 0
+          if [[ ! -f "$runtime_dir/frontend/current/dist/build-info.json" ]] ||
+            check_component_tag "$expected_tag" build-info.json; then
+            return 0
+          fi
         fi
       fi
     fi
@@ -905,6 +923,119 @@ activate_transaction() {
   safe_remove_transaction "$transaction"
 }
 
+# Read the tag from a local manifest. All three copies must describe the
+# same release, even if an interrupted or manual install changed just one.
+payload_set_tag() {
+  local slot="$1" kind manifest tag_and_commit
+  manifest="$runtime_dir/server/$slot/.vpsman-release.json"
+  for kind in server cli frontend; do
+    local copy="$runtime_dir/$kind/$slot/.vpsman-release.json"
+    [[ -f "$copy" && ! -L "$copy" ]] && cmp -s "$manifest" "$copy" ||
+      return 1
+  done
+  tag_and_commit="$(read_validated_manifest "$manifest")" || return 1
+  printf '%s\n' "${tag_and_commit%%$'\t'*}"
+}
+
+active_release() {
+  local tag
+  [[ -f "$script_dir/RELEASE_TAG" && ! -L "$script_dir/RELEASE_TAG" ]] ||
+    fail "status and restart require an installed deployment with a RELEASE_TAG"
+  tag="$(<"$script_dir/RELEASE_TAG")"
+  valid_release_tag "$tag" || fail "invalid active RELEASE_TAG"
+  current_payload_layout_is_valid || fail "current release payloads are incomplete"
+  [[ "$(payload_set_tag current)" == "$tag" ]] ||
+    fail "current server, frontend and CLI manifests must match RELEASE_TAG"
+  printf '%s\n' "$tag"
+}
+
+check_component_tag() {
+  local expected="$1" endpoint="$2"
+  compose exec -T frontend wget -qO- "http://127.0.0.1/$endpoint" 2>/dev/null |
+    python3 -c '
+import json, sys
+try:
+    record = json.load(sys.stdin)
+except (ValueError, UnicodeError):
+    sys.exit(1)
+sys.exit(0 if isinstance(record,dict) and record.get("release_tag")==sys.argv[1] else 1)
+' "$expected"
+}
+
+deployment_status() {
+  local expected="$1" service old cli health running problem=0
+  log "Installed server, frontend and CLI manifests agree on $expected"
+  if [[ -d "$runtime_dir/server/previous" || -d "$runtime_dir/frontend/previous" || -d "$runtime_dir/cli/previous" ]]; then
+    if old="$(payload_set_tag previous)"; then
+      log "Previous release manifests agree on $old"
+    else
+      log "Previous release manifests are incomplete or inconsistent. Check them before rollback."
+      problem=1
+    fi
+  else
+    log "No previous release is installed"
+  fi
+  cli="$("$runtime_dir/cli/current/vpsctl" --version 2>/dev/null || true)"
+  if [[ "$cli" == "vpsctl ${expected#v} "* ]]; then
+    log "Host CLI reports $expected"
+  else
+    log "Host CLI version does not match $expected"
+    problem=1
+  fi
+  running="$(compose ps --status running --services)" || fail "could not read service state"
+  for service in api gateway worker frontend; do
+    if grep -Fxq "$service" <<<"$running"; then
+      log "$service is running"
+    else
+      log "$service is stopped or missing"
+      problem=1
+    fi
+  done
+  health="$(compose exec -T frontend wget -qO- http://127.0.0.1/health 2>/dev/null | tr -d '\r' || true)"
+  if [[ "$health" == "ok" ]] && check_component_tag "$expected" api/v1/build-info; then
+    log "Live API is healthy and reports $expected"
+  else
+    log "Live API failed its health or release check for $expected"
+    problem=1
+  fi
+  if [[ ! -f "$runtime_dir/frontend/current/dist/build-info.json" ]]; then
+    log "This console has no build-info.json. Only its installed manifest was checked."
+  elif check_component_tag "$expected" build-info.json; then
+    log "Served console reports $expected"
+  else
+    log "Served console did not report $expected"
+    problem=1
+  fi
+  return "$problem"
+}
+
+# Do not clean up abandoned files or create release journals during a status
+# check or a settings-only restart. Reuse the release lock to see one version.
+operate_active_deployment() {
+  local expected active
+  [[ -f "$runtime_dir/update.lock" ]] || fail "run from an installed versioned deployment"
+  exec 9<"$runtime_dir/update.lock"
+  if [[ "$target" == "status" ]]; then
+    flock -sn 9 || fail "an updater operation is already running"
+  else
+    flock -n 9 || fail "an updater operation is already running"
+  fi
+  active="$(find_active_transaction)"
+  [[ -z "$active" ]] || fail "an interrupted release transaction needs ./update.sh recover"
+  compose config --quiet
+  expected="$(active_release)"
+  if [[ "$target" == "status" ]]; then
+    deployment_status "$expected"
+    return
+  fi
+  log "Restarting ${services[*]} for $expected"
+  compose restart --no-deps "${services[@]}" ||
+    fail "restart did not complete. Check ./update.sh status and the affected service logs."
+  wait_for_deployment "$expected" ||
+    fail "services restarted but readiness failed. Check ./update.sh status and the service logs."
+  log "Restart complete. Application services are running and the API reports $expected."
+}
+
 cleanup_uncommitted_transaction() {
   if [[ "$transaction_can_cleanup" == "1" && -n "$transaction" ]]; then
     safe_remove_transaction "$transaction"
@@ -916,6 +1047,11 @@ require_env
 require_tool docker
 require_tool flock
 require_tool python3
+
+if [[ "$target" == "status" || "$target" == "restart" ]]; then
+  operate_active_deployment
+  exit 0
+fi
 
 mkdir -p "$runtime_dir" "$transactions_dir" "$runtime_dir/update-backups"
 exec 9>"$runtime_dir/update.lock"

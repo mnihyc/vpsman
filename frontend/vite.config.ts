@@ -4,7 +4,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const apiTarget = process.env.VPSMAN_API_PROXY ?? "http://127.0.0.1:8080";
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const repoRoot = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+);
 const frontendBuildNumber = readBuildNumber("frontend");
 const releaseTag = resolveReleaseTag();
 const apiProxy = {
@@ -17,6 +20,24 @@ const apiProxy = {
 };
 
 export default defineConfig({
+  plugins: [
+    {
+      name: "console-build-info",
+      apply: "build",
+      generateBundle() {
+        this.emitFile({
+          type: "asset",
+          fileName: "build-info.json",
+          source:
+            JSON.stringify({
+              component: "frontend",
+              release_tag: releaseTag || null,
+              build_number: frontendBuildNumber,
+            }) + "\n",
+        });
+      },
+    },
+  ],
   define: {
     __VPSMAN_FRONTEND_BUILD_NUMBER__: JSON.stringify(frontendBuildNumber),
     __VPSMAN_RELEASE_TAG__: JSON.stringify(releaseTag),
@@ -33,7 +54,7 @@ function resolveReleaseTag(): string {
   const configured =
     process.env.VPSMAN_RELEASE_TAG ??
     (process.env.GITHUB_REF_TYPE === "tag"
-      ? process.env.GITHUB_REF_NAME ?? ""
+      ? (process.env.GITHUB_REF_NAME ?? "")
       : "");
   if (!configured) {
     return "";
@@ -70,7 +91,12 @@ function readBuildNumber(component: string): string {
     }
     return value;
   } catch (error) {
-    if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") {
+    if (
+      error &&
+      typeof error === "object" &&
+      "code" in error &&
+      error.code === "ENOENT"
+    ) {
       throw new Error(`build-number counter is missing: ${counterPath}`);
     }
     throw error;
