@@ -1,8 +1,9 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { JobOutcome } from "../../../components/JobOutcome";
 import { useConsole } from "../../../console/ConsoleContext";
 import { useServers } from "../../../console/navigation";
 import { useRunReview } from "../../../hooks/useRunReview";
+import { selectorExpressionForClientIds } from "../../../searchExpression";
 import { ALL_SERVERS } from "../../../serverChoice";
 import type { CreateJobResponse, JobOperation } from "../../../types";
 import { remotePermissionsOf, useServerAccess } from "../access";
@@ -15,8 +16,11 @@ const READ_TIMEOUT_SECS = 60;
  * Asks the agents what their managed processes are doing. This needs the
  * unlock, so it never happens by itself. Offline servers are left out.
  */
-export function useReadStates(clientId: string | null) {
-  const { dashboard, scope } = useConsole();
+export function useReadStates(
+  clientId: string | null,
+  reload: () => Promise<void>,
+) {
+  const { scope } = useConsole();
   const { name } = useServers();
   const [job, setJob] = useState<CreateJobResponse | null>(null);
   const [waiting, setWaiting] = useState(false);
@@ -24,23 +28,25 @@ export function useReadStates(clientId: string | null) {
     setJob(accepted);
     setWaiting(true);
   });
-  const latest = useRef(dashboard);
-  latest.current = dashboard;
-  const read = () =>
+  const read = (selected?: string[]) =>
     prepare({
       buildOperation: () => READ_STATE,
       forceUnprivileged: false,
       leaveOutOffline: true,
       maxTimeoutSecs: READ_TIMEOUT_SECS,
-      selectorExpression: clientId
-        ? `id:${clientId}`
+      fixedClientIds: selected,
+      selectorExpression: selected
+        ? selectorExpressionForClientIds(selected)
         : scope.active
           ? scope.fleetQuery.trim()
           : ALL_SERVERS,
       stages: null,
-      unlockReason: clientId
-        ? `to read the managed processes of ${name(clientId)}`
-        : "to read managed processes",
+      unlockReason:
+        selected?.length === 1
+          ? `to read the managed processes of ${name(selected[0])}`
+          : selected
+            ? `to read managed processes on ${selected.length} servers`
+            : "to read managed processes",
     });
   return {
     busy: waiting || step !== "idle",
@@ -63,7 +69,7 @@ export function useReadStates(clientId: string | null) {
               }}
               onFinished={(targets) => {
                 setWaiting(false);
-                void latest.current.loadProcessSupervisorInventory();
+                void reload();
                 // Everything answered: the new states say it all.
                 if (targets.every((target) => target.status === "completed")) {
                   setJob(null);
@@ -75,7 +81,10 @@ export function useReadStates(clientId: string | null) {
         )}
       </>
     ),
-    read,
+    read: () => read(clientId ? [clientId] : undefined),
+    readMissing: (ids: string[]) => {
+      if (ids.length) read(ids);
+    },
   };
 }
 

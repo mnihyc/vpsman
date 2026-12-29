@@ -23,14 +23,15 @@ use vpsman_common::{create_private_file_new, create_private_file_new_async, ensu
 use crate::{
     error::ApiError,
     model::{
-        AuditLogView, HistoryQuery, JobHistoryView, JobOutputListItemView, JobOutputListPageView,
-        JobOutputView, JobSubmittedRequestView, JobTargetStatusBatchItem,
-        JobTargetStatusBatchRequest, JobTargetView, ListQuery, NetworkEvidenceQuery,
-        NetworkObservationTrendView, NetworkObservationView, ProcessSupervisorInventoryView,
+        AuditLogView, JobHistoryView, JobOutputListItemView, JobOutputListPageView, JobOutputView,
+        JobSubmittedRequestView, JobTargetStatusBatchItem, JobTargetStatusBatchRequest,
+        JobTargetView, ListQuery, NetworkEvidenceQuery, NetworkObservationTrendView,
+        NetworkObservationView, ProcessSupervisorInventoryView,
     },
     model_command_templates::{JobOutputComparisonQuery, JobOutputComparisonView},
     repository_job_outputs::{
-        JobOutputCursor, JobOutputListFilter, PROCESS_SUPERVISOR_INVENTORY_SCAN_LIMIT_ERROR,
+        JobOutputCursor, JobOutputListFilter, ManagedInventory,
+        PROCESS_SUPERVISOR_INVENTORY_SCAN_LIMIT_ERROR,
     },
     repository_network_observations::NetworkObservationFilter,
     routes_file_transfers::{map_verified_object_error, streaming_artifact_file_body},
@@ -1687,20 +1688,101 @@ pub(crate) async fn download_job_output_chunk(
     Ok(response)
 }
 
+#[derive(Deserialize)]
+pub(crate) struct ManagedInventoryQuery {
+    limit: Option<i64>,
+    client_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ManagedServerSelection {
+    pub(crate) client_ids: Vec<String>,
+}
+
 pub(crate) async fn list_process_supervisor_inventory(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<HistoryQuery>,
+    Query(query): Query<ManagedInventoryQuery>,
 ) -> Result<Json<Vec<ProcessSupervisorInventoryView>>, ApiError> {
-    let _operator = state
+    state
         .require_operator_scope(&headers, SCOPE_JOBS_READ)
         .await?;
-    let inventory = state
+    let limit = limit_or_default(query.limit) as usize;
+    let ids = query.client_id.map(|id| vec![id]);
+    Ok(Json(
+        managed_inventory(&state, ids, Some(limit)).await?.processes,
+    ))
+}
+
+/// The console needs all names, including a positive indication of a server
+/// that reported an empty list. Request exact IDs in bounded fleet batches.
+pub(crate) async fn selected_process_supervisor_inventory(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(query): Json<ManagedServerSelection>,
+) -> Result<Json<ManagedInventory>, ApiError> {
+    state
+        .require_operator_scope(&headers, SCOPE_JOBS_READ)
+        .await?;
+    if query.client_ids.len() > crate::routes_fleet_snapshot::FLEET_DETAIL_LIMIT as usize {
+        return Err(ApiError::bad_request_with_message(
+            "process_inventory_scope_too_large",
+            "Read up to 200 servers at a time.",
+        ));
+    }
+    Ok(Json(
+        managed_inventory(&state, Some(query.client_ids), None).await?,
+    ))
+}
+
+async fn managed_inventory(
+    state: &AppState,
+    ids: Option<Vec<String>>,
+    limit: Option<usize>,
+) -> Result<ManagedInventory, ApiError> {
+    let ids = ids
+        .map(crate::util::exact_client_ids)
+        .transpose()
+        .map_err(|why| {
+            ApiError::bad_request_with_message("process_inventory_scope_invalid", why)
+        })?;
+    let read = state
         .repo
-        .list_process_supervisor_inventory(limit_or_default(query.limit))
+        .list_process_supervisor_inventory(limit, ids.as_deref())
         .await
         .map_err(map_process_supervisor_inventory_error)?;
-    Ok(Json(inventory))
+    let mut inventory = read.inventory;
+    // Each deferred report's position refers to the inline observations,
+    // so insert from the back to leave all earlier positions intact.
+    for report in read.stored.into_iter().rev() {
+        let client_id = report.client_id.clone();
+        let job_id = report.job_id;
+        let payload = crate::routes_host_management::materialize_job_stdout_payload(
+            state, job_id, &client_id,
+        )
+        .await;
+        if let Ok((data, _)) = payload {
+            if inventory.merge_report(report, data).is_ok() {
+                continue;
+            }
+        }
+        inventory.unavailable.insert(client_id, job_id);
+    }
+    for id in inventory.unavailable.keys() {
+        inventory.checked.remove(id);
+    }
+    if let Some(limit) = limit {
+        // The legacy list cannot describe a partially available result.
+        if let Some(id) = inventory.unavailable.keys().next() {
+            return Err(ApiError::conflict_with_message(
+                "process_inventory_report_unavailable",
+                format!("The saved process report for {id} is unavailable. Refresh managed processes on that server."),
+            ));
+        }
+        inventory.processes.truncate(limit);
+    }
+    Ok(inventory)
 }
 
 fn map_process_supervisor_inventory_error(error: anyhow::Error) -> ApiError {
@@ -1710,7 +1792,7 @@ fn map_process_supervisor_inventory_error(error: anyhow::Error) -> ApiError {
     {
         ApiError::conflict_with_message(
             PROCESS_SUPERVISOR_INVENTORY_SCAN_LIMIT_ERROR,
-            "Exact process inventory exceeds the bounded history scan. Request a smaller limit or prune retained job-output history before retrying.",
+            "Exact process inventory exceeds the history scan limit. Choose fewer servers or refresh their managed processes.",
         )
     } else {
         ApiError::internal(

@@ -23,6 +23,23 @@ table is never presented as success: a line above it says when a server is
 unsupported, ambiguous, could not be probed, is offline, or did not answer the
 last refresh. Provider and version are under **Technical details**.
 
+### Managed process coverage
+
+The **Managed** view reads only the servers in scope. Opening a single server
+uses its exact ID even if the fleet filter excludes it. A saved full report
+replaces that server’s previous list, including when it reports no processes.
+A check by name only changes that entry. A stop, restart or log read can
+supply a newer observation. Full reports are read from their original bytes,
+including external storage when necessary.
+
+Missing or corrupt reports are identified by server. The remaining readable
+results stay available. **Refresh** requests a new report from the agent.
+The API reads up to 200 selected servers per request and stops scanning older
+outputs of a server once a complete snapshot has been found. If more than
+10,000 relevant observations would have to be scanned, narrow the server
+selection or refresh it. The limit protects the database when a server has
+a long history of individual process operations.
+
 ## Linux Provider Support
 
 Capability probing is authoritative. The version examples below are parser and

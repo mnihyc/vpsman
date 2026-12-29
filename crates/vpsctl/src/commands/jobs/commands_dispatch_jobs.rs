@@ -993,8 +993,13 @@ pub(crate) fn dispatch(ctx: &CommandContext, command: Command) -> Result<Option<
             )?;
             Ok(None)
         }
-        Command::ProcessSupervisorInventory { limit } => {
-            commands_process::process_supervisor_inventory(api_url, token, limit)?;
+        Command::ProcessSupervisorInventory { limit, client_id } => {
+            commands_process::process_supervisor_inventory(
+                api_url,
+                token,
+                limit,
+                client_id.as_deref(),
+            )?;
             Ok(None)
         }
         Command::HostStorageRefresh {

@@ -12379,7 +12379,13 @@ async fn postgres_process_inventory_bounds_only_relevant_history_and_fails_expli
     .execute(&db.pool)
     .await
     .unwrap();
-    let exact = db.repo.list_process_supervisor_inventory(2).await.unwrap();
+    let exact = db
+        .repo
+        .list_process_supervisor_inventory(Some(2), None)
+        .await
+        .unwrap()
+        .inventory
+        .processes;
     assert_eq!(exact.len(), 1);
     assert_eq!(exact[0].name, "worker");
     assert_eq!(exact[0].client_id, "process-bound-client");
@@ -12409,7 +12415,7 @@ async fn postgres_process_inventory_bounds_only_relevant_history_and_fails_expli
     .unwrap();
     assert_eq!(
         db.repo
-            .list_process_supervisor_inventory(2)
+            .list_process_supervisor_inventory(Some(2), None)
             .await
             .unwrap_err()
             .to_string(),

@@ -46,7 +46,6 @@ import type {
   HostPackageUpdatePlanRecord,
   HostServiceInventoryRecord,
   HostStorageInventoryRecord,
-  ProcessSupervisorInventoryRecord,
   ArtifactCleanupPreviewRecord,
   ServerJobRecord,
   DeleteCommandTemplateRequest,
@@ -59,14 +58,11 @@ import type {
   FileTransferSourceArtifactRecord,
   UploadFileTransferSourceArtifactRequest,
 } from "../typesFileTransfer";
-import type {
-  TerminalSessionRecord,
-} from "../typesTerminal";
+import type { TerminalSessionRecord } from "../typesTerminal";
 
 const JOB_ERROR_SOURCE_ORDER = [
   "jobHistory",
   "agentUpdateReleases",
-  "processSupervisorInventory",
   "fileTransfers",
   "fileTransferSources",
   "terminalSessions",
@@ -94,9 +90,6 @@ export function useJobsData(
   const [agentUpdateReleases, setAgentUpdateReleases] = useState<
     AgentUpdateReleaseRecord[]
   >([]);
-  const [processSupervisorInventory, setProcessSupervisorInventory] = useState<
-    ProcessSupervisorInventoryRecord[]
-  >([]);
   const [fileTransfers, setFileTransfers] = useState<
     FileTransferSessionRecord[]
   >([]);
@@ -112,10 +105,6 @@ export function useJobsData(
   >([]);
   const [agentUpdateReleasesKnown, setAgentUpdateReleasesKnown] =
     useState(false);
-  const [
-    processSupervisorInventoryTruncated,
-    setProcessSupervisorInventoryTruncated,
-  ] = useState(false);
   const [fileTransfersTruncated, setFileTransfersTruncated] = useState(false);
   const [terminalSessionsTruncated, setTerminalSessionsTruncated] =
     useState(false);
@@ -142,7 +131,6 @@ export function useJobsData(
   );
   const jobsLoadGeneration = useRef(0);
   const jobHistoryLoadGeneration = useRef(0);
-  const processSupervisorInventoryLoadGeneration = useRef(0);
   const jobRowRefreshGeneration = useRef(new Map<string, number>());
   const jobRowRefreshInFlight = useRef(
     new Map<string, Promise<JobHistoryRecord | null>>(),
@@ -407,43 +395,6 @@ export function useJobsData(
     },
     [apiToken, publishJobsError, publishJobsEvidence],
   );
-
-  const loadProcessSupervisorInventory = useCallback(async () => {
-    if (currentApiToken.current !== apiToken) return;
-    const generation = ++processSupervisorInventoryLoadGeneration.current;
-    setProjectionError(jobSourceErrors.current, "processSupervisorInventory", null);
-    publishJobsError();
-    try {
-      const records = await apiGet<ProcessSupervisorInventoryRecord[]>(
-        `/api/v1/process-supervisor/inventory?limit=${FLEET_DETAIL_LIMIT}`,
-        apiToken,
-      );
-      if (
-        processSupervisorInventoryLoadGeneration.current !== generation ||
-        currentApiToken.current !== apiToken
-      ) return;
-      setProcessSupervisorInventory(records);
-      setProcessSupervisorInventoryTruncated(
-        records.length >= FLEET_DETAIL_LIMIT,
-      );
-    } catch (error) {
-      if (
-        processSupervisorInventoryLoadGeneration.current !== generation ||
-        currentApiToken.current !== apiToken
-      ) return;
-      if (isApiUnauthorized(error)) onUnauthorized();
-      setProjectionError(
-        jobSourceErrors.current,
-        "processSupervisorInventory",
-        isApiUnauthorized(error)
-          ? "Operator login required"
-          : error instanceof Error
-            ? `Process supervisor inventory: ${error.message}`
-            : "Process supervisor inventory unavailable",
-      );
-    }
-    publishJobsError();
-  }, [apiToken, onUnauthorized, publishJobsError]);
 
   const loadFileTransferSources = useCallback(async () => {
     if (currentApiToken.current !== apiToken) return;
@@ -937,14 +888,6 @@ export function useJobsData(
   const trackedLoadAgentUpdateReleases = useCallback(
     () => trackJobSourceLoad("agentUpdateReleases", loadAgentUpdateReleases),
     [loadAgentUpdateReleases, trackJobSourceLoad],
-  );
-  const trackedLoadProcessSupervisorInventory = useCallback(
-    () =>
-      trackJobSourceLoad(
-        "processSupervisorInventory",
-        loadProcessSupervisorInventory,
-      ),
-    [loadProcessSupervisorInventory, trackJobSourceLoad],
   );
   const trackedLoadFileTransfers = useCallback(
     () => trackJobSourceLoad("fileTransfers", loadFileTransfers),
@@ -1746,7 +1689,6 @@ export function useJobsData(
     jobHistoryLoadGeneration.current += 1;
     jobHistoryLoadConsumer.current.discardPending([]);
     agentUpdateReleasesLoadGeneration.current += 1;
-    processSupervisorInventoryLoadGeneration.current += 1;
     fileTransfersLoadGeneration.current += 1;
     fileTransferSourcesLoadGeneration.current += 1;
     terminalSessionsLoadGeneration.current += 1;
@@ -1775,14 +1717,12 @@ export function useJobsData(
     jobRowRefreshInFlight.current.clear();
     setJobs([]);
     setAgentUpdateReleases([]);
-    setProcessSupervisorInventory([]);
     setFileTransfers([]);
     setFileTransferSources([]);
     setTerminalSessions([]);
     setServerJobs([]);
     setCommandTemplates([]);
     setAgentUpdateReleasesKnown(false);
-    setProcessSupervisorInventoryTruncated(false);
     setFileTransfersTruncated(false);
     setTerminalSessionsTruncated(false);
     setCommandTemplatesTruncated(false);
@@ -1814,8 +1754,6 @@ export function useJobsData(
     jobsLoading,
     jobSourcesError,
     jobSourcesLoading,
-    processSupervisorInventory,
-    processSupervisorInventoryTruncated,
     serverJobs,
     serverJobsError,
     terminalSessions,
@@ -1854,7 +1792,6 @@ export function useJobsData(
     loadCommandTemplates: trackedLoadCommandTemplates,
     loadFileTransferSources: trackedLoadFileTransferSources,
     loadJobHistory: trackedLoadJobHistory,
-    loadProcessSupervisorInventory: trackedLoadProcessSupervisorInventory,
     loadAgentUpdateReleases: trackedLoadAgentUpdateReleases,
     loadServerJobs: trackedLoadServerJobs,
     loadTerminalSessions: trackedLoadTerminalSessions,

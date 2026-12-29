@@ -370,7 +370,7 @@ async fn package_update_plan_view(
     })
 }
 
-async fn materialize_job_stdout_payload(
+pub(crate) async fn materialize_job_stdout_payload(
     state: &AppState,
     job_id: Uuid,
     client_id: &str,

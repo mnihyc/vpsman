@@ -1,5 +1,5 @@
 import { Plus } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import {
   ConsoleDataGrid,
   type ConsoleDataGridAction,
@@ -24,12 +24,11 @@ import {
   plausibleTime,
   processTiming,
 } from "./managedProcesses";
+import { useManagedInventory } from "./useManagedInventory";
 import { ReadStatesButton, useReadStates } from "./readStates";
 import { StartProcessSheet } from "./StartProcessSheet";
 
 type Row = ProcessSupervisorInventoryRecord;
-
-const SOURCE = ["processSupervisorInventory"] as const;
 
 const rowId = (row: Row) => `${row.client_id}:${row.name}`;
 
@@ -42,34 +41,21 @@ export function ManagedProcesses({
   clientId: string | null;
   toolbar?: ReactNode;
 }) {
-  const { agents, dashboard, scope } = useConsole();
+  const { dashboard, permissions, scope } = useConsole();
   const { name } = useServers();
   const formatBytes = useByteCountFormatter();
-  const { loadProcessSupervisorInventory } = dashboard;
-  const loadError = dashboard.jobSourcesError(SOURCE);
+  const {
+    load,
+    rows,
+    observedAt,
+    allChecked,
+    loading,
+    unavailable,
+    error: loadError,
+  } = useManagedInventory(clientId);
   const [starting, setStarting] = useState(false);
-  const reading = useReadStates(clientId);
-
-  useEffect(() => {
-    void loadProcessSupervisorInventory();
-  }, [loadProcessSupervisorInventory]);
-
-  const rows = useMemo(() => {
-    const servers = clientId ? agents : scope.agents;
-    const shown = new Set(servers.map((server) => server.id));
-    return dashboard.processSupervisorInventory.filter(
-      (row) =>
-        shown.has(row.client_id) && (!clientId || row.client_id === clientId),
-    );
-  }, [agents, clientId, dashboard.processSupervisorInventory, scope.agents]);
-  const observedAt = rows.reduce<string | null>(
-    (latest, row) =>
-      latest === null || row.observed_at > latest ? row.observed_at : latest,
-    null,
-  );
-  const { clearProblem, problem, running, start } = useServerActions(() =>
-    loadProcessSupervisorInventory(),
-  );
+  const reading = useReadStates(clientId, load);
+  const { clearProblem, problem, running, start } = useServerActions(load);
   const change = (row: Row, action: "restart" | "stop") =>
     void start(managedAction(row, action, name(row.client_id)));
 
@@ -156,16 +142,16 @@ export function ManagedProcesses({
       {
         align: "end",
         cell: (row) =>
-          row.restart_attempts ? (
+          row.restart_attempts !== null ? (
             <span className="num">{row.restart_attempts}</span>
           ) : (
-            <span className="muted">0</span>
+            <span className="muted">–</span>
           ),
         header: "Restarts",
         headerTitle: "How often it was started again automatically",
         hideBelow: 700,
         id: "restarts",
-        sortValue: (row) => row.restart_attempts ?? 0,
+        sortValue: (row) => row.restart_attempts ?? -1,
         width: "fit",
       },
       {
@@ -177,6 +163,14 @@ export function ManagedProcesses({
           row.last_exit_code === null ? "" : `code ${row.last_exit_code}`,
         sortValue: (row) => row.last_exit_unix ?? -1,
         width: "grow",
+      },
+      {
+        id: "seen",
+        header: "Last read",
+        cell: (row) => <Time value={row.observed_at} />,
+        sortValue: (row) => Date.parse(row.observed_at),
+        hideBelow: 940,
+        width: "fit",
       },
     ],
     [clientId, formatBytes, name, running],
@@ -204,17 +198,44 @@ export function ManagedProcesses({
       {loadError && (
         <ToolNotice
           action={
-            <Button
-              onClick={() => void loadProcessSupervisorInventory()}
-              size="sm"
-            >
-              Retry
-            </Button>
+            permissions.readJobDetails && (
+              <Button onClick={() => void load()} size="sm">
+                Retry
+              </Button>
+            )
           }
-          title="Could not load the list"
+          title={
+            rows.length
+              ? "Could not refresh the list. Showing the last known states."
+              : "Could not load the list"
+          }
           tone="bad"
         >
           {loadError}
+        </ToolNotice>
+      )}
+      {unavailable.length > 0 && (
+        <ToolNotice
+          tone="warn"
+          title="Some process reports are unavailable"
+          action={
+            operate && (
+              <Button
+                onClick={() => reading.readMissing(unavailable)}
+                busy={reading.busy}
+                size="sm"
+              >
+                Refresh missing ({unavailable.length})
+              </Button>
+            )
+          }
+        >
+          {unavailable
+            .slice(0, 3)
+            .map((id) => name(id))
+            .join(", ")}
+          {unavailable.length > 3 ? ` and ${unavailable.length - 3} more` : ""}.
+          Only processes with readable results are listed.
         </ToolNotice>
       )}
       <ActionProblemNotice
@@ -229,7 +250,7 @@ export function ManagedProcesses({
         detailTitle={(row) => row.name}
         empty={
           // The notice above says why there are none.
-          loadError ? null : (
+          loadError || unavailable.length ? null : (
             <Empty
               actions={
                 clientId &&
@@ -241,20 +262,27 @@ export function ManagedProcesses({
                 )
               }
               title={
-                clientId
-                  ? "No managed processes on this server"
-                  : "No managed processes"
+                !clientId && !scope.agents.length
+                  ? "No servers in this selection"
+                  : !allChecked
+                    ? "No managed processes reported yet"
+                    : clientId
+                      ? "No managed processes on this server"
+                      : "No managed processes"
               }
             >
-              Programs you start here are watched, restarted when you want
-              that, and keep their log.
+              {allChecked
+                ? "Programs you start here are watched and keep their logs."
+                : operate &&
+                  (clientId || scope.agents.length > 0) &&
+                  "Use Refresh to read the current processes."}
             </Empty>
           )
         }
         fill
         getRowId={rowId}
         itemLabel="processes"
-        loading={rows.length === 0 && dashboard.jobSourcesLoading(SOURCE)}
+        loading={rows.length === 0 && loading}
         pageResetKey={clientId}
         renderExpandedRow={(row) => (
           <ManagedDetails
@@ -267,7 +295,6 @@ export function ManagedProcesses({
         )}
         rowActions={operate ? rowActions : []}
         rows={rows}
-        rowsTruncated={dashboard.processSupervisorInventoryTruncated}
         storageKey={
           clientId ? "vpsman.remote.managed" : "vpsman.remote.managed.all"
         }
@@ -297,7 +324,7 @@ export function ManagedProcesses({
         <StartSheet
           clientId={clientId}
           onClose={() => setStarting(false)}
-          onStarted={loadProcessSupervisorInventory}
+          onStarted={load}
           open={starting}
           runningNames={rows.filter(canStop).map((row) => row.name)}
         />

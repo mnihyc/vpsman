@@ -719,6 +719,9 @@ pub(crate) enum Command {
         confirmed: bool,
     },
     ProcessSupervisorInventory {
+        /// Restrict the inventory to this exact server before applying the limit.
+        #[arg(long)]
+        client_id: Option<String>,
         #[arg(long, default_value_t = 50)]
         limit: u16,
     },

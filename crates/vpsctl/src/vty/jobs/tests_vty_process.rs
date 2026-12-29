@@ -61,6 +61,16 @@ fn parses_process_supervisor_inventory_limit() {
         process_supervisor_inventory_path("process-supervisor-inventory --limit 25").unwrap(),
         "/api/v1/process-supervisor/inventory?limit=25"
     );
+    assert_eq!(
+        process_supervisor_inventory_path(
+            "process-supervisor-inventory --client-id=Host:1 --limit 201"
+        )
+        .unwrap(),
+        "/api/v1/process-supervisor/inventory?limit=201&client_id=Host%3A1"
+    );
+    assert!(
+        process_supervisor_inventory_path("process-supervisor-inventory --client-id=").is_err()
+    );
     assert!(process_supervisor_inventory_path("process-supervisor-inventory --limit=0").is_err());
     assert!(process_supervisor_inventory_path("process-supervisor-inventory tag:edge").is_err());
 }

@@ -11096,11 +11096,16 @@ export async function installConsoleApiMock(
         if (pathname === "/api/v1/agent-update-releases" && method === "GET") {
           return jsonResponse(agentUpdateReleasesFixture);
         }
-        if (
-          pathname === "/api/v1/process-supervisor/inventory" &&
-          method === "GET"
-        ) {
-          return jsonResponse(processSupervisorInventoryFixture);
+        if (pathname === "/api/v1/process-supervisor/inventory" && method === "POST") {
+          const { client_ids } = (await readJsonBody(input, init)) as {
+            client_ids: string[];
+          };
+          return jsonResponse({
+            processes: processSupervisorInventoryFixture.filter((row) =>
+              client_ids.includes(row.client_id),
+            ),
+            checked: {},
+          });
         }
         const hostProcessMatch = pathname.match(
           /^\/api\/v1\/host-processes\/([^/]+)$/,

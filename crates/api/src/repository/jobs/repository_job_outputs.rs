@@ -27,6 +27,10 @@ use crate::repository_jobs::{
 use crate::state::WsEventBus;
 use crate::{output_stream_name, TargetDispatchOutcome};
 
+#[path = "managed_inventory.rs"]
+mod managed_inventory;
+pub(crate) use managed_inventory::ManagedInventory;
+
 const JOB_OUTPUT_ARTIFACT_PREFIX: &str = "job-outputs";
 const PROCESS_SUPERVISOR_INVENTORY_PAGE_SIZE: i64 = 500;
 const PROCESS_SUPERVISOR_INVENTORY_SCAN_LIMIT: usize = 10_000;
@@ -809,135 +813,6 @@ impl Repository {
         self.project_terminal_command_replay_from_job_output(&output)
             .await?;
         Ok(terminal_session_id.map(|session_id| (session_id, output.done)))
-    }
-
-    pub(crate) async fn list_process_supervisor_inventory(
-        &self,
-        limit: i64,
-    ) -> Result<Vec<ProcessSupervisorInventoryView>> {
-        match self {
-            Self::Postgres(pool) => {
-                let wanted = limit.clamp(1, 200) as usize;
-                let mut tx = pool.begin().await?;
-                sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-                    .execute(&mut *tx)
-                    .await?;
-                let mut inventory = Vec::new();
-                let mut seen = BTreeSet::new();
-                let mut after_created_at: Option<String> = None;
-                let mut after_job_id: Option<Uuid> = None;
-                let mut after_client_id: Option<String> = None;
-                let mut after_seq: Option<i32> = None;
-                let mut scanned = 0_usize;
-                let mut history_exhausted = false;
-                while scanned < PROCESS_SUPERVISOR_INVENTORY_SCAN_LIMIT {
-                    let remaining = PROCESS_SUPERVISOR_INVENTORY_SCAN_LIMIT - scanned;
-                    let fetch_limit =
-                        if remaining <= PROCESS_SUPERVISOR_INVENTORY_PAGE_SIZE as usize {
-                            remaining + 1
-                        } else {
-                            PROCESS_SUPERVISOR_INVENTORY_PAGE_SIZE as usize
-                        };
-                    let rows = sqlx::query(
-                        r#"
-                        SELECT
-                            output.job_id,
-                            output.client_id,
-                            output.seq,
-                            output.stream,
-                            output.data,
-                            output.created_at::text AS created_at,
-                            job.command_type
-                        FROM job_outputs output
-                        JOIN jobs job ON job.id = output.job_id
-                        JOIN visible_clients client ON client.id = output.client_id
-                        WHERE job.command_type IN (
-                            'process_start',
-                            'process_stop',
-                            'process_restart',
-                            'process_status',
-                            'process_logs'
-                        )
-                          AND (
-                            $1::text IS NULL
-                            OR (
-                                output.created_at,
-                                output.job_id,
-                                output.client_id,
-                                output.seq
-                            ) < (
-                                $1::timestamptz,
-                                $2::uuid,
-                                $3::text,
-                                $4::integer
-                            )
-                          )
-                        ORDER BY
-                            output.created_at DESC,
-                            output.job_id DESC,
-                            output.client_id DESC,
-                            output.seq DESC
-                        LIMIT $5
-                        "#,
-                    )
-                    .bind(after_created_at.as_deref())
-                    .bind(after_job_id)
-                    .bind(after_client_id.as_deref())
-                    .bind(after_seq)
-                    .bind(fetch_limit as i64)
-                    .fetch_all(&mut *tx)
-                    .await?;
-                    if rows.is_empty() {
-                        history_exhausted = true;
-                        break;
-                    }
-                    let row_count = rows.len();
-                    let rows_to_process = row_count.min(remaining);
-                    let mut outputs = Vec::with_capacity(rows_to_process);
-                    for row in rows.into_iter().take(rows_to_process) {
-                        let job_id: Uuid = row.try_get("job_id")?;
-                        let client_id: String = row.try_get("client_id")?;
-                        let seq: i32 = row.try_get("seq")?;
-                        let created_at: String = row.try_get("created_at")?;
-                        after_created_at = Some(created_at.clone());
-                        after_job_id = Some(job_id);
-                        after_client_id = Some(client_id.clone());
-                        after_seq = Some(seq);
-                        let command_type: String = row.try_get("command_type")?;
-                        if is_process_supervisor_command(&command_type) {
-                            outputs.push(SupervisorInventoryOutput {
-                                job_id,
-                                client_id,
-                                stream: row.try_get("stream")?,
-                                data: row.try_get("data")?,
-                                created_at,
-                                command_type,
-                            });
-                        }
-                    }
-                    scanned += rows_to_process;
-                    if append_process_supervisor_inventory(
-                        outputs,
-                        &mut seen,
-                        &mut inventory,
-                        wanted,
-                    ) {
-                        break;
-                    }
-                    if row_count < fetch_limit {
-                        history_exhausted = true;
-                        break;
-                    }
-                }
-                ensure_process_supervisor_inventory_complete(
-                    inventory.len(),
-                    wanted,
-                    history_exhausted,
-                )?;
-                tx.commit().await?;
-                Ok(inventory)
-            }
-        }
     }
 
     #[cfg(test)]
@@ -2571,13 +2446,6 @@ fn json_string(value: &serde_json::Value, field: &str) -> Option<String> {
         .get(field)
         .and_then(serde_json::Value::as_str)
         .map(ToString::to_string)
-}
-
-fn is_process_supervisor_command(command_type: &str) -> bool {
-    matches!(
-        command_type,
-        "process_start" | "process_stop" | "process_restart" | "process_status" | "process_logs"
-    )
 }
 
 #[cfg(test)]

@@ -538,6 +538,7 @@ cargo run -p vpsctl -- process-logs --name edge-worker --tags edge
 cargo run -p vpsctl -- process-restart --name edge-worker --tags edge --confirmed
 cargo run -p vpsctl -- process-stop --name edge-worker --tags edge --confirmed
 cargo run -p vpsctl -- process-supervisor-inventory --limit 20
+cargo run -p vpsctl -- process-supervisor-inventory --client-id edge-a
 ```
 
 Process inventory includes restart evidence, limit-effectiveness status, and

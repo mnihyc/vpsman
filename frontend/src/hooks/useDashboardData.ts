@@ -1281,7 +1281,6 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     inventory.loadRuntimeConfigApplyStates,
     inventory.loadRuntimeConfigPatchGenerators,
     jobs.loadJobHistory,
-    jobs.loadProcessSupervisorInventory,
     jobs.loadTerminalSessions,
     portForwarding.loadPortForwardRules,
     system.loadSystemDashboard,
@@ -1748,9 +1747,6 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     keyLifecycleReportLoading: access.accessSourcesLoading([
       "keyLifecycleReport",
     ]),
-    processSupervisorInventory: jobs.processSupervisorInventory,
-    processSupervisorInventoryTruncated:
-      jobs.processSupervisorInventoryTruncated,
     serverJobs: jobs.serverJobs,
     serverJobsError: jobs.serverJobsError,
     fileTransfers: jobs.fileTransfers,
@@ -1830,7 +1826,6 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     loadCommandTemplates: jobs.loadCommandTemplates,
     loadFileTransfers: jobs.loadFileTransfers,
     loadFileTransferSources: jobs.loadFileTransferSources,
-    loadProcessSupervisorInventory: jobs.loadProcessSupervisorInventory,
     loadServerJobs: jobs.loadServerJobs,
     loadTerminalSessions: jobs.loadTerminalSessions,
     loadAgentUpdateReleases: jobs.loadAgentUpdateReleases,

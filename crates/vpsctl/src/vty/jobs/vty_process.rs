@@ -155,6 +155,7 @@ pub(crate) fn is_vty_process_supervisor_inventory_command(command: &str) -> bool
 
 pub(crate) fn process_supervisor_inventory_path(command: &str) -> Result<String> {
     let mut limit = 50_u16;
+    let mut client_id = None;
     let tokens = command.split_whitespace().collect::<Vec<_>>();
     anyhow::ensure!(
         tokens.first() == Some(&"process-supervisor-inventory"),
@@ -163,6 +164,14 @@ pub(crate) fn process_supervisor_inventory_path(command: &str) -> Result<String>
     let mut index = 1;
     while index < tokens.len() {
         match tokens[index] {
+            "--client-id" => {
+                client_id = Some(next_value(&tokens, index, "--client-id")?);
+                index += 2;
+            }
+            value if value.starts_with("--client-id=") => {
+                client_id = value.strip_prefix("--client-id=");
+                index += 1;
+            }
             "--limit" => {
                 limit = next_value(&tokens, index, "--limit")?
                     .parse()
@@ -179,13 +188,7 @@ pub(crate) fn process_supervisor_inventory_path(command: &str) -> Result<String>
             value => anyhow::bail!("unexpected argument {value}"),
         }
     }
-    anyhow::ensure!(
-        (1..=200).contains(&limit),
-        "process-supervisor-inventory --limit must be between 1 and 200"
-    );
-    Ok(format!(
-        "/api/v1/process-supervisor/inventory?limit={limit}"
-    ))
+    crate::commands_process::managed_inventory_path(limit, client_id)
 }
 
 pub(crate) fn parse_vty_user_sessions(tokens: &[&str]) -> Result<VtyProcessSupervisorRequest> {

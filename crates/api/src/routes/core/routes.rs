@@ -91,7 +91,7 @@ use crate::{
         get_job_submitted_request, get_restore_undo_paths, list_audit_logs,
         list_exact_job_target_statuses, list_job_outputs, list_job_targets, list_jobs,
         list_network_observation_trends, list_network_observations,
-        list_process_supervisor_inventory,
+        list_process_supervisor_inventory, selected_process_supervisor_inventory,
     },
     routes_job_rollouts::{
         get_job_rollout, list_job_rollouts, pause_job_rollout, resume_job_rollout,
@@ -727,7 +727,7 @@ pub(crate) fn build_router(state: AppState) -> Router {
         )
         .route(
             "/api/v1/process-supervisor/inventory",
-            get(list_process_supervisor_inventory),
+            get(list_process_supervisor_inventory).post(selected_process_supervisor_inventory),
         )
         .route(
             "/api/v1/host-processes/{client_id}",

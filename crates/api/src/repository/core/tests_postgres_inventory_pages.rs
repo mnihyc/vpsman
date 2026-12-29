@@ -106,3 +106,124 @@ async fn postgres_cleanup_full_list_covers_all_matches_using_the_same_review() {
     assert_eq!(full.deletable_bytes, 205 * 42);
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn postgres_process_inventory_respects_named_and_complete_reports_beyond_preview_bytes() {
+    use crate::routes_job_history::{
+        selected_process_supervisor_inventory, ManagedServerSelection,
+    };
+    let Some(db) = PgReliabilityTestDb::maybe_new().await else {
+        return;
+    };
+    let (_, headers) = postgres_operator_session(&db.repo, "managed-reader").await;
+    insert_client(&db.pool, "managed", None).await;
+    sqlx::query("UPDATE clients SET display_name='primary' WHERE id='managed'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    insert_client(&db.pool, "Managed", None).await;
+    let mut state = postgres_app_state(&db);
+    let root = std::env::temp_dir();
+    let key = format!("managed-status-{}.json", Uuid::new_v4());
+    let store = crate::object_store::BackupObjectStore::filesystem(root.clone()).unwrap();
+    state.backup_object_store = Some(store.clone());
+    let read = |client: &str| {
+        selected_process_supervisor_inventory(
+            State(state.clone()),
+            headers.clone(),
+            Json(ManagedServerSelection {
+                client_ids: vec![client.to_owned()],
+            }),
+        )
+    };
+    async fn report(
+        db: &PgReliabilityTestDb,
+        client: &str,
+        name: Option<&str>,
+        items: Vec<Value>,
+        file: Option<&str>,
+    ) -> Uuid {
+        let job = Uuid::new_v4();
+        let data = serde_json::to_vec(&json!({"type":"process_status","processes":items})).unwrap();
+        sqlx::query("INSERT INTO jobs(id,command_type,status,target_count,payload_hash,operation,request_fingerprint)
+            VALUES($1,'process_status','completed',1,'managed',$2,$1::text)")
+            .bind(job).bind(json!({"type":"process_status","name":name})).execute(&db.pool).await.unwrap();
+        sqlx::query("INSERT INTO job_targets(job_id,client_id,status) VALUES($1,$2,'completed')")
+            .bind(job)
+            .bind(client)
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        let bytes = if let Some(key) = file {
+            assert!(data.len() > 32768);
+            tokio::fs::write(std::env::temp_dir().join(key), &data)
+                .await
+                .unwrap();
+            &data[..32768]
+        } else {
+            data.as_slice()
+        };
+        sqlx::query("INSERT INTO job_outputs(job_id,client_id,seq,stream,data,storage,object_key,data_sha256_hex,data_size_bytes)
+           VALUES($1,$2,0,'stdout',$3,$4,$5,$6,$7)")
+           .bind(job).bind(client).bind(bytes).bind(if file.is_some(){"object_store"}else{"inline"}).bind(file)
+           .bind(payload_hash(&data)).bind(data.len() as i64).execute(&db.pool).await.unwrap();
+        sqlx::query(
+            r#"INSERT INTO job_outputs(job_id,client_id,seq,stream,data,done,exit_code)
+            VALUES($1,$2,1,'status','{"type":"process_status"}',true,0)"#,
+        )
+        .bind(job)
+        .bind(client)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+        job
+    }
+    let item = |name: &str| json!({"name":name,"status":"running","pid":77,"stdout_log":"long-path/".repeat(12)});
+    report(&db, "Managed", None, vec![item("other")], None).await;
+    report(&db, "managed", None, vec![item("old")], None).await;
+    let full = report(
+        &db,
+        "managed",
+        None,
+        (0..240).map(|i| item(&format!("service-{i}"))).collect(),
+        Some(&key),
+    )
+    .await;
+    report(&db, "managed", Some("service-6"), vec![], None).await;
+    let latest = report(
+        &db,
+        "managed",
+        Some("service-2"),
+        vec![json!({"name":"service-2","status":"stopped"})],
+        None,
+    )
+    .await;
+    let Json(snapshot) = read("managed").await.unwrap();
+    assert_eq!(snapshot.processes.len(), 239);
+    assert_eq!(snapshot.processes[0].source_job_id, latest);
+    assert_eq!(snapshot.processes[0].status, "stopped");
+    assert!(snapshot
+        .processes
+        .iter()
+        .skip(1)
+        .all(|item| item.source_job_id == full));
+    assert!(!snapshot
+        .processes
+        .iter()
+        .any(|item| item.name == "service-6"));
+    assert_eq!(snapshot.checked.len(), 1);
+    tokio::fs::write(root.join(&key), b"bad").await.unwrap();
+    let Json(unavailable) = read("managed").await.unwrap();
+    assert_eq!(unavailable.unavailable.get("managed"), Some(&full));
+    assert!(unavailable.checked.is_empty());
+    assert_eq!(unavailable.processes.len(), 1);
+    assert_eq!(unavailable.processes[0].name, "service-2");
+    assert_eq!(read("Managed").await.unwrap().0.processes[0].name, "other");
+    // A newer empty full result supersedes even an unreadable old file.
+    report(&db, "managed", None, vec![], None).await;
+    let Json(empty) = read("managed").await.unwrap();
+    assert!(empty.processes.is_empty());
+    assert!(empty.checked.contains_key("managed"));
+    store.delete_confirmed(&key).await.unwrap();
+    db.cleanup().await;
+}

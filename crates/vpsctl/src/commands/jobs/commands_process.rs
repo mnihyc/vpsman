@@ -241,21 +241,29 @@ pub(crate) fn process_logs(
     )
 }
 
+pub(crate) fn managed_inventory_path(limit: u16, client_id: Option<&str>) -> Result<String> {
+    anyhow::ensure!(
+        (1..=1000).contains(&limit),
+        "process-supervisor-inventory --limit must be between 1 and 1000"
+    );
+    let mut path = format!("/api/v1/process-supervisor/inventory?limit={limit}");
+    if let Some(id) = client_id {
+        anyhow::ensure!(!id.trim().is_empty(), "--client-id requires a server ID");
+        path.push_str("&client_id=");
+        path.push_str(&crate::util::percent_encode_query_value(id));
+    }
+    Ok(path)
+}
+
 pub(crate) fn process_supervisor_inventory(
     api_url: &str,
     token: Option<&str>,
     limit: u16,
+    client_id: Option<&str>,
 ) -> Result<()> {
     println!(
         "{}",
-        http_get(
-            api_url,
-            &format!(
-                "/api/v1/process-supervisor/inventory?limit={}",
-                limit.clamp(1, 200)
-            ),
-            token,
-        )?
+        http_get(api_url, &managed_inventory_path(limit, client_id)?, token)?
     );
     Ok(())
 }
