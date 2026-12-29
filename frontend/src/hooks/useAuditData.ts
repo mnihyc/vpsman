@@ -322,10 +322,13 @@ export function useAuditData(apiToken: AuthSession | null, onUnauthorized: () =>
   );
 
   const loadHistoryExport = useCallback(
-    async (domains: string) => {
+    async (domains: string,options?:{limit:number;clientId?:string;jobId?:string}) => {
       try {
+        const params=new URLSearchParams({limit:String(options?.limit??1000),domains});
+        if(options?.clientId)params.set("client_id",options.clientId);
+        if(options?.jobId)params.set("job_id",options.jobId);
         return await apiGet<HistoryExportRecord>(
-          `/api/v1/history/export?limit=1000&domains=${encodeURIComponent(domains)}`,
+          `/api/v1/history/export?${params}`,
           apiToken,
         );
       } catch (error) {

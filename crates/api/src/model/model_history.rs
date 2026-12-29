@@ -267,6 +267,10 @@ pub(crate) struct HistoryExportQuery {
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct HistoryExportView {
     pub(crate) generated_at: String,
+    pub(crate) client_id: Option<String>,
+    pub(crate) job_id: Option<uuid::Uuid>,
+    pub(crate) limits: std::collections::BTreeMap<String, i64>,
+    pub(crate) at_limit: Vec<String>,
     pub(crate) limit: i64,
     pub(crate) domains: Vec<String>,
     pub(crate) data: serde_json::Value,

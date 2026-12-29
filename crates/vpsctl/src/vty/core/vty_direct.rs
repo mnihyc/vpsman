@@ -946,7 +946,7 @@ fn submit_history_export(api_url: &str, token: Option<&str>, command: &str) -> R
                 index += 2;
             }
             "--limit" if index + 1 < parts.len() => {
-                let limit = parts[index + 1].parse::<u16>()?.clamp(1, 200);
+                let limit = parts[index + 1].parse::<u16>()?.clamp(1, 1000);
                 params[0] = format!("limit={limit}");
                 index += 2;
             }
@@ -963,7 +963,7 @@ fn submit_history_export(api_url: &str, token: Option<&str>, command: &str) -> R
             }
             _ => {
                 return Ok(
-                    "usage: history-export [--domains audit_logs,job_outputs] [--limit <1-200>] [--client-id <id>] [--job-id <uuid>]"
+                    "usage: history-export [--domains audit_logs,job_outputs] [--limit <1-1000>] [--client-id <id>] [--job-id <uuid>]"
                         .to_string(),
                 )
             }

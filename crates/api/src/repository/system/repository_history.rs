@@ -1,4 +1,4 @@
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use serde_json::json;
 use sqlx::Row;
@@ -22,6 +22,9 @@ use crate::{
     unix_now,
 };
 
+// Output rows include the entire inline payload. Keep the existing smaller
+// per-request budget and disclose it in the export document.
+pub(crate) const HISTORY_OUTPUT_LIMIT: i64 = 200;
 const TELEMETRY_RETENTION_WAKE_CHANNEL: &str = "vpsman_telemetry_retention";
 
 impl Repository {
@@ -554,7 +557,7 @@ impl Repository {
                 )
                 .bind(client_id)
                 .bind(job_id)
-                .bind(limit.clamp(1, 200))
+                .bind(limit.clamp(1, HISTORY_OUTPUT_LIMIT))
                 .fetch_all(pool)
                 .await?;
                 rows.into_iter()
@@ -605,7 +608,7 @@ impl Repository {
                     "#,
                 )
                 .bind(client_id)
-                .bind(limit.clamp(1, 200))
+                .bind(limit.clamp(1, 1000))
                 .fetch_all(pool)
                 .await?;
                 rows.into_iter()
@@ -616,7 +619,7 @@ impl Repository {
                             "client_id": row.try_get::<String, _>("client_id")?,
                             "from_status": row.try_get::<Option<String>, _>("from_status")?,
                             "to_status": row.try_get::<String, _>("to_status")?,
-                            "reason": row.try_get::<String, _>("reason")?,
+                            "reason": row.try_get::<Option<String>, _>("reason")?,
                             "metadata": metadata,
                             "created_at": row.try_get::<String, _>("created_at")?,
                         }))
@@ -652,7 +655,7 @@ impl Repository {
                     "#,
                 )
                 .bind(client_id)
-                .bind(limit.clamp(1, 200))
+                .bind(limit.clamp(1, 1000))
                 .fetch_all(pool)
                 .await?;
                 rows.into_iter()
@@ -898,29 +901,22 @@ async fn prune_postgres_history_domain(
     dry_run: bool,
 ) -> Result<HistoryRetentionPruneOutcome> {
     match (domain, dry_run) {
-        (HistoryRetentionDomain::AuditLogs, true) => {
-            select_id_count(
-                pool,
-                "audit_logs",
-                "created_at",
-                "id",
-                "TRUE",
-                cutoff_unix,
-                limit,
-            )
-            .await
-        }
-        (HistoryRetentionDomain::AuditLogs, false) => {
-            delete_by_id(
-                pool,
-                "audit_logs",
-                "created_at",
-                "id",
-                "TRUE",
-                cutoff_unix,
-                limit,
-            )
-            .await
+        (
+            HistoryRetentionDomain::AuditLogs
+            | HistoryRetentionDomain::ClientStatusHistory
+            | HistoryRetentionDomain::GatewaySessions,
+            _,
+        ) => {
+            let batch = review_rows(pool, domain, cutoff_unix, limit)
+                .await?
+                .context("missing retention selection")?;
+            if dry_run {
+                return Ok(batch.outcome(false));
+            }
+            batch
+                .delete(pool)
+                .await?
+                .context("history records changed during cleanup")
         }
         (HistoryRetentionDomain::TelemetryRollups, true) => {
             prune_telemetry_rollups(pool, cutoff_unix, limit, true).await
@@ -964,105 +960,113 @@ async fn prune_postgres_history_domain(
         (HistoryRetentionDomain::NetworkObservations, false) => {
             prune_network_observation_history(pool, cutoff_unix, limit, false).await
         }
-        (HistoryRetentionDomain::ClientStatusHistory, true) => {
-            select_id_count(
-                pool,
-                "client_status_history",
-                "created_at",
-                "id",
-                "TRUE",
-                cutoff_unix,
-                limit,
-            )
-            .await
-        }
-        (HistoryRetentionDomain::ClientStatusHistory, false) => {
-            delete_by_id(
-                pool,
-                "client_status_history",
-                "created_at",
-                "id",
-                "TRUE",
-                cutoff_unix,
-                limit,
-            )
-            .await
-        }
-        (HistoryRetentionDomain::GatewaySessions, true) => {
-            prune_gateway_sessions(pool, cutoff_unix, limit, true).await
-        }
-        (HistoryRetentionDomain::GatewaySessions, false) => {
-            prune_gateway_sessions(pool, cutoff_unix, limit, false).await
-        }
     }
 }
 
-async fn select_id_count(
-    pool: &sqlx::PgPool,
-    table: &str,
-    timestamp_column: &str,
-    id_column: &str,
-    filter: &str,
-    cutoff_unix: u64,
-    limit: i32,
-) -> Result<HistoryRetentionPruneOutcome> {
-    let query = format!(
-        r#"
-        SELECT {id_column}
-        FROM {table}
-        WHERE {timestamp_column} < to_timestamp($1)
-          AND {filter}
-        ORDER BY {timestamp_column} ASC, {id_column} ASC
-        LIMIT $2
-        "#
-    );
-    let rows = sqlx::query(&query)
-        .bind(cutoff_unix as i64)
-        .bind(limit)
-        .fetch_all(pool)
-        .await?;
-    Ok(HistoryRetentionPruneOutcome {
-        matched_rows: rows.len() as i64,
-        pruned_rows: 0,
-        object_keys: Vec::new(),
-    })
+/// A count is insufficient for review: another cleanup may replace all
+/// entries in a full batch without changing its size.
+pub(crate) struct ReviewedRows {
+    pub(crate) ids: Vec<Uuid>,
+    table: &'static str,
+    timestamp: &'static str,
+    eligible: &'static str,
+    cutoff: i64,
 }
 
-async fn delete_by_id(
+async fn review_rows(
     pool: &sqlx::PgPool,
-    table: &str,
-    timestamp_column: &str,
-    id_column: &str,
-    filter: &str,
-    cutoff_unix: u64,
+    domain: HistoryRetentionDomain,
+    cutoff: u64,
     limit: i32,
-) -> Result<HistoryRetentionPruneOutcome> {
-    let query = format!(
-        r#"
-        WITH doomed AS (
-            SELECT {id_column}
-            FROM {table}
-            WHERE {timestamp_column} < to_timestamp($1)
-              AND {filter}
-            ORDER BY {timestamp_column} ASC, {id_column} ASC
-            LIMIT $2
+) -> Result<Option<ReviewedRows>> {
+    // All SQL fragments are fixed by the history domain, never by the client.
+    let (table, timestamp, eligible) = match domain {
+        HistoryRetentionDomain::AuditLogs => ("audit_logs", "created_at", "TRUE"),
+        HistoryRetentionDomain::ClientStatusHistory => {
+            ("client_status_history", "created_at", "TRUE")
+        }
+        HistoryRetentionDomain::GatewaySessions => (
+            "gateway_sessions",
+            "COALESCE(ended_at,last_seen_at)",
+            "status <> 'active'",
+        ),
+        _ => return Ok(None),
+    };
+    let cutoff = i64::try_from(cutoff)?;
+    let ids = sqlx::query_scalar(&format!(
+        "SELECT id FROM {table} WHERE {eligible} AND {timestamp}<to_timestamp($1)
+         ORDER BY {timestamp},id LIMIT $2"
+    ))
+    .bind(cutoff)
+    .bind(limit)
+    .fetch_all(pool)
+    .await?;
+    Ok(Some(ReviewedRows {
+        ids,
+        table,
+        timestamp,
+        eligible,
+        cutoff,
+    }))
+}
+
+impl ReviewedRows {
+    pub(crate) fn outcome(&self, deleted: bool) -> HistoryRetentionPruneOutcome {
+        let count = self.ids.len() as i64;
+        HistoryRetentionPruneOutcome {
+            matched_rows: count,
+            pruned_rows: if deleted { count } else { 0 },
+            object_keys: Vec::new(),
+        }
+    }
+
+    async fn delete(self, pool: &sqlx::PgPool) -> Result<Option<HistoryRetentionPruneOutcome>> {
+        if self.ids.is_empty() {
+            return Ok(Some(self.outcome(false)));
+        }
+        // Never refill from unreviewed records. If any row was already
+        // cleaned up or the connection is active again, undo this batch.
+        let mut tx = pool.begin().await?;
+        let affected = sqlx::query(&format!(
+            "DELETE FROM {} WHERE id=ANY($1::uuid[]) AND {} AND {}<to_timestamp($2)",
+            self.table, self.eligible, self.timestamp
+        ))
+        .bind(&self.ids)
+        .bind(self.cutoff)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if affected != self.ids.len() as u64 {
+            tx.rollback().await?;
+            return Ok(None);
+        }
+        tx.commit().await?;
+        Ok(Some(self.outcome(true)))
+    }
+}
+
+impl Repository {
+    pub(crate) async fn review_history_rows(
+        &self,
+        plan: &HistoryRetentionPrunePlan,
+        cutoff: u64,
+    ) -> Result<Option<ReviewedRows>> {
+        let Self::Postgres(pool) = self;
+        review_rows(
+            pool,
+            plan.domain,
+            cutoff,
+            if plan.enabled { plan.prune_limit } else { 0 },
         )
-        DELETE FROM {table} target_row
-        USING doomed
-        WHERE target_row.{id_column} = doomed.{id_column}
-        RETURNING target_row.{id_column}
-        "#
-    );
-    let rows = sqlx::query(&query)
-        .bind(cutoff_unix as i64)
-        .bind(limit)
-        .fetch_all(pool)
-        .await?;
-    Ok(HistoryRetentionPruneOutcome {
-        matched_rows: rows.len() as i64,
-        pruned_rows: rows.len() as i64,
-        object_keys: Vec::new(),
-    })
+        .await
+    }
+    pub(crate) async fn delete_reviewed_rows(
+        &self,
+        batch: ReviewedRows,
+    ) -> Result<Option<HistoryRetentionPruneOutcome>> {
+        let Self::Postgres(pool) = self;
+        batch.delete(pool).await
+    }
 }
 
 async fn prune_network_observation_history(
@@ -1482,50 +1486,6 @@ async fn prune_traffic_rollups(
     Ok(HistoryRetentionPruneOutcome {
         matched_rows: pruned_rows,
         pruned_rows,
-        object_keys: Vec::new(),
-    })
-}
-
-async fn prune_gateway_sessions(
-    pool: &sqlx::PgPool,
-    cutoff_unix: u64,
-    limit: i32,
-    dry_run: bool,
-) -> Result<HistoryRetentionPruneOutcome> {
-    let query = if dry_run {
-        r#"
-        SELECT id
-        FROM gateway_sessions
-        WHERE status <> 'active'
-          AND COALESCE(ended_at, last_seen_at) < to_timestamp($1)
-        ORDER BY COALESCE(ended_at, last_seen_at) ASC, id ASC
-        LIMIT $2
-        "#
-    } else {
-        r#"
-        WITH doomed AS (
-            SELECT id
-            FROM gateway_sessions
-            WHERE status <> 'active'
-              AND COALESCE(ended_at, last_seen_at) < to_timestamp($1)
-            ORDER BY COALESCE(ended_at, last_seen_at) ASC, id ASC
-            LIMIT $2
-        )
-        DELETE FROM gateway_sessions session
-        USING doomed
-        WHERE session.id = doomed.id
-          AND session.status <> 'active'
-        RETURNING session.id
-        "#
-    };
-    let rows = sqlx::query(query)
-        .bind(cutoff_unix as i64)
-        .bind(limit)
-        .fetch_all(pool)
-        .await?;
-    Ok(HistoryRetentionPruneOutcome {
-        matched_rows: rows.len() as i64,
-        pruned_rows: if dry_run { 0 } else { rows.len() as i64 },
         object_keys: Vec::new(),
     })
 }

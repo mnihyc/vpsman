@@ -12,11 +12,13 @@ import { Button, IconButton } from "../../ui/controls";
 import { Empty } from "../../ui/display";
 import { Sheet } from "../../ui/overlays";
 import { PageActions } from "../../ui/page";
+import { CleanupHistory } from "./CleanupHistory";
+import { hasPermission } from "../access/permissions";
 import { useRouteItem } from "../access/useRouteItem";
 import {
   CleanupDialog,
   CleanupNotice,
-  type UnfinishedCleanup,
+  type CleanupResult,
 } from "./CleanupDialog";
 import { ExportHistoryDialog } from "./ExportHistoryDialog";
 import {
@@ -25,7 +27,11 @@ import {
   keptFor,
   type HistoryKind,
 } from "./historyKinds";
-import { cleanupRefusal, exportRefusal, RetentionSheet } from "./RetentionSheet";
+import {
+  cleanupRefusal,
+  exportRefusal,
+  RetentionSheet,
+} from "./RetentionSheet";
 import "../../ui/pages/activity.css";
 
 type HistoryRow = { kind: HistoryKind; policy: HistoryRetentionPolicyRecord };
@@ -41,11 +47,13 @@ export function RetentionPage() {
     operator,
   } = dashboard;
   const item = useRouteItem("Audit", "retention_export", null);
-  const [cleaning, setCleaning] = useState<HistoryRow | null>(null);
-  const [exporting, setExporting] = useState<{ chosen: string | null } | null>(
-    null,
-  );
-  const [unfinished, setUnfinished] = useState<UnfinishedCleanup | null>(null);
+  const [history, setHistory] = useState(false);
+  const [cleaning, setCleaning] = useState<{
+    targets: HistoryRow[];
+    omitted: string[];
+  } | null>(null);
+  const [exporting, setExporting] = useState<string[] | null>(null);
+  const [unfinished, setUnfinished] = useState<CleanupResult[]>([]);
   const rows = useMemo(() => {
     const known = HISTORY_KINDS.map((kind) => kind.domain);
     return policies
@@ -58,6 +66,39 @@ export function RetentionPage() {
   const open = rows.find(({ policy }) => policy.domain === item.id);
   const refresh = () => void loadRetentionPolicies();
 
+  function forget(domain: string) {
+    setUnfinished((previous) =>
+      previous.filter((item) => item.kind.domain !== domain),
+    );
+  }
+  const cleanable = (row: HistoryRow) =>
+    row.kind.removal === "manual" &&
+    !cleanupRefusal(operator, row.kind, row.policy);
+  function review(chosen: HistoryRow[]) {
+    const targets = chosen.filter(cleanable);
+    if (!targets.length) return;
+    const omitted = chosen
+      .filter((row) => !cleanable(row))
+      .map((row) => row.kind.label);
+    setCleaning({ targets, omitted });
+  }
+  const batchActions: ConsoleDataGridAction<HistoryRow>[] = [
+    {
+      label: "Export selected…",
+      disabled: (chosen) =>
+        !chosen.some((row) => !exportRefusal(operator, row.kind, row.policy)),
+      description: () => "Choose at least one history you can export.",
+      onSelect: (chosen) => setExporting(chosen.map((row) => row.kind.domain)),
+    },
+    {
+      label: "Clean up selected…",
+      hidden: (chosen) => !chosen.some((row) => row.kind.removal === "manual"),
+      disabled: (chosen) => !chosen.some(cleanable),
+      description: () =>
+        "Choose at least one history with manual cleanup enabled.",
+      onSelect: review,
+    },
+  ];
   const rowActions: ConsoleDataGridAction<HistoryRow>[] = [
     { label: "Open", onSelect: ([row]) => item.open(row.policy.domain) },
     {
@@ -67,7 +108,7 @@ export function RetentionPage() {
         cleanupRefusal(operator, row.kind, row.policy) !== null,
       hidden: ([row]) => row.kind.removal !== "manual",
       label: "Clean up now…",
-      onSelect: ([row]) => setCleaning(row),
+      onSelect: ([row]) => review([row]),
     },
     {
       description: ([row]) =>
@@ -75,7 +116,7 @@ export function RetentionPage() {
       disabled: ([row]) =>
         exportRefusal(operator, row.kind, row.policy) !== null,
       label: "Export…",
-      onSelect: ([row]) => setExporting({ chosen: row.policy.domain }),
+      onSelect: ([row]) => setExporting([row.policy.domain]),
     },
   ];
 
@@ -88,30 +129,41 @@ export function RetentionPage() {
           label="Refresh"
           onClick={refresh}
         />
+        {hasPermission(operator?.scopes ?? [], "audit:read") && (
+          <Button onClick={() => setHistory(true)}>Cleanup history</Button>
+        )}
         <Button
           disabledReason={policies.length === 0 && "Not loaded yet."}
           icon={Download}
-          onClick={() => setExporting({ chosen: null })}
+          onClick={() => setExporting([])}
         >
           Export history
         </Button>
       </PageActions>
       <div className="actNotices">
-        <LoadProblem
-          error={auditError}
-          busy={auditLoading}
-          onRetry={refresh}
-        />
-        {unfinished && (
-          <div className="pageNotice">
+        <LoadProblem error={auditError} busy={auditLoading} onRetry={refresh} />
+        {unfinished.map((cleanup) => (
+          <div className="pageNotice" key={cleanup.kind.domain}>
             <CleanupNotice
-              cleanup={unfinished}
-              onDismiss={() => setUnfinished(null)}
+              cleanup={cleanup}
+              onDismiss={() => forget(cleanup.kind.domain)}
+              onContinue={() => {
+                const current = rows.find(
+                  (row) => row.kind.domain === cleanup.kind.domain,
+                );
+                if (
+                  !current ||
+                  cleanupRefusal(operator, current.kind, current.policy)
+                )
+                  item.open(cleanup.kind.domain);
+                else review([current]);
+              }}
             />
           </div>
-        )}
+        ))}
       </div>
       <ConsoleDataGrid
+        actions={batchActions}
         columns={COLUMNS}
         empty={auditLoading ? undefined : <NotLoaded />}
         fill
@@ -131,9 +183,9 @@ export function RetentionPage() {
         <RetentionSheet
           key={open.policy.domain}
           kind={open.kind}
-          onCleanUp={() => setCleaning(open)}
+          onCleanUp={() => review([open])}
           onClose={item.close}
-          onExport={() => setExporting({ chosen: open.policy.domain })}
+          onExport={() => setExporting([open.policy.domain])}
           policy={open.policy}
         />
       )}
@@ -142,24 +194,39 @@ export function RetentionPage() {
           <Empty title="There is no such history">The link is wrong.</Empty>
         </Sheet>
       )}
+      {history && (
+        <CleanupHistory
+          targets={rows}
+          onClose={() => setHistory(false)}
+          onCheck={(target) => {
+            setHistory(false);
+            review([target]);
+          }}
+        />
+      )}
       {cleaning && (
         <CleanupDialog
-          kind={cleaning.kind}
+          targets={cleaning.targets}
+          onEmpty={forget}
+          omitted={cleaning.omitted}
           onClose={() => setCleaning(null)}
-          onUnfinished={(cleanup) => {
-            // What is left to read stands on the page, not behind a sheet.
-            if (item.id) item.close();
-            setUnfinished(cleanup);
+          onResult={(cleanup) => {
+            const { kind, policy, result } = cleanup;
+            const remains =
+              result.status === "partial_error" ||
+              result.status === "disabled" ||
+              result.matched_rows >= policy.prune_limit;
+            if (remains && item.id) item.close();
+            setUnfinished((previous) => [
+              ...previous.filter((entry) => entry.kind.domain !== kind.domain),
+              ...(remains ? [cleanup] : []),
+            ]);
           }}
-          policy={
-            rows.find((row) => row.policy.domain === cleaning.policy.domain)
-              ?.policy ?? cleaning.policy
-          }
         />
       )}
       {exporting && (
         <ExportHistoryDialog
-          chosen={exporting.chosen}
+          chosen={exporting}
           onClose={() => setExporting(null)}
           policies={policies}
         />

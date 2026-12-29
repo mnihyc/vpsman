@@ -1,18 +1,10 @@
-import { Ellipsis } from "lucide-react";
 import { useId, useState, type FormEvent } from "react";
 import { useConfirm } from "../../console/confirm";
 import { useConsole } from "../../console/ConsoleContext";
 import { useUnsavedGuard } from "../../console/navigation";
 import { errorText } from "../../errorText";
 import type { HistoryRetentionPolicyRecord } from "../../types";
-import {
-  Button,
-  Checkbox,
-  Field,
-  IconButton,
-  Menu,
-  TextInput,
-} from "../../ui/controls";
+import { Button, Checkbox, Field, TextInput } from "../../ui/controls";
 import { Notice, Time, toast } from "../../ui/display";
 import { Sheet } from "../../ui/overlays";
 import { Disclosure } from "../../ui/page";
@@ -46,8 +38,9 @@ export function RetentionSheet({
   const { dashboard } = useConsole();
   const confirm = useConfirm();
   const formId = useId();
-  const saved = retentionDraft(policy);
-  const [draft, setDraft] = useState(saved);
+  const [original] = useState(policy);
+  const [draft, setDraft] = useState(() => retentionDraft(original));
+  const saved = retentionDraft(original);
   const [problems, setProblems] = useState<RetentionProblems>({});
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -68,7 +61,7 @@ export function RetentionSheet({
     setProblems(found);
     setFailure(null);
     if (Object.keys(found).length > 0) return;
-    const request = policyRequest(policy.domain, draft);
+    const request = policyRequest(original, draft);
     const save = () => dashboard.upsertHistoryRetentionPolicy(request);
     const days = Number(draft.days);
     const shorter = days < policy.retention_days;
@@ -98,10 +91,12 @@ export function RetentionSheet({
     }
     toast({
       action:
-        shorter && kind.removal === "manual"
+        shorter && draft.enabled && kind.removal === "manual"
           ? { label: "Clean up now…", onClick: onCleanUp }
           : undefined,
-      title: `${kind.label}: kept for ${keptFor(days)}`,
+      title: draft.enabled
+        ? `${kind.label}: kept for ${keptFor(days)}`
+        : `Cleanup turned off for ${kind.phrase}`,
     });
     onClose();
   }
@@ -124,17 +119,12 @@ export function RetentionSheet({
   return (
     <Sheet
       actions={
-        <Menu
-          items={[
-            {
-              disabledReason: exportRefusal(dashboard.operator, kind, policy),
-              label: "Export…",
-              onSelect: onExport,
-            },
-          ]}
-          label="More"
-          trigger={<IconButton icon={Ellipsis} label="More" />}
-        />
+        <Button
+          onClick={onExport}
+          disabledReason={exportRefusal(dashboard.operator, kind, policy)}
+        >
+          Export…
+        </Button>
       }
       closeDisabled={busy}
       description={kind.contains}
@@ -214,10 +204,19 @@ export function RetentionSheet({
         {kind.older && <p className="fieldHint">{kind.older}</p>}
         <Disclosure
           label="Advanced"
-          needed={problems.limit}
+          needed={problems.limit || problems.note || !policy.enabled}
           summary={advancedSummary(draft, kind)}
         >
           <div className="stack">
+            {kind.removal === "manual" && (
+              <Checkbox
+                label="Allow manual cleanup"
+                disabled={disabled}
+                checked={draft.enabled}
+                onChange={(enabled) => set({ enabled })}
+                hint="Turning this off preserves the records until cleanup is enabled again."
+              />
+            )}
             <Field
               error={problems.limit}
               hint={
@@ -249,12 +248,24 @@ export function RetentionSheet({
               label="Allow export"
               onChange={(exportAllowed) => set({ exportAllowed })}
             />
+            <Field
+              label="Policy note"
+              optional
+              error={problems.note}
+              hint="Explain exceptions or who needs this history."
+            >
+              <TextInput
+                value={draft.note}
+                disabled={disabled}
+                onChange={(event) => set({ note: event.target.value })}
+              />
+            </Field>
           </div>
         </Disclosure>
         {!policy.built_in_default && (
           <p className="fieldHint">
             Last changed <Time value={policy.updated_at} />
-            {policy.notes && `. Note: ${policy.notes}`}
+            {policy.notes && ` · ${policy.notes}`}
           </p>
         )}
       </form>
@@ -270,6 +281,7 @@ function advancedSummary(draft: RetentionDraft, kind: HistoryKind): string {
       ? "stored files are kept"
       : null,
     draft.exportAllowed ? "export allowed" : "export not allowed",
+    !draft.enabled && "cleanup off",
   ]
     .filter(Boolean)
     .join(", ");

@@ -205,6 +205,8 @@ export function keptFor(days: number): string {
 export type RetentionDraft = {
   days: string;
   exportAllowed: boolean;
+  enabled: boolean;
+  note: string;
   limit: string;
   metadataOnly: boolean;
 };
@@ -215,21 +217,32 @@ export function retentionDraft(
   return {
     days: String(policy.retention_days),
     exportAllowed: policy.export_enabled,
+    enabled: policy.enabled,
+    note: policy.notes ?? "",
     limit: String(policy.prune_limit),
     metadataOnly: policy.metadata_only,
   };
 }
 
-export function sameDraft(left: RetentionDraft, right: RetentionDraft): boolean {
+export function sameDraft(
+  left: RetentionDraft,
+  right: RetentionDraft,
+): boolean {
   return (
     left.days.trim() === right.days.trim() &&
     left.limit.trim() === right.limit.trim() &&
     left.exportAllowed === right.exportAllowed &&
+    left.note.trim() === right.note.trim() &&
+    left.enabled === right.enabled &&
     left.metadataOnly === right.metadataOnly
   );
 }
 
-export type RetentionProblems = { days?: string; limit?: string };
+export type RetentionProblems = {
+  days?: string;
+  limit?: string;
+  note?: string;
+};
 
 const MAXIMUM_DAYS = 3650;
 const MAXIMUM_LIMIT = 100_000;
@@ -247,6 +260,9 @@ export function retentionProblems(
   if (limit === null || limit < 1 || limit > MAXIMUM_LIMIT) {
     problems.limit = `Enter 1 to ${MAXIMUM_LIMIT.toLocaleString("en")}.`;
   }
+  if (new TextEncoder().encode(draft.note.trim()).length > 1000) {
+    problems.note = "Use up to 1,000 bytes for the note.";
+  }
   return problems;
 }
 
@@ -255,17 +271,29 @@ function wholeNumber(value: string): number | null {
 }
 
 export function policyRequest(
-  domain: string,
+  policy: HistoryRetentionPolicyRecord,
   draft: RetentionDraft,
 ): HistoryRetentionPolicyRequest {
-  return {
+  // A saved setting can change elsewhere while this panel is open.
+  // Never send unrelated values from the original form.
+  const patch: HistoryRetentionPolicyRequest = {
+    domain: policy.domain,
     confirmed: true,
-    domain,
-    export_enabled: draft.exportAllowed,
-    metadata_only: draft.metadataOnly,
-    prune_limit: Number(draft.limit),
-    retention_days: Number(draft.days),
   };
+  if (Number(draft.days) !== policy.retention_days)
+    patch.retention_days = Number(draft.days);
+  if (Number(draft.limit) !== policy.prune_limit)
+    patch.prune_limit = Number(draft.limit);
+  if (draft.enabled !== policy.enabled) patch.enabled = draft.enabled;
+  if (draft.exportAllowed !== policy.export_enabled)
+    patch.export_enabled = draft.exportAllowed;
+  if (draft.metadataOnly !== policy.metadata_only)
+    patch.metadata_only = draft.metadataOnly;
+  if (draft.note.trim() !== (policy.notes ?? "")) {
+    if (draft.note.trim()) patch.notes = draft.note.trim();
+    else patch.clear_notes = true;
+  }
+  return patch;
 }
 
 /* Cleanup: look first, then delete exactly what was looked at --------------- */
@@ -296,7 +324,18 @@ export function cleanupReview(
   const preview = response.domains.find(
     (domain) => domain.domain === asked.domain,
   );
-  if (!preview) return null;
+  if (
+    !preview ||
+    response.domains.length !== 1 ||
+    !response.dry_run ||
+    (preview.matched_rows > 0 &&
+      (!/^[a-f0-9]{64}$/i.test(response.preview_hash) ||
+        preview.status !== "dry_run" ||
+        !preview.enabled)) ||
+    (asked.metadata_only != null &&
+      preview.metadata_only !== asked.metadata_only)
+  )
+    return null;
   return {
     preview,
     request: {

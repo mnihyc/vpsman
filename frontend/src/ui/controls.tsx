@@ -473,6 +473,36 @@ export type Option<T extends string> = {
   value: T;
 };
 
+/** Revealing the active choice must wait for permissions and text metrics.
+ * Scroll only this strip. A user can still scroll it manually to other tabs. */
+function useVisibleChoice(
+  strip: RefObject<HTMLElement>,
+  value: string,
+  length: number,
+) {
+  useLayoutEffect(() => {
+    const list = strip.current;
+    const active = list?.querySelector<HTMLElement>(
+      "[aria-current=page], [aria-selected=true], [aria-pressed=true]",
+    );
+    if (!list || !active) return;
+    const reveal = () => {
+      if (list.scrollWidth <= list.clientWidth) return;
+      const frame = list.getBoundingClientRect();
+      const item = active.getBoundingClientRect();
+      if (item.left < frame.left || item.right > frame.right) {
+        list.scrollLeft +=
+          (item.left + item.right - frame.left - frame.right) / 2;
+      }
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(list);
+    for (const child of list.children) observer.observe(child);
+    return () => observer.disconnect();
+  }, [strip, value, length]);
+}
+
 /** Two to five short, mutually exclusive choices that stay visible. */
 export function Segmented<T extends string>({
   label,
@@ -487,8 +517,16 @@ export function Segmented<T extends string>({
   size?: "md" | "sm";
   value: T;
 }) {
+  const strip = useRef<HTMLDivElement>(null);
+  useVisibleChoice(strip, value, options.length);
   return (
-    <div aria-label={label} className="segmented" data-size={size} role="group">
+    <div
+      ref={strip}
+      aria-label={label}
+      className="segmented"
+      data-size={size}
+      role="group"
+    >
       {options.map((option) => {
         const Icon = option.icon;
         return (
@@ -533,20 +571,7 @@ export function Tabs<T extends string>({
 }) {
   const linked = items.some((item) => item.href);
   const strip = useRef<HTMLElement>(null);
-  // On a phone not all of them fit, and the open one must be in sight.
-  useLayoutEffect(() => {
-    const open = strip.current?.querySelector<HTMLElement>(
-      "[aria-current=page], [aria-selected=true]",
-    );
-    if (!open || !strip.current) return;
-    const { clientWidth, scrollLeft } = strip.current;
-    const start = open.offsetLeft - strip.current.offsetLeft;
-    const hidden =
-      start < scrollLeft || start + open.offsetWidth > scrollLeft + clientWidth;
-    if (hidden) {
-      strip.current.scrollLeft = start - (clientWidth - open.offsetWidth) / 2;
-    }
-  }, [value]);
+  useVisibleChoice(strip,value,items.length);
   function handleKeyDown(event: KeyboardEvent<HTMLElement>) {
     const step =
       event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;

@@ -12673,7 +12673,7 @@ export async function installConsoleApiMock(
           const body = await readJsonBody(input, init);
           requests.historyRetentionPolicies.push(body);
           return jsonResponse({
-            ...historyRetentionPoliciesFixture[0],
+            ...historyRetentionPoliciesFixture.find(policy=>policy.domain===(body as {domain:string}).domain),
             ...(body as Record<string, unknown>),
             built_in_default: false,
             updated_at: "2026-06-02T10:05:00Z",
@@ -12697,6 +12697,7 @@ export async function installConsoleApiMock(
           );
           return jsonResponse({
             dry_run: Boolean(request?.dry_run),
+            preview_hash:"b".repeat(64),
             metadata_only_requested: request?.metadata_only ?? null,
             domains: domains.map(
               (policy: {
@@ -12730,10 +12731,11 @@ export async function installConsoleApiMock(
             .split(",")
             .map((entry) => entry.trim())
             .filter((entry) => entry.length > 0);
-          return jsonResponse({
-            data: {
+          const filters=new URL(url,window.location.href).searchParams;
+          const client=filters.get("client_id");
+          const all:Record<string,unknown>={
               audit_logs: auditLogsFixture,
-              backup_artifacts: artifactsFixture,
+              backup_artifacts: artifactsFixture.filter(item=>!client||item.client_id===client),
               client_status_history: [],
               gateway_sessions: [],
               job_outputs: [],
@@ -12742,7 +12744,12 @@ export async function installConsoleApiMock(
               telemetry_network_rates: [],
               telemetry_rollups: [],
               topology_history: { graph: {}, trends: [] },
-            },
+              traffic_counter_samples:{exact:[],rollups:[]},
+              telemetry_ping_rollups:[],
+            };
+          return jsonResponse({
+            data:Object.fromEntries(domains.map(domain=>[domain,all[domain]])),
+            client_id:client,job_id:filters.get("job_id"),
             domains,
             generated_at: "2026-06-02T10:06:00Z",
             limit: Number(

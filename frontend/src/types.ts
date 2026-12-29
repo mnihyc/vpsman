@@ -3959,6 +3959,10 @@ export type HistoryRetentionPruneResponse = {
 
 export type HistoryExportRecord = {
   generated_at: string;
+  client_id?:string|null;
+  job_id?:string|null;
+  at_limit?:string[];
+  limits?:Record<string,number>;
   limit: number;
   domains: string[];
   data: JsonValue;

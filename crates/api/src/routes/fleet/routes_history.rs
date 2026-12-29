@@ -16,7 +16,7 @@ use crate::{
         UpsertHistoryRetentionPolicyRequest,
     },
     repository_artifact_deletions::ReviewedArtifactDeletionOutcome,
-    repository_history::HistoryRetentionObjectCandidate,
+    repository_history::{HistoryRetentionObjectCandidate, ReviewedRows},
     security::{
         operator_has_scope, SCOPE_AUDIT_READ, SCOPE_BACKUPS_READ, SCOPE_FLEET_READ,
         SCOPE_HISTORY_WRITE, SCOPE_JOBS_READ, SCOPE_NETWORK_READ,
@@ -185,6 +185,7 @@ struct HistoryRetentionPruneDomainPlan {
     cutoff_unix: u64,
     metadata_only: bool,
     object_candidates: Option<Vec<HistoryRetentionObjectCandidate>>,
+    reviewed_rows: Option<ReviewedRows>,
 }
 
 async fn history_retention_prune_plan(
@@ -228,7 +229,16 @@ async fn history_retention_prune_plan(
         } else {
             None
         };
+        let reviewed_rows = state
+            .repo
+            .review_history_rows(&prune_plan, cutoff_unix)
+            .await
+            .map_err(ApiError::internal_mapper(
+                "history_retention_candidates_unavailable",
+                "The records to clean up could not be loaded.",
+            ))?;
         plan.push(HistoryRetentionPruneDomainPlan {
+            reviewed_rows,
             policy,
             prune_plan,
             cutoff_unix,
@@ -257,6 +267,8 @@ async fn history_retention_prune_preview_outputs(
                     .filter_map(|candidate| candidate.object_key().map(str::to_string))
                     .collect::<Vec<_>>(),
             }
+        } else if let Some(rows) = &domain_plan.reviewed_rows {
+            rows.outcome(false)
         } else {
             state
                 .repo
@@ -293,16 +305,23 @@ async fn execute_history_retention_prune_plan(
     state: &AppState,
     plan: Vec<HistoryRetentionPruneDomainPlan>,
 ) -> Result<Vec<HistoryRetentionPruneDomainView>, ApiError> {
+    // Fail before changing any domain if a reviewed file needs unavailable
+    // storage. An inline-only batch has no stored objects to remove.
+    if state.backup_object_store.is_none()
+        && plan.iter().any(|entry| {
+            !entry.metadata_only
+                && entry
+                    .object_candidates
+                    .as_ref()
+                    .is_some_and(|files| files.iter().any(|file| file.object_key().is_some()))
+        })
+    {
+        return Err(ApiError::bad_request(
+            "history_retention_object_store_required",
+        ));
+    }
     let mut outputs = Vec::new();
     for domain_plan in plan {
-        if domain_plan.prune_plan.domain.object_backed()
-            && !domain_plan.metadata_only
-            && state.backup_object_store.is_none()
-        {
-            return Err(ApiError::bad_request(
-                "history_retention_object_store_required",
-            ));
-        }
         let mut object_delete_attempted = false;
         let mut object_delete_errors = Vec::new();
         let outcome = if let Some(candidates) = domain_plan.object_candidates {
@@ -365,6 +384,18 @@ async fn execute_history_retention_prune_plan(
                 pruned_rows,
                 object_keys,
             }
+        } else if let Some(rows) = domain_plan.reviewed_rows {
+            state
+                .repo
+                .delete_reviewed_rows(rows)
+                .await
+                .map_err(ApiError::internal_mapper(
+                    "history_retention_prune_failed",
+                    "History-retention cleanup could not be completed.",
+                ))?
+                .ok_or_else(|| {
+                    ApiError::conflict("history_retention_prune_preview_hash_mismatch")
+                })?
         } else {
             state
                 .repo
@@ -415,7 +446,7 @@ fn history_retention_prune_preview_hash(
         ));
     }
     let payload = serde_json::to_vec(&json!({
-        "version": 1,
+        "version": 2,
         "requested_domain": requested_domain,
         "metadata_only_requested": metadata_only,
         "domains": plan.iter().zip(outputs.iter()).map(|(domain_plan, domain)| {
@@ -427,6 +458,7 @@ fn history_retention_prune_preview_hash(
                 "cutoff_day": retention_cutoff_day(domain.cutoff_unix),
                 "matched_rows": domain.matched_rows,
                 "object_keys": &domain.object_keys,
+                "row_ids":domain_plan.reviewed_rows.as_ref().map(|batch|&batch.ids),
                 "candidate_keys": history_retention_candidate_hash_keys(
                     domain_plan.object_candidates.as_deref(),
                 ),
@@ -482,8 +514,8 @@ pub(crate) async fn export_history(
     headers: HeaderMap,
     Query(query): Query<HistoryExportQuery>,
 ) -> Result<Json<HistoryExportView>, ApiError> {
-    let selected = parse_history_domains(query.domains.as_deref())?;
     let operator = state.require_operator(&headers).await?;
+    let selected = export_domains(&query)?;
     for domain in &selected {
         let required_scope = history_export_scope(*domain);
         if !operator_has_scope(&operator.operator.scopes, required_scope) {
@@ -497,6 +529,8 @@ pub(crate) async fn export_history(
         .await
         .map_err(history_retention_policies_unavailable)?;
     let mut exported_domains = Vec::new();
+    let mut limits = std::collections::BTreeMap::new();
+    let mut at_limit = Vec::new();
     let mut data = Map::new();
     for domain in selected {
         if let Some(policy_domain) = history_export_retention_domain(domain) {
@@ -509,16 +543,21 @@ pub(crate) async fn export_history(
             }
         }
         exported_domains.push(domain.as_str().to_string());
+        let limit = if domain == HistoryDomain::JobOutputs {
+            limit.min(crate::repository_history::HISTORY_OUTPUT_LIMIT)
+        } else {
+            limit
+        };
+        limits.insert(domain.as_str().to_string(), limit);
         match domain {
             HistoryDomain::AuditLogs => {
-                data.insert(
-                    domain.as_str().to_string(),
-                    json!(state
-                        .repo
-                        .list_audit_logs(limit)
-                        .await
-                        .map_err(history_export_unavailable)?),
-                );
+                let events = if let Some(id) = query.job_id {
+                    state.repo.linked_job_events(id, 0, limit).await
+                } else {
+                    state.repo.list_audit_logs(limit).await
+                }
+                .map_err(history_export_unavailable)?;
+                data.insert(domain.as_str().to_string(), json!(events));
             }
             HistoryDomain::TelemetrySamples => {
                 data.insert(
@@ -616,7 +655,7 @@ pub(crate) async fn export_history(
                     domain.as_str().to_string(),
                     json!(state
                         .repo
-                        .list_backup_artifacts(limit)
+                        .list_backup_artifacts(limit, query.client_id.as_deref())
                         .await
                         .map_err(history_export_unavailable)?),
                 );
@@ -672,13 +711,69 @@ pub(crate) async fn export_history(
                 );
             }
         }
+        let reached = |values: &Value| {
+            values
+                .as_array()
+                .is_some_and(|rows| rows.len() >= limit as usize)
+        };
+        if let Some(value) = data.get(domain.as_str()) {
+            if reached(value)
+                || value
+                    .as_object()
+                    .is_some_and(|map| map.values().any(reached))
+            {
+                at_limit.push(domain.as_str().to_string());
+            }
+        }
     }
     Ok(Json(HistoryExportView {
+        client_id: query.client_id,
+        job_id: query.job_id,
+        limits,
+        at_limit,
         generated_at: unix_now().to_string(),
         limit,
         domains: exported_domains,
         data: Value::Object(data),
     }))
+}
+
+/// A scoped export never mixes an unrelated global history into the file.
+/// With no explicit list, export only the domains that can honor the scope.
+fn export_domains(query: &HistoryExportQuery) -> Result<Vec<HistoryDomain>, ApiError> {
+    if let Some(id) = &query.client_id {
+        crate::util::exact_client_ids(vec![id.clone()])
+            .map_err(|detail| ApiError::bad_request_with_message("invalid_client_id", detail))?;
+    }
+    let mut domains = parse_history_domains(query.domains.as_deref())?;
+    let matches = |domain: &HistoryDomain| {
+        let client = matches!(
+            domain,
+            HistoryDomain::TelemetrySamples
+                | HistoryDomain::TelemetryRollups
+                | HistoryDomain::TelemetryNetworkRates
+                | HistoryDomain::TelemetryPingRollups
+                | HistoryDomain::TrafficCounterSamples
+                | HistoryDomain::JobOutputs
+                | HistoryDomain::BackupArtifacts
+                | HistoryDomain::ClientStatusHistory
+                | HistoryDomain::GatewaySessions
+        );
+        let job = matches!(domain, HistoryDomain::JobOutputs | HistoryDomain::AuditLogs);
+        (query.client_id.is_none() || client) && (query.job_id.is_none() || job)
+    };
+    if query.domains.is_none() {
+        domains.retain(matches);
+    } else if let Some(domain) = domains.iter().find(|domain| !matches(domain)) {
+        return Err(ApiError::bad_request_with_message(
+            "history_export_filter_unsupported",
+            format!(
+                "{} cannot be exported with these filters. Remove it or change the filter.",
+                domain.as_str()
+            ),
+        ));
+    }
+    Ok(domains)
 }
 
 fn parse_history_domains(value: Option<&str>) -> Result<Vec<HistoryDomain>, ApiError> {

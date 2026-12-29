@@ -589,7 +589,7 @@ function cleanup(change: Record<string, unknown> = {}) {
           ...change,
         },
       ],
-      dry_run: true,
+      dry_run: !change.status || change.status==="dry_run",
       metadata_only_requested: false,
       preview_hash: "a".repeat(64),
     },
@@ -641,9 +641,6 @@ test("a shorter period for measurements is confirmed, because it deletes", async
     {
       confirmed: true,
       domain: "network_observations",
-      export_enabled: true,
-      metadata_only: false,
-      prune_limit: 5000,
       retention_days: 1,
     },
   ]);
@@ -669,7 +666,7 @@ test("a kind that is cleaned up by hand is saved at once and offers the cleanup"
 
 test("a cleanup shows what goes and deletes exactly that", async ({ page }) => {
   await installConsoleApiMock(page, { storedAuthSession: true });
-  const prune = await answerWith(page, "POST", PRUNE, [cleanup()]);
+  const prune = await answerWith(page,"POST",PRUNE,[cleanup(),cleanup({status:"pruned",pruned_rows:1240})]);
   await page.goto("/#/settings/retention/job_outputs");
   await waitForPageReady(page);
   const sheet = page.getByRole("dialog", { name: "Job output" });
@@ -727,7 +724,9 @@ test("a cleanup whose entries changed is shown again before it runs", async ({
             headers: { "content-type": "application/json" },
             status,
           });
-        if (body.dry_run) return answer(refused ? second : first);
+        if (body.dry_run) return answer(refused ? {
+          ...second,dry_run:true,domains:second.domains.map(row=>({...row,pruned_rows:0,status:"dry_run"})),
+        } : first);
         seen.push(body);
         if (!refused) {
           refused = true;

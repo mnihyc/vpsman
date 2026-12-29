@@ -699,17 +699,19 @@ test("the limits of the control plane are checked before saving", () => {
   );
 });
 
-test("saving sends the four settings and the confirmation", () => {
+test("saving changes only edited settings and supports explicit note removal", () => {
   const draft = { ...retentionDraft(policy), days: " 14 ", metadataOnly: true };
   expect(sameDraft(draft, retentionDraft(policy))).toBe(false);
-  expect(policyRequest(policy.domain, draft)).toEqual({
+  expect(policyRequest(policy, draft)).toEqual({
     confirmed: true,
     domain: "job_outputs",
-    export_enabled: true,
     metadata_only: true,
-    prune_limit: 5000,
     retention_days: 14,
   });
+  expect(policyRequest({...policy,notes:"Keep for support"},retentionDraft(policy))).toEqual({
+    confirmed:true,domain:"job_outputs",clear_notes:true,
+  });
+  expect(retentionProblems({...draft,note:"文".repeat(334)},historyKind("job_outputs")).note).toBeTruthy();
 });
 
 function preview(
@@ -754,6 +756,8 @@ test("a cleanup deletes exactly what was shown", () => {
     metadata_only: false,
     preview_hash: "a".repeat(64),
   });
+  expect(cleanupReview(asked,{...answer,domains:[preview({metadata_only:true})]})).toBeNull();
+  expect(cleanupReview(asked,{...answer,dry_run:false,domains:[preview()]})).toBeNull();
   // An answer about something else is no review.
   expect(
     cleanupReview(asked, {

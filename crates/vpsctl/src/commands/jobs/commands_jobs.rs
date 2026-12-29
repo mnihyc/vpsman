@@ -833,7 +833,7 @@ pub(crate) fn history_export(
     if let Some(job_id) = job_id.as_deref() {
         Uuid::parse_str(job_id).context("invalid --job-id UUID")?;
     }
-    let mut params = vec![format!("limit={}", limit.clamp(1, 200))];
+    let mut params = vec![format!("limit={}", limit.clamp(1, 1000))];
     if let Some(domains) = domains {
         params.push(format!("domains={}", percent_encode_query_value(&domains)));
     }

@@ -283,3 +283,140 @@ async fn postgres_retained_evidence_matches_all_artifact_sources_with_independen
     .await;
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn postgres_retention_rejects_a_replacement_batch_even_at_the_same_count() {
+    let Some(db) = PgReliabilityTestDb::maybe_new().await else {
+        return;
+    };
+    let (_, headers) = postgres_operator_session(&db.repo, "retention-owner").await;
+    let original = Uuid::new_v4();
+    let retained = Uuid::new_v4();
+    for id in [original, retained] {
+        sqlx::query("INSERT INTO audit_logs(id, action,target,metadata,created_at)
+            VALUES($1,'example.review','test',jsonb_build_object('result','success','origin_kind','operator_request','component','test'),now()-interval '400 days')")
+            .bind(id).execute(&db.pool).await.unwrap();
+    }
+    let path = "/api/v1/history/retention-prune";
+    let preview = || json!({"dry_run":true,"domain":"audit_logs","confirmed":false});
+    let first = request(&db, &headers, path, Some(preview()), StatusCode::OK).await;
+    assert_eq!(first["domains"][0]["matched_rows"], 2);
+    let replacement = Uuid::new_v4();
+    sqlx::query("UPDATE audit_logs SET id=$2 WHERE id=$1")
+        .bind(original)
+        .bind(replacement)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let commit = |response: &Value| json!({"dry_run":false,"confirmed":true,"domain":"audit_logs","preview_hash":response["preview_hash"]});
+    let refused = request(
+        &db,
+        &headers,
+        path,
+        Some(commit(&first)),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_eq!(
+        refused["error"],
+        "history_retention_prune_preview_hash_mismatch"
+    );
+    let second = request(&db, &headers, path, Some(preview()), StatusCode::OK).await;
+    assert_eq!(second["domains"][0]["matched_rows"], 2);
+    assert_ne!(first["preview_hash"], second["preview_hash"]);
+    let done = request(&db, &headers, path, Some(commit(&second)), StatusCode::OK).await;
+    assert_eq!(done["domains"][0]["pruned_rows"], 2);
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn postgres_retention_keeps_reactivated_sessions_and_other_rows_on_drift() {
+    let Some(db) = PgReliabilityTestDb::maybe_new().await else {
+        return;
+    };
+    insert_client(&db.pool, "review-host", None).await;
+    let first = Uuid::new_v4();
+    for id in [first, Uuid::new_v4()] {
+        sqlx::query("INSERT INTO gateway_sessions(id,client_id,gateway_id,status,started_at,last_seen_at,ended_at)
+            VALUES($1,'review-host','test','ended',now()-interval '401 days',now()-interval '400 days',now()-interval '400 days')")
+            .bind(id).execute(&db.pool).await.unwrap();
+    }
+    let plan = HistoryRetentionPrunePlan {
+        domain: HistoryRetentionDomain::GatewaySessions,
+        enabled: true,
+        prune_limit: 20,
+    };
+    let batch = db
+        .repo
+        .review_history_rows(&plan, crate::unix_now())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(batch.ids.len(), 2);
+    sqlx::query("UPDATE gateway_sessions SET status='active',ended_at=NULL WHERE id=$1")
+        .bind(first)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    assert!(db.repo.delete_reviewed_rows(batch).await.unwrap().is_none());
+    let remaining: i64 = sqlx::query_scalar("SELECT count(*) FROM gateway_sessions")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(remaining, 2);
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn postgres_retention_export_applies_client_filters_to_every_selected_record() {
+    let Some(db) = PgReliabilityTestDb::maybe_new().await else {
+        return;
+    };
+    let (_, headers) = postgres_operator_session(&db.repo, "export-owner").await;
+    for id in ["one", "two"] {
+        insert_client(&db.pool, id, None).await;
+        sqlx::query(
+            "INSERT INTO backup_artifacts(id,client_id,object_key,sha256_hex,size_bytes)
+            VALUES ($1,$2,'test-'||$2,repeat('c',64),50)",
+        )
+        .bind(Uuid::new_v4())
+        .bind(id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO client_status_history(id,client_id,to_status)
+            SELECT md5($1 || n)::uuid,$1,'online' FROM generate_series(1,205) n",
+        )
+        .bind(id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    }
+    let path="/api/v1/history/export?client_id=two&limit=203&domains=client_status_history,backup_artifacts,job_outputs";
+    let result = request(&db, &headers, path, None, StatusCode::OK).await;
+    assert_eq!(result["limits"]["job_outputs"], 200);
+    assert_eq!(
+        result["data"]["client_status_history"]
+            .as_array()
+            .unwrap()
+            .len(),
+        203
+    );
+    assert_eq!(
+        result["data"]["backup_artifacts"].as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(result["data"]["backup_artifacts"][0]["client_id"], "two");
+    assert_eq!(result["at_limit"], json!(["client_status_history"]));
+    let refused = request(
+        &db,
+        &headers,
+        "/api/v1/history/export?client_id=two&domains=client_status_history,system_metric_rollups",
+        None,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    assert_eq!(refused["error"], "history_export_filter_unsupported");
+    db.cleanup().await;
+}

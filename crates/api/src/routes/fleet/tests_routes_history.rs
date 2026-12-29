@@ -22,6 +22,7 @@ fn history_retention_prune_preview_hash_ignores_moving_cutoff() {
         },
         cutoff_unix: 10_000,
         metadata_only: false,
+        reviewed_rows: None,
         object_candidates: Some(vec![HistoryRetentionObjectCandidate::JobOutput {
             job_id: uuid::Uuid::new_v4(),
             client_id: "edge-a".to_string(),

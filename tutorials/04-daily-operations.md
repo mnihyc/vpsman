@@ -234,10 +234,10 @@ A stored policy override can set the batch limit or final horizon for supported
 retained domains; canonical promotion boundaries and exact one-day lifecycles
 remain fixed. For automatic reachability, the configured prune limit is
 one total terminal-history row budget shared by exact and rollup deletion in a
-worker pass; fixed tier promotion and inactive-current lifecycle cleanup are
-separate from that terminal budget. Other domains remain explicit maintenance workflows. Use
-dry-run before manual pruning, especially for object-backed domains such as job
-outputs and backup artifacts:
+worker pass. Fixed tier promotion and inactive-current lifecycle cleanup are
+separate from that terminal budget. Activity, job output, server status and
+gateway connection records use manual cleanup. Backup file rotation belongs
+to backup plans.
 
 Dashboard network rates are interval averages derived from cumulative interface
 counters, not instantaneous samples. The console presents these RX/TX transfer
@@ -285,8 +285,20 @@ cargo run -p vpsctl -- history-export \
   --limit 50
 ```
 
-**Settings > Retention** offers the same: how long each kind of history is kept,
-a cleanup that shows first what it would delete, and exports.
+In **Settings > Retention**, select one or several history types and choose
+**Export selected** or **Clean up selected**. The cleanup review shows each
+eligible manual batch. A changed set needs a fresh review. Completed batches
+are left out of retries. Use **Cleanup history** to find an earlier result and
+check what remains. Under **Advanced**, you can pause manual cleanup, preserve
+stored files, change the batch size or leave a policy note.
+
+**Limit and filters** narrows an export to a server, a job or both. Job ID
+applies to job output and activity. A server ID is supported for backup
+records, server status, connections, job output and per-server metrics.
+Use both filters together for one server's job output. Remove incompatible
+kinds before exporting. A JSON export includes its scope and per-list limits.
+Job outputs carry inline data and are limited to 200 rows. Other lists return
+up to 1,000. A source in `at_limit` may have older records.
 
 ## Terminal Sessions
 

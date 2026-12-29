@@ -32,6 +32,7 @@ impl Repository {
     pub(crate) async fn list_backup_artifacts(
         &self,
         limit: i64,
+        client_id: Option<&str>,
     ) -> Result<Vec<BackupArtifactView>> {
         match self {
             Self::Postgres(pool) => {
@@ -49,11 +50,13 @@ impl Repository {
                     FROM backup_artifacts artifact
                     LEFT JOIN server_artifacts server_artifact
                       ON server_artifact.object_key = artifact.object_key
+                    WHERE ($2::text IS NULL OR artifact.client_id=$2)
                     ORDER BY artifact.created_at DESC, artifact.id DESC
                     LIMIT $1
                     "#,
                 )
                 .bind(limit)
+                .bind(client_id)
                 .fetch_all(pool)
                 .await?;
                 rows.into_iter().map(backup_artifact_from_row).collect()
