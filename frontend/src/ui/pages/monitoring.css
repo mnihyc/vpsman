@@ -325,6 +325,12 @@
     display: block;
   }
 
+  /* Limit the plot to a third of a short screen or 16:9 on a narrow phone.
+     Keep room for five y-axis labels and the controls below the chart. */
+  .monChart .chart[data-size="md"] {
+    --chart-h: clamp(150px, min(56.25vw, 33svh), 220px);
+  }
+
   .monList {
     border-top: 1px solid var(--line);
     border-left: 0;
