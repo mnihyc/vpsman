@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { bytesToBase64, sha256Hex } from "../src/fileTransfer";
+import { readRecoverySettings } from "../src/panels/remote/transfers/recoverySettings";
 import type { UploadOptions } from "../src/panels/remote/files/fileActions";
 import {
   TransferManager,
@@ -415,10 +416,20 @@ test("a large download keeps what has arrived across a stop", async () => {
     const stopped = await until(id, "stopped");
     expect(stopped).toMatchObject({ doneBytes: PART * 2, resumable: true });
     expect(saved).toEqual([]);
+    const origin = "https://panel.example";
+    const settings = manager.settingsFor(id, origin);
+    const description = new File([JSON.stringify(settings)], "session.json");
+    expect(await readRecoverySettings(description, origin)).toMatchObject({
+      sessionId: id, direction: "download", clientIds: ["edge-1"],
+      fileName: "dump.sql", path: "/srv/dump.sql",
+      sizeBytes: bytes.length, sha256: await sha256Hex(bytes),
+      followSymlinks: false,
+    });
 
     server.before = () => undefined;
     manager.resume(id, material);
     await until(id, "done");
+    expect(manager.settingsFor(id, origin)).toBeNull();
     expect(saved).toEqual([{ bytes: bytes.length, name: "dump.sql" }]);
     const offsets = server.requests
       .filter((request) => request.command === "file_transfer_download_chunk")

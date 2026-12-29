@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ServerPicker, TargetSummary } from "../../../components/ServerPicker";
+import { useServers } from "../../../console/navigation";
 import { useConsole } from "../../../console/ConsoleContext";
 import { browserSavesToDisk } from "../../../downloadSink";
 import { errorText } from "../../../errorText";
@@ -13,6 +14,7 @@ import {
   MAX_BROWSER_RESUMABLE_DOWNLOAD_BYTES,
   MAX_BROWSER_RESUMABLE_UPLOAD_BYTES,
   MAX_FILE_TRANSFER_RATE_LIMIT_KBPS,
+  uploadSourceHash,
 } from "../../../resumableFileTransfer";
 import { planRun } from "../../../runTargets";
 import { exactServerExpression } from "../../../serverChoice";
@@ -24,43 +26,85 @@ import {
   TextInput,
 } from "../../../ui/controls";
 import { Notice } from "../../../ui/display";
+import { Disclosure } from "../../../ui/page";
 import { Sheet } from "../../../ui/overlays";
 import { useRemoteBackground } from "../background";
+import { formatMode, ownerSummary } from "../files/fileActions";
 import { normalizePath, pathName } from "../files/paths";
 import type { TransferRow } from "./transferRows";
 import { PART_TIMEOUT_SECS } from "./transferRun";
+import { LoadTransfer } from "./TransferRecovery";
+import { TRANSFER_ID, type TransferSettings } from "./recoverySettings";
+
+type TransferProps = { row: TransferRow | null; onClose: () => void };
+
+export function AdvancedTransfer(props: TransferProps) {
+  const [settings, setSettings] = useState<TransferSettings | null>(null);
+  return (
+    <TransferForm
+      key={settings?.sessionId ?? "manual"}
+      {...props}
+      settings={settings}
+      setSettings={setSettings}
+    />
+  );
+}
 
 /** Only this mounted form and the in-memory task hold the resume token. */
-export function AdvancedTransfer({
+function TransferForm({
   row,
   onClose,
-}: {
-  row: TransferRow | null;
-  onClose: () => void;
+  settings,
+  setSettings,
+}: TransferProps & {
+  settings: TransferSettings | null;
+  setSettings: (next: TransferSettings | null) => void;
 }) {
+  const originalIds = row ? [row.clientId] : settings?.clientIds;
+  const [selectedIds, setSelectedIds] = useState(originalIds ?? []);
+  const { name } = useServers();
+  const originalUpload = settings?.direction === "upload" ? settings : null;
+  const originalDownload = settings?.direction === "download" ? settings : null;
+  const knownSize = settings?.sizeBytes ?? row?.sizeBytes;
   const { privilege } = useConsole();
   const { transfers } = useRemoteBackground();
-  const [direction, setDirection] = useState(row?.direction ?? "upload");
-  const upload = direction === "upload";
-  const [session, setSession] = useState(row?.sessionId ?? "");
-  const [token, setToken] = useState("");
-  const [selection, setSelection] = useState(
-    row ? exactServerExpression([row.clientId]) : "",
+  const [direction, setDirection] = useState(
+    settings?.direction ?? row?.direction ?? "upload",
   );
-  const resolution = useServerResolution(selection);
-  const [path, setPath] = useState(row?.path ?? "");
+  const upload = direction === "upload";
+  const [session, setSession] = useState(
+    settings?.sessionId ?? row?.sessionId ?? "",
+  );
+  const [token, setToken] = useState("");
+  const [selection, setSelection] = useState("");
+  const resolution = useServerResolution(
+    originalIds ? exactServerExpression(selectedIds) : selection,
+  );
+  const [path, setPath] = useState(settings?.path ?? row?.path ?? "");
   const [file, setFile] = useState<File | null>(null);
   const [chunk, setChunk] = useState(
-    String(row?.record?.chunk_size_bytes ?? FILE_TRANSFER_CHUNK_BYTES),
+    String(
+      settings?.chunkSizeBytes ??
+        row?.record?.chunk_size_bytes ??
+        FILE_TRANSFER_CHUNK_BYTES,
+    ),
   );
-  const [rate, setRate] = useState(String(row?.record?.rate_limit_kbps ?? 0));
-  const [mode, setMode] = useState("0644");
-  const [replace, setReplace] = useState(false);
-  const [shared, setShared] = useState(false);
-  const [filename, setFilename] = useState("");
-  const [follow, setFollow] = useState(false);
+  const [rate, setRate] = useState(
+    String(settings?.rateLimitKbps ?? row?.record?.rate_limit_kbps ?? 0),
+  );
+  const [mode, setMode] = useState(
+    originalUpload ? formatMode(originalUpload.options.mode) : "0644",
+  );
+  const [replace, setReplace] = useState(
+    originalUpload?.options.existingPolicy === "replace",
+  );
+  const [shared, setShared] = useState(originalUpload?.sharedOffset ?? false);
+  const [filename, setFilename] = useState(originalDownload?.fileName ?? "");
+  const [follow, setFollow] = useState(
+    originalDownload?.followSymlinks ?? false,
+  );
   const [disk, setDisk] = useState(
-    !!row?.sizeBytes && row.sizeBytes > MAX_BROWSER_RESUMABLE_DOWNLOAD_BYTES,
+    !!knownSize && knownSize > MAX_BROWSER_RESUMABLE_DOWNLOAD_BYTES,
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -69,7 +113,11 @@ export function AdvancedTransfer({
     if (error) failureNote.current?.scrollIntoView({ block: "nearest" });
   }, [error]);
   const plan = planRun(resolution.servers, { leaveOutOffline: true });
-  const ready = resolution.state === "ready" && plan.now.length > 0;
+  const exact =
+    !originalIds ||
+    (selectedIds.length === plan.now.length &&
+      selectedIds.every((id) => plan.now.some((server) => server.id === id)));
+  const ready = resolution.state === "ready" && plan.now.length > 0 && exact;
   const sessionId = session.trim().toLowerCase();
   async function submit() {
     if (busy || !ready) return;
@@ -78,10 +126,7 @@ export function AdvancedTransfer({
     try {
       const remote = normalizePath(path);
       if (remote === "/") throw new Error("Choose a file path.");
-      if (
-        sessionId &&
-        !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(sessionId)
-      )
+      if (sessionId && !TRANSFER_ID.test(sessionId))
         throw new Error("Enter the transfer session ID as a UUID.");
       if (sessionId && !token.trim())
         throw new Error("Enter the original resume token.");
@@ -113,12 +158,7 @@ export function AdvancedTransfer({
         throw new Error("Choose a non-empty source file.");
       if (upload && file && file.size > MAX_BROWSER_RESUMABLE_UPLOAD_BYTES)
         throw new Error("The file is larger than 1 GiB.");
-      if (
-        upload &&
-        file &&
-        row?.sizeBytes != null &&
-        file.size !== row.sizeBytes
-      )
+      if (upload && file && knownSize != null && file.size !== knownSize)
         throw new Error(
           "Choose the original file. Its size must match the transfer.",
         );
@@ -128,6 +168,9 @@ export function AdvancedTransfer({
         );
       if (!upload && plan.now.length !== 1)
         throw new Error("Choose one online download source.");
+      const expectedSha256 = settings?.sha256 ?? row?.record?.sha256_hex;
+      if (upload && file && expectedSha256)
+        await uploadSourceHash(file, expectedSha256);
       const permissions = upload ? parseFileMode(mode) : 0;
       const material = await privilege.ensure(
         upload ? "to send this file" : "to download this file",
@@ -142,7 +185,7 @@ export function AdvancedTransfer({
         clientId: first.id,
         material,
         chunkSizeBytes,
-        expectedSha256: row?.record?.sha256_hex,
+        expectedSha256,
       };
       if (upload && file) {
         transfers.upload(
@@ -155,9 +198,10 @@ export function AdvancedTransfer({
             options: {
               mode: permissions,
               existingPolicy: replace ? "replace" : "skip",
-              group: "",
-              owner: "",
-              ownershipPolicy: "fail",
+              group: originalUpload?.options.group ?? "",
+              owner: originalUpload?.options.owner ?? "",
+              ownershipPolicy:
+                originalUpload?.options.ownershipPolicy ?? "fail",
               rateLimitKbps,
             },
           },
@@ -171,7 +215,7 @@ export function AdvancedTransfer({
               path: remote,
               is_dir: false,
               is_symlink: follow,
-              size_bytes: row?.sizeBytes ?? 0,
+              size_bytes: knownSize ?? 0,
             },
             plan: { kind: "parts", save: disk ? "disk" : "browser" },
             fileName: filename.trim() || pathName(remote),
@@ -189,11 +233,66 @@ export function AdvancedTransfer({
       setBusy(false);
     }
   }
+  const tokenField = (
+    <Field
+      label="Resume token"
+      optional={!sessionId}
+      hint={
+        sessionId
+          ? "Use the token from the original transfer."
+          : "Choose a token or let the console generate one. Open the running transfer to save settings and copy the token."
+      }
+    >
+      <TextInput
+        disabled={busy}
+        type="password"
+        autoComplete="off"
+        value={token}
+        onChange={(e) => setToken(e.target.value)}
+      />
+    </Field>
+  );
+  const transportFields = (
+    <div className="remForm">
+      {" "}
+      <Field label="Chunk bytes">
+        <TextInput
+          inputMode="numeric"
+          readOnly={!!settings}
+          value={chunk}
+          onChange={(e) => setChunk(e.target.value)}
+        />
+      </Field>
+      <Field label="Speed limit in Kbit/s" hint="0 means unlimited">
+        <TextInput
+          inputMode="numeric"
+          readOnly={!!settings}
+          value={rate}
+          onChange={(e) => setRate(e.target.value)}
+        />
+      </Field>
+      <Field
+        label="Transfer session ID"
+        optional={!originalIds}
+        hint={
+          originalIds
+            ? undefined
+            : "Leave empty for a new transfer. To resume, match the original session and settings."
+        }
+      >
+        <TextInput
+          value={session}
+          readOnly={!!originalIds}
+          onChange={(e) => setSession(e.target.value)}
+        />
+      </Field>
+    </div>
+  );
   return (
     <Sheet
       open
       size="lg"
-      title={row ? "Resume transfer" : "Advanced transfer"}
+      title={row || settings ? "Resume transfer" : "Advanced transfer"}
       onClose={onClose}
       closeDisabled={busy}
       footer={
@@ -219,7 +318,29 @@ export function AdvancedTransfer({
       }
     >
       <div className="remForm">
-        {!row && (
+        {settings ? (
+          <Notice
+            tone="info"
+            title={`Resume ${settings.direction} of ${settings.fileName}`}
+            action={
+              <Button disabled={busy} onClick={() => setSettings(null)}>
+                Clear settings
+              </Button>
+            }
+          >
+            {originalUpload &&
+            ownerSummary(
+              originalUpload.options.owner,
+              originalUpload.options.group,
+            )
+              ? `Set the owner to ${ownerSummary(originalUpload.options.owner, originalUpload.options.group)} after upload. `
+              : ""}
+            Check the destination and enter your saved token.
+          </Notice>
+        ) : (
+          <LoadTransfer disabled={busy} row={row} onLoad={setSettings} />
+        )}
+        {!originalIds && (
           <Segmented
             label="Direction"
             value={direction}
@@ -237,11 +358,36 @@ export function AdvancedTransfer({
             }}
           />
         )}
-        {row ? (
+        {originalIds ? (
           <>
-            <Field label="Server ID">
-              <TextInput readOnly value={row.clientId} />
-            </Field>
+            {originalIds.length === 1 ? (
+              <Field label="Server ID">
+                <TextInput readOnly value={originalIds[0]} />
+              </Field>
+            ) : (
+              <div
+                className="remOriginalServers"
+                role="group"
+                aria-label="Original servers"
+              >
+                {originalIds.map((id) => (
+                  <Checkbox
+                    key={id}
+                    disabled={busy}
+                    label={name(id)}
+                    hint={name(id) !== id ? id : undefined}
+                    checked={selectedIds.includes(id)}
+                    onChange={(checked) =>
+                      setSelectedIds(
+                        originalIds.filter((item) =>
+                          item === id ? checked : selectedIds.includes(item),
+                        ),
+                      )
+                    }
+                  />
+                ))}
+              </div>
+            )}
             {resolution.error && (
               <Notice
                 tone="bad"
@@ -252,7 +398,9 @@ export function AdvancedTransfer({
             )}
             {resolution.state === "ready" && !ready && (
               <Notice tone="warn">
-                The original server must be online to resume.
+                {originalIds.length === 1
+                  ? "The original server must be online to resume."
+                  : "Uncheck any unavailable servers to continue on the others."}
               </Notice>
             )}
           </>
@@ -272,21 +420,25 @@ export function AdvancedTransfer({
         />
         <Field label="Server file path">
           <TextInput
-            readOnly={!!row}
+            readOnly={!!originalIds}
             value={path}
             onChange={(e) => setPath(e.target.value)}
           />
         </Field>
+        {originalIds && tokenField}
         <Field
           label={upload ? "Original file" : "Partial download"}
           optional={!upload}
           hint={
             upload
-              ? "On resume, use the same file, permissions and existing-file policy."
+              ? settings
+                ? "The file must match the saved size and SHA-256."
+                : "On resume, use the same file, permissions and existing-file policy."
               : "Choose the saved beginning of the file to continue there. With no local copy, download from the start. The final hash is checked."
           }
         >
           <input
+            disabled={busy}
             key={direction}
             className="remTransferFile"
             type="file"
@@ -297,12 +449,14 @@ export function AdvancedTransfer({
           <>
             <Field label="File mode">
               <TextInput
+                readOnly={!!settings}
                 value={mode}
                 onChange={(e) => setMode(e.target.value)}
               />
             </Field>
             <Checkbox
               label="Replace existing files"
+              disabled={!!settings}
               checked={replace}
               onChange={setReplace}
             />
@@ -326,6 +480,7 @@ export function AdvancedTransfer({
             </Field>
             <Checkbox
               label="Follow symbolic links"
+              disabled={!!settings}
               checked={follow}
               onChange={setFollow}
             />
@@ -338,47 +493,17 @@ export function AdvancedTransfer({
             />
           </>
         )}
-        <Field label="Chunk bytes">
-          <TextInput
-            inputMode="numeric"
-            value={chunk}
-            onChange={(e) => setChunk(e.target.value)}
-          />
-        </Field>
-        <Field label="Speed limit in Kbit/s" hint="0 means unlimited">
-          <TextInput
-            inputMode="numeric"
-            value={rate}
-            onChange={(e) => setRate(e.target.value)}
-          />
-        </Field>
-        <Field
-          label="Transfer session ID"
-          optional={!row}
-          hint={
-            row
-              ? undefined
-              : "Leave empty for a new transfer. To resume, match the original session and settings."
-          }
-        >
-          <TextInput
-            value={session}
-            disabled={!!row}
-            onChange={(e) => setSession(e.target.value)}
-          />
-        </Field>
-        <Field
-          label="Resume token"
-          optional={!sessionId}
-          hint="To continue after closing this tab, supply your own token and keep it with the session ID. This browser does not save it."
-        >
-          <TextInput
-            type="password"
-            autoComplete="off"
-            value={token}
-            onChange={(e) => setToken(e.target.value)}
-          />
-        </Field>
+        {settings ? (
+          <Disclosure
+            label="Transfer settings"
+            summary={Number(rate) ? rate + " Kbit/s" : "Unlimited speed"}
+          >
+            {transportFields}
+          </Disclosure>
+        ) : (
+          transportFields
+        )}
+        {!originalIds && tokenField}
         {error && (
           <div ref={failureNote}>
             <Notice tone="bad">{error}</Notice>

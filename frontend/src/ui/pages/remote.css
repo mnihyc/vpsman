@@ -107,6 +107,16 @@
   gap: var(--s4);
 }
 
+/* Keep the destination and token reachable even with a long original list. */
+.remOriginalServers {
+  display: grid;
+  gap: var(--s3);
+  max-height: 30dvh;
+  overflow: auto;
+  padding: var(--s1);
+  overflow-wrap: anywhere;
+}
+
 .remTransferFile {
   min-width: 0;
   width: 100%;

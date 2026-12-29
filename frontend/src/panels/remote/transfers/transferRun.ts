@@ -112,6 +112,7 @@ export type TransferContext = {
   fileName: string;
   onJob: (jobId: string) => void;
   onProgress: (progress: {
+    sourceSha256?:string;
     jobId: string | null;
     nextOffset: number;
     sizeBytes: number;

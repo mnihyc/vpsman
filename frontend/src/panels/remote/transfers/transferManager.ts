@@ -16,6 +16,7 @@ import type { JobOperation } from "../../../types";
 import { pathName } from "../files/paths";
 import { runServerJob } from "../serverJob";
 import { currentSpeed, withSpeedSample, type SpeedSample } from "./transferChoice";
+import { recoverySettings, type TransferSettings } from "./recoverySettings";
 import { describeTransferError } from "./transferErrors";
 import {
   PART_TIMEOUT_SECS,
@@ -120,6 +121,42 @@ export class TransferManager {
     return this.transfers.find((transfer) => transfer.id === id) ?? null;
   }
 
+  /** Only a transfer started here can export its settings. Keep the token
+   * separate from public transfer rows and the downloaded document. */
+  settingsFor(id: string, origin: string): TransferSettings | null {
+    const current = this.get(id);
+    const task = this.tasks.get(id);
+    if (
+      !current?.parted ||
+      current.sizeBytes === null ||
+      !task?.request.expectedSha256 ||
+      current.state === "done" ||
+      current.state === "skipped"
+    )
+      return null;
+    return recoverySettings(
+      origin,
+      id,
+      current.fileName,
+      current.sizeBytes,
+      task.request.expectedSha256,
+      task.request,
+    );
+  }
+
+  async copyResumeToken(id: string): Promise<void> {
+    const task = this.tasks.get(id);
+    const transfer = this.get(id);
+    if (
+      !task ||
+      !transfer?.parted ||
+      transfer.state === "done" ||
+      transfer.state === "skipped"
+    )
+      throw new Error("This transfer has ended.");
+    await navigator.clipboard.writeText(task.resumeToken);
+  }
+
   /* Starting ---------------------------------------------------------------- */
 
   /**
@@ -128,7 +165,10 @@ export class TransferManager {
    */
   upload(
     request: UploadRequest,
-    { alsoTo = [], identity }: { alsoTo?: readonly string[]; identity?: TransferIdentity } = {},
+    {
+      alsoTo = [],
+      identity,
+    }: { alsoTo?: readonly string[]; identity?: TransferIdentity } = {},
   ): string {
     const clientIds = [request.clientId, ...alsoTo];
     return this.add(
@@ -152,9 +192,15 @@ export class TransferManager {
    * while it arrives, and the browser asks for the place only after a click.
    * Resolves to null when the person closed that dialog.
    */
-  async download(request: DownloadRequest, identity?: TransferIdentity): Promise<string | null> {
+  async download(
+    request: DownloadRequest,
+    identity?: TransferIdentity,
+  ): Promise<string | null> {
     const { item, plan } = request;
-    const name = downloadFileName(request.fileName || pathName(item.path), item.path);
+    const name = downloadFileName(
+      request.fileName || pathName(item.path),
+      item.path,
+    );
     let sink: DownloadSink | null = null;
     if (plan.kind === "parts") {
       sink = await this.openSink(plan.save, name);
@@ -193,9 +239,13 @@ export class TransferManager {
    * Keep live tasks and the only copy of a partial download intact. */
   canRetrySettings(id: string): boolean {
     const previous = this.get(id);
-    return previous?.state === "failed" && previous.parted &&
-      (previous.direction === "upload" || !previous.resumable ||
-        this.tasks.get(id)?.partial?.nextOffset === 0);
+    return (
+      previous?.state === "failed" &&
+      previous.parted &&
+      (previous.direction === "upload" ||
+        !previous.resumable ||
+        this.tasks.get(id)?.partial?.nextOffset === 0)
+    );
   }
 
   private add(
@@ -217,7 +267,9 @@ export class TransferManager {
     if (identity && this.canRetrySettings(sessionId)) this.remove(sessionId);
     if (this.get(sessionId)) {
       if (sink) void sink.abort();
-      throw new Error("This transfer is already in this browser. Use Continue on its row.");
+      throw new Error(
+        "This transfer is already in this browser. Use Continue on its row.",
+      );
     }
     this.tasks.set(sessionId, {
       controller: new AbortController(),
@@ -301,7 +353,12 @@ export class TransferManager {
             { ...request, material },
             { alsoTo: request.clientIds.slice(1) },
           )
-        : await this.download({ ...request, prefix: undefined, expectedSha256: undefined, material });
+        : await this.download({
+            ...request,
+            prefix: undefined,
+            expectedSha256: undefined,
+            material,
+          });
     if (next) this.remove(id);
     return next;
   }
@@ -431,8 +488,15 @@ export class TransferManager {
   private progress(
     id: string,
     task: Task,
-    progress: { jobId: string | null; nextOffset: number; sizeBytes: number },
+    progress: {
+      jobId: string | null;
+      nextOffset: number;
+      sizeBytes: number;
+      sourceSha256?: string;
+    },
   ): void {
+    if (progress.sourceSha256)
+      task.request.expectedSha256 = progress.sourceSha256;
     task.samples = withSpeedSample(task.samples, {
       atMs: Date.now(),
       bytes: progress.nextOffset,

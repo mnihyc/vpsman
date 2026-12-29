@@ -569,3 +569,159 @@ test("advanced download accepts an unfinished path while editing", async ({
     "site.log",
   );
 });
+
+test("stopped upload exports no secrets and resumes after reload at the accepted offset", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await installConsoleApiMock(page, { storedAuthSession: true });
+  const servers = await installRemoteServers(page);
+  await openAddress(page, "/#/remote/transfers");
+  const content = bytes(PART * 2 + 128);
+  const file = {
+    name: "deploy.conf",
+    mimeType: "application/octet-stream",
+    buffer: content,
+  };
+  await primary(page).click();
+  const upload = dialog(page, "Upload files");
+  await upload.locator("input[type=file]").setInputFiles(file);
+  await upload.getByRole("button", { name: "Choose a server" }).click();
+  await page
+    .getByRole("option", { name: /edge-sfo-01/ })
+    .last()
+    .click();
+  await upload.getByLabel("To the folder").fill("/srv/app");
+  await upload.getByText("Permissions, owner and speed").click();
+  await upload.getByLabel("Permissions", { exact: true }).fill("0600");
+  await upload.getByLabel(/Speed limit/).fill("80");
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  servers.before = async ({ operation }) => {
+    if (operation?.type === "file_transfer_chunk" && operation.offset === PART)
+      await held;
+  };
+  await upload.getByRole("button", { exact: true, name: "Upload" }).click();
+  await unlockWhenAsked(page);
+  const row = page
+    .locator("[data-row-id]")
+    .filter({ hasText: "deploy.conf" })
+    .first();
+  await expect(row).toContainText(/65.5 KB|66 KB|65 KB/);
+  await row.getByRole("button", { exact: true, name: "Stop" }).click();
+  release();
+  await expect(row).toContainText("Stopped");
+  await row.click();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Save recovery file" }).click();
+  const recovery = await download;
+  const settings = await readFile(await recovery.path(), "utf8");
+  const [start] = sent(servers, "file_transfer_start");
+  expect(JSON.parse(settings)).toMatchObject({
+    chunkSizeBytes: PART,
+    clientIds: [EDGE],
+    path: "/srv/app/deploy.conf",
+    sizeBytes: content.length,
+    sha256: sha256(content),
+    sessionId: start.session_id,
+    rateLimitKbps: 80000,
+    options: { mode: 0o600 },
+  });
+  await page.getByRole("button", { name: "Copy resume token" }).click();
+  await expect(page.getByText(/Token copied/)).toBeVisible();
+  const token = await page.evaluate(() => navigator.clipboard.readText());
+  expect(sha256(token)).toBe(start.resume_token_hash);
+  expect(settings).not.toContain(token);
+  expect(settings).not.toMatch(/token|material|keyHex|bytes_base64/i);
+  const stored = await page.evaluate(() =>
+    JSON.stringify([localStorage, sessionStorage, history.state]),
+  );
+  expect(stored).not.toContain(token);
+
+  await page.reload();
+  await page.getByRole("button", { name: "Advanced transfer" }).click();
+  const form = dialog(page, "Advanced transfer");
+  await form.getByLabel("Recovery file").setInputFiles(await recovery.path());
+  const resume = dialog(page, "Resume transfer");
+  await expect(resume.getByLabel("Transfer session ID")).toHaveValue(
+    start.session_id,
+  );
+  await expect(resume.getByLabel("Server ID")).toHaveValue(EDGE);
+  await expect(resume.getByLabel("File mode")).toHaveValue("0600");
+  await expect(resume.getByLabel("Resume token")).toHaveValue("");
+  await resume.getByLabel("Resume token").fill(token);
+  const before = servers.requests.length;
+  await resume
+    .getByLabel("Original file")
+    .setInputFiles({ ...file, buffer: Buffer.alloc(content.length) });
+  await resume.getByRole("button", { name: "Upload", exact: true }).click();
+  await expect(resume).toContainText("SHA-256 differs");
+  expect(servers.requests).toHaveLength(before);
+  await resume.getByLabel("Original file").setInputFiles(file);
+  expect(await pageProblems(page)).toEqual([]);
+  await resume.getByRole("button", { name: "Upload", exact: true }).click();
+  await expect(row).toContainText("Uploaded");
+  expect(
+    sent(servers, "file_transfer_chunk").map((step) => step.offset),
+  ).toEqual([0, PART, 2 * PART]);
+  expect(
+    servers
+      .server(EDGE)
+      .nodes.get("/srv/app/deploy.conf")
+      ?.content.equals(content),
+  ).toBe(true);
+});
+
+test("recovery settings with a different origin or target cannot redirect an interrupted upload", async ({
+  page,
+}) => {
+  await installConsoleApiMock(page, {
+    storedAuthSession: true,
+    fileTransfersOverride: [interrupted("upload", "/srv/app/release.bin")],
+  });
+  const servers = await installRemoteServers(page);
+  await openAddress(page, "/#/remote/transfers");
+  const upload = page
+    .locator("[data-row-id]")
+    .filter({ hasText: "release.bin" });
+  await upload.getByRole("button", { name: /^Actions for/ }).click();
+  await page.getByRole("menuitem", { name: "Resume transfer" }).click();
+  const form = dialog(page, "Resume transfer");
+  const load = (origin: string) =>
+    form.getByLabel("Recovery file").setInputFiles({
+      name: "transfer.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(
+        JSON.stringify({
+          format: "vpsman-transfer-v1",
+          origin,
+          direction: "upload",
+          sessionId: "81818181-2222-4333-8444-555555555555",
+          clientIds: ["other"],
+          fileName: "release.bin",
+          path: "/srv/app/release.bin",
+          sizeBytes: 1048576,
+          sha256: "a".repeat(64),
+          chunkSizeBytes: PART,
+          rateLimitKbps: 0,
+          sharedOffset: false,
+          options: {
+            mode: 384,
+            existingPolicy: "replace",
+            owner: "",
+            group: "",
+            ownershipPolicy: "fail",
+          },
+        }),
+      ),
+    });
+  await load("https://unrelated.example");
+  await expect(form).toContainText("different control plane");
+  await load(new URL(page.url()).origin);
+  await expect(form).toContainText("does not match this transfer");
+  await expect(form.getByLabel("Server ID")).toHaveValue(EDGE);
+  expect(servers.requests).toHaveLength(0);
+});

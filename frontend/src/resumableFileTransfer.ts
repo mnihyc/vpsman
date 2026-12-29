@@ -48,6 +48,7 @@ export class TransferStopped extends Error {
 }
 
 export type ResumableUploadProgress = {
+  sourceSha256?: string;
   event: "ready" | "started" | "chunk" | "committed";
   jobId: string | null;
   /** Servers that kept the file they already had. */
@@ -94,6 +95,7 @@ export type ResumableUploadRequest = {
 };
 
 export type ResumableDownloadProgress = {
+  sourceSha256?: string;
   event: "ready" | "started" | "chunk" | "downloaded";
   downloadSink: BrowserDownloadSinkMode;
   jobId: string | null;
@@ -154,6 +156,20 @@ type TransferClientStatus = {
   payload: TransferStatusPayload;
 };
 
+// A File is an immutable snapshot. The recovery form can reject a wrong
+// source without closing, then hand the very same File to the queue without
+// a second pass over a potentially gigabyte-sized upload. Never key by name.
+const verifiedSources = new WeakMap<File, string>();
+
+export async function uploadSourceHash(file: File, expected?: string | null): Promise<string> {
+  const digest = verifiedSources.get(file) ?? await sha256FileHex(file);
+  if (expected && digest !== expected.toLowerCase()) {
+    throw new Error("Choose the original file. Its SHA-256 differs from the recorded upload.");
+  }
+  verifiedSources.set(file, digest);
+  return digest;
+}
+
 export async function runBrowserResumableUpload(request: ResumableUploadRequest): Promise<CreateJobResponse> {
   if (!request.confirmed) {
     throw new Error("Resumable upload requires confirmation");
@@ -171,10 +187,7 @@ export async function runBrowserResumableUpload(request: ResumableUploadRequest)
   const sessionId = request.sessionId?.trim() || crypto.randomUUID();
   const resumeToken = request.resumeToken?.trim() || randomHex(32);
   const mode = parseFileMode(request.modeText);
-  const sha256HexValue = await sha256FileHex(request.file);
-  if (request.expectedSha256 && sha256HexValue !== request.expectedSha256.toLowerCase()) {
-    throw new Error("Choose the original file. Its SHA-256 differs from the recorded upload.");
-  }
+  const sha256HexValue = await uploadSourceHash(request.file, request.expectedSha256);
   const resumeTokenHash = await sha256Hex(new TextEncoder().encode(resumeToken));
   const sizeBytes = request.file.size;
   const initialTargetOffsets = Object.fromEntries(request.clientIds.map((clientId) => [clientId, 0]));
@@ -183,6 +196,7 @@ export async function runBrowserResumableUpload(request: ResumableUploadRequest)
 
   request.onProgress({
     event: "ready",
+    sourceSha256: sha256HexValue,
     jobId: null,
     skippedClientIds,
     nextOffset: 0,
@@ -391,6 +405,7 @@ export async function runBrowserResumableDownload(request: ResumableDownloadRequ
   }
   request.onProgress({
     event: "started",
+    sourceSha256: fileSha256Hex,
     downloadSink: downloadSinkMode,
     jobId: start.job_id,
     nextOffset,

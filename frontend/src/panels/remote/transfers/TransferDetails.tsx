@@ -11,6 +11,7 @@ import {
   recordPercent,
   type TransferRow,
 } from "./transferRows";
+import { KeepTransfer } from "./TransferRecovery";
 import type { TransferLook } from "./useTransfers";
 
 /** One transfer: how far it is, what went wrong, and what can be done. */
@@ -113,6 +114,7 @@ export function TransferDetails({
           },
         ]}
       />
+      {local?.parted && <KeepTransfer key={row.id} row={row}/>}
       <Disclosure label="Technical details">
         <Facts
           items={[

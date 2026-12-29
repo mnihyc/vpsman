@@ -402,15 +402,22 @@ finished download again from the control plane. When you select several,
 each file name includes the server and session. Files above 128 MiB
 require a browser that can stream to disk.
 
-For recovery after closing the tab, start with **Advanced transfer**, supply
-your own resume token and keep it with the session ID. The console keeps the
-token in memory only. Use **Resume transfer** on the interrupted row with
-that token and the same settings. For an upload, select the original file.
-Multiple servers can resume at their own offsets or require one common
-position. For a download, choose the saved beginning of the file and a
-separate destination. The complete file is verified before it is saved.
-Without a local prefix the download starts at byte zero. If you no longer
-have the token, choose **Start over**.
+To continue in another tab, first open a running or stopped transfer in
+parts. Under **Continue in another tab**, choose **Save recovery file** and
+**Copy resume token**. Keep the token separately. The file contains the
+server IDs, path, hash and settings. It contains no file data or token.
+Stop the first transfer before switching tabs.
+
+In the same console, choose **Advanced transfer > Load recovery file** and
+paste the token. **Resume transfer** on a recorded row restricts recovery to
+that server. You can also enter the original settings by hand. For an
+upload, select the original file. The console checks the hash before sending
+data. Multiple servers can resume at their own offsets or require one common
+position. For a download, supply a saved beginning of the file if you have
+one and choose a separate destination. Without a local prefix the download
+starts at byte zero. The complete file is verified before it is saved.
+The console forgets the token when you close or reload the tab. If you lose it, start
+a new transfer.
 
 Completed download sessions remain visible after history retention, but
 handoff is actionable only when `handoff_evidence_status` is
