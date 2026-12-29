@@ -46,6 +46,7 @@ pub(crate) struct BackupPolicyRetentionPruneRun {
     pub(crate) policies_scanned: usize,
     pub(crate) matched_rows: i64,
     pub(crate) pruned_rows: i64,
+    pub(crate) queued_rows: i64,
 }
 
 #[derive(Debug)]
@@ -69,7 +70,7 @@ struct BackupPolicyRetentionPruneOutcome {
     matched_rows: i64,
     pruned_rows: i64,
     object_key_count: usize,
-    object_delete_attempted: bool,
+    queued_rows: i64,
     object_delete_errors: Vec<String>,
 }
 
@@ -117,6 +118,7 @@ pub(crate) async fn process_backup_policy_retention_prune(
         policies_scanned: policies.len(),
         matched_rows: outcomes.iter().map(|outcome| outcome.matched_rows).sum(),
         pruned_rows: outcomes.iter().map(|outcome| outcome.pruned_rows).sum(),
+        queued_rows: outcomes.iter().map(|outcome| outcome.queued_rows).sum(),
     };
     if !outcomes.is_empty() {
         insert_prune_audit(pool, config, &run, &outcomes).await?;
@@ -209,10 +211,10 @@ async fn prune_backup_policy(
             })
         })
         .collect::<std::result::Result<Vec<_>, sqlx::Error>>()?;
-    let object_delete_attempted = config.delete_objects && !config.dry_run;
+    let mut queued_rows = 0;
     let mut pruned_rows = 0_i64;
     let mut object_delete_errors = Vec::new();
-    if !config.dry_run && object_delete_attempted {
+    if !config.dry_run && config.delete_objects {
         for candidate in &candidates {
             let Some(server_artifact_id) = candidate.server_artifact_id else {
                 object_delete_errors.push(format!(
@@ -221,7 +223,7 @@ async fn prune_backup_policy(
                 ));
                 break;
             };
-            enqueue_artifact_deletion(
+            if enqueue_artifact_deletion(
                 pool,
                 &ArtifactDeletionReview {
                     artifact_id: server_artifact_id,
@@ -238,7 +240,10 @@ async fn prune_backup_policy(
                     }),
                 },
             )
-            .await?;
+            .await?
+            {
+                queued_rows += 1;
+            }
         }
     } else if !config.dry_run && !candidates.is_empty() {
         pruned_rows = prune_backup_policy_rows(pool, &candidates).await?;
@@ -252,7 +257,7 @@ async fn prune_backup_policy(
         matched_rows: candidates.len() as i64,
         pruned_rows,
         object_key_count: candidates.len(),
-        object_delete_attempted,
+        queued_rows,
         object_delete_errors,
     })
 }
@@ -402,7 +407,7 @@ async fn finalize_backup_policy_artifact_deletion(
         lock_owned_artifact_deletion_in_tx(&mut tx, owner).await?,
         "artifact deletion ownership lost before finalization"
     );
-    let pruned_rows = sqlx::query_scalar::<_, i64>(
+    let removed = sqlx::query_scalar::<_, String>(
         r#"
         WITH doomed AS (
             SELECT
@@ -429,15 +434,15 @@ async fn finalize_backup_policy_artifact_deletion(
             DELETE FROM backup_artifacts artifact
             USING doomed
             WHERE artifact.id = doomed.artifact_id
-            RETURNING artifact.object_key
+            RETURNING artifact.client_id
         )
-        SELECT count(*)::bigint FROM deleted_artifacts
+        SELECT client_id FROM deleted_artifacts
         "#,
     )
     .bind(request_id)
     .bind(backup_artifact_id)
     .bind(&owner.object_key)
-    .fetch_one(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await?;
     let marked = sqlx::query(
         r#"
@@ -461,8 +466,26 @@ async fn finalize_backup_policy_artifact_deletion(
         finish_artifact_deletion_in_tx(&mut tx, owner).await?,
         "artifact deletion ownership lost during finalization"
     );
+    // Match the receipt to the object we actually removed. Queueing alone
+    // is not proof of deletion. A retry of a finalized intent adds no entry.
+    if let Some(client_id) = &removed {
+        sqlx::query("INSERT INTO audit_logs(id, action, target, metadata) VALUES ($1,'backup_policy.artifact_removed',$2,$3)")
+            .bind(Uuid::new_v4())
+            .bind(format!("backup_request:{request_id}"))
+            .bind(SqlJson(json!({
+                "worker":"backup_policy_retention_worker",
+                "origin_kind":"worker",
+                "component":"backup-policy-retention-worker",
+                "result":"succeeded",
+                "client_id":client_id,
+                "schedule_id":owner.source_id,
+                "backup_request_id":request_id,
+                "backup_artifact_id":backup_artifact_id,
+            })))
+            .execute(&mut *tx).await?;
+    }
     tx.commit().await?;
-    Ok(pruned_rows)
+    Ok(i64::from(removed.is_some()))
 }
 
 fn deletion_identity_uuid(identity: &Value, field: &str) -> Result<Uuid> {
@@ -516,6 +539,8 @@ async fn insert_prune_audit(
         .any(|outcome| !outcome.object_delete_errors.is_empty())
     {
         "partial"
+    } else if config.delete_objects {
+        "queued"
     } else {
         "succeeded"
     };
@@ -544,6 +569,7 @@ async fn insert_prune_audit(
         "policies_scanned": run.policies_scanned,
         "matched_rows": run.matched_rows,
         "pruned_rows": run.pruned_rows,
+        "queued_rows": run.queued_rows,
         "policies": outcomes.iter().map(|outcome| json!({
             "schedule_id": outcome.schedule_id,
             "name": outcome.name,
@@ -553,7 +579,8 @@ async fn insert_prune_audit(
             "matched_rows": outcome.matched_rows,
             "pruned_rows": outcome.pruned_rows,
             "object_key_count": outcome.object_key_count,
-            "object_delete_attempted": outcome.object_delete_attempted,
+            "queued_rows": outcome.queued_rows,
+            "object_delete_attempted": false,
             "object_delete_errors": outcome.object_delete_errors.len(),
             "object_delete_error_messages": &outcome.object_delete_errors,
         })).collect::<Vec<_>>(),

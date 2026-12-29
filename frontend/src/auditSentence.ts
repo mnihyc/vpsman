@@ -117,7 +117,18 @@ const SENTENCES: Record<string, Sentence> = {
   "backup.requested_metadata_only": "Requested a backup of {server}",
   "backup_policy.retention_actor_authority_revoked":
     "Stopped cleaning up old backups, because the owner lost the permission",
-  "backup_policy.retention_pruned": "Removed old backups",
+  "backup_policy.retention_pruned": (audit) => {
+    const result = auditText(audit,"result");
+    if (auditValue(audit,"dry_run") === true || result === "previewed") return "Previewed backup cleanup";
+    if (result === "partial") return "Backup cleanup needs attention";
+    if (result === "queued") return "Queued old backups for cleanup";
+    if (auditValue(audit,"metadata_only") === true || auditValue(audit,"metadata_only_requested") === true) return "Removed old backup records";
+    // Before the separate completion event, workers reported their scan
+    // before object removal. Do not invent a successful deletion.
+    if (auditValue(audit,"object_delete_requested") === true && !auditNumber(audit,"pruned_rows")) return "Requested cleanup of old backups";
+    return "Ran backup cleanup";
+  },
+  "backup_policy.artifact_removed":"Removed an old backup of {server}",
   "backup_policy.upserted": "Saved the backup plan {name}",
   "client_key.revoked": "Revoked the key of {server}",
   "command_template.deleted": "Deleted the saved command {name}",

@@ -346,13 +346,13 @@ async fn claimed_artifact_failure_keeps_later_independent_intents_claimable() {
     }
 
     for _ in 0..2 {
-        let error = crate::process_next_artifact_deletion_intent(&db.pool, &store)
+        let error = crate::process_next_artifact_deletion_intent(&db.pool, &store, None)
             .await
             .unwrap_err();
         assert!(error.is::<crate::ClaimedArtifactDeletionError>());
     }
     assert!(
-        !crate::process_next_artifact_deletion_intent(&db.pool, &store)
+        !crate::process_next_artifact_deletion_intent(&db.pool, &store, None)
             .await
             .unwrap()
     );
@@ -460,7 +460,7 @@ async fn manual_cleanup_producer_commits_intent_before_named_consumer_deletes() 
     assert!(tokio::fs::try_exists(root.join(&object_key)).await.unwrap());
 
     assert!(
-        crate::process_next_artifact_deletion_intent(&db.pool, &store)
+        crate::process_next_artifact_deletion_intent(&db.pool, &store, None)
             .await
             .unwrap()
     );

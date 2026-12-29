@@ -116,9 +116,15 @@ VPSMAN_POSTGRES_URL=postgres://... \
   --backup-policy-prune-limit 50
 ```
 
-This worker path uses policy `retention_days` and `keep_last`, records a
-sanitized `backup_policy.retention_pruned` audit entry, and leaves object-store
-bytes untouched unless local filesystem deletion is explicitly configured:
+The worker checks up to the configured number of plans per round. Each
+plan’s `retention_days` and `keep_last` decide which backups qualify. The
+worker keeps stored bytes unless object deletion is explicitly enabled.
+With deletion enabled, the scan queues eligible files. Activity shows
+the queue receipt and a separate removal event for each completed deletion.
+
+If backups live in a dedicated directory, configure that same directory on
+every worker processing deletion requests. A relative object key can exist
+in more than one store.
 
 ```sh
 VPSMAN_POSTGRES_URL=postgres://... \
@@ -128,9 +134,11 @@ VPSMAN_POSTGRES_URL=postgres://... \
   --backup-policy-prune-object-store-dir .tmp/objects/backups
 ```
 
-Use the explicit API/CLI/VTY prune action, or **Clean up old backups** in the
-console, for previews, one-off cleanup, or S3-backed object deletion until the
-worker S3 deletion adapter is selected.
+The worker uses the configured backup-policy folder for policy deletions,
+falling back to the installation’s object store when the field is empty.
+Manual artifact jobs and history cleanup use the general store. For a
+preview or one-off cleanup, use **Clean up old backups** in the console
+or the explicit API, CLI or VTY prune action.
 
 ## Request And Run A Backup
 

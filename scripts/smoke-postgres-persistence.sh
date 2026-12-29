@@ -236,6 +236,7 @@ seed_agent() {
       \"hello\": {
         \"client_id\": \"$client_id\",
         \"process_incarnation_id\": \"$process_incarnation_id\",
+        \"internal_build_number\": 1,
         \"agent_version\": \"postgres-persistence-smoke\",
         \"os_release\": \"Debian smoke\",
         \"arch\": \"x86_64\", \"capabilities\": $capabilities
@@ -293,8 +294,14 @@ seed_telemetry() {
 }
 
 assert_persisted_network_rate_counters() {
-  # Two rapid frames may share one receive-time minute. Validate durable
-  # counters here; repository tests separately cover baseline-derived rates.
+  # Projection follows acceptance asynchronously. Both live and restarted
+  # readers must see the exact open minute, even before the worker closes
+  # and materializes it. Keep checking both counter epochs and weighted sums.
+  # A single minute is a baseline without a rate. Resource samples have
+  # the same projection owner and can signal readiness even in that case.
+  wait_api_jq "/api/v1/telemetry/rollups?client_id=pg-agent-a&bucket_secs=60&limit=10" '
+    [.[] | select(.client_id=="pg-agent-a" and .bucket_secs==60) | .sample_count] | add == 2
+  ' projected-network-counters >/dev/null
   local storage_ok
   storage_ok="$(docker exec "$container_name" psql -U vpsman -d vpsman -tAc "
     SELECT
@@ -307,7 +314,7 @@ assert_persisted_network_rate_counters() {
       AND max(rx_counter_epoch) = 0
       AND min(tx_counter_epoch) = 0
       AND max(tx_counter_epoch) = 0
-    FROM telemetry_network_rates
+    FROM telemetry_network_rate_points_source(ARRAY['pg-agent-a'],NULL,NULL,60)
     WHERE client_id = 'pg-agent-a' AND interface = 'eth0' AND bucket_secs = 60
   ")"
   if [[ "$storage_ok" != "t" ]]; then
@@ -316,7 +323,7 @@ assert_persisted_network_rate_counters() {
       SELECT client_id, interface, bucket_start, bucket_secs, sample_count,
              rx_bytes_avg, tx_bytes_avg, rx_bytes_last, tx_bytes_last,
              rx_counter_epoch, tx_counter_epoch
-      FROM telemetry_network_rates
+      FROM telemetry_network_rate_points_source(ARRAY['pg-agent-a'],NULL,NULL,60)
       WHERE client_id = 'pg-agent-a' AND interface = 'eth0' AND bucket_secs = 60
       ORDER BY bucket_start
     " >&2 || true
@@ -588,9 +595,14 @@ jq -e '
   .rule.masquerade == true and
   .rule.runtime_status == "pending" and
   .rule.mappings == [{"incoming":{"start":8080,"end":8081},"target":{"start":80,"end":81}}] and
-  .sync.status == "queued" and
-  (.sync.job_id | type == "string")
+  .sync.status == "queued" and .sync.error == null
 ' <<<"$port_forward_json" >/dev/null
+# Queue acceptance precedes dispatch. The reconciler supplies the job ID
+# for the saved revision in apply-state after the request returns.
+wait_api_jq "/api/v1/runtime-config/apply-state" '
+  any(.[]; .client_id == "pg-agent-a" and .source_revision != null and
+    .source_revision == .reconciled_revision and (.pending_job_id | type == "string"))
+' port-forward-apply >/dev/null
 port_forward_rule_id="$(jq -r '.rule.id' <<<"$port_forward_json")"
 port_forward_json="$(api_put "/api/v1/port-forward-rules/$port_forward_rule_id" '{
   "expected_revision": 1,
@@ -688,7 +700,26 @@ docker exec "$container_name" psql -U vpsman -d vpsman -v ON_ERROR_STOP=1 -c "UP
 notification_channel_id="11111111-1111-4111-8111-111111111177"
 queued_notification_id="11111111-1111-4111-8111-111111111178"
 old_notification_id="11111111-1111-4111-8111-111111111179"
+resolved_notification_id="11111111-1111-4111-8111-111111111180"
 docker exec -i "$container_name" psql -U vpsman -d vpsman -v ON_ERROR_STOP=1 >/dev/null <<SQL
+-- A channel alone does not make a delivery eligible. Require one open
+-- episode and one that resolved while its delivery was still queued.
+INSERT INTO alert_episodes (
+  id, public_id, producer_kind, natural_key, record_kind, trigger_generation,
+  trigger_severity, trigger_category, severity, category, target_kind, target_id,
+  client_id, title, detail, source_status, evidence, lifecycle_state, triggered_at,
+  last_confirmed_at, resolved_at, resolution_reason, policy_group_id,
+  policy_rule_id, policy_rule_version, policy_rule_kind, policy_group_name, policy_rule_name
+)
+SELECT gen_random_uuid(), 'agent_status:agent:' || fixture.key, 'agent.status',
+  fixture.key, 'condition', 1, 'warning', 'agent_status', 'warning', 'agent_status',
+  'agent', 'pg-agent-b', 'pg-agent-b', 'Worker delivery', 'Loopback delivery test',
+  'offline', '{}'::jsonb, fixture.state, now()-interval '2 minutes', now()-interval '1 minute',
+  CASE WHEN fixture.state='resolved' THEN now() END,
+  CASE WHEN fixture.state='resolved' THEN 'condition_recovered' END,
+  gen_random_uuid(),gen_random_uuid(),1,'state','Persistence check','Worker delivery'
+FROM (VALUES ('pg-worker','triggered'), ('pg-resolved','resolved')) fixture(key,state);
+
 INSERT INTO fleet_alert_notification_channels (
   id,
   name,
@@ -800,9 +831,18 @@ VALUES (
   now() - interval '120 days',
   '$operator_id'
 );
+INSERT INTO fleet_alert_notification_deliveries (
+  id, channel_id, channel_name, alert_id, alert_severity, alert_category, status,
+  delivery_kind, target, dedupe_key, payload, cooldown_until_unix, attempt_count, created_at, actor_id
+)
+SELECT '$resolved_notification_id',channel_id,channel_name,'agent_status:agent:pg-resolved',
+  alert_severity,alert_category,'queued',delivery_kind,target,'pg-worker-resolved',
+  jsonb_set(payload,'{alert,id}','"agent_status:agent:pg-resolved"'),0,0,now(),actor_id
+FROM fleet_alert_notification_deliveries WHERE id='$queued_notification_id';
 SQL
 VPSMAN_POSTGRES_URL="$postgres_url" \
 VPSMAN_MIGRATIONS_DIR="$ROOT_DIR/migrations" \
+VPSMAN_BACKUP_OBJECT_STORE_DIR="$SMOKE_TMPDIR/object-store" \
 VPSMAN_DEV_ALLOW_LOOPBACK_WEBHOOKS=1 \
   target/debug/vpsman-worker --once --notification-retention-days 30 >"$SMOKE_TMPDIR/worker-once.log" 2>&1
 scheduled_run_count="0"
@@ -846,6 +886,11 @@ if [[ "$notification_failed_count" != "1" ]]; then
   echo "expected worker to fail unreachable webhook notification exactly once" >&2
   exit 1
 fi
+resolved_notification_count="$(docker exec "$container_name" psql -U vpsman -d vpsman -tAc "SELECT count(*) FROM fleet_alert_notification_deliveries WHERE id = '$resolved_notification_id' AND status = 'canceled_disabled' AND attempt_count = 0")"
+if [[ "$resolved_notification_count" != "1" ]]; then
+  echo "expected the resolved alert to be canceled before any send" >&2
+  exit 1
+fi
 old_notification_count="$(docker exec "$container_name" psql -U vpsman -d vpsman -tAc "SELECT count(*) FROM fleet_alert_notification_deliveries WHERE id = '$old_notification_id'")"
 if [[ "$old_notification_count" != "0" ]]; then
   echo "expected worker notification retention pruning to delete old delivered notification" >&2
@@ -881,7 +926,8 @@ backup_policy_schedule_id="$(jq -r '.schedule_id' <<<"$backup_policy_json")"
 jq -e '
   .name == "pg-nightly-backup" and
   .enabled == true and
-  .selector_expression == "id:pg-agent-a || tag:persistent" and
+  .selector_expression == "vps.id in [/^pg-agent-a$/]\n|| tag:persistent" and
+  .target_client_ids == ["pg-agent-a"] and
   .cron_expr == "0 * * * *" and
   .paths == ["/etc/hostname"] and
   .include_config == true and

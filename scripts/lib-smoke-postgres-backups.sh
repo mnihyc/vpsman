@@ -79,7 +79,8 @@ smoke_postgres_backup_policy_prune_evidence() {
   backup_prune_policy_schedule_id="$(jq -r '.schedule_id' <<<"$backup_prune_policy_json")"
   jq -e '
     .name == "pg-prune-policy" and
-    .selector_expression == "id:pg-agent-a" and
+    .selector_expression == "vps.id in [/^pg-agent-a$/]" and
+    .target_client_ids == ["pg-agent-a"] and
     .retention_days == 1 and
     .keep_last == 1 and
     .rotation_generation == "prune/v1"
@@ -129,7 +130,13 @@ SQL
     .policies[0].metadata_only == true and
     .policies[0].object_delete_attempted == false
   ' <<<"$policy_prune_dry_run_json" >/dev/null
+  # An unrelated object can have the same relative key in the primary
+  # store. With a separate retention store only the reviewed copy goes.
+  local primary="$SMOKE_TMPDIR/primary-store"
+  mkdir -p "$primary/backups/pg-agent-a"
+  printf '%s' "unrelated" >"$primary/backups/pg-agent-a/policy-prune-old-a.tar"
   VPSMAN_POSTGRES_URL="$postgres_url" \
+  VPSMAN_BACKUP_OBJECT_STORE_DIR="$primary" \
   VPSMAN_MIGRATIONS_DIR="$ROOT_DIR/migrations" \
     target/debug/vpsman-worker --once \
       --backup-policy-prune-enabled \
@@ -137,7 +144,9 @@ SQL
       --backup-policy-prune-delete-objects \
       --backup-policy-prune-object-store-dir "$SMOKE_TMPDIR/object-store" \
       >"$SMOKE_TMPDIR/backup-policy-prune-worker.log" 2>&1
-  rg -q 'backup_policy_prune_pruned=2' "$SMOKE_TMPDIR/backup-policy-prune-worker.log" || {
+  # This run queues object removals. The deletion consumer owns finalization.
+  rg -q 'backup_policy_prune_queued=2 ' "$SMOKE_TMPDIR/backup-policy-prune-worker.log" &&
+    rg -q 'backup_artifact_deletions=2 ' "$SMOKE_TMPDIR/backup-policy-prune-worker.log" || {
     echo "expected backup policy retention worker to prune two artifacts" >&2
     cat "$SMOKE_TMPDIR/backup-policy-prune-worker.log" >&2 || true
     exit 1
@@ -173,6 +182,11 @@ jq -e --arg schedule_id "$backup_prune_policy_schedule_id" '
     find "$backup_prune_object_root" -type f -print >&2 || true
     exit 1
   fi
+  if [[ ! -f "$primary/backups/pg-agent-a/policy-prune-old-a.tar" ]] ||
+      [[ "$(cat "$primary/backups/pg-agent-a/policy-prune-old-a.tar")" != "unrelated" ]]; then
+    echo "backup policy touched the same key in the general object store" >&2
+    exit 1
+  fi
   if [[ ! -e "$backup_prune_object_root/backups/pg-agent-a/policy-prune-retained.tar" ]]; then
     echo "expected worker object deletion to keep retained local object file" >&2
     exit 1
@@ -182,7 +196,8 @@ jq -e --arg schedule_id "$backup_prune_policy_schedule_id" '
     echo "expected policy prune to record both removals and clear the old artifact links" >&2
     exit 1
   fi
-  api_get "/api/v1/audit?limit=120" | jq -e '
-    any(.[]; .action == "backup_policy.retention_pruned" and .metadata.worker == "backup_policy_retention_worker" and .metadata.pruned_rows == 2 and .metadata.object_delete_requested == true and .metadata.object_delete_configured == true and .metadata.policies[0].object_delete_errors == 0)
+  api_get "/api/v1/audit?limit=120" | jq -e --arg a "$prune_old_a_request_id" --arg b "$prune_old_b_request_id" '
+    any(.[]; .action == "backup_policy.retention_pruned" and .metadata.worker == "backup_policy_retention_worker" and .metadata.result == "queued" and .metadata.queued_rows == 2 and .metadata.pruned_rows == 0 and .metadata.object_delete_requested == true and .metadata.object_delete_configured == true and .metadata.policies[0].object_delete_errors == 0)
+    and ([.[] | select(.action == "backup_policy.artifact_removed") | .metadata.backup_request_id] | sort) == ([$a,$b] | sort)
   ' >/dev/null
 }

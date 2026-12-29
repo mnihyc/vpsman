@@ -302,8 +302,8 @@ export const CONTROL_PLANE_GROUPS: readonly ControlPlaneGroup[] = [
         keywords: "prune batch",
         kind: "number",
         min: 1,
-        name: "Expired backups deleted per round",
-        unit: "backups",
+        name: "Backup plans checked per round",
+        unit: "plans",
       },
       {
         check: absolutePathProblem,

@@ -1868,8 +1868,15 @@ async fn main() -> Result<()> {
         )
         .await?;
         let mut backup_artifact_deletions = 0_u64;
-        while process_next_artifact_deletion_intent(&pool, &runtime_config.backup_object_store)
-            .await?
+        while process_next_artifact_deletion_intent(
+            &pool,
+            &runtime_config.backup_object_store,
+            runtime_config
+                .backup_policy_prune_config
+                .object_store
+                .as_ref(),
+        )
+        .await?
         {
             backup_artifact_deletions = backup_artifact_deletions.saturating_add(1);
             tokio::task::yield_now().await;
@@ -1909,6 +1916,7 @@ async fn main() -> Result<()> {
             backup_policy_prune_policies = backup_policy_prune.policies_scanned,
             backup_policy_prune_matched = backup_policy_prune.matched_rows,
             backup_policy_prune_pruned = backup_policy_prune.pruned_rows,
+            backup_policy_prune_queued = backup_policy_prune.queued_rows,
             backup_artifact_deletions,
             telemetry_core_minute_source_rows = telemetry_retention.core_minute_source_rows,
             telemetry_core_minute_derived_rows = telemetry_retention.core_minute_derived_rows,
@@ -2579,8 +2587,15 @@ async fn run_artifact_deletion_lane(
         let runtime_config = runtime_config_rx.borrow().clone();
         let mut deleted = 0_u64;
         loop {
-            match process_next_artifact_deletion_intent(&pool, &runtime_config.backup_object_store)
-                .await
+            match process_next_artifact_deletion_intent(
+                &pool,
+                &runtime_config.backup_object_store,
+                runtime_config
+                    .backup_policy_prune_config
+                    .object_store
+                    .as_ref(),
+            )
+            .await
             {
                 Ok(true) => {
                     deleted = deleted.saturating_add(1);
@@ -3312,14 +3327,20 @@ impl std::error::Error for ClaimedArtifactDeletionError {}
 async fn process_next_artifact_deletion_intent(
     pool: &PgPool,
     object_store: &BackupObjectStore,
+    policy_store: Option<&BackupObjectStore>,
 ) -> Result<bool> {
     let Some(owner) = claim_artifact_deletion(pool, None, None, None).await? else {
         return Ok(false);
     };
     let result = match owner.source_kind.as_str() {
-        "backup_policy" => delete_backup_policy_artifact(pool, object_store, &owner)
-            .await
-            .map(|_| ()),
+        // The policy scan queues work. Its configured store belongs to the
+        // deletion consumer too. Checking absence in the general store would
+        // falsely confirm deletion when a separate backup folder is in use.
+        "backup_policy" => {
+            delete_backup_policy_artifact(pool, policy_store.unwrap_or(object_store), &owner)
+                .await
+                .map(|_| ())
+        }
         "manual_cleanup" => consume_manual_artifact_deletion(pool, object_store, &owner).await,
         "history_retention" => consume_history_artifact_deletion(pool, object_store, &owner).await,
         source_kind => {

@@ -47,6 +47,29 @@ function sentence(
   return presentAudit(auditRecord(metadata, { action, target }), names).what;
 }
 
+test("backup cleanup separates preview, queue acceptance and confirmed removal", () => {
+  const action = "backup_policy.retention_pruned";
+  const target = "backup_policy_retention";
+  expect(sentence(action, target, { dry_run: true })).toBe(
+    "Previewed backup cleanup",
+  );
+  expect(sentence(action, target, { result: "queued", queued_rows: 2 })).toBe(
+    "Queued old backups for cleanup",
+  );
+  expect(
+    sentence(action, target, {
+      result: "succeeded",
+      pruned_rows: 0,
+      object_delete_requested: true,
+    }),
+  ).toBe("Requested cleanup of old backups");
+  expect(
+    sentence("backup_policy.artifact_removed", "backup_request:id", {
+      client_id: "v-1",
+    }),
+  ).toBe("Removed an old backup of edge-01");
+});
+
 test("an entry says who it was without guessing", () => {
   const actor = (metadata: JsonValue, overrides: Partial<AuditLogRecord> = {}) => {
     const { actor, actorDetail } = presentAudit(
