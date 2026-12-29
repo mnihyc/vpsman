@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { installConsoleApiMock } from "./support/consoleLayoutFixtures";
 import { pageProblems } from "./support/pageChecks";
@@ -585,3 +586,76 @@ async function setHidden(page: Page, hidden: boolean) {
     document.dispatchEvent(new Event("visibilitychange"));
   }, hidden);
 }
+
+test("comparison exports all filtered rows, keeps column choices through history and omits private fields", async ({
+  page,
+}) => {
+  await openPage(page, {
+    cardCount: 8,
+    identityContext: true,
+    edgeCases: true,
+  });
+  await page.getByRole("button", { name: "Compare", exact: true }).click();
+  const table = page.getByRole("table", { name: "Shared server comparison" });
+  await expect(table.getByRole("row")).toHaveCount(9);
+  await page.getByLabel("Provider", { exact: true }).selectOption("Hetzner");
+  await expect(table.getByRole("row")).toHaveCount(3);
+  await expect(page.getByText("Showing 2 of 8 servers")).toBeVisible();
+  await page.getByText("Columns", { exact: false }).first().click();
+  await page.getByRole("checkbox", { name: "CPU", exact: true }).uncheck();
+  await page.getByRole("checkbox", { name: "Measured out" }).check();
+  await expect(
+    table.getByRole("columnheader", { name: "CPU", exact: true }),
+  ).toHaveCount(0);
+  const event = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download JSON (2)" }).click();
+  const text = await readFile(await (await event).path(), "utf8");
+  const { servers } = JSON.parse(text);
+  expect(servers.map((server: { name: string }) => server.name)).toEqual([
+    "Frankfurt build",
+    "London cache",
+  ]);
+  expect(servers[0]).toHaveProperty("sent_bytes");
+  expect(text).not.toContain(publicShareId);
+  expect(text).not.toContain(publicShareSecret);
+  expect(text).not.toContain(publicClientKey);
+  expect(text).not.toMatch(
+    /visitor_id|client_key|cpu_ratio|sample_count|os_name|system_information|price|primary_ping_history/,
+  );
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(table.getByRole("row")).toHaveCount(9);
+  // Column choices can push the list below the first screen on a phone.
+  // Inspect the table at its scroll position, then the whole page at the top.
+  await table.getByRole("columnheader",{name:"Measured out"}).scrollIntoViewIfNeeded();
+  await expect(table.getByRole("rowheader").first()).toBeInViewport();
+  await page.getByRole("heading",{level:1}).scrollIntoViewIfNeeded();
+  expect(await pageProblems(page)).toEqual([]);
+  await table.getByRole("link", { name: "Shared edge", exact: true }).click();
+  await expect(serverPage(page)).toBeVisible();
+  await page.goBack();
+  await expect(
+    table.getByRole("columnheader", { name: "Measured out" }),
+  ).toBeVisible();
+  await expect(
+    table.getByRole("columnheader", { name: "CPU", exact: true }),
+  ).toHaveCount(0);
+});
+
+test("a visitor can compare without any private identity, detail or account controls", async ({
+  page,
+}) => {
+  await openPage(page, { cardCount: 8, detailAllowed: false });
+  await page.getByRole("button", { name: "Compare", exact: true }).click();
+  const table = page.getByRole("table");
+  await expect(table.getByRole("link")).toHaveCount(0);
+  await expect(table.getByRole("row")).toHaveCount(9);
+  await page.getByText("Columns", { exact: false }).first().click();
+  await expect(
+    page.getByRole("checkbox", { name: /CPU|Operating system|Provider|Price/ }),
+  ).toHaveCount(0);
+  const frame = page.getByRole("region", { name: "Comparison columns" });
+  await frame.evaluate((element) => (element.scrollLeft = element.scrollWidth));
+  const name = table.getByRole("rowheader").first();
+  await expect(name).toBeInViewport();
+  expect(await pageProblems(page)).toEqual([]);
+});

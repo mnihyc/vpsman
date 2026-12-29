@@ -17,6 +17,28 @@ export class SharedPageEndedError extends Error {
   }
 }
 
+export class SharedPageChangedError extends Error {
+  constructor() {
+    super(
+      "The shared page changed while it was loading. Refresh to see the current list.",
+    );
+  }
+}
+
+export function samePublication(
+  left: PublicMonitoringShareView,
+  right: PublicMonitoringShareView,
+) {
+  const groups = Object.keys(
+    left.visibility,
+  ) as (keyof PublicMonitoringShareView["visibility"])[];
+  return (
+    left.id === right.id &&
+    left.target_count === right.target_count &&
+    groups.every((key) => left.visibility[key] === right.visibility[key])
+  );
+}
+
 const openings = new Map<string, Promise<PublicMonitoringShareBootstrapView>>();
 
 /**
@@ -48,7 +70,7 @@ export async function readShared<T>(
 ): Promise<T> {
   const response = await apiFetch(path, {
     cache: "no-store",
-    credentials: "same-origin",
+    credentials: "omit",
     headers: {
       "x-vpsman-share-token": secret,
       ...(visitorId ? { "x-vpsman-share-visitor": visitorId } : {}),
@@ -96,9 +118,14 @@ export async function readSharedServers(
   const known = new Set<string>();
   const servers: PublicMonitoringCardView[] = [];
   let offset = 0;
+  let first: PublicMonitoringDataView | null = null;
   for (;;) {
     const page = await readPage(offset);
-    if (page.offset !== offset) throw incomplete();
+    first ??= page;
+    if (!samePublication(page.share, first.share))
+      throw new SharedPageChangedError();
+    if (page.offset !== offset || page.total !== first.total)
+      throw incomplete();
     for (const card of page.cards) {
       if (known.has(card.client_key)) throw incomplete();
       known.add(card.client_key);

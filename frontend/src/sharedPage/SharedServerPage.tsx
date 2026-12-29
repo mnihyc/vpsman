@@ -21,7 +21,7 @@ import {
   SharedServerCard,
   SharedStatus,
 } from "./SharedServerCard";
-import { useSharedHistory } from "./useSharedHistory";
+import { useSharedHistory, visibleHistory } from "./useSharedHistory";
 
 /** One shared server: what it is, how it is now, and how it was. */
 export function SharedServerPage({
@@ -66,8 +66,11 @@ export function SharedServerPage({
   });
   const primaryName = server.card.primary_ping?.target_name ?? null;
   const data = useMemo(
-    () => (entry.view ? fromPublicDetail(entry.view, primaryName) : null),
-    [entry.view, primaryName],
+    () =>
+      entry.view
+        ? fromPublicDetail(visibleHistory(entry.view, sees), primaryName)
+        : null,
+    [entry.view, primaryName, sees],
   );
   const current = entry.stale ? null : data;
   const counted = trafficText(server.traffic, formatBytes);

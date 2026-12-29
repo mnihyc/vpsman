@@ -11,6 +11,7 @@ import { usePageReads } from "../monitoring/usePageReads";
 import type {
   PublicMonitoringDataView,
   PublicMonitoringDetailView,
+  MonitoringShareVisibilityView,
 } from "../types";
 import { readShared, sharedDataPath, type SharedLink } from "./requests";
 
@@ -33,15 +34,21 @@ export function useSharedHistory({
 } {
   const read = useCallback(
     async (path: string) => {
-      const { detail } = await readShared<PublicMonitoringDataView>(
+      const { detail, share } = await readShared<PublicMonitoringDataView>(
         path,
         secret,
         visitorId ?? undefined,
       );
-      if (!detail) throw new Error("This server has no history to show.");
-      return detail;
+      if (
+        !detail ||
+        share.id !== shareId ||
+        detail.client_key !== serverKey ||
+        !share.visibility.detail_history
+      )
+        throw new Error("This server has no history to show.");
+      return visibleHistory(detail, share.visibility);
     },
-    [secret, visitorId],
+    [secret, visitorId, shareId, serverKey],
   );
   const path =
     serverKey === null || visitorId === null
@@ -77,5 +84,22 @@ export function useSharedHistory({
     busy: reads.busy,
     entry: reads.entry("history"),
     refresh: reads.refresh,
+  };
+}
+
+/** A chart can outlive a permission change while a new sample is loading.
+ * Project at receipt and display so only fields in both revisions are used. */
+export function visibleHistory(
+  data: PublicMonitoringDetailView,
+  sees: MonitoringShareVisibilityView,
+): PublicMonitoringDetailView {
+  return {
+    client_key: data.client_key,
+    range: data.range,
+    ...(sees.detail_history && sees.resources && { resources: data.resources }),
+    ...(sees.detail_history && sees.network && { network: data.network }),
+    ...(sees.detail_history && sees.traffic && { traffic: data.traffic }),
+    ...(sees.detail_history &&
+      sees.ping && { ping: data.ping, ping_targets: data.ping_targets }),
   };
 }

@@ -48,10 +48,42 @@ const PING_OVERDUE_MS = 3 * 60_000;
 const DELAY_GRACE_MS = 10_000;
 
 export function sharedServer(
-  card: PublicMonitoringCardView,
+  record: PublicMonitoringCardView,
   sees: SharedSees,
   now = Date.now(),
 ): SharedServer {
+  // Use the current publication policy for search and comparison as well as
+  // rendering, including during a refresh that narrows the available data.
+  const card: PublicMonitoringCardView = {
+    client_key: record.client_key,
+    display_name: record.display_name,
+    status: record.status,
+    ...(projectedValues(sees) && {
+      projection_pending_since: record.projection_pending_since,
+      projection_checked_at: record.projection_checked_at,
+    }),
+    ...(sees.identity_context && {
+      tags: record.tags,
+      product_name: record.product_name,
+    }),
+    ...(sees.billing && { billing: record.billing }),
+    ...(sees.system_information && {
+      system_information: record.system_information,
+    }),
+    ...(sees.resources && {
+      resources: record.resources,
+      resource_history: record.resource_history,
+    }),
+    ...(sees.network && {
+      network: record.network,
+      network_history: record.network_history,
+    }),
+    ...(sees.traffic && { traffic: record.traffic }),
+    ...(sees.ping && {
+      primary_ping: record.primary_ping,
+      primary_ping_history: record.primary_ping_history,
+    }),
+  };
   const state = visitorState(card.status);
   const tags = card.tags ?? [];
   const problems =
@@ -473,12 +505,26 @@ function newest(times: Array<string | null | undefined>): string | null {
 
 /* Totals ----------------------------------------------------------------------------------- */
 
+type SummaryMeasure = { total: number; servers: number };
 export type SharedTotals = {
   countries: string[] | null;
-  /** Over the servers that report right now. Null when none does. */
-  network: { received: number; sent: number } | null;
-  traffic: number | null;
+  received: SummaryMeasure | null;
+  sent: SummaryMeasure | null;
+  traffic: SummaryMeasure | null;
 };
+
+function withSample(
+  current: SummaryMeasure | null,
+  sample: number | null | undefined,
+): SummaryMeasure | null {
+  const value = amount(sample);
+  return value === null
+    ? current
+    : {
+        total: (current?.total ?? 0) + value,
+        servers: (current?.servers ?? 0) + 1,
+      };
+}
 
 export function sharedTotals(
   servers: readonly SharedServer[],
@@ -488,32 +534,29 @@ export function sharedTotals(
     countries: sees.identity_context
       ? [
           ...new Set(
-            servers.flatMap((server) =>
-              server.country ? [server.country] : [],
-            ),
+            servers.flatMap(({ country }) => (country ? [country] : [])),
           ),
         ].sort()
       : null,
-    network: null,
+    received: null,
+    sent: null,
     traffic: null,
   };
   for (const { card, state } of servers) {
     if (
       sees.network &&
       state.key === "online" &&
+      card.network?.rate_expected !== false &&
       readable(card.network?.observed_at) &&
       !isDelayed(card)
     ) {
-      totals.network = {
-        received:
-          (totals.network?.received ?? 0) + (finite(card.network?.rx_bps) ?? 0),
-        sent: (totals.network?.sent ?? 0) + (finite(card.network?.tx_bps) ?? 0),
-      };
+      totals.received = withSample(totals.received, card.network?.rx_bps);
+      totals.sent = withSample(totals.sent, card.network?.tx_bps);
     }
     if (sees.traffic && card.traffic?.configured) {
-      totals.traffic =
-        (totals.traffic ?? 0) +
-        Math.max(0, finite(card.traffic.diagnostic_total_bytes) ?? 0);
+      // The accounting rules select directions and handle overlap. Diagnostic
+      // totals count both directions even for an outbound-only contract.
+      totals.traffic = withSample(totals.traffic, card.traffic.total_bytes);
     }
   }
   return totals;

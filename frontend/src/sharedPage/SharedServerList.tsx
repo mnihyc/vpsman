@@ -13,10 +13,13 @@ import {
   type SharedServer,
   type SharedSort,
 } from "./sharedServer";
+import { SharedComparison } from "./SharedComparison";
 import { SharedServerCard, SharedStatus } from "./SharedServerCard";
 
 /** What a visitor chose to see. */
 export type SharedView = {
+  compare?: boolean;
+  columns?: string[];
   detailed: boolean;
   group: ServerGroup | "all";
   /** "country:DE" or "region:Virginia". */
@@ -42,7 +45,7 @@ const COUNTRIES_NAMED = 8;
 const CARDS_PER_STEP = 100;
 
 export function SharedServerList({
-  complete,
+  loadedAt,
   hrefFor,
   limit,
   onChange,
@@ -54,7 +57,7 @@ export function SharedServerList({
   view,
 }: {
   /** All servers are here, so numbers are not partial any more. */
-  complete: boolean;
+  loadedAt: number | null;
   hrefFor: (serverKey: string) => string;
   /** Cards drawn so far. */
   limit: number;
@@ -67,6 +70,7 @@ export function SharedServerList({
   total: number;
   view: SharedView;
 }) {
+  const complete = loadedAt !== null;
   const choices = useMemo(() => sharedChoices(servers), [servers]);
   // A choice that is gone, or not shared any more, must not hide servers.
   const provider = choices.providers.includes(view.provider ?? "")
@@ -106,7 +110,7 @@ export function SharedServerList({
 
   return (
     <>
-      <Totals complete={complete} sees={sees} servers={servers} />
+      <Totals complete={complete} sees={sees} servers={shown} />
       <div aria-label="Filters" className="shareTools" role="group">
         <Segmented
           label="Show"
@@ -169,22 +173,64 @@ export function SharedServerList({
           value={sort}
         />
         <Segmented
-          label="Size of the cards"
-          onChange={(size) => onChange({ detailed: size === "detailed" })}
+          label="View"
+          onChange={(size) =>
+            onChange(
+              size === "compare"
+                ? { compare: true }
+                : { compare: false, detailed: size === "detailed" },
+            )
+          }
           options={[
             { label: "Compact", value: "compact" },
             { label: "Detailed", value: "detailed" },
+            { label: "Compare", value: "compare" },
           ]}
-          value={view.detailed ? "detailed" : "compact"}
+          value={
+            view.compare ? "compare" : view.detailed ? "detailed" : "compact"
+          }
         />
       </div>
+      {complete && shown.length > 0 && shown.length !== servers.length && (
+        <div className="btnRow">
+          <span className="muted" role="status">
+            Showing {shown.length.toLocaleString()} of{" "}
+            {servers.length.toLocaleString()} servers
+          </span>
+          <Button
+            size="sm"
+            variant="quiet"
+            onClick={() =>
+              onChange({
+                group: "all",
+                location: null,
+                provider: null,
+                search: "",
+              })
+            }
+          >
+            Clear filters
+          </Button>
+        </div>
+      )}
       {!complete && (
         <p className="muted" role="status">
           {servers.length.toLocaleString()} of {total.toLocaleString()} servers
           loaded
         </p>
       )}
-      {drawn.length > 0 ? (
+      {drawn.length > 0 && view.compare ? (
+        <SharedComparison
+          rows={drawn}
+          matches={shown}
+          columns={view.columns}
+          onColumns={(columns) => onChange({ columns })}
+          sees={sees}
+          loadedAt={loadedAt}
+          hrefFor={hrefFor}
+          onOpen={onOpen}
+        />
+      ) : drawn.length > 0 ? (
         <ul
           aria-label="Servers"
           className="shareCards"
@@ -298,19 +344,37 @@ function Totals({
 }) {
   const bytes = useByteCountFormatter();
   const rate = useByteRateFormatter();
-  const { countries, network, traffic } = sharedTotals(servers, sees);
+  const { countries, received, sent, traffic } = sharedTotals(servers, sees);
+  const scope = (sources: number) =>
+    sources === servers.length
+      ? undefined
+      : `${sources} of ${servers.length} servers reporting`;
   // Half a list would give totals that jump while the rest arrives.
   if (!complete || servers.length < 2) return null;
-  if (!network && traffic === null && !countries?.length) return null;
+  if (!received && !sent && traffic === null && !countries?.length) return null;
   return (
     <Stats>
-      {network && (
-        <>
-          <Stat label="Receiving now" value={rate(network.received)} />
-          <Stat label="Sending now" value={rate(network.sent)} />
-        </>
+      {received && (
+        <Stat
+          label="Receiving now"
+          value={rate(received.total)}
+          detail={scope(received.servers)}
+        />
       )}
-      {traffic !== null && <Stat label="Traffic used" value={bytes(traffic)} />}
+      {sent && (
+        <Stat
+          label="Sending now"
+          value={rate(sent.total)}
+          detail={scope(sent.servers)}
+        />
+      )}
+      {traffic && (
+        <Stat
+          label="Traffic used"
+          value={bytes(traffic.total)}
+          detail={scope(traffic.servers) ?? "Each server’s current period"}
+        />
+      )}
       {countries && countries.length > 0 && (
         <Stat
           detail={

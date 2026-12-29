@@ -341,12 +341,14 @@ test("totals count only servers that report right now", () => {
   ].map((entry) => sharedServer(entry, ALL, NOW));
   expect(sharedTotals(servers, ALL)).toEqual({
     countries: ["DE", "NL"],
-    network: { received: 1_600, sent: 400 },
+    received: { total: 1_600, servers: 2 },
+    sent: { total: 400, servers: 2 },
     traffic: null,
   });
   expect(sharedTotals(servers, NOTHING)).toEqual({
     countries: null,
-    network: null,
+    received: null,
+    sent: null,
     traffic: null,
   });
 });
@@ -398,6 +400,14 @@ test.describe("the list of a shared page", () => {
     expect(parts).toEqual([2]);
   });
 
+  test("does not splice pages from different publication rules", async () => {
+    const { result } = read([
+      page(["a"], { next_offset: 1 }),
+      page(["b", "c"], { offset: 1, share: { ...share, visibility: NOTHING } }),
+    ]);
+    await expect(result).rejects.toThrow("shared page changed");
+  });
+
   test("is refused when it does not add up", async () => {
     const wrong: Record<string, PublicMonitoringDataView[]> = {
       "another place": [page(["a"], { offset: 1 })],
@@ -412,4 +422,58 @@ test.describe("the list of a shared page", () => {
       await expect(read(pages).result, name).rejects.toThrow("incomplete");
     }
   });
+});
+
+test("public totals use counted traffic, report actual contributors and distinguish measured zero", () => {
+  const items = [
+    card({
+      network: {
+        rate_expected: true,
+        rx_bps: 0,
+        tx_bps: null,
+        observed_at: RECENT,
+      },
+      traffic: {
+        configured: true,
+        diagnostic_total_bytes: 160,
+        total_bytes: 90,
+        state: "ok",
+      },
+    }),
+    card({
+      network: {
+        rate_expected: false,
+        rx_bps: 100,
+        tx_bps: 100,
+        observed_at: RECENT,
+      },
+      traffic: { configured: true, state: "waiting" },
+    }),
+  ].map((row) => sharedServer(row, ALL, NOW));
+  expect(sharedTotals(items, ALL)).toEqual({
+    countries: [],
+    received: { total: 0, servers: 1 },
+    sent: null,
+    traffic: { total: 90, servers: 1 },
+  });
+});
+
+test("clearing visibility also removes old evidence from search and comparison", () => {
+  const visible = sharedServer(
+    card({
+      tags: ["provider:private"],
+      product_name: "old-product",
+      billing: { display: "old-price", disabled: false },
+    }),
+    NOTHING,
+    NOW,
+  );
+  expect(visible.card).toEqual({
+    client_key: "key-a",
+    display_name: "edge",
+    status: "online",
+  });
+  expect(visible.providers).toEqual([]);
+  expect(visible.traffic.usedBytes).toBeNull();
+  expect(visible.ping).toBeNull();
 });

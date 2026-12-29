@@ -146,7 +146,7 @@ function SharedPage({
           <LoadingRows label="Loading the servers" rows={6} />
         ) : (
           <SharedServerList
-            complete={complete}
+            loadedAt={page.loadedAt}
             hrefFor={(key) => sharedPageHref(link, key)}
             limit={limit}
             onChange={(patch) => {

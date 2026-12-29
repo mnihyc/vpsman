@@ -165,3 +165,146 @@ a.shareCard:hover {
     max-width: none;
   }
 }
+
+.shareComparison {
+  min-width: 0;
+  display: grid;
+  gap: var(--s3);
+}
+
+.shareCompareControls {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: var(--s3);
+  justify-content: space-between;
+}
+
+.shareCompareControls .disclosure {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+
+.shareCompareFields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
+  gap: var(--s3);
+  margin-bottom: var(--s3);
+}
+
+/* Compare one row across a narrow screen without losing its name. */
+.shareCompareScroll {
+  max-width: 100%;
+  min-width: 0;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  scroll-padding-inline-start: min(36vw, 15rem);
+}
+
+.shareCompareScroll table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.shareCompareScroll :is(th, td) {
+  padding: var(--s3);
+  text-align: right;
+  white-space: nowrap;
+  background: var(--surface);
+  color: var(--ink);
+  border-bottom: 1px solid var(--line);
+}
+
+/* Short text columns precede right-aligned measurements. */
+.shareCompareScroll :is(th, td):nth-child(2),
+.shareCompareScroll .shareCompareText {
+  min-width: 8rem;
+  max-width: 13rem;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.shareCompareScroll th:first-child {
+  text-align: left;
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  min-width: min(30vw, 11rem);
+  max-width: min(36vw, 15rem);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  border-right: 1px solid var(--line);
+}
+
+.shareCompareScroll a {
+  display: block;
+  padding-block: 4px;
+  color: var(--accent-ink);
+  text-underline-offset: 3px;
+  text-decoration: underline;
+}
+
+.shareCompareScroll thead th {
+  color: var(--ink-2);
+  background: var(--hover);
+}
+
+.shareCompareScroll tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+.shareCompareScroll tbody tr:is(:hover, :focus-within) > * {
+  background: var(--hover);
+}
+
+@media (max-width: 460px) {
+  .share > .stats {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--s3);
+  }
+
+  .share > .stats .stat {
+    align-content: start;
+    overflow-wrap: anywhere;
+  }
+
+  .share > .stats strong {
+    font-size: var(--fs-xl);
+  }
+
+  .shareTools > .segmented:first-child {
+    flex-wrap: wrap;
+    width: 100%;
+    height: auto;
+  }
+
+  .shareTools > .segmented:first-child button {
+    min-height: calc(var(--ctl) - 4px);
+    padding-inline: var(--s2);
+  }
+
+  .shareCompareControls .disclosure:not([open]) {
+    flex-basis: auto;
+  }
+
+  .shareCompareFields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 360px) {
+  .shareCompareControls .disclosure:not([open]) summary .muted {
+    display: none;
+  }
+
+  .shareTools > .segmented:first-child button {
+    flex-basis: 50%;
+    white-space: normal;
+    padding-inline: var(--s1);
+  }
+}

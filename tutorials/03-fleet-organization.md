@@ -142,6 +142,14 @@ and opaque keys that belong to the page, never server IDs or network addresses,
 internal configuration, actions, jobs, terminals, files, backups, audit data, or
 operator identity. Names appear as you entered them.
 
+Visitors can use **Compare** to line up the servers they have filtered,
+select **Columns** and download the comparison as JSON. It covers every
+match in the current order, including rows below the fold. The export contains
+only the shown fields and the time the list was loaded. Unreported values
+stay null. **Traffic used** adds the bytes counted by each server's rules in
+its current period. **Measured in** and **Measured out** show both directions
+before those rules were applied.
+
 ## Set Up Alert Rules
 
 Alerts come only from rules that are on, under **Alerts > Rules**. The starter

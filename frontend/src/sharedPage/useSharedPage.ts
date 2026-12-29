@@ -12,6 +12,8 @@ import {
   readShared,
   readSharedServers,
   SharedPageEndedError,
+  SharedPageChangedError,
+  samePublication,
   sharedServersPage,
   type SharedLink,
 } from "./requests";
@@ -67,6 +69,9 @@ export function useSharedPage({ secret, shareId }: SharedLink): {
         // Access has ended, so what was shown goes away as well.
         stop();
         setPage({ ...NOTHING, ended: true });
+      } else if (cause instanceof SharedPageChangedError) {
+        stop();
+        setPage({ ...NOTHING, error: errorText(cause) });
       } else {
         setPage((current) => ({ ...current, error: errorText(cause) }));
       }
@@ -83,12 +88,22 @@ export function useSharedPage({ secret, shareId }: SharedLink): {
                 secret,
                 visitorId,
                 controller.signal,
-              ),
-            // Later parts replace a complete list only when they are complete.
-            first
-              ? (part) =>
-                  active && setPage((current) => ({ ...current, ...part }))
-              : undefined,
+              ).then((result) => {
+                if (result.share.id !== shareId)
+                  throw new SharedPageEndedError();
+                return result;
+              }),
+            // Keep the last complete list through a transient outage, unless
+            // the new publication changes which fields or servers are shared.
+            (part) => {
+              if (!active) return;
+              setPage((current) =>
+                first ||
+                (current.share && !samePublication(current.share, part.share))
+                  ? { ...current, ...part, loadedAt: null }
+                  : current,
+              );
+            },
           );
           if (!active) return;
           setPage((current) => ({
@@ -115,6 +130,7 @@ export function useSharedPage({ secret, shareId }: SharedLink): {
     openSharedPage({ secret, shareId })
       .then((opened) => {
         if (!active) return;
+        if (opened.share.id !== shareId) throw new SharedPageEndedError();
         setPage({
           ...NOTHING,
           share: opened.share,
