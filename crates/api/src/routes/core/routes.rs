@@ -49,7 +49,7 @@ use crate::{
         preview_network_adapter_definition, update_configuration_preset,
         update_network_adapter_definition, update_network_adapter_metadata,
     },
-    routes_dashboard::dashboard_overview,
+    routes_dashboard::{dashboard_overview, selected_dashboard_overview},
     routes_file_transfers::{
         create_file_transfer_handoff, download_file_transfer_handoff,
         download_file_transfer_source_artifact, list_file_transfer_sessions,
@@ -254,7 +254,10 @@ pub(crate) fn build_router(state: AppState) -> Router {
             "/api/v1/admin/suite-config/validate",
             post(validate_suite_config),
         )
-        .route("/api/v1/dashboard/overview", get(dashboard_overview))
+        .route(
+            "/api/v1/dashboard/overview",
+            get(dashboard_overview).post(selected_dashboard_overview),
+        )
         .route("/api/v1/home/snapshot", get(home_snapshot))
         .route("/api/v1/system/dashboard", get(system_dashboard))
         .route("/api/v1/fleet/summary", get(fleet_summary))

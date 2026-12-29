@@ -16,6 +16,8 @@ pub(crate) use expression::{search_fields, SearchField};
 pub(crate) struct JobSearchRequest {
     #[serde(default)]
     pub(crate) q: String,
+    /// Restrict by actual target IDs. No name expansion or case folding.
+    pub(crate) target_client_ids: Option<Vec<String>>,
     pub(crate) limit: Option<i64>,
     #[serde(default)]
     pub(crate) sort: Vec<JobSearchSort>,
@@ -68,6 +70,7 @@ struct SortKey {
 
 pub(crate) struct JobSearch {
     filter: expression::Filter,
+    target_client_ids: Option<Vec<String>>,
     limit: i64,
     sort: Vec<SortKey>,
     query_hash: String,
@@ -114,9 +117,14 @@ impl JobSearch {
                 desc: true,
             });
         }
+        let target_client_ids = request
+            .target_client_ids
+            .clone()
+            .map(crate::util::exact_client_ids)
+            .transpose()?;
         let query_hash = vpsman_common::payload_hash(
             &serde_json::to_vec(&serde_json::json!({
-                "q": request.q, "sort": request.sort, "limit": limit,
+                "q": request.q, "sort": request.sort, "limit": limit, "target_client_ids": target_client_ids,
             }))
             .map_err(|error| error.to_string())?,
         );
@@ -158,6 +166,7 @@ impl JobSearch {
         let filter = expression::parse(&request.q, as_of)?;
         Ok(Self {
             filter,
+            target_client_ids,
             limit,
             sort,
             query_hash,
@@ -263,6 +272,10 @@ impl JobSearch {
             .push_bind(self.as_of).push(" AND (");
         self.filter.push(sql, self.as_of);
         sql.push(")");
+        if let Some(ids) = &self.target_client_ids {
+            sql.push(" AND EXISTS (SELECT 1 FROM job_targets matched WHERE matched.job_id=j.id AND matched.client_id=ANY(")
+                .push_bind(ids.clone()).push("::text[]))");
+        }
     }
 
     #[cfg(test)]

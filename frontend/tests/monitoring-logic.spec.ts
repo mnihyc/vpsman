@@ -824,6 +824,17 @@ test.describe("asking the control plane about all servers", () => {
     expect(overviewScope("id:abc", [...servers, {...servers[1], display_name:"abc"}])).toBeNull();
   });
 
+  test("an actual selection preserves exclusions and case, with no fall back from zero matches", () => {
+    const chosen=overviewScope("tag:edge && !id:def",servers,[servers[0]]);
+    expect(chosen).toEqual({kind:"clients",ids:["abc"]});
+    expect(overviewScope("status:offline",servers,[])).toBeNull();
+    const mixed=overviewScope("id:abc",servers,[{id:"abc"},{id:"ABC"}]);
+    expect(mixed).toEqual({kind:"clients",ids:["ABC","abc"]});
+    const url=overviewPath({scope:mixed!,metric:"cpu_load",range:{window:"1d"},maxPoints:240});
+    expect(url).toContain("scope_kind=clients");
+    expect(url).not.toContain("abc");
+  });
+
   test("a custom range sends its bounds instead of a window", () => {
     const params = new URLSearchParams(
       overviewPath({

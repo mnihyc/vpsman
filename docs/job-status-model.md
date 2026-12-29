@@ -103,11 +103,17 @@ excluded and relative ranges agree. Status remains live: an execution can leave 
 filter or move when a mutable sort value changes. Refreshing page one includes
 new arrivals. Live refresh preserves the query and selected job details.
 
-The API exposes `POST /api/v1/jobs/search` (`q`, `limit`, `sort`, `cursor`),
+The API exposes `POST /api/v1/jobs/search` (`q`, `limit`, `sort`, `cursor`, optional
+`target_client_ids`),
 `GET /api/v1/jobs/search/fields`, and `GET /api/v1/jobs/search/values`. Search
 limits bound expression complexity (16 KiB, 256 AST/list nodes, 1,024 tokens and
 64 nested groups), not retained history. Value hints return up to 20 candidates;
 searching a value never requires it to appear in that dropdown.
+
+The optional ID array matches a job once if any recorded target is in
+the set. Matching is case-sensitive and includes historical targets. An
+empty array matches no jobs. A missing array leaves the target filter open.
+The cursor is tied to the set of IDs as well as the query, sort and page size.
 
 ## Rules
 

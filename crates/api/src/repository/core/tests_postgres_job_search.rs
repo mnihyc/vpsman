@@ -57,6 +57,65 @@ async fn history_fixture(db: &PgReliabilityTestDb) -> Vec<Uuid> {
 }
 
 #[tokio::test]
+async fn postgres_job_search_exact_selection_is_case_sensitive_and_part_of_pagination() {
+    let Some(db) = PgReliabilityTestDb::maybe_new().await else {
+        return;
+    };
+    let jobs = history_fixture(&db).await;
+    let query = |selected: &[&str]| JobSearchRequest {
+        q: "status in [queued, running]".into(),
+        limit: Some(1),
+        target_client_ids: Some(selected.iter().map(|id| id.to_string()).collect()),
+        ..Default::default()
+    };
+    for selected in [&[][..], &["Gone-VPS"][..], &["gone"][..]] {
+        let page = db
+            .repo
+            .search_jobs(&JobSearch::parse(&query(selected)).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(page.total, 0);
+    }
+    let bounded = JobSearchRequest {
+        q: r#"created_at >= "2026-01-02T00:00:00.000001Z" && created_at <= "2026-01-02T00:00:00.000002Z""#.to_string(),
+        limit: Some(50),
+        ..query(&["gone-vps"])
+    };
+    let results = db
+        .repo
+        .search_jobs(&JobSearch::parse(&bounded).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        results
+            .rows
+            .into_iter()
+            .map(|job| job.id)
+            .collect::<Vec<_>>(),
+        [jobs[2], jobs[1]]
+    );
+    let mut request = query(&["gone-vps", "another-vps"]);
+    let page = db
+        .repo
+        .search_jobs(&JobSearch::parse(&request).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(page.total, 2);
+    assert_eq!(page.rows[0].id, jobs[4]);
+    request.cursor = Some(page.next_cursor.unwrap());
+    request.target_client_ids = Some(vec!["another-vps".to_string(), "gone-vps".to_string()]);
+    let next = db
+        .repo
+        .search_jobs(&JobSearch::parse(&request).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(next.rows[0].id, jobs[3]);
+    request.target_client_ids = Some(vec!["another-vps".to_string()]);
+    assert!(JobSearch::parse(&request).is_err());
+    db.cleanup().await;
+}
+
+#[tokio::test]
 async fn postgres_job_search_finds_older_records_and_correlates_target_evidence() {
     let Some(db) = PgReliabilityTestDb::maybe_new().await else {
         return;

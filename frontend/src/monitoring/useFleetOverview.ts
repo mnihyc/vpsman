@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from "react";
-import { apiGet } from "../api";
+import { apiGet, apiPost } from "../api";
 import { useConsole } from "../console/ConsoleContext";
 import { usePanelDisplaySettings } from "../panelDisplay";
 import type { DashboardOverviewRecord } from "../types";
@@ -15,15 +15,42 @@ const KEY = "overview";
 export function useFleetOverview(
   path: string | null,
   refreshMs: number | null,
+  selected?: readonly string[],
 ): {
   busy: boolean;
   entry: ReadEntry<DashboardOverviewRecord>;
   refresh: () => void;
 } {
   const { apiToken } = useConsole().dashboard;
+  // Stable membership keeps a fleet refresh from restarting the report.
+  const body =
+    selected === undefined ? null : JSON.stringify({ client_ids: selected });
   const read = useCallback(
-    (requested: string) => apiGet<DashboardOverviewRecord>(requested, apiToken),
-    [apiToken],
+    async (requested: string) => {
+      if (body === null)
+        return apiGet<DashboardOverviewRecord>(requested, apiToken);
+      const selection = JSON.parse(body) as { client_ids: string[] };
+      const snapshot = await apiPost<DashboardOverviewRecord>(
+        requested,
+        apiToken,
+        selection,
+      );
+      const received = [
+        ...(snapshot.scope.client_ids ?? []),
+        ...(snapshot.scope.missing_client_ids ?? []),
+      ].sort();
+      if (
+        snapshot.scope.kind !== "clients" ||
+        received.length !== selection.client_ids.length ||
+        received.some((id, i) => id !== selection.client_ids[i])
+      ) {
+        throw new Error(
+          "The control plane returned a different set of servers. Refresh to try again.",
+        );
+      }
+      return snapshot;
+    },
+    [apiToken, body],
   );
   const requests = useMemo(
     () =>

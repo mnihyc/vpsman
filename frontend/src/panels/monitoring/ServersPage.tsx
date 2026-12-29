@@ -132,9 +132,10 @@ export function ServersPage() {
 
   /* What the control plane works out over all servers ---------------------------- */
   const points = DETAIL_POINTS[state.detail];
+  const restoringScope=params.has("scope") || params.has("scope_kind");
   const overScope = useMemo(
-    () => overviewScope(scope.fleetQuery, agents),
-    [agents, scope.fleetQuery],
+    () => restoringScope ? null : overviewScope(scope.fleetQuery, agents,scope.agents),
+    [agents, scope.fleetQuery,scope.agents,restoringScope],
   );
   const snapshot = params.get("snapshot");
   const picked = useMemo(() => {
@@ -154,6 +155,7 @@ export function ServersPage() {
         })
       : null,
     historyRefreshMs(range, MONITORING_REFRESH_INTERVAL_MS),
+    overScope?.kind==="clients"?overScope.ids:undefined,
   );
   const ranking = useMemo(() => {
     const view = overview.entry.view;
@@ -374,6 +376,11 @@ export function ServersPage() {
         <FleetSnapshot
           groupBy={snapshot}
           scope={overScope}
+          scopedIds={rows.map(row=>row.id)}
+          pinnedIds={state.picked}
+          leftOut={leftOut}
+          expression={scope.fleetQuery}
+          known={known&&!restoringScope}
           metric={metric.peakMetric ?? "cpu_load"}
           range={range}
           maxPoints={points}

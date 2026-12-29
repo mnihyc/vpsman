@@ -16,7 +16,7 @@ const APPROVALS_REFRESH_MS = 60_000;
 
 /** Every job, with the few questions people ask most as tabs. */
 export function JobsPage() {
-  const { dashboard, permissions } = useConsole();
+  const { dashboard, permissions, scope } = useConsole();
   const { jobApprovals, loadJobApprovals, operator } = dashboard;
   const { href, route, setTab } = useNavigation();
   const view = jobViewOf(route.tab);
@@ -78,6 +78,9 @@ export function JobsPage() {
         <StagedJobs />
       ) : (
         <JobTable
+          targetClientIds={
+            scope.active ? scope.agents.map((server) => server.id) : undefined
+          }
           condition={viewCondition(view, {
             me: operator?.id ?? null,
             staged: [],
@@ -92,7 +95,10 @@ export function JobsPage() {
   );
 }
 
-const EMPTY: Record<Exclude<JobView, "approvals" | "staged" | "artifacts">, string> = {
+const EMPTY: Record<
+  Exclude<JobView, "approvals" | "staged" | "artifacts">,
+  string
+> = {
   all: "Nothing has run yet",
   failed: "No job has failed",
   mine: "You have not started a job yet",
@@ -102,7 +108,7 @@ const EMPTY: Record<Exclude<JobView, "approvals" | "staged" | "artifacts">, stri
 
 /** Jobs that go from one group of servers to the next. */
 function StagedJobs() {
-  const { dashboard } = useConsole();
+  const { dashboard, scope } = useConsole();
   const {
     jobRollouts,
     jobRolloutsTruncated,
@@ -145,6 +151,9 @@ function StagedJobs() {
         </div>
       )}
       <JobTable
+        targetClientIds={
+          scope.active ? scope.agents.map((server) => server.id) : undefined
+        }
         condition={viewCondition("staged", {
           me: null,
           staged: jobRollouts.map(({ job_id }) => job_id),

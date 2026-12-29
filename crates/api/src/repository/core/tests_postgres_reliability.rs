@@ -29118,7 +29118,30 @@ async fn postgres_prepared_dashboard_overview_preserves_scoped_history_semantics
         end_unix: Some(u64::try_from(RANGE_END).unwrap()),
         chart_points: Some(2),
         resource_metric: Some("cpu_load".to_string()),
+        client_ids: None,
+        all_groups: false,
     };
+    for id in [
+        "dashboard-semantic-offline",
+        "dashboard-semantic-online",
+        "dashboard-semantic-outside",
+    ] {
+        sqlx::query(r#"
+            INSERT INTO alert_episodes (
+                id, public_id, producer_kind, natural_key, record_kind,
+                trigger_generation, trigger_severity, trigger_category, severity, category,
+                target_kind, target_id,client_id,title,detail,source_status,evidence,lifecycle_state,
+                triggered_at,last_confirmed_at,policy_group_id,policy_rule_id,policy_rule_version,
+                policy_rule_kind,policy_group_name,policy_rule_name
+            ) VALUES(
+                $1,$2,'policy.lifecycle',$2,'condition',1,'warning','resource','warning','resource',
+                'agent',$2,$2,'CPU high','Observed CPU high','triggered','{}'::jsonb,'triggered',
+                to_timestamp($3),to_timestamp($3),$4,$5,1,'metric','Fixture','CPU'
+            )
+        "#).bind(Uuid::new_v4()).bind(id).bind(RANGE_START as f64)
+          .bind(Uuid::new_v4()).bind(Uuid::new_v4()).execute(&db.pool).await.unwrap();
+    }
+
     let prepared = crate::routes_dashboard::prepare_dashboard_overview(
         &query,
         u64::try_from(RANGE_END).unwrap(),
@@ -29172,6 +29195,118 @@ async fn postgres_prepared_dashboard_overview_preserves_scoped_history_semantics
         .find(|series| series.client_id == "dashboard-semantic-online")
         .expect("scoped network traffic series");
     assert_eq!((traffic.rx_bytes, traffic.tx_bytes), (3_000, 6_000));
+    assert_eq!(overview.operations.active_alerts, 2);
+
+    // One excluded host owns both a running job and one active alert.
+    // The similar name must not expand the exact ID selection.
+    sqlx::query(
+        "UPDATE clients SET display_name = 'Primary node' WHERE id = 'dashboard-semantic-online'",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE clients SET display_name = 'dashboard-semantic-online' WHERE id = 'dashboard-semantic-offline'")
+        .execute(&db.pool).await.unwrap();
+    let (_, headers) = postgres_operator_session(&db.repo, "snapshot-operator").await;
+    let router = crate::routes::build_router(state.clone());
+    let path=format!("/api/v1/dashboard/overview?scope_kind=clients&group_by=providers&start_unix={RANGE_START}&end_unix={RANGE_END}&all_groups=true");
+    let requested = vec![scoped[0].0, scoped[2].0, scoped[3].0, "retired"];
+    let mut request = Request::builder().method("POST").uri(&path);
+    *request.headers_mut().unwrap() = headers.clone();
+    let response = router
+        .clone()
+        .oneshot(
+            request
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({"client_ids": requested}).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let selected: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(status, StatusCode::OK, "{selected}");
+    assert_eq!(
+        selected["scope"]["client_ids"],
+        json!([scoped[2].0, scoped[3].0, scoped[0].0])
+    );
+    assert_eq!(selected["scope"]["missing_client_ids"], json!(["retired"]));
+    assert_eq!(selected["summary"]["total"], 3);
+    assert_eq!(selected["operations"]["active_alerts"], 1);
+    assert_eq!(selected["operations"]["running_jobs"], 0);
+    assert_eq!(selected["label_clusters"][0]["warnings"], 1);
+    assert_eq!(selected["network"]["traffic_series"][0]["rx_bytes"], 3000);
+    assert!(!selected.to_string().contains("dashboard-semantic-offline"));
+    for body in [
+        json!({"client_ids":[]}),
+        json!({"client_ids":[" "]}),
+        json!({"client_ids":null}),
+    ] {
+        let mut request = Request::builder().method("POST").uri(&path);
+        *request.headers_mut().unwrap() = headers.clone();
+        let response = router
+            .clone()
+            .oneshot(
+                request
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert!(response.status().is_client_error());
+    }
+    drop(router);
+
+    // Count jobs once per group even if two of their targets are members.
+    sqlx::query("INSERT INTO job_targets(job_id,client_id,status) VALUES($1,$2,'queued')")
+        .bind(running_job_id)
+        .bind(scoped[0].0)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE jobs SET target_count=2 WHERE id=$1")
+        .bind(running_job_id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let mut exact = query.clone();
+    exact.scope_kind = None;
+    exact.scope_value = None;
+    exact.client_ids = Some(vec![scoped[0].0.to_owned(), scoped[1].0.to_owned()]);
+    exact.group_by = Some("providers".to_string());
+    let read = |q: &crate::routes_dashboard::DashboardOverviewQuery| {
+        crate::routes_dashboard::prepare_dashboard_overview(q, RANGE_END as u64).unwrap()
+    };
+    let selected = crate::routes_dashboard::load_prepared_dashboard_overview(
+        &state,
+        read(&exact),
+        &OperatorPreferences::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(selected.operations.running_jobs, 1);
+    assert_eq!(selected.label_clusters[0].running_jobs, 1);
+    assert_eq!(selected.label_clusters[0].warnings, 2);
+    exact.group_by = Some("date".to_string());
+    let dates = crate::routes_dashboard::load_prepared_dashboard_overview(
+        &state,
+        read(&exact),
+        &OperatorPreferences::default(),
+    )
+    .await
+    .unwrap();
+    assert!(dates
+        .label_clusters
+        .iter()
+        .all(|row| row.online == 0 && row.total == 0 && row.running_jobs == 0));
+    assert!(dates.label_clusters.iter().any(|row| row
+        .period_activity
+        .as_ref()
+        .unwrap()
+        .network_samples
+        > 0));
 
     resident_task.shutdown().await.unwrap();
     drop(state);

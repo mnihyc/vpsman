@@ -93,6 +93,30 @@ some servers until it is cleared: a name, a tag, or an expression such as
 `provider:hetzner && status:offline`. Save the ones you use often; they are then
 one click away there and in the command palette (Ctrl K).
 
+### Investigate a fleet snapshot
+
+Open **Monitoring > Servers**, choose a period and select **Snapshot**.
+Pinned servers take precedence. With no pins the report follows the fleet
+filter, including exclusions. **Servers to include** lets you switch between
+pins, all matches and matches after chart exclusions. A hidden chart line
+still counts toward the totals unless you choose the last option.
+
+**Included servers** lists the exact IDs behind the summary. **Export JSON**
+keeps that list and the period with the result. Unavailable servers and
+incomplete evidence are marked. A job touching two members of a group counts
+once. A server with multiple tags can appear in more than one group.
+
+**Jobs in range** finds jobs created during the reported period, including
+background steps. **Running now** also includes jobs queued or started
+earlier. Both search the same server IDs. The job itself can span additional
+servers. Review its original targets before repeating it.
+
+For a fixed selection, send `POST /api/v1/dashboard/overview?scope_kind=clients&window=7d&all_groups=true`
+with a JSON body such as `{"client_ids":["edge-a","edge-c"]}`. The GET route
+retains the single server, provider, country, tag and whole-fleet filters.
+Without `all_groups`, the compact overview returns the leading groups and
+reports any truncation in `groups_truncated`.
+
 ## Manage Ping Targets
 
 **Monitoring > Ping targets** holds reusable ICMP or TCP checks that are

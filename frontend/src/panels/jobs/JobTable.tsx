@@ -47,6 +47,7 @@ const REFRESH_MS = 30_000;
 /** Jobs that match a search, newest first, one page at a time. */
 export function JobTable({
   clientId = null,
+  targetClientIds,
   condition,
   empty,
   everyStep = false,
@@ -55,6 +56,8 @@ export function JobTable({
 }: {
   /** Only jobs on this server, each with its result there. */
   clientId?: string | null;
+  /** A snapshot or the active fleet filter. Empty matches no jobs. */
+  targetClientIds?: readonly string[];
   /** What the page asks for, in the job search language. */
   condition: string | null;
   empty: ReactNode;
@@ -84,6 +87,7 @@ export function JobTable({
           ? null
           : withoutBackgroundSteps(),
       ]) || null,
+    clientId ? [clientId] : targetClientIds,
   );
   useSteadyRefresh(refresh, REFRESH_MS);
   useJobPeople(rows);

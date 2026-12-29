@@ -10,16 +10,43 @@ import { requestPoints } from "./historyQuery";
 /** The servers the control plane can add up or rank for us. */
 export type OverviewScope =
   | { kind: "all" }
+  | { kind: "clients"; ids: string[] }
   | { kind: "client" | "tag"; value: string };
 
 /** It accepts longer histories only by name, such as "all". */
 export const OVERVIEW_MAX_DAYS = 365;
 
-/**
- * The console can be narrowed by any expression; the control plane only knows
- * all servers, one tag or one server. Null when it cannot answer for it.
- */
+/** Freeze the IDs the fleet picker actually matched when a single tag
+ * cannot express them. A zero-match filter never becomes a fleet query. */
+export function selectedScope(ids: readonly string[]): OverviewScope | null {
+  return ids.length ? { kind: "clients", ids: [...new Set(ids)].sort() } : null;
+}
+
 export function overviewScope(
+  expression: string,
+  servers: ReadonlyArray<Pick<AgentView, "tags" | "id" | "display_name">>,
+  matches?: readonly Pick<AgentView, "id">[],
+): OverviewScope | null {
+  const single = simpleScope(expression, servers);
+  if (!matches || single?.kind === "all") return single;
+  if (!matches.length) return null;
+  if (single?.kind === "tag") {
+    const known = new Set(
+      servers
+        .filter((server) => server.tags.includes(single.value))
+        .map((server) => server.id),
+    );
+    if (
+      matches.length === known.size &&
+      matches.every((server) => known.has(server.id))
+    )
+      return single;
+  }
+  return selectedScope(matches.map((server) => server.id));
+}
+
+/** The legacy GET scopes also accept display names and exact tag spelling. */
+function simpleScope(
   expression: string,
   servers: ReadonlyArray<Pick<AgentView, "tags" | "id" | "display_name">>,
 ): OverviewScope | null {
@@ -59,15 +86,17 @@ export function overviewScope(
   return null;
 }
 
-/** Path of GET /api/v1/dashboard/overview. */
+/** Selected IDs are sent in the POST body, outside the URL. */
 export function overviewPath({
   groupBy = "providers",
+  allGroups = false,
   maxPoints,
   metric,
   range,
   scope,
 }: {
   groupBy?: DashboardGroupBy;
+  allGroups?: boolean;
   maxPoints: number;
   metric: DashboardResourceMetric;
   range: ChartRange;
@@ -79,7 +108,8 @@ export function overviewPath({
     resource_metric: metric,
     scope_kind: scope.kind,
   });
-  if (scope.kind !== "all") params.set("scope_value", scope.value);
+  if ("value" in scope) params.set("scope_value", scope.value);
+  if (allGroups) params.set("all_groups", "true");
   if (range.window === "custom") {
     params.set("start_at", new Date(range.startUnix * 1000).toISOString());
     params.set("end_at", new Date(range.endUnix * 1000).toISOString());

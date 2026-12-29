@@ -693,3 +693,59 @@
 .snapshotTable table { width: 100%; text-align: left; border-collapse: collapse; }
 .snapshotTable :is(th, td) { padding: var(--s2); border-bottom: 1px solid var(--line); }
 .snapshotTable td { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.snapshotChoices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
+  gap: var(--s3);
+}
+
+.snapshotMembers {
+  display: grid;
+  max-height: 28dvh;
+  overflow: auto;
+  gap: var(--s2);
+  margin-top: var(--s3);
+}
+
+.snapshotMembers li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--s2);
+  overflow-wrap: anywhere;
+}
+
+.snapshotMembers a {
+  display: inline-flex;
+  min-height: var(--ctl-sm);
+  align-items: center;
+}
+
+.snapshotMembers code {
+  color: var(--ink-2);
+}
+
+.snapshotJobs {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: max(360px, 60dvh);
+}
+
+.snapshotTable {
+  max-height: 50dvh;
+  border-bottom: 1px solid var(--line);
+}
+
+.snapshotTable thead th {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+}
+
+.snapshotTable th {
+  overflow-wrap: anywhere;
+  min-width: 6rem;
+}

@@ -372,6 +372,8 @@ fn dashboard_query(
         group_by: None,
         resource_metric: None,
         chart_points: None,
+        client_ids: None,
+        all_groups: false,
     }
 }
 
@@ -402,4 +404,23 @@ fn chart_row_overrides_preserve_prefix_rules_and_other_servers() {
     assert!(curve_excluded(&agent, &exceptions));
     agent.id = "NODE-1".into();
     assert!(!curve_excluded(&agent, &single));
+}
+
+#[test]
+fn overview_keys_distinguish_exact_membership_and_detail_level() {
+    let key = |ids: &[&str], all_groups: bool| {
+        let mut query = dashboard_query(Some("1d"), None, None);
+        query.client_ids = Some(ids.iter().map(|id| id.to_string()).collect());
+        query.all_groups = all_groups;
+        let request = prepare_dashboard_overview(&query, 2_000_000_000).unwrap();
+        dashboard_overview_prepared_singleflight_key(&query, &request)
+    };
+    assert_eq!(key(&["a", "b"], false), key(&["b", "a", "a"], false));
+    assert_ne!(key(&["a", "b"], false), key(&["A", "b"], false));
+    assert_ne!(key(&["a", "b"], false), key(&["a", "b"], true));
+    let mut invalid = dashboard_query(Some("1d"), None, None);
+    invalid.scope_kind = Some("provider".into());
+    invalid.scope_value = Some("edge".into());
+    invalid.client_ids = Some(vec!["other".into()]);
+    assert!(prepare_dashboard_overview(&invalid, 2_000_000_000).is_err());
 }

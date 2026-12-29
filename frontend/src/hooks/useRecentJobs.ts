@@ -23,7 +23,11 @@ type RecentJobs = {
  * itself fresh, faster while one of them is still running. A null query reads
  * nothing.
  */
-export function useRecentJobs(query: string | null, limit: number): RecentJobs {
+export function useRecentJobs(
+  query: string | null,
+  limit: number,
+  clientId?: string,
+): RecentJobs {
   const { apiToken } = useConsole().dashboard;
   const [state, setState] = useState<{
     error: string | null;
@@ -45,6 +49,7 @@ export function useRecentJobs(query: string | null, limit: number): RecentJobs {
           cursor: null,
           limit,
           q: query,
+          target_client_ids: clientId ? [clientId] : undefined,
           sort: [{ desc: true, id: "created_at" }],
         },
         controller.signal,
@@ -59,7 +64,7 @@ export function useRecentJobs(query: string | null, limit: number): RecentJobs {
         query,
       }));
     }
-  }, [apiToken, limit, query]);
+  }, [apiToken, limit, query, clientId]);
 
   useEffect(() => {
     void reload();

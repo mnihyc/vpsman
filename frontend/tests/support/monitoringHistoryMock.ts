@@ -255,11 +255,8 @@ function answerHistories(servers: readonly MonitoredServer[]) {
 
   function overviewOf(body: Row, query: URLSearchParams): Row {
     const range = rangeOf(query, Number(query.get("chart_points")));
-    const wanted = query.get("scope_value");
-    const inScope = servers.filter(
-      (server) =>
-        !wanted || server.id === wanted || server.tags.includes(wanted),
-    );
+    const ids=(body.scope as {client_ids:string[]}).client_ids;
+    const inScope = servers.filter((server)=>ids.includes(server.id));
     const times = buckets(
       range,
       Math.max(...inScope.map((server) => server.sinceMinutes)),

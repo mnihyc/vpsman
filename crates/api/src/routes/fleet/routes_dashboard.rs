@@ -16,9 +16,9 @@ use crate::{
         DashboardAlertSummaryView, DashboardAvailableFiltersView, DashboardDrilldownView,
         DashboardFilterOptionView, DashboardGroupByOptionView, DashboardLabelClusterView,
         DashboardNetworkClientView, DashboardNetworkPointView, DashboardNetworkView,
-        DashboardOperationsView, DashboardOverviewView, DashboardResourceCurveView,
-        DashboardResourcePointView, DashboardResourceSeriesView, DashboardResourcesView,
-        DashboardScopeView, DashboardSummaryView, DashboardTimeRangeView,
+        DashboardOperationsView, DashboardOverviewView, DashboardPeriodActivity,
+        DashboardResourceCurveView, DashboardResourcePointView, DashboardResourceSeriesView,
+        DashboardResourcesView, DashboardScopeView, DashboardSummaryView, DashboardTimeRangeView,
         DashboardTrafficClientView, DashboardTrafficPointView, DashboardTrafficSeriesView,
         DashboardWindowOptionView, FleetAlertQuery, FleetAlertView, JobHistoryView,
         OperatorPreferences, TelemetryNetworkRateView, TelemetryRollupView,
@@ -55,6 +55,18 @@ pub(crate) struct DashboardOverviewQuery {
     pub(crate) group_by: Option<String>,
     pub(crate) resource_metric: Option<String>,
     pub(crate) chart_points: Option<u32>,
+    #[serde(default)]
+    pub(crate) all_groups: bool,
+    // Only the JSON endpoint can supply a selection. GET retains the
+    // established single-scope syntax and cannot encode an ID list.
+    #[serde(skip)]
+    pub(crate) client_ids: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DashboardSelection {
+    pub(crate) client_ids: Vec<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -82,6 +94,7 @@ enum DashboardScopeKind {
     Country,
     Provider,
     Client,
+    Clients,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -94,6 +107,7 @@ enum DashboardResourceMetric {
 struct DashboardScope {
     kind: DashboardScopeKind,
     value: Option<String>,
+    ids: Vec<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -157,7 +171,7 @@ struct DashboardGroupingContext<'a> {
     running_jobs: &'a [JobHistoryView],
     network_rates: &'a [TelemetryNetworkRateView],
     alert_counts_by_client: &'a HashMap<String, usize>,
-    running_job_targets: &'a HashMap<String, usize>,
+    running_job_targets: &'a JobMembership,
     network_by_client: &'a HashMap<String, NetworkClientAggregate>,
     counts_truncated: bool,
 }
@@ -217,6 +231,7 @@ impl DashboardScope {
     fn matches(&self, agent: &AgentView) -> bool {
         match self.kind {
             DashboardScopeKind::All => true,
+            DashboardScopeKind::Clients => self.ids.binary_search(&agent.id).is_ok(),
             DashboardScopeKind::Tag => self
                 .value
                 .as_deref()
@@ -236,7 +251,7 @@ impl DashboardScope {
         }
     }
 
-    fn to_view(&self, matched_clients: usize) -> DashboardScopeView {
+    fn to_view(&self, client_ids: Vec<String>) -> DashboardScopeView {
         let kind = self.kind.as_str().to_string();
         let value = self.value.clone();
         let query = self.query();
@@ -245,6 +260,7 @@ impl DashboardScope {
             value: value.clone(),
             label: match (&self.kind, &value) {
                 (DashboardScopeKind::All, _) => "All VPS".to_string(),
+                (DashboardScopeKind::Clients, _) => "Selected servers".to_string(),
                 (DashboardScopeKind::Country, Some(value)) => {
                     normalized_namespaced_value("country", value)
                 }
@@ -255,7 +271,14 @@ impl DashboardScope {
                 _ => kind,
             },
             query,
-            matched_clients,
+            matched_clients: client_ids.len(),
+            missing_client_ids: self
+                .ids
+                .iter()
+                .filter(|id| client_ids.binary_search(id).is_err())
+                .cloned()
+                .collect(),
+            client_ids,
         }
     }
 
@@ -283,6 +306,7 @@ impl DashboardScopeKind {
             Self::Country => "country",
             Self::Provider => "provider",
             Self::Client => "client",
+            Self::Clients => "clients",
         }
     }
 }
@@ -298,6 +322,17 @@ impl DashboardRange {
             end_at: unix_to_rfc3339(self.end_unix),
         }
     }
+}
+
+/// Read an exact selection without a URL-length limit or selector re-evaluation.
+pub(crate) async fn selected_dashboard_overview(
+    state: State<AppState>,
+    headers: HeaderMap,
+    Query(mut query): Query<DashboardOverviewQuery>,
+    Json(selection): Json<DashboardSelection>,
+) -> Result<Json<DashboardOverviewView>, ApiError> {
+    query.client_ids = Some(selection.client_ids);
+    dashboard_overview(state, headers, Query(query)).await
 }
 
 pub(crate) async fn dashboard_overview(
@@ -327,17 +362,7 @@ pub(crate) async fn dashboard_overview(
     let response = events
         .singleflight_dashboard_overview(key, move || async move {
             let request = prepare_dashboard_overview(&query, unix_now())?;
-            build_dashboard_overview(
-                &state,
-                request.range,
-                request.scope,
-                request.group_by,
-                request.resource_metric,
-                request.chart_points,
-                request.snapshot_unix,
-                &preferences,
-            )
-            .await
+            load_prepared_dashboard_overview(&state, request, &preferences).await
         })
         .await?;
     Ok(Json(response))
@@ -350,6 +375,7 @@ pub(crate) struct PreparedDashboardOverview {
     resource_metric: DashboardResourceMetric,
     chart_points: u32,
     snapshot_unix: u64,
+    all_groups: bool,
 }
 
 pub(crate) fn prepare_dashboard_overview(
@@ -363,6 +389,7 @@ pub(crate) fn prepare_dashboard_overview(
         resource_metric: validate_dashboard_resource_metric(query.resource_metric.as_deref())?,
         chart_points: validate_dashboard_chart_points(query.chart_points)?,
         snapshot_unix: now,
+        all_groups: query.all_groups,
     })
 }
 
@@ -400,7 +427,9 @@ pub(crate) fn dashboard_overview_prepared_singleflight_key(
         "scope": {
             "kind": request.scope.kind.as_str(),
             "value": request.scope.value.as_deref(),
+            "client_ids": &request.scope.ids,
         },
+        "all_groups":request.all_groups,
         "group_by": request.group_by.as_str(),
         "resource_metric": request.resource_metric.as_str(),
         "chart_points": request.chart_points,
@@ -412,29 +441,15 @@ pub(crate) async fn load_prepared_dashboard_overview(
     request: PreparedDashboardOverview,
     preferences: &OperatorPreferences,
 ) -> Result<DashboardOverviewView, ApiError> {
-    build_dashboard_overview(
-        state,
-        request.range,
-        request.scope,
-        request.group_by,
-        request.resource_metric,
-        request.chart_points,
-        request.snapshot_unix,
-        preferences,
-    )
-    .await
-}
-
-async fn build_dashboard_overview(
-    state: &AppState,
-    range: DashboardRange,
-    scope: DashboardScope,
-    group_by: DashboardGroupBy,
-    resource_metric: DashboardResourceMetric,
-    chart_points: u32,
-    snapshot_unix: u64,
-    preferences: &OperatorPreferences,
-) -> Result<DashboardOverviewView, ApiError> {
+    let PreparedDashboardOverview {
+        range,
+        scope,
+        group_by,
+        resource_metric,
+        chart_points,
+        snapshot_unix,
+        all_groups,
+    } = request;
     let now = snapshot_unix;
     let mut agents = state
         .repo
@@ -445,12 +460,16 @@ async fn build_dashboard_overview(
             "The VPS inventory could not be loaded.",
         ))?;
     agents.retain(AgentView::is_monitoring_visible);
-    let available_filters = build_available_filters(&agents);
     let scoped_agents = agents
         .iter()
         .filter(|agent| scope.matches(agent))
         .cloned()
         .collect::<Vec<_>>();
+    let available_filters = build_available_filters(if scope.kind == DashboardScopeKind::Clients {
+        &scoped_agents
+    } else {
+        &agents
+    });
     let scoped_client_ids = scoped_agents
         .iter()
         .map(|agent| agent.id.clone())
@@ -662,7 +681,8 @@ async fn build_dashboard_overview(
         network_by_client: &latest_rates_by_client,
         counts_truncated: alerts_truncated || running_jobs_truncated || backups_truncated,
     };
-    let label_clusters = build_grouped_statistics(group_by, &grouping_context);
+    let mut label_clusters = build_grouped_statistics(group_by, &grouping_context);
+    let groups_truncated = !all_groups && limit_dashboard_groups(&mut label_clusters, group_by);
 
     Ok(DashboardOverviewView {
         window: range
@@ -671,7 +691,7 @@ async fn build_dashboard_overview(
             .unwrap_or_else(|| "custom".to_string()),
         generated_at: unix_to_rfc3339(now),
         group_by: group_by.as_str().to_string(),
-        scope: scope.to_view(scoped_agents.len()),
+        scope: scope.to_view(scoped_client_id_list),
         time_range: effective_range.to_view(),
         available_filters,
         summary: DashboardSummaryView {
@@ -701,6 +721,7 @@ async fn build_dashboard_overview(
         resource_curve,
         network,
         label_clusters,
+        groups_truncated,
         drilldowns: vec![
             drilldown("Open fleet instances", "Fleet", "instances", None),
             drilldown("Review active alerts", "Fleet", "alerts", None),
@@ -799,6 +820,28 @@ fn validate_dashboard_resource_metric(
 }
 
 fn validate_dashboard_scope(query: &DashboardOverviewQuery) -> Result<DashboardScope, ApiError> {
+    if let Some(ids) = &query.client_ids {
+        if ids.is_empty()
+            || query.scope_value.is_some()
+            || query
+                .scope_kind
+                .as_deref()
+                .is_some_and(|kind| kind != "clients")
+        {
+            return Err(ApiError::bad_request_with_message(
+                "invalid_dashboard_scope",
+                "Select at least one server and use only the selected IDs.".to_string(),
+            ));
+        }
+        let ids = crate::util::exact_client_ids(ids.clone()).map_err(|detail| {
+            ApiError::bad_request_with_message("invalid_dashboard_scope", detail)
+        })?;
+        return Ok(DashboardScope {
+            kind: DashboardScopeKind::Clients,
+            value: None,
+            ids,
+        });
+    }
     let kind = match query.scope_kind.as_deref().map(str::trim).unwrap_or("all") {
         "" | "all" => DashboardScopeKind::All,
         "tag" | "tags" => DashboardScopeKind::Tag,
@@ -816,7 +859,11 @@ fn validate_dashboard_scope(query: &DashboardOverviewQuery) -> Result<DashboardS
     if kind != DashboardScopeKind::All && value.is_none() {
         return Err(ApiError::bad_request("missing_dashboard_scope_value"));
     }
-    Ok(DashboardScope { kind, value })
+    Ok(DashboardScope {
+        kind,
+        value,
+        ids: Vec::new(),
+    })
 }
 
 fn validate_dashboard_chart_points(value: Option<u32>) -> Result<u32, ApiError> {
@@ -1123,12 +1170,15 @@ fn round_up_to_minute(value: u64) -> u64 {
     value.saturating_add(minute - 1) / minute * minute
 }
 
+// A single fleet job can contribute targets to many hosts in a group.
+type JobMembership = HashMap<String, Vec<uuid::Uuid>>;
+
 async fn running_job_targets_by_client(
     state: &AppState,
     jobs: &[JobHistoryView],
     client_ids: &[String],
-) -> Result<HashMap<String, usize>, ApiError> {
-    let mut counts = HashMap::new();
+) -> Result<JobMembership, ApiError> {
+    let mut jobs_by_client = JobMembership::new();
     let job_ids = jobs.iter().map(|job| job.id).collect::<Vec<_>>();
     for target in state
         .repo
@@ -1139,9 +1189,12 @@ async fn running_job_targets_by_client(
             "Dashboard job targets could not be loaded.",
         ))?
     {
-        *counts.entry(target.client_id).or_insert(0) += 1;
+        jobs_by_client
+            .entry(target.client_id)
+            .or_default()
+            .push(target.job_id);
     }
-    Ok(counts)
+    Ok(jobs_by_client)
 }
 
 fn build_operations(
@@ -1155,10 +1208,13 @@ fn build_operations(
     backups_truncated: bool,
     range: DashboardRange,
 ) -> DashboardOperationsView {
-    let backup_window = backups
+    let mut period = DashboardPeriodActivity::default();
+    for backup in backups
         .iter()
         .filter(|backup| timestamp_in_range(&backup.created_at, &range))
-        .collect::<Vec<_>>();
+    {
+        period.record_backup(&backup.status);
+    }
     let recent_alerts = recent_alerts(alerts, agents_by_id);
     let degraded_agents = agents
         .iter()
@@ -1192,23 +1248,10 @@ fn build_operations(
             .filter(|agent| is_degraded_agent_status(&agent.status))
             .count(),
         running_jobs,
-        backup_pending: backup_window
-            .iter()
-            .filter(|backup| backup.status == BackupRequestStatus::RequestedMetadataOnly.as_str())
-            .count(),
-        backup_completed: backup_window
-            .iter()
-            .filter(|backup| {
-                backup.status == BackupRequestStatus::ArtifactMetadataRecorded.as_str()
-            })
-            .count(),
-        backup_failed: backup_window
-            .iter()
-            .filter(|backup| {
-                let status = backup.status.to_ascii_lowercase();
-                status.contains("failed") || status.contains("error")
-            })
-            .count(),
+        backup_pending: period.backup_pending,
+        backup_completed: period.backup_completed,
+        backup_failed: period.backup_failed,
+        backup_canceled: period.backup_canceled,
         alerts_truncated,
         running_jobs_truncated,
         backups_truncated,
@@ -1603,6 +1646,42 @@ fn build_traffic_series(
     series
 }
 
+/// Home presents the highest-priority groups or the most recent dates.
+/// The full snapshot requests the entire breakdown for review and export.
+fn limit_dashboard_groups(
+    groups: &mut Vec<DashboardLabelClusterView>,
+    by: DashboardGroupBy,
+) -> bool {
+    if by == DashboardGroupBy::Status {
+        return false;
+    }
+    let summary = usize::from(by == DashboardGroupBy::Labels);
+    let count = groups.len().saturating_sub(summary);
+    if count <= DASHBOARD_TOP_CLUSTERS {
+        return false;
+    }
+    if by == DashboardGroupBy::Date {
+        groups.drain(..count - DASHBOARD_TOP_CLUSTERS);
+    } else {
+        groups.drain(DASHBOARD_TOP_CLUSTERS..count);
+    }
+    true
+}
+
+impl DashboardPeriodActivity {
+    fn record_backup(&mut self, status: &str) {
+        if status == BackupRequestStatus::RequestedMetadataOnly.as_str() {
+            self.backup_pending += 1;
+        } else if status == BackupRequestStatus::ArtifactMetadataRecorded.as_str() {
+            self.backup_completed += 1;
+        } else if status == BackupRequestStatus::ExecutionCanceled.as_str() {
+            self.backup_canceled += 1;
+        } else if status == BackupRequestStatus::ExecutionFailed.as_str() {
+            self.backup_failed += 1;
+        }
+    }
+}
+
 fn build_grouped_statistics(
     group_by: DashboardGroupBy,
     context: &DashboardGroupingContext<'_>,
@@ -1697,7 +1776,6 @@ fn build_grouped_statistics(
             .then_with(|| right.total.cmp(&left.total))
             .then_with(|| left.label.cmp(&right.label))
     });
-    clusters.truncate(DASHBOARD_TOP_CLUSTERS);
 
     if group_by == DashboardGroupBy::Labels {
         clusters.push(cluster_for_agents(
@@ -1717,7 +1795,7 @@ fn build_grouped_statistics(
 fn build_client_groups(
     agents: &[AgentView],
     alert_counts_by_client: &HashMap<String, usize>,
-    running_job_targets: &HashMap<String, usize>,
+    running_job_targets: &JobMembership,
     network_by_client: &HashMap<String, NetworkClientAggregate>,
     counts_truncated: bool,
 ) -> Vec<DashboardLabelClusterView> {
@@ -1743,14 +1821,14 @@ fn build_client_groups(
             .then_with(|| right.running_jobs.cmp(&left.running_jobs))
             .then_with(|| left.label.cmp(&right.label))
     });
-    groups.truncate(DASHBOARD_TOP_CLUSTERS);
+
     groups
 }
 
 fn build_status_groups(
     agents: &[AgentView],
     alert_counts_by_client: &HashMap<String, usize>,
-    running_job_targets: &HashMap<String, usize>,
+    running_job_targets: &JobMembership,
     network_by_client: &HashMap<String, NetworkClientAggregate>,
     counts_truncated: bool,
 ) -> Vec<DashboardLabelClusterView> {
@@ -1800,7 +1878,10 @@ fn build_date_groups(
         if let Some(timestamp) = parse_timestamp_unix(&rate.bucket_start) {
             let bucket = bucket_start(timestamp);
             let group = date_group_entry(&mut groups, bucket, counts_truncated);
-            group.total += rate.sample_count.max(0) as usize;
+            group
+                .period_activity
+                .get_or_insert_default()
+                .network_samples += rate.sample_count.max(0) as usize;
             group.rx_bps += rate.rx_bps_avg.max(0.0);
             group.tx_bps += rate.tx_bps_avg.max(0.0);
         }
@@ -1823,11 +1904,10 @@ fn build_date_groups(
         }
         if let Some(timestamp) = parse_timestamp_unix(&backup.created_at) {
             let group = date_group_entry(&mut groups, bucket_start(timestamp), counts_truncated);
-            if backup.status == BackupRequestStatus::ArtifactMetadataRecorded.as_str() {
-                group.online += 1;
-            } else {
-                group.stale += 1;
-            }
+            group
+                .period_activity
+                .get_or_insert_default()
+                .record_backup(&backup.status);
         }
     }
     for job in running_jobs {
@@ -1840,11 +1920,7 @@ fn build_date_groups(
         }
     }
 
-    let mut groups = groups.into_values().collect::<Vec<_>>();
-    if groups.len() > DASHBOARD_TOP_CLUSTERS {
-        groups.drain(0..groups.len() - DASHBOARD_TOP_CLUSTERS);
-    }
-    groups
+    groups.into_values().collect()
 }
 
 fn date_group_entry(
@@ -1857,6 +1933,7 @@ fn date_group_entry(
         .or_insert_with(|| DashboardLabelClusterView {
             label: unix_to_rfc3339(bucket),
             kind: "date".to_string(),
+            period_activity: Some(DashboardPeriodActivity::default()),
             query: None,
             total: 0,
             online: 0,
@@ -1889,7 +1966,7 @@ fn cluster_for_agents(
     query: Option<String>,
     agents: Vec<&AgentView>,
     alert_counts_by_client: &HashMap<String, usize>,
-    running_job_targets: &HashMap<String, usize>,
+    running_job_targets: &JobMembership,
     network_by_client: &HashMap<String, NetworkClientAggregate>,
     counts_truncated: bool,
 ) -> DashboardLabelClusterView {
@@ -1898,7 +1975,7 @@ fn cluster_for_agents(
     let mut revoked = 0_usize;
     let mut stale = 0_usize;
     let mut warnings = 0_usize;
-    let mut running_jobs = 0_usize;
+    let mut running_jobs = HashSet::new();
     let mut rx_bps = 0.0_f64;
     let mut tx_bps = 0.0_f64;
     for agent in &agents {
@@ -1915,10 +1992,9 @@ fn cluster_for_agents(
             .get(&agent.id)
             .copied()
             .unwrap_or_default();
-        running_jobs += running_job_targets
-            .get(&agent.id)
-            .copied()
-            .unwrap_or_default();
+        if let Some(ids) = running_job_targets.get(&agent.id) {
+            running_jobs.extend(ids.iter().copied());
+        }
         if let Some(network) = network_by_client.get(&agent.id) {
             rx_bps += network.rx_bps;
             tx_bps += network.tx_bps;
@@ -1928,6 +2004,7 @@ fn cluster_for_agents(
     DashboardLabelClusterView {
         label: label.clone(),
         kind,
+        period_activity: None,
         query: query.clone(),
         total,
         online,
@@ -1935,7 +2012,7 @@ fn cluster_for_agents(
         revoked,
         stale,
         warnings,
-        running_jobs,
+        running_jobs: running_jobs.len(),
         counts_truncated,
         rx_bps,
         tx_bps,

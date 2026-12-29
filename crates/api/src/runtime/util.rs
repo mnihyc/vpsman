@@ -6,6 +6,20 @@ use std::{
 use chrono::{DateTime, Utc};
 use vpsman_common::OutputStream;
 
+/// Search and reporting use recorded IDs, including IDs of retired hosts.
+/// Use the inventory ID length and retain case. Empty input must never
+/// mean a search of the whole fleet.
+pub(crate) fn exact_client_ids(mut ids: Vec<String>) -> Result<Vec<String>, String> {
+    if ids.iter().any(|id| {
+        id.is_empty() || id.len() > 128 || id.trim() != id || id.chars().any(char::is_control)
+    }) {
+        return Err("Supply a list of exact server IDs.".to_string());
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    Ok(ids)
+}
+
 pub(crate) fn limit_or_default(limit: Option<i64>) -> i64 {
     limit.unwrap_or(100).clamp(1, 1000)
 }

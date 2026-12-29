@@ -6289,9 +6289,11 @@ export async function installConsoleApiMock(
       };
       // Enough of the job search language for the queries the pages send:
       // words, "=", "!=", "in", "not in", "&&", "||", "!", brackets, comments.
-      // Times and lengths are not compared; every job passes those.
+      // Snapshot links supply absolute creation bounds. Relative times and
+      // lengths are left to the database contract tests.
       const jobMatchesSearch = (
         job: {
+          created_at: string;
           actor_id: string | null;
           command_type: string;
           id: string;
@@ -6380,7 +6382,13 @@ export async function installConsoleApiMock(
             return valuesOf(word).includes(wanted) === same;
           }
           if (/^[<>]=?$/.test(tokens[at] ?? "")) {
+            const op=tokens[at];
+            const bound=Date.parse(plain(tokens[at+1]));
             at += 2;
+            if(word==="created_at"&&Number.isFinite(bound)){
+              const when=Date.parse(job.created_at);
+              return op===">="?when>=bound:op==="<="?when<=bound:op===">"?when>bound:when<bound;
+            }
             return true;
           }
           return [
@@ -7270,7 +7278,7 @@ export async function installConsoleApiMock(
           latency_missed_windows: 1,
         },
       ];
-      const dashboardOverviewPayload = (requestUrl: string) => {
+      const dashboardOverviewPayload = (requestUrl: string, selected?:string[]) => {
         const params = new URL(requestUrl, window.location.href).searchParams;
         const requestedWindow = params.get("window") ?? "1d";
         const requestedGroupBy = params.get("group_by") ?? "labels";
@@ -7281,7 +7289,9 @@ export async function installConsoleApiMock(
         const scopeValue = params.get("scope_value");
         const startAt = params.get("start_at");
         const endAt = params.get("end_at");
-        const scopedAgents = agentsFixture.filter((agent) => {
+        const scopedAgents = dashboardAgents().filter((agent) => {
+          if (agent.status==="suspended") return false;
+          if(scopeKind==="clients") return selected?.includes(agent.id);
           if (scopeKind === "all" || !scopeValue) return true;
           if (scopeKind === "client") {
             return agent.id === scopeValue || agent.display_name === scopeValue;
@@ -7361,6 +7371,11 @@ export async function installConsoleApiMock(
           summary: {
             ...dashboardOverviewFixture.summary,
             ...dashboardSummaryOverrideFixture,
+            ...(scopeKind==="clients"?{
+              total:scopedAgents.length,
+              online:scopedAgents.filter(agent=>agent.status==="online").length,
+              offline:scopedAgents.filter(agent=>agent.status==="offline").length,
+            }:{}),
             running_jobs_truncated:
               dashboardCountsTruncatedFixture ||
               dashboardOverviewFixture.summary.running_jobs_truncated,
@@ -7370,7 +7385,9 @@ export async function installConsoleApiMock(
           },
           scope: {
             kind: scopeKind,
-            label:
+            client_ids:[...scopedClientIds].sort(),
+            missing_client_ids:selected?.filter(id=>!scopedClientIds.has(id))??[],
+            label:scopeKind==="clients"?"Selected servers":
               scopeKind === "all"
                 ? "All VPS"
                 : scopeKind === "provider"
@@ -7566,7 +7583,8 @@ export async function installConsoleApiMock(
           });
         }
         if (pathname === "/api/v1/dashboard/overview") {
-          return jsonResponse(dashboardOverviewPayload(url));
+          const selected=method==="POST"?await readJsonBody(input,init) as {client_ids:string[]}:null;
+          return jsonResponse(dashboardOverviewPayload(url,selected?.client_ids));
         }
         if (pathname === "/api/v1/system/dashboard") {
           return jsonResponse(systemDashboardFixture);
@@ -10547,12 +10565,15 @@ export async function installConsoleApiMock(
           // database cursors are verified against PostgreSQL in repository tests.
           const request = await readJsonBody(input, init) as {
             q?: string; limit?: number; cursor?: string | null;
+            target_client_ids?: string[];
             sort?: Array<{id:string;desc:boolean}>;
           };
           const source = (window as typeof window & {
             __vpsmanJobHistorySearchRows?: typeof jobsFixture;
           }).__vpsmanJobHistorySearchRows ?? jobsFixture;
-          const filtered = source.filter((job) => jobMatchesSearch(job, request.q ?? ""));
+          const filtered = source.filter((job) =>
+            (!request.target_client_ids || jobTargetsFor(job.id).some(target=>request.target_client_ids?.includes(target.client_id)))
+            && jobMatchesSearch(job, request.q ?? ""));
           const sort = request.sort?.length ? request.sort : [{id:"age",desc:true}];
           const keys = (job: (typeof source)[number]): Array<string | number> => sort.map((key) => {
             if (key.id === "operation") return job.command_type;

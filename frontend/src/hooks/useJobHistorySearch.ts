@@ -22,6 +22,7 @@ export function useJobHistorySearch(
   invalidation: JobDetailsInvalidationSignal | null,
   /** Conditions of the page, on top of what the person typed. */
   filterFor: (typed: string) => string | null,
+  targetClientIds?: readonly string[],
 ) {
   const [request, setRequest] = useState<ConsoleDataGridRemoteRequest | null>(null);
   const requested = useRef<ConsoleDataGridRemoteRequest | null>(null);
@@ -47,7 +48,10 @@ export function useJobHistorySearch(
   // paging goes on, and an error stays until a read succeeds.
   const asked = useRef<string | null>(null);
   const filter = filterFor(request?.query ?? "");
-  const selection = JSON.stringify([apiToken?.epoch, enabled, filter, request, pageIndex]);
+  const targetKey = targetClientIds === undefined ? null : JSON.stringify([...targetClientIds].sort());
+  const targetIds = useMemo(() => targetKey===null?undefined:JSON.parse(targetKey) as string[],[targetKey]);
+  const filterKey=JSON.stringify([filter,targetKey]);
+  const selection = JSON.stringify([apiToken?.epoch, enabled, filterKey, request, pageIndex]);
   const desiredSelection = useRef(selection);
   desiredSelection.current = selection;
 
@@ -75,16 +79,18 @@ export function useJobHistorySearch(
   }, [refresh]);
 
   // Another filter is another list: its pages start over.
-  const filtered = useRef(filter);
+  const filtered = useRef(filterKey);
   useEffect(() => {
-    if (filtered.current === filter) return;
-    filtered.current = filter;
+    if (filtered.current === filterKey) return;
+    filtered.current = filterKey;
+    setRows([]);
+    setTotal(0);
     generation.current += 1;
     active.current?.abort();
     cursors.current = [null];
     setPageIndex(0);
     setNextCursor(null);
-  }, [filter]);
+  }, [filterKey]);
 
   useEffect(() => {
     generation.current += 1;
@@ -139,6 +145,7 @@ export function useJobHistorySearch(
         active.current = controller;
         try {
           const page = await apiPost<JobSearchPage>("/api/v1/jobs/search", apiToken, {
+            target_client_ids: targetIds,
             q: composeJobQuery(request.query, [filter]), sort: request.sorting, limit: request.pageSize,
             cursor: cursors.current[pageIndex] ?? null,
           }, controller.signal);
@@ -174,7 +181,7 @@ export function useJobHistorySearch(
       });
     }, typing ? SEARCH_TYPING_DELAY_MS : 0);
     return () => window.clearTimeout(timer);
-  }, [selection, apiToken, enabled, filter, request, pageIndex, recentJobs, invalidation?.generation, refreshVersion, onPageChange]);
+  }, [selection, apiToken, enabled, filter,targetIds, request, pageIndex, recentJobs, invalidation?.generation, refreshVersion, onPageChange]);
 
   useEffect(() => {
     if (!enabled || !apiToken || fields.length) return;

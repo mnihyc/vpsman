@@ -18,6 +18,7 @@ pub(crate) struct DashboardOverviewView {
     pub(crate) resource_curve: DashboardResourceCurveView,
     pub(crate) network: DashboardNetworkView,
     pub(crate) label_clusters: Vec<DashboardLabelClusterView>,
+    pub(crate) groups_truncated: bool,
     pub(crate) drilldowns: Vec<DashboardDrilldownView>,
 }
 
@@ -28,6 +29,10 @@ pub(crate) struct DashboardScopeView {
     pub(crate) label: String,
     pub(crate) query: Option<String>,
     pub(crate) matched_clients: usize,
+    /// Exact membership used by the report. A historical ID may have no
+    /// visible inventory record and is kept out of the aggregates.
+    pub(crate) client_ids: Vec<String>,
+    pub(crate) missing_client_ids: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -95,6 +100,7 @@ pub(crate) struct DashboardOperationsView {
     pub(crate) backup_pending: usize,
     pub(crate) backup_completed: usize,
     pub(crate) backup_failed: usize,
+    pub(crate) backup_canceled: usize,
     pub(crate) alerts_truncated: bool,
     pub(crate) running_jobs_truncated: bool,
     pub(crate) backups_truncated: bool,
@@ -196,8 +202,19 @@ pub(crate) struct DashboardTrafficSeriesView {
     pub(crate) drilldown: DashboardDrilldownView,
 }
 
+#[derive(Clone, Debug, Default, Serialize)]
+pub(crate) struct DashboardPeriodActivity {
+    pub(crate) network_samples: usize,
+    pub(crate) backup_completed: usize,
+    pub(crate) backup_pending: usize,
+    pub(crate) backup_failed: usize,
+    pub(crate) backup_canceled: usize,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct DashboardLabelClusterView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) period_activity: Option<DashboardPeriodActivity>,
     pub(crate) label: String,
     pub(crate) kind: String,
     pub(crate) query: Option<String>,

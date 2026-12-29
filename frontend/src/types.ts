@@ -119,6 +119,7 @@ export type DashboardScopeKind =
   | "tag"
   | "country"
   | "provider"
+  | "clients"
   | "client";
 
 export type DashboardResourceMetric = "cpu_load" | "memory_used" | "disk_free";
@@ -143,6 +144,7 @@ export type DashboardOverviewRecord = {
   resource_curve: DashboardResourceCurveRecord;
   network: DashboardNetworkRecord;
   label_clusters: DashboardLabelClusterRecord[];
+  groups_truncated?: boolean;
   drilldowns: DashboardDrilldownRecord[];
 };
 
@@ -282,6 +284,8 @@ export type DashboardScopeRecord = {
   label: string;
   query: string | null;
   matched_clients: number;
+  client_ids?: string[];
+  missing_client_ids?: string[];
 };
 
 export type DashboardTimeRangeRecord = {
@@ -342,6 +346,7 @@ export type DashboardOperationsRecord = {
   backup_pending: number;
   backup_completed: number;
   backup_failed: number;
+  backup_canceled?: number;
   alerts_truncated: boolean;
   running_jobs_truncated: boolean;
   backups_truncated: boolean;
@@ -428,6 +433,13 @@ export type DashboardTrafficSeriesRecord = DashboardTrafficClientRecord & {
 };
 
 export type DashboardLabelClusterRecord = {
+  period_activity?: {
+    network_samples: number;
+    backup_completed: number;
+    backup_pending: number;
+    backup_failed: number;
+    backup_canceled: number;
+  };
   label: string;
   kind: string;
   query: string | null;

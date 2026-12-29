@@ -33,6 +33,7 @@ export function RecentJobs({
   const { error, jobs, reload } = useRecentJobs(
     composeJobQuery("", [serverCondition(serverId), withoutBackgroundSteps()]),
     SHOWN,
+    serverId,
   );
   const results = useServerResults(jobs ?? NO_JOBS, serverId);
   return (
