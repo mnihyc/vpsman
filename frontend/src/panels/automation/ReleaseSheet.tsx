@@ -1,5 +1,9 @@
 import { ChevronDown } from "lucide-react";
-import { rollBackRun, switchBuildRun } from "../../agentUpdates/agentBuilds";
+import {
+  downloadBuildRun,
+  rollBackRun,
+  switchBuildRun,
+} from "../../agentUpdates/agentBuilds";
 import { LazyDetails } from "../../components/RequestDetails";
 import { useConsole } from "../../console/ConsoleContext";
 import { formatByteCount } from "../../telemetryMetrics";
@@ -26,6 +30,13 @@ export function ReleaseSheet({
         release && (
           <Menu
             items={[
+              {
+                label: "Download this build",
+                description:
+                  "Provide its HTTPS address. The file hash is already set.",
+                disabledReason: permissions.runJobs ? null : NO_RUN,
+                onSelect: () => openRun(downloadBuildRun(release)),
+              },
               {
                 description: "For servers that have downloaded this build",
                 disabledReason: permissions.runJobs ? null : NO_RUN,
@@ -109,5 +120,7 @@ export function ReleaseSheet({
 }
 
 function hash(label: string, value: string | null) {
-  return value ? { label, value: <CopyValue label={label} value={value} /> } : null;
+  return value
+    ? { label, value: <CopyValue label={label} value={value} /> }
+    : null;
 }

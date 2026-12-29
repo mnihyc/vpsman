@@ -53,7 +53,7 @@ const MORE_KINDS: ReadonlyArray<{
   { detail: "Who is logged in", kind: "users", label: "List users" },
   { detail: "Start, stop or read a supervised one", kind: "managed-process", label: "Managed process" },
   { detail: "Find, download and switch to a new build", kind: "agent-check", label: "Update agent" },
-  { detail: "Download one exact build", kind: "agent-install", label: "Install agent build" },
+  { detail: "Keep one exact build ready to switch to", kind: "agent-install", label: "Download agent build" },
   { detail: "Use a build that is already there", kind: "agent-switch", label: "Switch agent build" },
   { detail: "Put the previous build back", kind: "agent-roll-back", label: "Roll back agent" },
   { detail: "Fill in older traffic", kind: "vnstat", label: "Import vnStat traffic" },

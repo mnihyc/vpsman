@@ -85,7 +85,7 @@ function readStream(
     };
   }
   const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
-  const shown = id === "status" ? readableJson(text) : cleanTerminalText(text);
+  const shown = id === "status" ? readableJson(text, parts) : cleanTerminalText(text);
   return {
     ...base,
     note: deleted
@@ -187,10 +187,21 @@ function isBinary(bytes: Uint8Array): boolean {
   return bytes.subarray(0, 8_192).includes(0);
 }
 
-function readableJson(text: string): string {
+function readableJson(text: string, parts: readonly Uint8Array[]): string {
   try {
     return JSON.stringify(JSON.parse(text), null, 2);
   } catch {
+    // A check, download, switch and verified restart are separate records,
+    // each a complete object. Preserve the order and all fields.
+    if (parts.length > 1) {
+      try {
+        const records = parts.map((part) => JSON.parse(new TextDecoder().decode(part)));
+        if (records.every((record) => record && typeof record === "object" && !Array.isArray(record)))
+          return JSON.stringify(records, null, 2);
+      } catch {
+        // Plain status lines or incomplete data remain readable as sent.
+      }
+    }
     return text;
   }
 }

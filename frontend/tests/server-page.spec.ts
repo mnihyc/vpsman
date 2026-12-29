@@ -352,7 +352,7 @@ test("activity shows jobs, alerts with their rules, and everything else", async 
   page,
 }) => {
   await openConsole(page, `#/server/${SFO}/activity`);
-  await expect(page.getByText("Install agent build").first()).toBeVisible();
+  await expect(page.getByText("Download agent build").first()).toBeVisible();
   await page.getByRole("button", { exact: true, name: "Alerts" }).click();
   await expect(page).toHaveURL(/\?show=alerts#/);
   await expect(section(page, "Rules that watch this server")).toContainText(

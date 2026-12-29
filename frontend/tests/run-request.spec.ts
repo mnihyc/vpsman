@@ -251,9 +251,9 @@ test("the confirm button warns only when something is replaced or removed", () =
   expect(
     isDangerous({ ...push, existing_policy: "skip" } as JobOperation),
   ).toBe(false);
-  expect(isDangerous({ type: "agent_update_check" } as JobOperation)).toBe(
-    false,
-  );
+  // Missing flags use the wire defaults (switch and restart).
+  expect(isDangerous({ type: "agent_update_check" })).toBe(true);
+  expect(isDangerous({ type: "agent_update_check", activate: false, restart_agent: false })).toBe(false);
   expect(
     isDangerous({ activate: true, type: "agent_update_check" } as JobOperation),
   ).toBe(true);

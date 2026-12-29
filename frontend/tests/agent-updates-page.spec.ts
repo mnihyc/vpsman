@@ -39,10 +39,12 @@ test("updates the agents that are behind, and never all by itself", async ({
     await expect(list.getByText(group, { exact: true })).toBeVisible();
   }
 
-  // Without a selection the Run page asks for the servers.
-  await page
-    .getByRole("button", { exact: true, name: "Update agents" })
-    .click();
+  // A full fleet review and a blank Run form are both available.
+  await expect(
+    page.getByRole("button", { name: "Update agents (7 matches)" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "More update options" }).click();
+  await page.getByRole("menuitem", { name: /Choose servers in Run/ }).click();
   await expect(page).toHaveURL(/#\/run$/);
   const form = page.getByRole("form", { name: "Run" });
   await expect(form).toContainText("Choose servers");
@@ -82,6 +84,98 @@ test("updates the agents that are behind, and never all by itself", async ({
     selector_expression: "id:v-105 || id:v-106",
     target_client_ids: ["v-105", "v-106"],
   });
+});
+
+test("all search matches go straight to review, including other pages", async ({
+  page,
+}) => {
+  const fleet = fleetOf(42).map((server, index) => ({
+    ...server,
+    internal_build_number: index < 38 ? 7312 : 9000,
+  }));
+  await openAt(page, "#/automation/agent-updates", {
+    agentListOverride: fleet as never,
+  });
+  await unlockPrivilegeFromTop(page);
+  const search = page.getByPlaceholder("Filter by server or build");
+  await search.fill("unknown-does-not-exist");
+  await expect(
+    page.getByRole("button", { name: "Update agents (0 matches)" }),
+  ).toBeDisabled();
+  await search.fill("7312");
+  await page
+    .getByRole("button", { name: "Update agents (38 matches)" })
+    .click();
+  const review = page.getByRole("dialog", {
+    name: "Update the agent on 36 servers?",
+  });
+  await expect(review).toContainText("All at once");
+  await expect(review).toContainText("suspended, left out");
+  await expect(review).toContainText("never connected, left out");
+  await expect(review).toContainText("offline, so the job waits");
+  expect(await submittedJobs(page)).toHaveLength(0);
+  await review
+    .getByRole("button", { name: "Update the agent on 36 servers" })
+    .click();
+  await expect.poll(() => submittedJobs(page)).toHaveLength(1);
+  const [job] = await submittedJobs(page);
+  expect(job.target_client_ids).toEqual(
+    fleet
+      .slice(0, 38)
+      .filter(({ status }) => status !== "suspended" && status !== "never")
+      .map(({ id }) => id)
+      .sort(),
+  );
+  expect(job.rollout).toBeNull();
+});
+
+test("recent updates and the options menu follow the selection before the search", async ({
+  page,
+}) => {
+  await openAt(page, "#/automation/agent-updates", {
+    agentListOverride: FLEET as never,
+  });
+  await page
+    .getByLabel("Select Agent builds row v-105", { exact: true })
+    .check();
+  await answerWith(
+    page,
+    { method: "POST", path: /jobs\/search$/ },
+    { status: 200, body: { rows: [] } },
+  );
+  await page.getByRole("button", { name: "Recent updates" }).click();
+  const recent = page.getByRole("dialog", {
+    name: "Recent updates on 1 server",
+  });
+  await expect(recent).toContainText("No updates on these servers yet.");
+  expect((await answeredBodies(page))[0]).toMatchObject({
+    target_client_ids: ["v-105"],
+  });
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "More update options" }).click();
+  await page.getByRole("menuitem", { name: /^Update options/ }).click();
+  const form = page.getByRole("form", { name: "Run" });
+  await expect(form).toContainText("sfo-edge-05");
+  await expect(form).not.toContainText("sin-edge-06");
+  await form.getByRole("button", { name: "Use server settings" }).click();
+  await expect(form.getByLabel("Where to look")).toHaveValue("");
+  await form.getByRole("button", { name: "Review run on 1 server" }).click();
+  await fillUnlockDialog(page);
+  const review = page.getByRole("dialog", {
+    name: "Update the agent on 1 server?",
+  });
+  await expect(review).toContainText("The address set on each server");
+  await review
+    .getByRole("button", { name: "Update the agent on 1 server" })
+    .click();
+  await expect.poll(() => submittedJobs(page)).toHaveLength(1);
+  const [job] = await submittedJobs(page);
+  expect(job.operation).toEqual({
+    type: "agent_update_check",
+    activate: true,
+    restart_agent: true,
+  });
+  expect(job.target_client_ids).toEqual(["v-105"]);
 });
 
 test("one selected server updates directly, even with a case variant in the fleet", async ({
@@ -296,6 +390,20 @@ test("registers a build without installing it anywhere", async ({ page }) => {
   expect(await submittedJobs(page)).toHaveLength(0);
 });
 
+test("download from the registry carries the file hash but no address or earlier draft", async ({
+  page,
+}) => {
+  await openAt(page, "#/automation/agent-updates/releases");
+  await page.getByRole("link", { name: "vpsman-agent 0.1.0" }).click();
+  await page.getByRole("button", { name: "Use on servers" }).click();
+  await page.getByRole("menuitem", { name: /Download this build/ }).click();
+  const form = page.getByRole("form", { name: "Run" });
+  await expect(form.getByLabel("Download from")).toHaveValue("");
+  await expect(form.getByLabel("SHA-256")).toHaveValue("d".repeat(64));
+  await expect(form).toContainText("Choose servers");
+  expect(await submittedJobs(page)).toEqual([]);
+});
+
 test("a registered build leads to a run that names it", async ({ page }) => {
   await openAt(page, "#/automation/agent-updates/releases");
   await page
@@ -317,4 +425,134 @@ test("a registered build leads to a run that names it", async ({ page }) => {
   const form = page.getByRole("form", { name: "Run" });
   await expect(form.getByLabel(/SHA-256/)).toHaveValue("d".repeat(64));
   await expect(form).toContainText("Choose servers");
+});
+
+const UPDATE_JOB = "24242424-aaaa-4bbb-8ccc-dddddddddddd";
+const updateDigest = "ab".repeat(32);
+const receipt = (activated: boolean) => {
+  const id = "agent-sfo-01";
+  const now = new Date().toISOString();
+  const events = [
+    {
+      type: "agent_update_check",
+      status: "staging",
+      current_version: "0.5.44",
+      candidate_version: "0.6.0",
+      asset: "vpsman-agent-linux-x86_64-musl",
+      version_url: "https://updates.example/version.json",
+    },
+    {
+      type: "agent_update",
+      status: "staged",
+      size_bytes: 14336000,
+      staged_path: "/opt/vpsman-agent.next",
+      sha256_hex: updateDigest,
+    },
+    ...(activated
+      ? [
+          {
+            type: "agent_update_activation",
+            status: "activated_pending_restart",
+            restart: "self_restart_requested",
+          },
+          {
+            type: "agent_update_activation_heartbeat",
+            status: "completed",
+            code: "agent_update_restart_heartbeat_verified",
+            artifact_sha256_hex: updateDigest,
+            staged_sha256_hex: updateDigest,
+          },
+        ]
+      : []),
+  ];
+  return {
+    jobsOverride: [
+      {
+        id: UPDATE_JOB,
+        actor_id: null,
+        privileged: true,
+        source_schedule_id: null,
+        command_type: "agent_update_check",
+        payload_hash: "1".repeat(64),
+        target_count: 1,
+        created_at: now,
+        completed_at: now,
+        max_timeout_secs: 300,
+        status: "completed" as const,
+      },
+    ],
+    jobRequestsOverride: {
+      [UPDATE_JOB]: {
+        operation: {
+          type: "agent_update_check",
+          activate: activated,
+          restart_agent: activated,
+        },
+      },
+    },
+    jobTargetsOverride: {
+      [UPDATE_JOB]: [
+        {
+          status: "completed" as const,
+          client_id: id,
+          job_id: UPDATE_JOB,
+          display_name: id,
+          started_at: now,
+          completed_at: now,
+          exit_code: 0,
+          message: activated
+            ? "agent update activation heartbeat verified after restart"
+            : "agent_update: staged",
+        },
+      ],
+    },
+    jobOutputsOverride: {
+      [UPDATE_JOB]: events.map((event, seq) => ({
+        client_id: id,
+        job_id: UPDATE_JOB,
+        seq,
+        stream: "status",
+        data_base64: btoa(JSON.stringify(event)),
+        done: seq === events.length - 1,
+        exit_code: seq === events.length - 1 ? 0 : null,
+      })),
+    },
+  };
+};
+
+test("a verified restart reports the installed identity and keeps the separate steps readable", async ({
+  page,
+}) => {
+  await openAt(page, `#/job/${UPDATE_JOB}`, receipt(true));
+  await expect(
+    page.getByRole("heading", { name: /Update and restart agent/ }),
+  ).toBeVisible();
+  const result = page.locator(".jobResult");
+  await expect(result).toContainText("Restarted with the verified build");
+  await expect(result).toContainText("0.5.44");
+  await expect(result).toContainText("0.6.0");
+  await expect(result).toContainText("Verified SHA-256");
+  await expect(result).toContainText(updateDigest);
+  await expect(
+    result.getByRole("button", { name: /Switch this server/ }),
+  ).toHaveCount(0);
+  await result.getByText("All values").click();
+  await expect(result).toContainText("/opt/vpsman-agent.next");
+  await expect(result.locator(".jobData table")).toHaveCount(0);
+  expect(await pageProblems(page)).toEqual([]);
+});
+
+test("a downloaded build is pinned to the original server and file for activation", async ({
+  page,
+}) => {
+  await openAt(page, `#/job/${UPDATE_JOB}`, receipt(false));
+  const result = page.locator(".jobResult");
+  await expect(result).toContainText("Downloaded, ready to switch");
+  await result.getByRole("button", { name: /Switch this server/ }).click();
+  await expect(page).toHaveURL(/#\/run$/);
+  const form = page.getByRole("form", { name: "Run" });
+  await expect(form.getByLabel("SHA-256")).toHaveValue(updateDigest);
+  await expect(form).toContainText("edge-sfo-01");
+  await expect(form).not.toContainText("core-fra-02");
+  expect(await submittedJobs(page)).toEqual([]);
 });

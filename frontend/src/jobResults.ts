@@ -1,7 +1,7 @@
 import { cleanTerminalText } from "./jobOutput";
 import {
   targetIsFinal,
-  targetReason,
+  targetDetail,
   targetStatusLook,
   type StateLook,
 } from "./jobLabels";
@@ -49,7 +49,7 @@ export function groupResults(
     const look = targetStatusLook(target.status, {
       offline: isOffline(target.client_id),
     });
-    const reason = targetReason(target);
+    const reason = targetDetail(target);
     // An error line helps explain a failure, but cannot prove two results
     // are equal. Keep the comparison identity whenever it is available.
     const error = errors.get(target.client_id);

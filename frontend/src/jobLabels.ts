@@ -25,9 +25,9 @@ export type StateLook = {
 const JOB_TYPE_LABELS: Record<GeneratedJobCommandType, string> = {
   agent_restart: "Restart agent",
   agent_stop: "Stop agent",
-  agent_update: "Install agent build",
+  agent_update: "Download agent build",
   agent_update_activate: "Switch to new agent",
-  agent_update_check: "Check for agent update",
+  agent_update_check: "Agent update",
   agent_update_rollback: "Roll back agent",
   backup: "Backup",
   config_read: "Read agent settings",
@@ -188,6 +188,12 @@ const REASONS: ReadonlyArray<readonly [code: string, sentence: string]> = [
   ["target agent lacks restore capability", "The agent there may not restore files"],
   ["target agent lacks process limit capability", "The agent there cannot limit processes"],
   ["target agent lacks root runtime network capability", "The agent there cannot change the network"],
+  ["agent_update_check: asset_missing", "The release has no agent for this architecture"],
+  ["agent_update_check: unsupported_arch", "This agent does not support updates on its architecture"],
+  ["agent_update_check: downgrade_blocked", "The available build is older than the running one"],
+  ["agent_update_check: version_not_orderable", "The running version and release version could not be compared"],
+  ["agent update activation heartbeat reported artifact hash", "The agent reconnected with a different build"],
+  ["registered agent update artifact missing", "The build selected for this server is not registered"],
   ["agent_update_release_missing", "This agent build is not registered as a release"],
   ["agent_update_release_unavailable", "The agent release could not be checked"],
   ["agent_update_restart_missing_heartbeat", "The agent did not come back after the update"],
@@ -243,6 +249,29 @@ type TargetReasonInput = {
   message?: string | null;
   status: string;
 };
+
+/** Update receipts are useful even for a successful job. The server may
+ * already be current or still need the operator to activate its download. */
+export function targetDetail(target: TargetReasonInput): string | null {
+  if (target.status === "running" && target.message === "Waiting for the updated agent to reconnect") {
+    return target.message;
+  }
+  if (target.status !== "completed") return targetReason(target);
+  switch (target.message) {
+    case "agent_update_check: current":
+      return "Already up to date";
+    case "agent_update: staged":
+      return "Downloaded, ready to switch";
+    case "agent_update_activation: activated_pending_restart":
+      return "Installed, restart not verified";
+    case "agent_update_rollback: rolled_back_pending_restart":
+      return "Previous build restored, restart required";
+    case "agent update activation heartbeat verified after restart":
+      return "Restarted with the verified build";
+    default:
+      return null;
+  }
+}
 
 /**
  * Why a server did not succeed, in one line, or null when there is nothing to

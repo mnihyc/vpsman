@@ -26,8 +26,9 @@ tag-derived version that appears in `version.json`, so an agent reports
 ## Update a selection now
 
 Select servers in **All servers** or **Automation > Agent updates** and use
-**Update agents**. The final review defaults to installing a newer build and
-restarting the agent, with all selected targets together. Use **Update options**
+**Update agents** or **Update selected**. The final review defaults to
+installing a newer build and restarting the agent, with all selected
+targets together. Use **Update options**
 for another manifest or **Set up stages** for an optional rollout. Automatic
 checks remain an independent setting.
 
@@ -150,14 +151,27 @@ Select one or more servers in **Automation > Agent updates** or **Servers**.
 Choose **Update agent** or **Update agents**, unlock if prompted, then check
 the servers and confirm. The default checks the latest GitHub release,
 installs a newer build when available and restarts the agent. Restarting
-interrupts work and terminals on that server. With no selection, the console
-opens **Run** and asks you to choose servers.
+interrupts work and terminals on that server.
+
+On **Agent updates** you can also search by server or build. With no checked
+rows, **Update agents** names the number of matches across all pages.
+The review lists eligible servers, offline servers that will wait, and any
+exclusions. An explicit selection takes precedence over search. **Recent
+updates** follows the same scope. To enter a different selector, use
+**More update options > Choose servers in Run**.
+
+After automatic restart the job waits for the agent to reconnect with the
+approved file. The result shows the previous version, candidate, file size
+and verified hash when reported. **All values** keeps the original steps.
+The result distinguishes an already current installation from a verified
+restart. A downloaded build can be activated later on that same server.
 
 Fresh updates, build switches and rollbacks default to **All at once**.
 For a gradual update, choose **Set up stages** in the multi-server review,
 then select the first server, batch size and pause policy. **Update options**
 opens the same selected servers in **Run** for a different manifest, restart
-choice or time limit. You can change the order under **Options** before
+choice or time limit. **Use server settings** checks the source configured
+on each agent. Editing an existing job preserves that choice. You can change the order under **Options** before
 confirming. **Run again** keeps the original order when the selection still
 supports it. Choose **Run all at once instead** to drop the stages, or
 **Change it first** to edit the order.
@@ -185,10 +199,12 @@ behavior.
 
 Manual update jobs download from the supplied external HTTPS URL, verify
 SHA-256, stage the binary, and create local rollback material. Use **Run >
-Install agent build** or the CLI when the operator wants to pin an exact
+Download agent build** or the CLI when the operator wants to pin an exact
 artifact URL and digest instead of using the release manifest. The release
 registry stores URL hashes for admission/audit and does not expose raw artifact
-URLs back into Run.
+URLs back into Run. **Use on servers > Download this build** fills in the
+registered file hash. Enter the HTTPS address. **Switch servers to it**
+applies to agents with that file already downloaded.
 
 ```sh
 cargo run -p vpsctl -- agent-update \

@@ -389,7 +389,7 @@ test.describe("Run", () => {
     await openAt(page, "#/run");
     await unlockPrivilegeFromTop(page);
     await page.getByRole("button", { name: "More", exact: true }).click();
-    await page.getByRole("menuitem", { name: /^Install agent build/ }).click();
+    await page.getByRole("menuitem", { name: /^Download agent build/ }).click();
     await page
       .getByLabel("Download from")
       .fill("https://updates.example/vpsman-agent");
@@ -401,8 +401,8 @@ test.describe("Run", () => {
     await expect(
       where.getByRole("button", { name: "Skip them" }),
     ).toBeVisible();
-    const review = await openReview(page, /^Install this agent build on/);
-    await review.getByRole("button", { name: /^Install this agent/ }).click();
+    const review = await openReview(page, /^Download this agent build on/);
+    await review.getByRole("button", { name: /^Download this agent/ }).click();
     await expect(page).toHaveURL(/#\/job\//);
     expect((await submittedJobs(page))[0]).toMatchObject({
       command: "agent_update",

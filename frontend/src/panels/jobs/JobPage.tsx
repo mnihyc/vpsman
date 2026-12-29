@@ -235,7 +235,7 @@ export function JobPage({ jobId }: { jobId: string }) {
           </div>
           {wide ? (
             shown && (
-              <ServerResult jobId={jobId} target={shown}>
+              <ServerResult job={job} target={shown}>
                 {waitsFor(shown)}
               </ServerResult>
             )
@@ -248,7 +248,7 @@ export function JobPage({ jobId }: { jobId: string }) {
               title={chosen && <ServerLink id={chosen.client_id} />}
             >
               {chosen && (
-                <ServerResult jobId={jobId} named={false} target={chosen}>
+                <ServerResult job={job} named={false} target={chosen}>
                   {waitsFor(chosen)}
                 </ServerResult>
               )}
@@ -258,7 +258,7 @@ export function JobPage({ jobId }: { jobId: string }) {
       ) : (
         <ServerResult
           footer={<JobFacts job={job} />}
-          jobId={jobId}
+          job={job}
           target={targets[0]}
         />
       )}

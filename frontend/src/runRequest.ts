@@ -52,7 +52,7 @@ export function isDangerous(operation: JobOperation): boolean {
     case "restore_rollback":
       return true;
     case "agent_update_check":
-      return Boolean(operation.activate || operation.restart_agent);
+      return operation.activate !== false || operation.restart_agent === true;
     case "file_copy":
     case "file_rename":
       return Boolean(operation.overwrite);

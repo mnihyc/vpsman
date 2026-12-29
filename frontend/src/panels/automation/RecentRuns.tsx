@@ -16,6 +16,7 @@ export function RecentRuns({
   query,
   runsStarted = 0,
   showType = false,
+  targetClientIds,
 }: {
   empty?: string;
   /** Why no job exists although a run was due. */
@@ -24,35 +25,45 @@ export function RecentRuns({
   /** Goes up when a run was started here, which is then shown at once. */
   runsStarted?: number;
   showType?: boolean;
+  targetClientIds?: readonly string[];
 }) {
   const { jobHref } = useNavigation();
-  const { error, jobs, reload } = useRecentJobs(query, RUNS_SHOWN);
+  const { error, jobs, reload } = useRecentJobs(
+    query,
+    RUNS_SHOWN,
+    targetClientIds,
+  );
   useEffect(() => {
     if (runsStarted > 0) reload();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `reload` is new on every render
   }, [runsStarted]);
-  if (!jobs) {
-    return error ? (
-      <Notice
-        action={
-          <Button onClick={reload} size="sm">
-            Try again
-          </Button>
-        }
-        title="Cannot load the recent runs"
-        tone="bad"
-      >
-        {error}
-      </Notice>
-    ) : (
-      <LoadingRows label="Loading recent runs" rows={3} />
-    );
-  }
+  const problem = error && (
+    <Notice
+      action={
+        <Button onClick={reload} size="sm">
+          Try again
+        </Button>
+      }
+      title={
+        jobs
+          ? "Could not refresh the recent runs"
+          : "Cannot load the recent runs"
+      }
+      tone="bad"
+    >
+      {error}
+    </Notice>
+  );
+  if (!jobs)
+    return problem || <LoadingRows label="Loading recent runs" rows={3} />;
   if (jobs.length === 0) {
-    return <p className="muted">{failure ? `${failure}.` : empty}</p>;
+    return (
+      problem || <p className="muted">{failure ? `${failure}.` : empty}</p>
+    );
   }
   return (
     <div className="listRows">
+      {problem}
       {jobs.map((job) => {
         const look = jobStatusLook(job.status);
         return (
@@ -69,6 +80,7 @@ export function RecentRuns({
               <span className="muted">
                 {showType && `${jobTypeLabel(job.command_type)}, `}
                 {serverCount(job.target_count)}
+                {targetClientIds && job.target_count > 1 && " total"}
               </span>
             }
           />

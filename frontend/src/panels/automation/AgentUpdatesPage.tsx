@@ -1,5 +1,5 @@
-import { Plus } from "lucide-react";
-import { useMemo, useState } from "react";
+import { ChevronDown, Plus } from "lucide-react";
+import { useMemo } from "react";
 import { agentDisplayState, type ServerState } from "../../agentDisplayState";
 import {
   buildGroups,
@@ -7,6 +7,7 @@ import {
   buildOf,
   buildSummary,
   rollBackRun,
+  updateAgentsRun,
 } from "../../agentUpdates/agentBuilds";
 import { registrationRule } from "../../agentUpdates/releaseDraft";
 import { useAgentUpdate } from "../../agentUpdates/useAgentUpdate";
@@ -19,10 +20,16 @@ import { useRecordById } from "../../hooks/useRecordById";
 import { useConsole } from "../../console/ConsoleContext";
 import { NoServers } from "../../console/NoServers";
 import { useNavigation, useServers } from "../../console/navigation";
-import { agentMay } from "../../runTargets";
+import { agentMay, serverCount } from "../../runTargets";
 import { formatByteCount } from "../../telemetryMetrics";
 import type { AgentUpdateReleaseRecord, AgentView } from "../../types";
-import { Button, Segmented } from "../../ui/controls";
+import {
+  Button,
+  ButtonGroup,
+  IconButton,
+  Menu,
+  Segmented,
+} from "../../ui/controls";
 import { Empty, LoadingRows, Notice, Status, Time } from "../../ui/display";
 import { Sheet } from "../../ui/overlays";
 import { PageActions, PageSummary } from "../../ui/page";
@@ -66,7 +73,6 @@ function AgentBuilds() {
   const { openServer, route, serverHref, setTab } = useNavigation();
   const { name } = useServers();
   const { updateAgents, dialog } = useAgentUpdate();
-  const [selected, setSelected] = useState<AgentView[]>([]);
   const groups = useMemo(() => buildGroups(scope.agents), [scope.agents]);
   const groupOf = useMemo(
     () =>
@@ -120,22 +126,92 @@ function AgentBuilds() {
       action.label === "Update agents" ? "Update agent" : "Roll back agent",
   }));
 
+  function renderActions(matching: AgentView[], selected: AgentView[]) {
+    const chosen = selected.length ? selected : matching;
+    const all =
+      !selected.length &&
+      !scope.active &&
+      matching.length === scope.agents.length;
+    const targets = all ? undefined : chosen.map((server) => server.id);
+    const reason = !permissions.runJobs
+      ? NO_RUN
+      : !chosen.length && "No matching servers";
+    return (
+      <>
+        <PageActions>
+          <Button onClick={() => setTab("jobs")}>Recent updates</Button>
+          <ButtonGroup label="Agent updates">
+            <Button
+              disabledReason={reason}
+              onClick={() => updateAgents(chosen)}
+              tooltip={
+                !selected.length && "Review every match, including other pages"
+              }
+              variant="primary"
+            >
+              {selected.length
+                ? "Update selected"
+                : `Update agents (${chosen.length} ${chosen.length === 1 ? "match" : "matches"})`}
+            </Button>
+            <Menu
+              label="More update options"
+              items={[
+                {
+                  label: "Update options",
+                  description: `Change the source, restart or order on ${serverCount(chosen.length)}`,
+                  disabledReason: reason || null,
+                  onSelect: () => openRun(updateAgentsRun(chosen)),
+                },
+                {
+                  label: "Choose servers in Run",
+                  description: "Start with a different selection or expression",
+                  disabledReason: permissions.runJobs ? null : NO_RUN,
+                  onSelect: () => updateAgents([]),
+                },
+              ]}
+              trigger={
+                <IconButton
+                  icon={ChevronDown}
+                  label="More update options"
+                  variant="primary"
+                />
+              }
+            />
+          </ButtonGroup>
+        </PageActions>
+        <Sheet
+          onClose={() => setTab(null)}
+          open={route.tab === "jobs"}
+          title={
+            all
+              ? "Recent updates"
+              : `Recent updates on ${serverCount(chosen.length)}`
+          }
+        >
+          <RecentRuns
+            empty={
+              all
+                ? "No agent update jobs yet."
+                : "No updates on these servers yet."
+            }
+            query="type in [agent_update, agent_update_activate, agent_update_check, agent_update_rollback, scheduled_agent_update, scheduled_agent_update_activate, scheduled_agent_update_check, scheduled_agent_update_rollback]"
+            showType
+            targetClientIds={targets}
+          />
+        </Sheet>
+      </>
+    );
+  }
+
   return (
     <>
       {dialog}
       <PageSummary>{buildSummary(groups)}</PageSummary>
-      <PageActions>
-        <Button onClick={() => setTab("jobs")}>Recent updates</Button>
-        <Button
-          disabledReason={!permissions.runJobs && NO_RUN}
-          onClick={() => updateAgents(selected)}
-          variant="primary"
-        >
-          {selected.length ? "Update selected" : "Update agents"}
-        </Button>
-      </PageActions>
       <ConsoleDataGrid
-        actions={selected.length === 1 ? rowActions : actions}
+        actions={actions.map((action) => ({
+          ...action,
+          hidden: (servers) => servers.length === 1,
+        }))}
         columns={serverColumns(name)}
         defaultSorting={[{ desc: false, id: "server" }]}
         empty={<NoServers />}
@@ -158,7 +234,7 @@ function AgentBuilds() {
         itemLabel="servers"
         loading={!dashboard.fleetCoreEvidenceAvailable}
         onOpenRow={(server) => openServer(server.id)}
-        onSelectionChange={setSelected}
+        renderMatchingActions={renderActions}
         rowActions={rowActions}
         rowHref={(server) => serverHref(server.id)}
         rows={groups.flatMap((group) => group.servers)}
@@ -167,17 +243,6 @@ function AgentBuilds() {
         title="Agent builds"
         toolbarActions={<ViewSwitch value="servers" />}
       />
-      <Sheet
-        onClose={() => setTab(null)}
-        open={route.tab === "jobs"}
-        title="Recent updates"
-      >
-        <RecentRuns
-          empty="No agent has been updated from here yet."
-          query="type in [agent_update, agent_update_activate, agent_update_check, agent_update_rollback]"
-          showType
-        />
-      </Sheet>
     </>
   );
 }

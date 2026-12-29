@@ -13,6 +13,7 @@ import {
   jobTypeLabel,
   outcomeText,
   outcomeTone,
+  targetDetail,
   targetReason,
   targetStatusLook,
 } from "../src/jobLabels";
@@ -121,6 +122,50 @@ test("reasons are sentences, whatever form the code arrives in", () => {
   ).toBe("No reply");
   expect(targetReason(target("a", "completed", "accepted", 0))).toBeNull();
   expect(targetReason(target("a", "running", "still working"))).toBeNull();
+});
+
+test("an agent receipt distinguishes a download, an unchanged installation and a verified restart", () => {
+  const completed = (message: string) =>
+    target("edge", "completed", message, 0);
+  expect(targetDetail(completed("agent_update_check: current"))).toBe(
+    "Already up to date",
+  );
+  expect(targetDetail(completed("agent_update: staged"))).toBe(
+    "Downloaded, ready to switch",
+  );
+  expect(
+    targetDetail(
+      completed("agent_update_activation: activated_pending_restart"),
+    ),
+  ).toContain("restart not verified");
+  expect(
+    targetDetail(
+      completed("agent update activation heartbeat verified after restart"),
+    ),
+  ).toContain("Restarted with the verified build");
+  expect(
+    targetDetail(
+      target("edge", "failed", "agent_update_check: downgrade_blocked", 2),
+    ),
+  ).toContain("older");
+  const check = { type: "agent_update_check" as const };
+  expect(operationTitle(check)).toBe("Update and restart agent");
+  expect(operationTitle({ ...check, activate: false })).toBe(
+    "Download agent update",
+  );
+  expect(operationTitle({ ...check, restart_agent: false })).toContain(
+    "without restarting",
+  );
+  const lines = [
+    { type: "agent_update_check", status: "staging" },
+    { type: "agent_update", status: "staged" },
+    { type: "agent_update_activation", status: "activated_pending_restart" },
+    { type: "agent_update_activation_heartbeat", status: "completed" },
+  ];
+  const [result] = outputStreams(
+    lines.map((line, i) => output(i, "status", JSON.stringify(line))),
+  );
+  expect(JSON.parse(result.text)).toEqual(lines);
 });
 
 test("a job that starts on an offline server is waiting, not starting", () => {

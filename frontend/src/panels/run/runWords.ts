@@ -31,22 +31,22 @@ export function runWords(operation: JobOperation, servers: number): RunWords {
     case "process_restart":
       return ask(`Restart ${operation.name} ${on}`, null);
     case "agent_update_check":
-      return operation.activate
+      return operation.activate !== false
         ? ask(
             `Update the agent ${on}`,
             `Each agent checks for a newer build for its hardware and installs it if available. ${
-              operation.restart_agent
-                ? "The agent restarts at once, which interrupts jobs and terminals there."
+              operation.restart_agent !== false
+                ? "Restarting interrupts open terminals. The job waits for the new build to reconnect."
                 : "The new build is used from the next restart of the agent."
-            } Servers that are busy or already up to date are left alone.`,
+            } Busy servers are skipped. Current agents need no change.`,
           )
         : ask(
             `Download the agent update ${on}`,
-            "Each server downloads and checks the newest build for its own hardware. The running agent is not changed.",
+            "Each server downloads and verifies a newer build if available. The running agent stays in place.",
           );
     case "agent_update":
       return ask(
-        `Install this agent build ${on}`,
+        `Download this agent build ${on}`,
         "The file is downloaded, checked against the SHA-256 and kept beside the running agent, which is not changed.",
       );
     case "agent_update_activate":

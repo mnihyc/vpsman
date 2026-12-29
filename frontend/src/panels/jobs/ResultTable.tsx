@@ -6,7 +6,7 @@ import {
 import { useConsole } from "../../console/ConsoleContext";
 import { useServers } from "../../console/navigation";
 import { errorText } from "../../errorText";
-import { targetReason, targetStatusLook } from "../../jobLabels";
+import { targetDetail, targetStatusLook } from "../../jobLabels";
 import { outputStreams } from "../../jobOutput";
 import type {
   JobOutputRecord,
@@ -97,7 +97,7 @@ export function ResultTable({
         target,
         server: name(id),
         result: targetStatusLook(target.status).label,
-        reason: targetReason(target) ?? target.message ?? "",
+        reason: targetDetail(target) ?? target.message ?? "",
         group: group?.group ?? null,
         digest: group?.digest ?? "",
         output: output?.get(id) || group?.preview || "",

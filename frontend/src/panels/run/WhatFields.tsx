@@ -1,5 +1,6 @@
 import { useConsole } from "../../console/ConsoleContext";
 import { useMemo } from "react";
+import { DEFAULT_UPDATE_VERSION_URL } from "../../jobDispatchPreset";
 import { useLoadedOnce } from "../../hooks/useLoadedOnce";
 import { Arguments } from "../../components/Arguments";
 import { parseCommandArgv } from "../../privilege";
@@ -314,8 +315,8 @@ function AgentCheckFields({ form, onChange, problems }: FieldsProps) {
   return (
     <>
       <p className="runNote">
-        Every server downloads the newest build for its own hardware and checks
-        it.
+        Each server checks for a newer build for its hardware. Servers already
+        up to date keep their running agent.
       </p>
       <div className="runChecks">
         <Checkbox
@@ -335,16 +336,36 @@ function AgentCheckFields({ form, onChange, problems }: FieldsProps) {
       </div>
       <Field
         error={problems.manifestUrl}
-        hint="The version file of a release. Empty: the address set on each server."
+        hint={
+          agentCheck.manifestUrl.trim()
+            ? "Release manifest. Each agent selects its own architecture."
+            : "Use the update address configured on each server."
+        }
         label="Where to look"
       >
         <TextInput
           code
           inputMode="url"
           onChange={(event) => change({ manifestUrl: event.target.value })}
+          placeholder="Configured on each server"
           value={agentCheck.manifestUrl}
         />
       </Field>
+      <div className="runChecks">
+        {agentCheck.manifestUrl.trim() !== DEFAULT_UPDATE_VERSION_URL && (
+          <Button
+            size="sm"
+            onClick={() => change({ manifestUrl: DEFAULT_UPDATE_VERSION_URL })}
+          >
+            Use latest release
+          </Button>
+        )}
+        {agentCheck.manifestUrl.trim() && (
+          <Button size="sm" onClick={() => change({ manifestUrl: "" })}>
+            Use server settings
+          </Button>
+        )}
+      </div>
     </>
   );
 }

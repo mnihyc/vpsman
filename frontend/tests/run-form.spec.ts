@@ -58,6 +58,8 @@ const OPERATIONS: JobOperation[] = [
     type: "agent_update_check",
     version_url: "https://updates.example/version.json",
   },
+  { activate: true, restart_agent: true, type: "agent_update_check" },
+  { activate: false, restart_agent: false, type: "agent_update_check" },
   { staged_sha256_hex: SHA.toLowerCase(), type: "agent_update_activate" },
   {
     restart_agent: true,
@@ -99,6 +101,31 @@ test("an empty form starts with safe, visible defaults", () => {
   expect(empty.backup).toMatchObject({ agentSettings: true, paths: "/etc/hostname" });
   expect(usualTimeLimit("command")).toBe(3_600);
   expect(usualTimeLimit("agent-check")).toBe(300);
+});
+
+test("the manifest can use each server's address, an absolute file or local HTTP", () => {
+  const problem = (manifestUrl: string) =>
+    runFormProblems(
+      form({
+        kind: "agent-check",
+        agentCheck: { activate: true, restart: true, manifestUrl },
+      }),
+    ).manifestUrl;
+  for (const address of [
+    "",
+    "https://updates.example/version.json",
+    "file:///opt/vpsman/version.json",
+    "http://[::1]:9090/version.json",
+  ])
+    expect(problem(address)).toBeUndefined();
+  for (const wrong of [
+    "https://",
+    "file://version.json",
+    "http://localhost.example/version.json",
+    "https://updates.example/#fragment",
+    "https://example.com/" + "a".repeat(2048),
+  ])
+    expect(problem(wrong)).toBeTruthy();
 });
 
 test("values are normalized the way the agent expects them", () => {

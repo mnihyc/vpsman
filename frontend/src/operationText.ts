@@ -33,6 +33,11 @@ export function operationTitle(operation: JobOperation): string {
         ...operation.paths,
         ...(operation.include_config ? ["agent settings"] : []),
       ]));
+    case "agent_update_check":
+      if (operation.activate === false) return "Download agent update";
+      return operation.restart_agent === false ? "Update agent without restarting" : "Update and restart agent";
+    case "agent_update_activate":
+      return operation.restart_agent ? "Switch and restart agent" : "Switch agent without restarting";
     case "service_action":
       return `${sentence(operation.action.replace(/_/g, " "))} ${operation.service}`;
     case "process_status":

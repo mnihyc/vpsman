@@ -37,13 +37,27 @@ export type JsonObject = Record<string, unknown>;
 const DEEPEST = 3;
 
 /** Null when the text is not structured. */
-export function structuredResult(text: string): StructuredResult | null {
+export function structuredResult(
+  text: string,
+  layout: "table" | "events" = "table",
+): StructuredResult | null {
   const data = parsedResult(text);
   const partsFrom = (main: boolean) =>
     isObject(data)
       ? partsOf(data, null, 1, main)
       : isObjectList(data)
-        ? tableOf(data, null, main)
+        ? layout === "events"
+          ? data.flatMap((record, index) =>
+              partsOf(
+                record,
+                typeof record.type === "string"
+                  ? labelOf(record.type)
+                  : `Event ${index + 1}`,
+                1,
+                main,
+              ),
+            )
+          : tableOf(data, null, main)
         : [];
   const all = partsFrom(false);
   if (all.length === 0) return null;

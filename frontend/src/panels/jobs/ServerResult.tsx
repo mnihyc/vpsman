@@ -11,13 +11,13 @@ import { structuredResult } from "../../jobData";
 import {
   durationText,
   targetIsFinal,
-  targetReason,
+  targetDetail,
   targetStatusLook,
 } from "../../jobLabels";
 import { outputStreams, type OutputStream } from "../../jobOutput";
 import { serverReach } from "../../runTargets";
 import { saveBlob } from "../../saveBlob";
-import type { JobTargetRecord } from "../../types";
+import type { JobHistoryRecord, JobTargetRecord } from "../../types";
 import { Button, IconButton, Menu } from "../../ui/controls";
 import {
   CopyValue,
@@ -27,6 +27,7 @@ import {
   Status,
 } from "../../ui/display";
 import { formatFullTime } from "../../utils";
+import { AgentUpdateResult, readAgentUpdate } from "./AgentUpdateResult";
 import { AppliedSettings } from "./AppliedSettings";
 import { readAppliedSettings } from "./applyResult";
 import { ResultData } from "./ResultData";
@@ -37,7 +38,7 @@ type Download = "combined" | "stderr" | "stdout";
 export function ServerResult({
   children,
   footer,
-  jobId,
+  job,
   named = true,
   target,
 }: {
@@ -48,11 +49,12 @@ export function ServerResult({
    * says how it ended, so only the reason is left to say here.
    */
   footer?: ReactNode;
-  jobId: string;
+  job: JobHistoryRecord;
   /** False where the server's name already is the title above. */
   named?: boolean;
   target: JobTargetRecord;
 }) {
+  const { id: jobId, command_type: command } = job;
   const { dashboard } = useConsole();
   const { openServer } = useNavigation();
   const { byId, name } = useServers();
@@ -68,15 +70,19 @@ export function ServerResult({
   const server = byId.get(clientId);
   const offline = server !== undefined && serverReach(server) === "offline";
   const look = targetStatusLook(status, { offline });
-  const reason = targetReason(target);
+  const reason = targetDetail(target);
   const streams = useMemo(
     () =>
-      outputStreams(outputs).map((stream) => ({
-        ...stream,
-        applied: readAppliedSettings(stream.text),
-        result: structuredResult(stream.text),
-      })),
-    [outputs],
+      outputStreams(outputs).map((stream) => {
+        const update = stream.id === "status" ? readAgentUpdate(command, stream.text) : null;
+        return {
+          ...stream,
+          applied: readAppliedSettings(stream.text),
+          update,
+          result: structuredResult(stream.text, update ? "events" : "table"),
+        };
+      }),
+    [command, outputs],
   );
   const file = parseLatestFileStatus(outputs, "file_download");
   const hasFile =
@@ -203,7 +209,9 @@ export function ServerResult({
           streams={streams.map((stream) => ({
             content: stream.result && (
               <ResultData result={stream.result}>
-                {stream.applied && <AppliedSettings settings={stream.applied} />}
+                {stream.update ? (
+                  <AgentUpdateResult receipt={stream.update} target={target} />
+                ) : stream.applied && <AppliedSettings settings={stream.applied} />}
               </ResultData>
             ),
             id: stream.id,

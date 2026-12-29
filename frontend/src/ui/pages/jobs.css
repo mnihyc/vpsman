@@ -175,6 +175,12 @@
   font-size: var(--fs-md);
 }
 
+/* Let tables scroll before long names and values collapse to a few letters.
+   Numeric columns keep their natural width. */
+.jobData td:not([data-align="end"]) {
+  min-width: 12ch;
+}
+
 .jobData td {
   max-width: 60ch;
   padding-block: 5px;

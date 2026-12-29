@@ -144,15 +144,13 @@ export function runFormProblems(
     case "agent-check":
       return problem(
         "manifestUrl",
-        manifestProblem(form.agentCheck.manifestUrl.trim()),
+        updateAddressProblem(form.agentCheck.manifestUrl.trim(), "manifest"),
       );
     case "agent-install":
       return {
         ...problem(
           "url",
-          form.agentInstall.url.trim().startsWith("https://")
-            ? null
-            : "Enter an address that starts with https://",
+          updateAddressProblem(form.agentInstall.url.trim(), "file"),
         ),
         ...problem("sha256", sha256Problem(form.agentInstall.sha256)),
       };
@@ -236,13 +234,41 @@ function environmentProblem(text: string): string | null {
   return wrong ? `"${wrong}" is not NAME=value` : null;
 }
 
-function manifestProblem(url: string): string | null {
-  return !url ||
-    ["https://", "http://localhost", "http://127.0.0.1", "file://"].some(
-      (start) => url.startsWith(start),
-    )
-    ? null
-    : "Use an address that starts with https://, or file://";
+function updateAddressProblem(
+  url: string,
+  kind: "manifest" | "file",
+): string | null {
+  if (kind === "manifest" && !url) return null;
+  if (new TextEncoder().encode(url).length > 2048)
+    return "The address can be at most 2,048 bytes";
+  if (url.includes("#")) return "Remove the fragment after #";
+  if (kind === "manifest" && url.startsWith("file://")) {
+    return url.startsWith("file:///")
+      ? null
+      : "Enter an absolute file path after file://";
+  }
+  if (
+    url.startsWith("https://") ||
+    (kind === "manifest" && url.startsWith("http://"))
+  ) {
+    try {
+      const address = new URL(url);
+      const authority = url.split("://")[1].split(/[/?]/)[0];
+      if (!authority || authority.includes("@"))
+        return "Enter a host without credentials";
+      if (
+        address.protocol === "http:" &&
+        !/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(authority)
+      )
+        return "Use HTTPS outside localhost";
+      return null;
+    } catch {
+      return "Enter a valid address";
+    }
+  }
+  return kind === "file"
+    ? "Enter an address that starts with https://"
+    : "Use HTTPS, an absolute file URL or local HTTP";
 }
 
 function sha256Problem(value: string): string | null {
@@ -546,7 +572,9 @@ export function formWithOperation(
         ...form,
         agentCheck: {
           activate,
-          manifestUrl: operation.version_url ?? DEFAULT_UPDATE_VERSION_URL,
+          // Only a fresh form proposes the public release. Omission on an
+          // existing operation means each server uses its configured source.
+          manifestUrl: operation.version_url ?? "",
           restart: activate && (operation.restart_agent ?? true),
         },
         kind: "agent-check",

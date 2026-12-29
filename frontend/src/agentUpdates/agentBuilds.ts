@@ -118,12 +118,27 @@ export function rollBackRun(
   };
 }
 
-/** Switches to a build that the servers have already downloaded. */
-export function switchBuildRun(
+/** Registered builds keep hashes, never a reusable download URL. */
+export function downloadBuildRun(
   release: AgentUpdateReleaseRecord,
 ): JobDispatchPresetInput {
   return {
-    ...agentPreset([], SWITCH_SECS),
+    ...agentPreset([], UPDATE_SECS),
+    operation: {
+      type: "agent_update",
+      artifact_url: "",
+      sha256_hex: release.artifact_sha256_hex,
+    },
+  };
+}
+
+/** Switches to a build that the servers have already downloaded. */
+export function switchBuildRun(
+  release: Pick<AgentUpdateReleaseRecord, "artifact_sha256_hex">,
+  servers: readonly AgentView[] = [],
+): JobDispatchPresetInput {
+  return {
+    ...agentPreset(servers, SWITCH_SECS),
     operation: {
       type: "agent_update_activate",
       staged_sha256_hex: release.artifact_sha256_hex,
