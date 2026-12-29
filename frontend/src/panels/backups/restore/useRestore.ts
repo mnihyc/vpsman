@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  copiedFiles,
   copyPath,
   freezeRestoreJob,
   freezeUndoJob,
@@ -36,6 +35,7 @@ import {
   isMoving,
   type TransferManager,
 } from "../../remote/transfers/transferManager";
+import { useRestoreCopy } from "./useRestoreCopy";
 import { useLocalTransfers } from "../../remote/transfers/useTransfers";
 
 /** Backups hold keys and passwords, so only root may read the copy. */
@@ -79,15 +79,13 @@ export function useRestore({
     };
   }, []);
 
-  const copy: CopiedFile | null = useMemo(
-    () => copiedFiles(dashboard.fileTransfers, file, serverId)[0] ?? null,
-    [dashboard.fileTransfers, file, serverId],
-  );
   // Also finds a copy that was started before the page was left.
   const copying =
     useLocalTransfers(serverId).find(
       (transfer) => transfer.path === copyPath(backup.id) && isMoving(transfer),
     ) ?? null;
+  const receipt = useRestoreCopy(serverId, file, !!copying);
+  const { copy } = receipt;
   /** The file is there, but the control plane has not confirmed it yet. */
   const sent = useRef<string | null>(null);
   /** Before and after the transfer itself, while the browser has to wait. */
@@ -140,7 +138,13 @@ export function useRestore({
       path: copyPath(backup.id),
       plan: { kind: "parts", save: "browser" },
     });
-    await transferDone(transfers, id);
+    receipt.beginUpload();
+    try {
+      await transferDone(transfers, id);
+    } catch (error) {
+      receipt.uploadFailed();
+      throw error;
+    }
     sent.current = id;
     return confirmedCopy(id);
   }
@@ -169,15 +173,14 @@ export function useRestore({
     try {
       const until = Date.now() + LIST_WAIT_MS;
       for (;;) {
-        await latest.current.loadFileTransfers();
-        await pause(100);
-        const { fileTransfers, jobsError } = latest.current;
-        const found = copiedFiles(fileTransfers, file, serverId).find(
-          (item) =>
-            item.sessionId === sessionId && item.path === copyPath(backup.id),
-        );
-        if (found) {
+        let jobsError: string | null = null;
+        const found = await receipt.lookup(sessionId).catch((error) => {
+          jobsError = errorText(error);
+          return null;
+        });
+        if (found && found.path === copyPath(backup.id)) {
           sent.current = null;
+          receipt.accept(found);
           return found;
         }
         if (Date.now() > until) {
@@ -187,7 +190,7 @@ export function useRestore({
               : "The file was sent, but the control plane does not list it yet. Try again in a moment.",
           );
         }
-        await pause(900);
+        await pause(1000);
       }
     } finally {
       setWaiting(null);
@@ -372,6 +375,7 @@ export function useRestore({
     ),
     copy,
     copyAgain,
+    receipt,
     clearTest: () => {
       setTest(null);
       setProblem(null);

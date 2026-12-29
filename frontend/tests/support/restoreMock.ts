@@ -61,6 +61,7 @@ export class RestoreMock {
   waitFor: Promise<void> | null = null;
   /** The list of transfers cannot be read. */
   transfersFail = false;
+  readonly receiptQueries: URLSearchParams[] = [];
   private readonly finished = new Map<string, FinishedJob>();
 
   constructor(readonly servers: RemoteServers) {}
@@ -94,9 +95,22 @@ export class RestoreMock {
       return json({ completed, pending: [] });
     }
     if (pathname === "/api/v1/file-transfers") {
+      const { searchParams } = new URL(address);
+      this.receiptQueries.push(searchParams);
       return this.transfersFail
         ? json({ error: "x", message: "Transfer source failed" }, 503)
-        : json(this.transfers());
+        : json(
+            this.transfers().filter(
+              (transfer) =>
+                (!searchParams.has("client_id") ||
+                  searchParams.get("client_id") === transfer.client_id) &&
+                (!searchParams.has("session_id") ||
+                  searchParams.get("session_id") === transfer.session_id) &&
+                (!searchParams.has("upload_sha256_hex") ||
+                  searchParams.get("upload_sha256_hex") ===
+                    transfer.sha256_hex),
+            ),
+          );
     }
     if (pathname === "/api/v1/restore-plans") {
       return json(body ? this.savePlan(JSON.parse(body) as never) : this.plans);

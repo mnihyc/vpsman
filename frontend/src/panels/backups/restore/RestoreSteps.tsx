@@ -71,7 +71,7 @@ function Step({
 
 function CopyStep({
   onCopyAgain,
-  restore: { copy, copying, problem, stopCopying, waiting },
+  restore: { copy, copying, problem, receipt, stopCopying, waiting },
   serverId,
 }: {
   onCopyAgain: (() => void) | null;
@@ -122,10 +122,27 @@ function CopyStep({
       </Step>
     );
   }
+  if (receipt.checking) {
+    return (
+      <Step title={title} tone="info">
+        Checking for a matching copy on {name(serverId)}
+      </Step>
+    );
+  }
+  if (receipt.error) {
+    return (
+      <Step title={title} tone="warn">
+        Could not check for a copy. {receipt.error}{" "}
+        <Button size="sm" variant="link" onClick={receipt.retry}>
+          Check again
+        </Button>
+      </Step>
+    );
+  }
   if (copy) {
     return (
       <Step title={title} tone="ok">
-        Copied <Time value={copy.observedAt} />{" "}
+        Copied <Time value={copy.observedAt} /> to <code>{copy.path}</code>{" "}
         {onCopyAgain && (
           <Button onClick={onCopyAgain} size="sm" variant="link">
             Copy again

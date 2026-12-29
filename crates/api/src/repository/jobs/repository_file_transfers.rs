@@ -137,6 +137,7 @@ impl Repository {
         limit: i64,
         client_id: Option<&str>,
         session_id: Option<Uuid>,
+        upload_sha256_hex: Option<&str>,
     ) -> Result<Vec<FileTransferSessionView>> {
         let limit = limit.clamp(1, 200);
         match self {
@@ -169,6 +170,8 @@ impl Repository {
                     FROM file_transfer_sessions
                     WHERE ($2::text IS NULL OR client_id = $2)
                       AND ($3::uuid IS NULL OR session_id = $3)
+                      AND ($4::text IS NULL OR (direction='upload' AND status='completed'
+                           AND lower(sha256_hex)=lower($4) AND size_bytes IS NOT NULL AND path LIKE '/%'))
                     ORDER BY observed_at DESC, client_id ASC, session_id ASC
                     LIMIT $1
                     "#,
@@ -176,6 +179,7 @@ impl Repository {
                 .bind(limit)
                 .bind(client_id)
                 .bind(session_id)
+                .bind(upload_sha256_hex)
                 .fetch_all(pool)
                 .await?;
                 rows.into_iter()

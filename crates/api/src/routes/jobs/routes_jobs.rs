@@ -1115,6 +1115,7 @@ pub(crate) async fn validate_restore_archive_binding(
             1,
             Some(target_client_id),
             Some(*archive_transfer_session_id),
+            None,
         )
         .await
         .map_err(ApiError::internal_mapper(

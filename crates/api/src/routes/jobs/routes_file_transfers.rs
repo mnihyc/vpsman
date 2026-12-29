@@ -51,6 +51,8 @@ pub(crate) struct FileTransferSessionQuery {
     pub(crate) limit: Option<i64>,
     pub(crate) client_id: Option<String>,
     pub(crate) session_id: Option<Uuid>,
+    /// Find a usable upload of a specific file, including older copies.
+    pub(crate) upload_sha256_hex: Option<String>,
 }
 
 pub(crate) async fn list_file_transfer_sessions(
@@ -71,9 +73,19 @@ pub(crate) async fn list_file_transfer_sessions(
             return Err(ApiError::bad_request("file_transfer_client_id_too_long"));
         }
     }
+    if let Some(hash) = query.upload_sha256_hex.as_deref() {
+        if client_id.is_none() || !is_lower_or_upper_hex_len(hash, 64) {
+            return Err(ApiError::bad_request("file_transfer_upload_lookup_invalid"));
+        }
+    }
     let mut sessions = state
         .repo
-        .list_file_transfer_sessions(limit_or_default(query.limit), client_id, query.session_id)
+        .list_file_transfer_sessions(
+            limit_or_default(query.limit),
+            client_id,
+            query.session_id,
+            query.upload_sha256_hex.as_deref(),
+        )
         .await
         .map_err(ApiError::internal_mapper(
             "file_transfer_sessions_unavailable",
@@ -604,7 +616,7 @@ async fn completed_download_session(
 ) -> Result<FileTransferSessionView, ApiError> {
     let mut sessions = state
         .repo
-        .list_file_transfer_sessions(1, Some(client_id), Some(session_id))
+        .list_file_transfer_sessions(1, Some(client_id), Some(session_id), None)
         .await
         .map_err(ApiError::internal_mapper(
             "file_transfer_sessions_unavailable",

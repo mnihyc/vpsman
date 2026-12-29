@@ -501,3 +501,65 @@ async fn postgres_backup_history_retries_a_migration_without_another_link_or_job
     );
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn postgres_backup_history_checks_the_matching_upload_before_taking_the_newest_session() {
+    use crate::routes_file_transfers::{list_file_transfer_sessions, FileTransferSessionQuery};
+    let Some(db) = PgReliabilityTestDb::maybe_new().await else {
+        return;
+    };
+    let (_, headers) = postgres_operator_session(&db.repo, "restore-copy").await;
+    insert_client(&db.pool, "Host", None).await;
+    sqlx::query("UPDATE clients SET display_name='Old server' WHERE id='Host'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    insert_client(&db.pool, "host", None).await;
+    let session = Uuid::new_v4();
+    sqlx::query("WITH transfers AS (
+          SELECT n,md5('job'||n)::uuid AS job_id,
+          CASE WHEN n IN (0,1) THEN $1 ELSE md5('transfer'||n)::uuid END AS session_id,
+          CASE WHEN n=3 THEN 'file_transfer_download_chunk' WHEN n=2 THEN 'file_transfer_abort'
+               ELSE 'file_transfer_commit' END AS kind
+          FROM generate_series(0,250) n
+        ), committed AS (
+          INSERT INTO jobs(id,command_type,status,target_count,payload_hash,request_fingerprint,operation)
+          SELECT job_id,kind,'completed',1,'copy',job_id::text,
+                 jsonb_build_object('type',kind,'session_id',session_id) FROM transfers RETURNING id
+        )
+        INSERT INTO file_transfer_sessions(
+        session_id,client_id,direction,status,path,size_bytes,sha256_hex,last_event,last_job_id,last_command_type,last_seq,observed_at)
+        SELECT session_id,CASE WHEN n=1 THEN 'host' ELSE 'Host' END,
+        CASE WHEN n=3 THEN 'download' ELSE 'upload' END,
+        CASE WHEN n=2 THEN 'aborted' ELSE 'completed' END, '/var/tmp/backup.tar',4096,
+        CASE WHEN n<4 THEN repeat('ab',32) ELSE repeat('ff',32) END,
+        kind,job_id,kind,0,now()+n*interval '1 second'
+        FROM transfers JOIN committed ON id=job_id")
+        .bind(session).execute(&db.pool).await.unwrap();
+    let read = |client_id: Option<String>, session_id| {
+        list_file_transfer_sessions(
+            State(postgres_app_state(&db)),
+            headers.clone(),
+            axum::extract::Query(FileTransferSessionQuery {
+                client_id,
+                session_id,
+                limit: Some(1),
+                upload_sha256_hex: Some("AB".repeat(32)),
+            }),
+        )
+    };
+    let Json(copies) = read(Some("Host".into()), None).await.unwrap();
+    assert_eq!(copies.len(), 1);
+    assert_eq!(copies[0].session_id, session);
+    assert_eq!(copies[0].client_id, "Host");
+    assert!(read(Some("Host".into()), Some(Uuid::new_v4()))
+        .await
+        .unwrap()
+        .0
+        .is_empty());
+    assert_eq!(
+        read(None, None).await.err().unwrap().status,
+        StatusCode::BAD_REQUEST
+    );
+    db.cleanup().await;
+}

@@ -288,7 +288,7 @@ async fn load_file_transfer_sessions(
 ) -> anyhow::Result<Vec<crate::model_file_transfer::FileTransferSessionView>> {
     let mut sessions = state
         .repo
-        .list_file_transfer_sessions(FLEET_DETAIL_LIMIT, None, None)
+        .list_file_transfer_sessions(FLEET_DETAIL_LIMIT, None, None, None)
         .await?;
     state
         .repo

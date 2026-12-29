@@ -279,15 +279,19 @@ function RestoreFlow({
       ? "Your account may not run jobs"
       : !permissions.readJobDetails
         ? "Reading job results is required to verify the copy on the server"
-        : !server
-          ? "This server no longer exists"
-          : away
-            ? `${name(serverId)} is ${away.toLowerCase()}`
-            : !asRoot && !withoutRoot
-              ? "The agent there does not run as root"
-              : wrongCommand
-                ? "The command afterwards has a mistake"
-                : null);
+        : restore.receipt.checking
+          ? "Checking for a matching copy"
+          : restore.receipt.error
+            ? "Check the upload record before sending a copy"
+            : !server
+              ? "This server no longer exists"
+              : away
+                ? `${name(serverId)} is ${away.toLowerCase()}`
+                : !asRoot && !withoutRoot
+                  ? "The agent there does not run as root"
+                  : wrongCommand
+                    ? "The command afterwards has a mistake"
+                    : null);
   // Do not turn a requested replacement into an ordinary restore when
   // a refresh or a permission change makes the link unavailable.
   const restoreBlock =

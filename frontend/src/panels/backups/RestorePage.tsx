@@ -22,12 +22,11 @@ type View = "backups" | "prepared" | "recent";
 
 /** Choose a backup to bring back, or look at earlier restores. */
 export function RestorePage() {
-  const { dashboard, permissions, scope } = useConsole();
+  const { dashboard, scope } = useConsole();
   const { go, href, route } = useNavigation();
   const { name } = useServers();
   const {
     documentVisible,
-    loadFileTransfers,
     loadMigrationLinks,
     loadRestorePlans,
     restorePlans,
@@ -63,16 +62,6 @@ export function RestorePage() {
     void loadRestorePlans();
     void loadMigrationLinks();
   }, [documentVisible, needsDrafts, loadRestorePlans, loadMigrationLinks]);
-  useEffect(() => {
-    if (documentVisible && backupId && permissions.readJobDetails)
-      void loadFileTransfers();
-  }, [
-    documentVisible,
-    backupId,
-    permissions.readJobDetails,
-    loadFileTransfers,
-  ]);
-
   const show = (next: View) =>
     go("Backups", "restore", { item: next === "backups" ? null : next });
   const views: Array<{ count?: number; label: string; value: View }> = [

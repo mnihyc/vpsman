@@ -447,6 +447,9 @@ test("a file that was sent is not sent again only because nobody has confirmed i
 }) => {
   const mock = await installRestoreMock(page);
   const sheet = await openRestore(page);
+  // Only the receipt of the new transfer is delayed. The prior-copy check
+  // has already established that a fresh upload is needed.
+  await expect(sheet).toContainText("Into /tmp");
   mock.transfersFail = true;
   await sheet.getByRole("button", { name: "Copy and test" }).click();
   await fillUnlockDialog(page);
@@ -462,6 +465,41 @@ test("a file that was sent is not sent again only because nobody has confirmed i
     "Passed: 2 files would be restored.",
     COPYING,
   );
+  expect(mock.servers.sent("file_transfer_start")).toHaveLength(1);
+});
+
+test("matching a prior copy can be retried, then the actual upload is checked on its server", async ({
+  page,
+}) => {
+  const mock = await installRestoreMock(page);
+  mock.transfersFail = true;
+  const sheet = await openRestore(page);
+  await expect(sheet).toContainText("Could not check for a copy");
+  expect(mock.servers.sent("file_transfer_start")).toHaveLength(0);
+  mock.transfersFail = false;
+  await sheet.getByRole("button", { name: "Check again" }).click();
+  await sheet.getByRole("button", { name: "Copy and test" }).click();
+  await fillUnlockDialog(page);
+  await expect(sheet).toContainText(
+    "Passed: 2 files would be restored.",
+    COPYING,
+  );
+  const op = mock.jobs[0].operation;
+  expect(op?.type).toBe("restore");
+  if (op?.type !== "restore") throw new Error("Missing test operation");
+  const check = mock.receiptQueries.find((query) => query.has("session_id"));
+  expect(check?.get("session_id")).toBe(op.archive_transfer_session_id);
+  expect(check?.get("client_id")).toBe(SOURCE);
+  expect(check?.get("upload_sha256_hex")).toBe(savedFile.sha256_hex);
+  await sheet.getByRole("button", { name: "Close" }).click();
+  await page
+    .getByRole("link", { name: /^edge-sfo-01/ })
+    .first()
+    .click();
+  await expect(sheet).toContainText(op.archive_path!);
+  await expect(
+    sheet.getByRole("button", { name: "Test", exact: true }),
+  ).toBeVisible();
   expect(mock.servers.sent("file_transfer_start")).toHaveLength(1);
 });
 
