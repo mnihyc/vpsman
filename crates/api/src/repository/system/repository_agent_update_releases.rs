@@ -72,11 +72,16 @@ impl Repository {
 
     pub(crate) async fn list_agent_update_releases(
         &self,
-        limit: i64,
+        query: &crate::model::ListQuery,
     ) -> Result<Vec<AgentUpdateReleaseView>> {
+        let order = if query.sort.as_deref() == Some("id") {
+            "id ASC"
+        } else {
+            "created_at DESC, id DESC"
+        };
         match self {
             Self::Postgres(pool) => {
-                let rows = sqlx::query(
+                let rows = sqlx::query(&format!(
                     r#"
                     SELECT
                         id,
@@ -94,11 +99,13 @@ impl Repository {
                         notes,
                         created_at::text AS created_at
                     FROM agent_update_releases
-                    ORDER BY created_at DESC, id DESC
+                    WHERE $2::uuid IS NULL OR id > $2
+                    ORDER BY {order}
                     LIMIT $1
                     "#,
-                )
-                .bind(limit)
+                ))
+                .bind(crate::util::limit_or_default(query.limit))
+                .bind(query.after_id)
                 .fetch_all(pool)
                 .await?;
                 rows.into_iter()

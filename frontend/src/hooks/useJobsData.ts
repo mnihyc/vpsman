@@ -1,4 +1,5 @@
 import type { AuthSession } from "../authSession";
+import { readDefinitions } from "../readDefinitions";
 import { useCallback, useRef, useState } from "react";
 import {
   ApiResponseError,
@@ -109,7 +110,7 @@ export function useJobsData(
   const [commandTemplates, setCommandTemplates] = useState<
     CommandTemplateRecord[]
   >([]);
-  const [agentUpdateReleasesTruncated, setAgentUpdateReleasesTruncated] =
+  const [agentUpdateReleasesKnown, setAgentUpdateReleasesKnown] =
     useState(false);
   const [
     processSupervisorInventoryTruncated,
@@ -538,42 +539,34 @@ export function useJobsData(
     const generation = agentUpdateReleasesLoadGeneration.current + 1;
     agentUpdateReleasesLoadGeneration.current = generation;
     const overlayRevision = agentUpdateReleasesOverlay.current.revision;
-    setProjectionError(jobSourceErrors.current, "agentUpdateReleases", null);
-    publishJobsError();
+    const current = () =>
+      currentApiToken.current === apiToken &&
+      agentUpdateReleasesLoadGeneration.current === generation;
     try {
-      const records = await apiGet<AgentUpdateReleaseRecord[]>(
-        `/api/v1/agent-update-releases?limit=${FLEET_DETAIL_LIMIT}`,
+      const records = await readDefinitions<AgentUpdateReleaseRecord>(
         apiToken,
+        "/api/v1/agent-update-releases",
+        (record) => record.id,
+        current,
       );
-      if (
-        agentUpdateReleasesLoadGeneration.current !== generation ||
-        currentApiToken.current !== apiToken
-      ) {
-        return;
-      }
+      if (!current()) return;
       const merged = mergeProjectionRead(
         records,
         agentUpdateReleasesOverlay.current,
         overlayRevision,
         (record) => record.id,
         compareCreatedRecords,
-        FLEET_DETAIL_LIMIT,
       );
       setAgentUpdateReleases(merged.records);
-      setAgentUpdateReleasesTruncated(merged.truncated);
+      setAgentUpdateReleasesKnown(true);
       setProjectionError(jobSourceErrors.current, "agentUpdateReleases", null);
       publishJobsError();
     } catch (error) {
-      if (
-        agentUpdateReleasesLoadGeneration.current !== generation ||
-        currentApiToken.current !== apiToken
-      ) {
-        return;
-      }
+      if (!current()) return;
+      setAgentUpdateReleasesKnown(false);
       if (isApiUnauthorized(error)) {
         onUnauthorized();
         setAgentUpdateReleases([]);
-        setAgentUpdateReleasesTruncated(false);
         setProjectionError(
           jobSourceErrors.current,
           "agentUpdateReleases",
@@ -729,7 +722,7 @@ export function useJobsData(
           );
           if (currentApiToken.current !== apiToken || !record) return null;
           recordProjectionUpsert(terminalSessionsOverlay.current, key, record);
-          const merged = upsertBoundedProjection(
+          const merged = upsertProjection(
             terminalSessionsRef.current,
             record,
             terminalSessionKey,
@@ -901,35 +894,28 @@ export function useJobsData(
     const generation = serverJobsLoadGeneration.current + 1;
     serverJobsLoadGeneration.current = generation;
     const overlayRevision = serverJobsOverlay.current.revision;
-    setServerJobsError(null);
+    const current = () =>
+      currentApiToken.current === apiToken &&
+      serverJobsLoadGeneration.current === generation;
     try {
-      const records = await apiGet<ServerJobRecord[]>(
-        `/api/v1/server-jobs?limit=${FLEET_DETAIL_LIMIT}`,
+      const records = await readDefinitions<ServerJobRecord>(
         apiToken,
+        "/api/v1/server-jobs",
+        (record) => record.id,
+        current,
       );
-      if (
-        serverJobsLoadGeneration.current !== generation ||
-        currentApiToken.current !== apiToken
-      ) {
-        return;
-      }
+      if (!current()) return;
       const merged = mergeProjectionRead(
         records,
         serverJobsOverlay.current,
         overlayRevision,
         (record) => record.id,
         compareCreatedRecords,
-        FLEET_DETAIL_LIMIT,
       );
       setServerJobs(merged.records);
       setServerJobsError(null);
     } catch (error) {
-      if (
-        serverJobsLoadGeneration.current !== generation ||
-        currentApiToken.current !== apiToken
-      ) {
-        return;
-      }
+      if (!current()) return;
       if (isApiUnauthorized(error)) {
         onUnauthorized();
         setServerJobs([]);
@@ -1093,7 +1079,7 @@ export function useJobsData(
             refreshed.id,
             refreshed,
           );
-          const merged = upsertBoundedProjection(
+          const merged = upsertProjection(
             jobsRef.current,
             refreshed,
             (job) => job.id,
@@ -1135,7 +1121,7 @@ export function useJobsData(
         reconciled.id,
         reconciled,
       );
-      const merged = upsertBoundedProjection(
+      const merged = upsertProjection(
         jobsRef.current,
         reconciled,
         (job) => job.id,
@@ -1361,7 +1347,7 @@ export function useJobsData(
       );
       setProjectionError(jobSourceErrors.current, "commandTemplates", null);
       setCommandTemplates((current) => {
-        const merged = upsertBoundedProjection(
+        const merged = upsertProjection(
           replaced && replaced !== response.id ? current.filter((entry) => entry.id !== replaced) : current,
           response,
           (template) => template.id,
@@ -1520,7 +1506,7 @@ export function useJobsData(
           response,
         );
         setFileTransferSources((current) => {
-          const merged = upsertBoundedProjection(
+          const merged = upsertProjection(
             current,
             response,
             (artifact) => artifact.id,
@@ -1660,15 +1646,13 @@ export function useJobsData(
         );
         setServerJobs(
           (current) =>
-            upsertBoundedProjection(
+            upsertProjection(
               current,
               response,
               (job) => job.id,
               compareCreatedRecords,
-              FLEET_DETAIL_LIMIT,
             ).records,
         );
-        setServerJobsError(null);
         void onAuditChanged();
         return response;
       } catch (error) {
@@ -1703,15 +1687,13 @@ export function useJobsData(
         );
         setServerJobs(
           (current) =>
-            upsertBoundedProjection(
+            upsertProjection(
               current,
               response,
               (job) => job.id,
               compareCreatedRecords,
-              FLEET_DETAIL_LIMIT,
             ).records,
         );
-        setServerJobsError(null);
         void onAuditChanged();
         return response;
       } catch (error) {
@@ -1743,25 +1725,19 @@ export function useJobsData(
         response.id,
         response,
       );
-      setAgentUpdateReleases((current) => {
-        const merged = upsertBoundedProjection(
-          current,
-          response,
-          (release) => release.id,
-          compareCreatedRecords,
-          FLEET_DETAIL_LIMIT,
-        );
-        if (merged.insertedBeyondBound) {
-          setAgentUpdateReleasesTruncated(true);
-        }
-        return merged.records;
-      });
-      setProjectionError(jobSourceErrors.current, "agentUpdateReleases", null);
-      publishJobsError();
+      setAgentUpdateReleases(
+        (current) =>
+          upsertProjection(
+            current,
+            response,
+            (release) => release.id,
+            compareCreatedRecords,
+          ).records,
+      );
       void onAuditChanged();
       return response;
     },
-    [apiToken, onAuditChanged, publishJobsError],
+    [apiToken, onAuditChanged],
   );
 
   const clearJobs = useCallback(() => {
@@ -1804,7 +1780,7 @@ export function useJobsData(
     setTerminalSessions([]);
     setServerJobs([]);
     setCommandTemplates([]);
-    setAgentUpdateReleasesTruncated(false);
+    setAgentUpdateReleasesKnown(false);
     setProcessSupervisorInventoryTruncated(false);
     setFileTransfersTruncated(false);
     setTerminalSessionsTruncated(false);
@@ -1826,7 +1802,7 @@ export function useJobsData(
     commandTemplates,
     commandTemplatesTruncated,
     agentUpdateReleases,
-    agentUpdateReleasesTruncated,
+    agentUpdateReleasesKnown,
     fileTransfers,
     fileTransfersTruncated,
     fileTransferSources,
@@ -1933,7 +1909,7 @@ function mergeProjectionRead<T>(
   readRevision: number,
   keyOf: (record: T) => string,
   compare: (left: T, right: T) => number,
-  limit: number,
+  limit = Infinity,
 ): { records: T[]; truncated: boolean } {
   const byKey = new Map(records.map((record) => [keyOf(record), record]));
   for (const [key, revision] of overlay.tombstones) {
@@ -1963,12 +1939,12 @@ function mergeProjectionRead<T>(
   };
 }
 
-function upsertBoundedProjection<T>(
+function upsertProjection<T>(
   records: T[],
   record: T,
   keyOf: (item: T) => string,
   compare: (left: T, right: T) => number,
-  limit: number,
+  limit = Infinity,
 ): { records: T[]; insertedBeyondBound: boolean } {
   const key = keyOf(record);
   const existed = records.some((item) => keyOf(item) === key);

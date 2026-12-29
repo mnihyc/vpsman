@@ -16,6 +16,7 @@ export type Permissions = {
   manageConfiguration: boolean;
   /** Register agent releases. */
   manageReleases: boolean;
+  readReleases: boolean;
   /** Create, change, pause and delete schedules. */
   manageSchedules: boolean;
   /** Output, approvals and delivery order. Fleet readers can still inspect target status. */
@@ -50,6 +51,7 @@ export function permissionsOf(operator: OperatorView | null): Permissions {
     manageBackups: operates && may("backups:write"),
     manageConfiguration: operates && may("config:write"),
     manageReleases: operates && may("config:write"),
+    readReleases: may("config:read"),
     manageSchedules: operates && may("schedules:write"),
     readJobDetails: may("jobs:read"),
     readSchedules: may("schedules:read"),

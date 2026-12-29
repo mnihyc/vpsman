@@ -16,6 +16,8 @@ mod evidence;
 mod fixed_identities;
 #[path = "tests_postgres_gateway_delivery.rs"]
 mod gateway_delivery;
+#[path = "tests_postgres_inventory_pages.rs"]
+mod inventory_pages;
 #[path = "tests_postgres_job_downloads.rs"]
 mod job_downloads;
 #[path = "tests_postgres_job_search.rs"]
@@ -8737,7 +8739,10 @@ async fn postgres_update_release_registry_and_strict_dispatch_share_one_hash_aut
     .unwrap();
     assert!(!db
         .repo
-        .list_agent_update_releases(200)
+        .list_agent_update_releases(&crate::model::ListQuery {
+            limit: Some(200),
+            ..Default::default()
+        })
         .await
         .unwrap()
         .iter()

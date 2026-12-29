@@ -10,17 +10,11 @@ use crate::{
     error::ApiError,
     model::{
         ArtifactCleanupCreateRequest, ArtifactCleanupPreviewRequest, ArtifactCleanupPreviewView,
-        ServerJobView,
+        ListQuery, ServerJobView,
     },
     security::{operator_has_scope, SCOPE_JOBS_READ},
     state::AppState,
-    util::limit_or_default,
 };
-
-#[derive(Debug, Deserialize)]
-pub(crate) struct ServerJobListQuery {
-    pub(crate) limit: Option<i64>,
-}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -73,21 +67,18 @@ pub(crate) async fn create_artifact_cleanup_job(
 pub(crate) async fn list_server_jobs(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<ServerJobListQuery>,
+    Query(query): Query<ListQuery>,
 ) -> Result<Json<Vec<ServerJobView>>, ApiError> {
     state
         .require_operator_role_and_scope(&headers, "operator", SCOPE_JOBS_READ)
         .await?;
-    Ok(Json(
-        state
-            .repo
-            .list_server_jobs(limit_or_default(query.limit))
-            .await
-            .map_err(ApiError::internal_mapper(
-                "server_jobs_unavailable",
-                "Server jobs could not be loaded.",
-            ))?,
-    ))
+    crate::util::validate_definition_page(&query)?;
+    Ok(Json(state.repo.list_server_jobs(&query).await.map_err(
+        ApiError::internal_mapper(
+            "server_jobs_unavailable",
+            "Server jobs could not be loaded.",
+        ),
+    )?))
 }
 
 pub(crate) async fn cancel_server_job(

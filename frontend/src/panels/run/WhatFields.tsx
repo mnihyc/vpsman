@@ -1,8 +1,8 @@
 import { useConsole } from "../../console/ConsoleContext";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { focusTextOnOpen } from "../../ui/focusReturn";
 import { DEFAULT_UPDATE_VERSION_URL } from "../../jobDispatchPreset";
-import { useLoadedOnce } from "../../hooks/useLoadedOnce";
+import { LoadProblem } from "../../components/LoadProblem";
 import { ShellScriptField } from "../../components/ShellScriptField";
 import { shellSyntaxIn } from "../../shellScript";
 import { Arguments } from "../../components/Arguments";
@@ -406,9 +406,14 @@ function AgentSwitchFields({ form, onChange, problems }: FieldsProps) {
 }
 
 function AgentRollBackFields({ form, onChange, problems }: FieldsProps) {
-  const { dashboard } = useConsole();
-  useLoadedOnce(dashboard.loadAgentUpdateReleases);
-  const rollbacks = dashboard.agentUpdateReleases.flatMap((release) =>
+  const { dashboard, permissions } = useConsole();
+  const { loadAgentUpdateReleases } = dashboard;
+  useEffect(() => {
+    if (permissions.readReleases) void loadAgentUpdateReleases();
+  }, [permissions.readReleases, loadAgentUpdateReleases]);
+  const rollbacks = (
+    permissions.readReleases ? dashboard.agentUpdateReleases : []
+  ).flatMap((release) =>
     release.rollback_artifact_sha256_hex
       ? [
           {
@@ -427,6 +432,14 @@ function AgentRollBackFields({ form, onChange, problems }: FieldsProps) {
       <p className="runNote">
         Puts the previous build back. The agent uses it after its next restart.
       </p>
+      {permissions.readReleases && (
+        <LoadProblem
+          what="registered builds"
+          available={dashboard.agentUpdateReleases.length > 0}
+          error={dashboard.jobSourcesError(["agentUpdateReleases"])}
+          onRetry={loadAgentUpdateReleases}
+        />
+      )}
       {rollbacks.length > 0 && (
         <Field label="Use the rollback file registered with">
           <Select

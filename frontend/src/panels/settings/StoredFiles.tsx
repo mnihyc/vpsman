@@ -6,7 +6,6 @@ import {
 import { LazyDetails } from "../../components/RequestDetails";
 import { useConfirm } from "../../console/confirm";
 import { useConsole } from "../../console/ConsoleContext";
-import { FLEET_DETAIL_LIMIT } from "../../constants";
 import { useLoadedOnce } from "../../hooks/useLoadedOnce";
 import { useSteadyRefresh } from "../../hooks/useSteadyRefresh";
 import { maintenanceStatusLook } from "../../jobLabels";
@@ -405,7 +404,7 @@ function EarlierCleanups() {
           },
         ]}
         rows={jobs}
-        rowsTruncated={jobs.length >= FLEET_DETAIL_LIMIT}
+        searchPlaceholder="Filter by ID, state, file type or condition"
         searchable={jobs.length > 10}
         storageKey="vpsman.jobs.serverJobs"
         title="Earlier clean-ups"
@@ -446,7 +445,10 @@ function historyColumns(
       header: "Result",
       id: "result",
       minSize: 200,
-      searchValue: (job) => cleanupError(job) ?? cleanupResult(job),
+      searchValue: (job) =>
+        [job.id, job.expression, cleanupError(job) ?? cleanupResult(job)].join(
+          " ",
+        ),
       width: "grow",
     },
     {

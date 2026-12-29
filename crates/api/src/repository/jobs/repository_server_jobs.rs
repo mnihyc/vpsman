@@ -388,11 +388,18 @@ impl Repository {
         }
     }
 
-    pub(crate) async fn list_server_jobs(&self, limit: i64) -> Result<Vec<ServerJobView>> {
-        let limit = limit.clamp(1, 200);
+    pub(crate) async fn list_server_jobs(
+        &self,
+        query: &crate::model::ListQuery,
+    ) -> Result<Vec<ServerJobView>> {
+        let order = if query.sort.as_deref() == Some("id") {
+            "id ASC"
+        } else {
+            "created_at DESC, id DESC"
+        };
         match self {
             Self::Postgres(pool) => {
-                let rows = sqlx::query(
+                let rows = sqlx::query(&format!(
                     r#"
                     SELECT
                         id,
@@ -412,11 +419,13 @@ impl Repository {
                         completed_at::text AS completed_at,
                         canceled_at::text AS canceled_at
                     FROM server_jobs
-                    ORDER BY created_at DESC, id DESC
+                    WHERE $2::uuid IS NULL OR id > $2
+                    ORDER BY {order}
                     LIMIT $1
                     "#,
-                )
-                .bind(limit)
+                ))
+                .bind(crate::util::limit_or_default(query.limit))
+                .bind(query.after_id)
                 .fetch_all(pool)
                 .await?;
                 rows.into_iter()

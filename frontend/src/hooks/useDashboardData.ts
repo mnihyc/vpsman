@@ -443,7 +443,9 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     (activeView === "Home" && jobs.jobsLoading) ||
     jobs.jobSourcesLoading(activeJobProjectionSources);
   const backups = useBackupsData(apiToken, requireAuth, audit.loadAuditLogs);
-  const { readTemplates, readSchedules } = permissionsOf(access.operator);
+  const { readTemplates, readSchedules, readReleases } = permissionsOf(
+    access.operator,
+  );
   const schedules = useSchedulesData(
     apiToken,
     requireAuth,
@@ -1130,6 +1132,20 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     schedules.loadSchedules,
   ]);
 
+  useEffect(() => {
+    if (!apiToken || !documentVisible || !readReleases) return;
+    if (activeView === "Automation" && activeSubpage === "agent_updates") {
+      void jobs.loadAgentUpdateReleases();
+    }
+  }, [
+    activeView,
+    activeSubpage,
+    apiToken,
+    documentVisible,
+    readReleases,
+    jobs.loadAgentUpdateReleases,
+  ]);
+
   // A restored session can arrive before the account. The editor does not
   // depend on the command library, so wait only for this optional source.
   useEffect(() => {
@@ -1190,10 +1206,6 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
       }
     } else if (activeView === "Jobs") {
       if (activeSubpage !== "dispatch") void jobs.loadJobHistory();
-    } else if (activeView === "Automation") {
-      if (activeSubpage === "agent_updates") {
-        void jobs.loadAgentUpdateReleases();
-      }
     } else if (activeView === "Network") {
       networkEvidenceReloadedAt.current = Date.now();
       if (activeSubpage === "graph") {
@@ -1261,7 +1273,6 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     inventory.loadRuntimeConfigApplyStates,
     inventory.loadRuntimeConfigPatchGenerators,
     jobs.loadFileTransfers,
-    jobs.loadAgentUpdateReleases,
     jobs.loadFileTransferSources,
     jobs.loadJobHistory,
     jobs.loadProcessSupervisorInventory,
@@ -1719,7 +1730,7 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     commandTemplatesTruncated: jobs.commandTemplatesTruncated,
     deleteCommandTemplate: jobs.deleteCommandTemplate,
     agentUpdateReleases: jobs.agentUpdateReleases,
-    agentUpdateReleasesTruncated: jobs.agentUpdateReleasesTruncated,
+    agentUpdateReleasesKnown: jobs.agentUpdateReleasesKnown,
     /** For parts of a page that load more than the route itself. */
     jobSourcesError: jobs.jobSourcesError,
     jobSourcesLoading: jobs.jobSourcesLoading,

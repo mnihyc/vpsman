@@ -7,10 +7,9 @@ use serde::Deserialize;
 
 use crate::{
     error::ApiError,
-    model::{AgentUpdateReleaseView, CreateAgentUpdateReleaseRequest, HistoryQuery},
+    model::{AgentUpdateReleaseView, CreateAgentUpdateReleaseRequest, ListQuery},
     security::SCOPE_CONFIG_READ,
     state::AppState,
-    util::limit_or_default,
 };
 
 const MAX_RELEASE_NAME_BYTES: usize = 80;
@@ -43,14 +42,15 @@ pub(crate) async fn get_agent_update_release(
 pub(crate) async fn list_agent_update_releases(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<HistoryQuery>,
+    Query(query): Query<ListQuery>,
 ) -> Result<Json<Vec<AgentUpdateReleaseView>>, ApiError> {
     let _operator = state
         .require_operator_scope(&headers, SCOPE_CONFIG_READ)
         .await?;
+    crate::util::validate_definition_page(&query)?;
     let releases = state
         .repo
-        .list_agent_update_releases(limit_or_default(query.limit))
+        .list_agent_update_releases(&query)
         .await
         .map_err(ApiError::internal_mapper(
             "agent_update_releases_unavailable",

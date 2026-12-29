@@ -95,14 +95,14 @@ function AgentBuilds() {
   const pinned =
     dashboard.registeredUpdatesRequired &&
     rollbacks.size === 1 &&
-    !dashboard.agentUpdateReleasesTruncated
+    dashboard.agentUpdateReleasesKnown
       ? [...rollbacks][0]
       : null;
   const rollbackReason = !permissions.runJobs
     ? NO_RUN
     : dashboard.registeredUpdatesRequired &&
         !rollbacks.size &&
-        !dashboard.agentUpdateReleasesTruncated
+        dashboard.agentUpdateReleasesKnown
       ? "Register a build with a rollback file under Registered builds."
       : null;
   const actions: ConsoleDataGridAction<AgentView>[] = [
@@ -311,15 +311,17 @@ function Connection({ state }: { state: ServerState }) {
 function Releases() {
   const { dashboard, permissions } = useConsole();
   const { href, go, route, setTab } = useNavigation();
-  const {
-    agentUpdateReleases: releases,
-    agentUpdateReleasesTruncated: truncated,
-  } = dashboard;
+  const { agentUpdateReleases: releases } = dashboard;
   const registering = route.tab === "new";
   const listed = releases.find((release) => release.id === route.tab);
   const remote = useRecordById<AgentUpdateReleaseRecord>(
     "/api/v1/agent-update-releases",
-    listed || registering || route.tab === "releases" ? null : route.tab,
+    !permissions.readReleases ||
+      listed ||
+      registering ||
+      route.tab === "releases"
+      ? null
+      : route.tab,
   );
   const opened = listed ?? remote.value;
   const rule = registrationRule(
@@ -343,12 +345,29 @@ function Releases() {
       force: true,
       tab: release?.id ?? "releases",
     });
+  if (dashboard.operator && !permissions.readReleases) {
+    return (
+      <>
+        {permissions.manageReleases && <PageActions>{register}</PageActions>}
+        <div className="toolbar">
+          <ViewSwitch value="releases" />
+        </div>
+        <Empty title="Your account cannot read registered builds">
+          Viewing the registry requires config:read. You can still enter a known
+          hash in Run.
+        </Empty>
+        {permissions.manageReleases && registering && (
+          <RegisterRelease onClose={() => open(null)} />
+        )}
+      </>
+    );
+  }
   return (
     <>
       <PageSummary>
         {[
           releases.length > 0 &&
-            `${releases.length}${truncated ? "+" : ""} registered ${releases.length === 1 ? "build" : "builds"}`,
+            `${releases.length} registered ${releases.length === 1 ? "build" : "builds"}`,
           rule,
         ]
           .filter(Boolean)
@@ -374,13 +393,16 @@ function Releases() {
           fill
           getRowId={(release) => release.id}
           itemLabel="builds"
-          loading={releases.length === 0 && dashboard.jobsLoading}
+          loading={
+            releases.length === 0 &&
+            !dashboard.agentUpdateReleasesKnown &&
+            !dashboard.jobsError
+          }
           onOpenRow={open}
           rowHref={(release) =>
             href("Automation", "agent_updates", { tab: release.id })
           }
           rows={releases}
-          rowsTruncated={truncated}
           searchPlaceholder="Filter by version, channel or SHA-256"
           storageKey="vpsman.automation.agentUpdateReleases"
           title="Registered builds"
