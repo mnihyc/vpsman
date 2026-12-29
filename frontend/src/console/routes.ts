@@ -545,7 +545,7 @@ export const SECTIONS: readonly ConsoleSection[] = [
       {
         adminOnly: true,
         id: "settings.control",
-        keywords: "suite config toml limits timeouts",
+        keywords: "suite config toml limits timeouts deployment restart version release",
         label: "Control plane",
         path: "settings/control-plane",
         subpage: "suite_config",

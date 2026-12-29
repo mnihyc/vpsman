@@ -74,6 +74,26 @@ The default compose shape uses:
 - Suite config: `config/vpsman.toml`, mounted through the authoritative
   `/etc/vpsman` config directory in compose
 
+### Applying changes from the console
+
+Open **Settings > Control plane** as an administrator. The editor identifies
+environment variables that supply API settings and also flags the known
+overrides in the supplied Compose file. Review an edit to see which services
+need a restart. The save is bound to the reviewed file revision. If another
+save reaches the API first, **Put my changes into it** applies your edited
+fields to the newer file for another review.
+
+For a versioned Compose installation, copy the restart command in the saved
+message and run it in the deployment directory. **Deployment** compares
+the startup settings seen by the API with the saved file. The API startup
+check covers this API process. Confirm gateway and worker restarts on the
+host. Use **Check again** to refresh the API state and compare the console
+in your tab with the build now being served. The release controls prepare
+commands for the host. There is no Docker socket in the console.
+
+**Agent updates** opens the separate server selection. Updating the control
+plane leaves those agents at their existing builds.
+
 For production, replace placeholder secrets in `.env`, review
 `config/vpsman.toml`, and serve the panel through HTTPS while keeping the
 operator API private behind the control-plane proxy. The API can atomically save

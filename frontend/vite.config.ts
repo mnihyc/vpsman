@@ -1,3 +1,4 @@
+import { isReleaseTag } from "./src/releaseTag";
 import { defineConfig } from "vite";
 import fs from "node:fs";
 import path from "node:path";
@@ -59,17 +60,7 @@ function resolveReleaseTag(): string {
   if (!configured) {
     return "";
   }
-  const match =
-    /^v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/.exec(
-      configured,
-    );
-  const nonCanonicalNumericIdentifier =
-    match?.[1]
-      ?.split(".")
-      .some(
-        (part) => /^\d+$/.test(part) && part.length > 1 && part.startsWith("0"),
-      ) ?? false;
-  if (!match || nonCanonicalNumericIdentifier) {
+  if (!isReleaseTag(configured)) {
     throw new Error(
       "VPSMAN_RELEASE_TAG/GITHUB_REF_NAME must be an exact canonical vX.Y.Z tag",
     );

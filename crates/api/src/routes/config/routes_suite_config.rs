@@ -18,6 +18,11 @@ use crate::{
 
 #[derive(Debug, Serialize)]
 pub(crate) struct SuiteConfigResponse {
+    pub(crate) revision: String,
+    pub(crate) api_started_at: String,
+    pub(crate) api_build: crate::build_info::BuildInfoView,
+    pub(crate) api_environment: std::collections::BTreeMap<&'static str, &'static str>,
+    pub(crate) keys_changed_since_api_start: Vec<String>,
     pub(crate) path: String,
     pub(crate) exists: bool,
     pub(crate) effective_require_registered_agent_updates: bool,
@@ -31,6 +36,10 @@ pub(crate) struct SuiteConfigResponse {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct UpdateSuiteConfigRequest {
+    /// Older file clients sign only the replacement. The console binds
+    /// its comparison to the exact version the operator read as well.
+    #[serde(default)]
+    pub(crate) expected_revision: Option<String>,
     pub(crate) toml: String,
     #[serde(default)]
     pub(crate) confirmed: bool,
@@ -70,7 +79,16 @@ pub(crate) async fn get_suite_config(
     let (exists, text) = read_suite_config_text(&state)?;
     let config =
         SuiteConfig::parse(&text).map_err(|_| ApiError::bad_request("suite_config_invalid"))?;
+    let startup = &state.suite_activation;
     Ok(Json(SuiteConfigResponse {
+        revision:suite_revision(exists,&text),
+        api_started_at:startup.started_at.clone(),
+        api_build:crate::build_info::server_build_info(),
+        api_environment:startup.environment.clone(),
+        keys_changed_since_api_start:changed_json_paths(
+            &serde_json::to_value(&startup.startup).map_err(anyhow::Error::from)?,
+            &serde_json::to_value(&config).map_err(anyhow::Error::from)?,
+        ),
         path: state.suite_config_path.display().to_string(),
         exists,
         effective_require_registered_agent_updates: state.require_registered_agent_updates(),
@@ -99,6 +117,12 @@ pub(crate) async fn update_suite_config(
     let parsed = SuiteConfig::parse(&request.toml)
         .map_err(|_| ApiError::bad_request("suite_config_invalid"))?;
     let toml_payload_hash = payload_hash(request.toml.as_bytes());
+    let signed_hash = match &request.expected_revision {
+        None => toml_payload_hash.clone(),
+        Some(base) => payload_hash(
+            &serde_json::to_vec(&(base, &toml_payload_hash)).map_err(anyhow::Error::from)?,
+        ),
+    };
     verify_privilege_intent(
         &state,
         &DbPrivilegeIntent::new(
@@ -107,12 +131,23 @@ pub(crate) async fn update_suite_config(
             None,
             &[],
             true,
-            Some(&toml_payload_hash),
+            Some(&signed_hash),
         ),
         request.privilege_assertion.clone(),
     )
     .await?;
-    let (_exists, old_text) = read_suite_config_text(&state)?;
+    // Serialize the short compare, audit and replace sequence for this
+    // file after unlock. Readers can continue to use either atomic version.
+    let _locked = state.suite_activation.write_lock.lock().await;
+    let (exists, old_text) = read_suite_config_text(&state)?;
+    let observed = suite_revision(exists, &old_text);
+    if request
+        .expected_revision
+        .as_ref()
+        .is_some_and(|expected| expected != &observed)
+    {
+        return Err(ApiError::conflict("suite_config_review_stale"));
+    }
     let old_raw = toml_json(&old_text)?;
     let new_raw = toml_json(&request.toml)?;
     let changed_keys = changed_json_paths(&old_raw, &new_raw);
@@ -135,7 +170,15 @@ pub(crate) async fn update_suite_config(
             "suite_config_update_failed",
             "The suite configuration update could not be recorded; no configuration was written.",
         ))?;
-    if let Err(write_error) = write_suite_config_atomically(&state, &request.toml) {
+    // An administrator can also edit the host file while the audit
+    // request is being recorded. Check again directly before publishing.
+    let write = read_suite_config_text(&state).and_then(|(exists, text)| {
+        if suite_revision(exists, &text) != observed {
+            return Err(ApiError::conflict("suite_config_review_stale"));
+        }
+        write_suite_config_atomically(&state, &request.toml)
+    });
+    if let Err(write_error) = write {
         if let Err(audit_error) = state
             .repo
             .record_suite_config_update_failed(
@@ -216,13 +259,20 @@ pub(crate) async fn validate_suite_config(
     }))
 }
 
+fn suite_revision(exists: bool, text: &str) -> String {
+    // A missing file has the same displayed default text as a new minimal file.
+    let prefix = if exists { "file" } else { "absent" };
+    payload_hash(format!("{prefix}\0{text}").as_bytes())
+}
+
 fn read_suite_config_text(state: &AppState) -> Result<(bool, String), ApiError> {
-    if !state.suite_config_path.exists() {
-        return Ok((false, "version = 1\n".to_string()));
+    match fs::read_to_string(&state.suite_config_path) {
+        Ok(text) => Ok((true, text)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Ok((false, "version = 1\n".to_string()))
+        }
+        Err(_) => Err(ApiError::conflict("suite_config_read_failed")),
     }
-    fs::read_to_string(&state.suite_config_path)
-        .map(|text| (true, text))
-        .map_err(|_| ApiError::conflict("suite_config_read_failed"))
 }
 
 fn write_suite_config_atomically(state: &AppState, text: &str) -> Result<(), ApiError> {

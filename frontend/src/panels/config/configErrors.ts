@@ -94,6 +94,8 @@ const TEXTS: Record<string, string> = {
     "A tunnel of this server runs its own commands, but none are chosen. Correct the tunnel under Network first.",
   runtime_tunnel_builtin_credentials_required:
     "The keys of one of this server's tunnels are missing. Correct the tunnel under Network first.",
+  suite_config_review_stale:
+    "Somebody else changed the file. Close this review to compare your draft with the current settings.",
   suite_config_invalid:
     "The control plane did not accept the file. A value is outside its range, two values do not fit together, or a name is not known.",
   suite_config_invalid_toml: "The text is not valid TOML.",

@@ -11,8 +11,10 @@ import {
   SearchInput,
   Segmented,
 } from "../../ui/controls";
-import { Empty, LoadingRows, Notice } from "../../ui/display";
-import { PageSummary, Section } from "../../ui/page";
+import { DeploymentSheet } from "./DeploymentSheet";
+import { activation, changedAtStartup } from "./deployment";
+import { CopyValue, Empty, LoadingRows, Notice } from "../../ui/display";
+import { PageActions, PageSummary, Section } from "../../ui/page";
 import { ChangeBar, wrongValues } from "../config/ChangeBar";
 import { hasAtPath, jsonEqual, splitPath } from "../config/jsonPaths";
 import { SettingRow } from "../config/SettingRow";
@@ -48,7 +50,7 @@ export function ControlPlanePage() {
 
 function ControlPlaneSettings() {
   const { dashboard } = useConsole();
-  const { route } = useNavigation();
+  const { route, setTab } = useNavigation();
   const {
     loadSuiteConfig,
     suiteConfig: config,
@@ -70,9 +72,7 @@ function ControlPlaneSettings() {
   const textMode = asText || draft.textProblem !== null;
   const own = useMemo(
     () =>
-      CONTROL_PLANE_SETTINGS.filter((spec) =>
-        differsFromDefault(spec, draft),
-      ),
+      CONTROL_PLANE_SETTINGS.filter((spec) => differsFromDefault(spec, draft)),
     [draft],
   );
   const visible = (spec: ControlPlaneSetting, group: string) =>
@@ -95,11 +95,7 @@ function ControlPlaneSettings() {
   }, [loaded, route.tab]);
 
   const again = (
-    <Button
-      busy={loading}
-      onClick={() => void loadSuiteConfig()}
-      size="sm"
-    >
+    <Button busy={loading} onClick={() => void loadSuiteConfig()} size="sm">
       Try again
     </Button>
   );
@@ -116,7 +112,10 @@ function ControlPlaneSettings() {
         </Notice>
       </div>
     ) : (
-      <LoadingRows label="Loading the settings of the control plane" rows={10} />
+      <LoadingRows
+        label="Loading the settings of the control plane"
+        rows={10}
+      />
     );
   }
 
@@ -131,6 +130,12 @@ function ControlPlaneSettings() {
           ? config.path
           : `${config.path} does not exist yet. Saving creates it`}
       </PageSummary>
+      <PageActions>
+        <Button onClick={() => setTab("deployment")}>Deployment</Button>
+      </PageActions>
+      {route.tab === "deployment" && (
+        <DeploymentSheet config={config} draft={draft} />
+      )}
       <Messages draft={draft} loadError={loadError} retry={again} />
       <div className="toolbar cfgServerTools">
         {!textMode && (
@@ -223,7 +228,23 @@ function Messages({
   retry: ReactNode;
 }) {
   const unknown = unknownControlPlaneKeys(allKeys(draft.values));
+  const { setTab } = useNavigation();
+  const startup = draft.config ? changedAtStartup(draft.config) : [];
   const messages = [
+    startup.length > 0 && !draft.saved && (
+      <Notice
+        key="activation"
+        tone="warn"
+        title="API startup settings have changed"
+        action={
+          <Button size="sm" onClick={() => setTab("deployment")}>
+            Check deployment
+          </Button>
+        }
+      >
+        {settingNames(startup)}
+      </Notice>
+    ),
     loadError && (
       <Notice
         action={retry}
@@ -268,6 +289,7 @@ function ControlPlaneRow({
 }) {
   const edited = draft.edited.has(spec.key);
   const own = differsFromDefault(spec, draft);
+  const environment = draft.config?.api_environment?.[spec.key];
   const restart = spec.restart
     ? `Takes effect after a restart of ${serviceNames(spec.restart)}.`
     : null;
@@ -275,9 +297,11 @@ function ControlPlaneRow({
     <SettingRow
       error={draft.problems[spec.key]}
       note={
-        spec.environment
-          ? `Not used where ${spec.environment} is set, as in the container`
-          : undefined
+        environment
+          ? `The API uses ${environment} from its environment`
+          : spec.environment
+            ? `The bundled deployment uses ${spec.environment}`
+            : undefined
       }
       onChange={(value) => draft.setValue(spec.key, value)}
       onUndo={edited ? () => draft.undo(spec.key) : undefined}
@@ -322,7 +346,12 @@ function FileText({ draft }: { draft: ControlPlaneDraft }) {
 
 function ControlPlaneBar({ draft }: { draft: ControlPlaneDraft }) {
   const count = draft.edited.size;
-  const restart = restartsFor(draft.differences, null);
+  const plan = activation(
+    draft.differences.map((item) => item.key),
+    restartsFor(draft.differences, null),
+    draft.config,
+  );
+  const restart = plan.compose;
   const what =
     count === 0
       ? "The text changed"
@@ -341,7 +370,9 @@ function ControlPlaneBar({ draft }: { draft: ControlPlaneDraft }) {
       message={
         restart.size > 0
           ? `${what}, with a restart of ${serviceNames(restart.keys())}`
-          : what
+          : plan.api.length || plan.bundled.length
+            ? `${what}, check environment overrides`
+            : what
       }
       notice={outcomeOf(draft)}
       onDiscard={draft.discard}
@@ -382,19 +413,48 @@ function outcomeOf(draft: ControlPlaneDraft): ReactNode {
       </Notice>
     );
   }
-  if (!saved) return null;
-  const restart = saved.restart.size > 0;
+  if (!saved || draft.changed) return null;
+  return <SavedResult draft={draft} />;
+}
+
+function SavedResult({ draft }: { draft: ControlPlaneDraft }) {
+  const { setTab } = useNavigation();
+  const saved = draft.saved!;
+  const outstanding = new Map(saved.restart);
+  if (draft.config?.keys_changed_since_api_start) {
+    const api = changedAtStartup(draft.config);
+    if (!api.length) outstanding.delete("API");
+    else outstanding.set("API", api);
+  }
+  const plan = activation(saved.changedKeys, outstanding, draft.config);
+  const restart = plan.compose.size > 0;
+  const overridden = plan.api.length > 0 || plan.bundled.length > 0;
   return (
     <Notice
       onDismiss={draft.dismissSaved}
       title={
         restart
-          ? `Saved. Restart ${serviceNames(saved.restart.keys())} to use the new values`
-          : "Saved"
+          ? `Saved. Restart ${serviceNames(plan.compose.keys())} to use the new values`
+          : overridden
+            ? "Saved. Check environment overrides"
+            : "Saved"
       }
-      tone={restart ? "warn" : "ok"}
+      action={
+        <>
+          <Button size="sm" onClick={() => setTab("deployment")}>
+            Check deployment
+          </Button>
+        </>
+      }
+      tone={restart || overridden || saved.auditIncomplete ? "warn" : "ok"}
     >
-      {restart && `${settingNames([...saved.restart.values()].flat())}. `}
+      {plan.command && (
+        <span className="setRestart">
+          In the Compose directory{" "}
+          <CopyValue label="restart command" value={plan.command} />
+        </span>
+      )}
+      {overridden && "An environment setting can take priority over the file. "}
       {saved.auditIncomplete && "The entry in Activity could not be completed."}
     </Notice>
   );

@@ -661,7 +661,108 @@ pub(crate) struct AppState {
     pub(crate) artifact_max_bytes: usize,
     pub(crate) require_registered_agent_updates: bool,
     pub(crate) suite_config_path: PathBuf,
+    pub(crate) suite_activation: Arc<SuiteActivation>,
     pub(crate) dispatcher_config: DispatcherRuntimeConfig,
+}
+
+/// One API process serves one suite file. Keep its startup values separate
+/// from the hot-reload cache, which changes whenever settings are saved.
+pub(crate) struct SuiteActivation {
+    pub(crate) startup: SuiteConfig,
+    pub(crate) started_at: String,
+    pub(crate) environment: std::collections::BTreeMap<&'static str, &'static str>,
+    pub(crate) write_lock: AsyncMutex<()>,
+}
+
+impl SuiteActivation {
+    /// Capture before the database helper sets its own process variable.
+    /// Only names are sent to administrators. Other services have their own
+    /// environments, so these observations apply to the API process alone.
+    pub(crate) fn capture(config: &SuiteConfig) -> Self {
+        let environment = [
+            ("api.bind", "VPSMAN_API_BIND"),
+            ("api.gateway_control_url", "VPSMAN_GATEWAY_CONTROL_URL"),
+            ("database.postgres_url", "VPSMAN_POSTGRES_URL"),
+            ("database.migrations_dir", "VPSMAN_MIGRATIONS_DIR"),
+            ("capacity.api_db_pool", "VPSMAN_API_DB_MAX_CONNECTIONS"),
+            (
+                "timeout.internal_http_connect_secs",
+                "VPSMAN_INTERNAL_HTTP_CONNECT_SECS",
+            ),
+            (
+                "timeout.internal_http_write_secs",
+                "VPSMAN_INTERNAL_HTTP_WRITE_SECS",
+            ),
+            (
+                "timeout.internal_http_read_secs",
+                "VPSMAN_INTERNAL_HTTP_READ_SECS",
+            ),
+            ("timeout.event_post_secs", "VPSMAN_EVENT_POST_SECS"),
+            ("timeout.dispatch_ack_secs", "VPSMAN_DISPATCH_ACK_SECS"),
+            (
+                "timeout.control_deadline_grace_secs",
+                "VPSMAN_CONTROL_DEADLINE_GRACE_SECS",
+            ),
+            (
+                "timeout.max_job_timeout_secs",
+                "VPSMAN_MAX_JOB_TIMEOUT_SECS",
+            ),
+            ("capacity.dispatcher_batch", "VPSMAN_DISPATCHER_BATCH"),
+            (
+                "capacity.dispatcher_in_flight",
+                "VPSMAN_DISPATCHER_IN_FLIGHT",
+            ),
+            ("api.trusted_proxy_cidrs", "VPSMAN_TRUSTED_PROXY_CIDRS"),
+            (
+                "api.operator_auth_username_failed_attempt_limit",
+                "VPSMAN_OPERATOR_AUTH_USERNAME_FAILED_ATTEMPT_LIMIT",
+            ),
+            (
+                "api.operator_auth_ip_failed_attempt_limit",
+                "VPSMAN_OPERATOR_AUTH_IP_FAILED_ATTEMPT_LIMIT",
+            ),
+            (
+                "api.operator_auth_failed_attempt_window_secs",
+                "VPSMAN_OPERATOR_AUTH_FAILED_ATTEMPT_WINDOW_SECS",
+            ),
+            (
+                "api.operator_auth_lockout_secs",
+                "VPSMAN_OPERATOR_AUTH_LOCKOUT_SECS",
+            ),
+            (
+                "api.job_output_artifact_min_bytes",
+                "VPSMAN_JOB_OUTPUT_ARTIFACT_MIN_BYTES",
+            ),
+            ("api.artifact_max_bytes", "VPSMAN_ARTIFACT_MAX_BYTES"),
+            (
+                "api.require_registered_agent_updates",
+                "VPSMAN_REQUIRE_REGISTERED_AGENT_UPDATES",
+            ),
+            (
+                "storage.backup_object_store_dir",
+                "VPSMAN_BACKUP_OBJECT_STORE_DIR",
+            ),
+            ("storage.object_endpoint", "VPSMAN_OBJECT_ENDPOINT"),
+            ("storage.object_bucket", "VPSMAN_OBJECT_BUCKET"),
+            ("storage.object_region", "VPSMAN_OBJECT_REGION"),
+            (
+                "storage.object_create_bucket",
+                "VPSMAN_OBJECT_CREATE_BUCKET",
+            ),
+            ("secrets.internal_token_file", "VPSMAN_INTERNAL_TOKEN"),
+            ("secrets.object_access_key_file", "VPSMAN_OBJECT_ACCESS_KEY"),
+            ("secrets.object_secret_key_file", "VPSMAN_OBJECT_SECRET_KEY"),
+        ]
+        .into_iter()
+        .filter(|(_, name)| std::env::var_os(name).is_some())
+        .collect();
+        Self {
+            startup: config.clone(),
+            started_at: chrono::Utc::now().to_rfc3339(),
+            environment,
+            write_lock: AsyncMutex::new(()),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]

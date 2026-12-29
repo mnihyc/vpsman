@@ -24,6 +24,8 @@ mod schedule_failures;
 mod schedule_timeout;
 #[path = "tests_postgres_subnet_allocation.rs"]
 mod subnet_allocation;
+#[path = "tests_postgres_suite_config.rs"]
+mod suite_config;
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -38727,6 +38729,9 @@ fn postgres_app_state(db: &PgReliabilityTestDb) -> AppState {
         artifact_max_bytes: DEFAULT_ARTIFACT_MAX_BYTES,
         require_registered_agent_updates: false,
         suite_config_path: std::path::PathBuf::from("config/vpsman.toml"),
+        suite_activation: std::sync::Arc::new(crate::state::SuiteActivation::capture(
+            &vpsman_common::SuiteConfig::default(),
+        )),
         dispatcher_config: DispatcherRuntimeConfig::default(),
     }
 }

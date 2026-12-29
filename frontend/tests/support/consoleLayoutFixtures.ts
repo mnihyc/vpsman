@@ -4563,6 +4563,7 @@ export async function installConsoleApiMock(
         targetCountsFromStatuses(Array.from({ length: total }, () => "queued"));
       const currentOperatorPreferences = { ...operatorPreferencesFixture };
       let currentSuiteConfigToml = suiteConfigTomlFixture;
+      let suiteConfigVersion = 1;
       let mutableConfigurationPresets = configurationPresetsFixture.map(
         (record) => ({
           ...record,
@@ -7665,6 +7666,16 @@ export async function installConsoleApiMock(
           if (method === "GET") {
             requests.suiteConfigReads += 1;
             return jsonResponse({
+              revision: String(suiteConfigVersion).padStart(64, "0"),
+              api_environment: {},
+              api_started_at: "2026-06-02T10:00:00Z",
+              api_build: {
+                version: "9.8.7",
+                release_tag: "v9.8.7",
+                build_number: 45,
+              },
+              keys_changed_since_api_start:
+                suiteConfigChanges(suiteConfigTomlFixture) ?? [],
               effective_require_registered_agent_updates: false,
               exists: true,
               hot_reload_note:
@@ -7680,14 +7691,23 @@ export async function installConsoleApiMock(
           if (method === "PUT") {
             const body = (await requestJsonBody(input, init)) as {
               toml?: string;
+              expected_revision?: string;
             };
             requests.suiteConfigs.push(body);
+            if (
+              body.expected_revision !== undefined &&
+              body.expected_revision !==
+                String(suiteConfigVersion).padStart(64, "0")
+            ) {
+              return jsonResponse({ error: "suite_config_review_stale" }, 409);
+            }
             const toml = body.toml ?? currentSuiteConfigToml;
             const changedKeys = suiteConfigChanges(toml);
             if (!changedKeys) {
               return jsonResponse({ error: "suite_config_invalid" }, 400);
             }
             currentSuiteConfigToml = toml;
+            suiteConfigVersion++;
             return jsonResponse({
               audit_status: "applied_recorded",
               changed_keys: changedKeys,

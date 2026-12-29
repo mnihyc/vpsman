@@ -1,6 +1,7 @@
 import { ConfirmationPrompt } from "../../components/ConfirmationPrompt";
 import { CodeBlock, Notice } from "../../ui/display";
 import { Disclosure } from "../../ui/page";
+import { activation } from "./deployment";
 import { ChangeList } from "../config/ChangeList";
 import { formatSettingValue } from "../config/settingValues";
 import { controlPlaneSetting, serviceNames } from "./controlPlaneSettings";
@@ -14,6 +15,13 @@ export function ControlPlaneReviewDialog({
 }) {
   const { review } = draft;
   const changes = review?.changes ?? [];
+  const plan =
+    review &&
+    activation(
+      changes.map((item) => item.key),
+      review.restart,
+      draft.config,
+    );
   const count =
     changes.length === 1 ? "1 setting" : `${changes.length} settings`;
   return (
@@ -33,12 +41,33 @@ export function ControlPlaneReviewDialog({
     >
       {review && (
         <>
-          {review.restart.size > 0 && (
+          {plan && plan.compose.size > 0 && (
             <Notice
-              title={`Takes effect after a restart of ${serviceNames(review.restart.keys())}`}
               tone="info"
+              title={`Takes effect after a restart of ${serviceNames(plan.compose.keys())}`}
             >
-              {settingNames([...review.restart.values()].flat())}
+              {settingNames([...plan.compose.values()].flat())}
+              {plan.compose.has("gateway") &&
+                ". Restarting the gateway disconnects agents and interrupts terminals."}
+            </Notice>
+          )}
+          {plan && plan.api.length > 0 && (
+            <Notice
+              tone="warn"
+              title="The running API uses environment settings"
+            >
+              {plan.api.map((entry) => entry.variable).join(", ")} take priority
+              over the file. Changing the file alone will not change those
+              values in the API.
+            </Notice>
+          )}
+          {plan && plan.bundled.length > 0 && (
+            <Notice tone="warn" title="Overridden in the Compose bundle">
+              {plan.bundled.map((entry) => entry.variable).join(", ")}. Update
+              the deployment configuration and recreate affected containers to
+              change their environment.
+              {plan.custom.size > 0 &&
+                ` Other installations may need a restart of ${serviceNames(plan.custom.keys())}.`}
             </Notice>
           )}
           {!review.keptComments && (

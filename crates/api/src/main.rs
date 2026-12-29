@@ -677,6 +677,7 @@ async fn main() -> Result<()> {
     let mut args = Args::parse();
     let suite_config =
         SuiteConfig::load_optional(&args.suite_config).map_err(anyhow::Error::msg)?;
+    let suite_activation = state::SuiteActivation::capture(&suite_config);
     remember_suite_config(&args.suite_config, &suite_config);
     args.apply_suite_config(&suite_config)
         .map_err(anyhow::Error::msg)?;
@@ -740,6 +741,7 @@ async fn main() -> Result<()> {
         artifact_max_bytes: args.artifact_max_bytes,
         require_registered_agent_updates: args.require_registered_agent_updates,
         suite_config_path: args.suite_config.clone(),
+        suite_activation: std::sync::Arc::new(suite_activation),
         dispatcher_config: state::DispatcherRuntimeConfig {
             batch_limit: args.dispatcher_batch.clamp(1, 500),
             in_flight: args.dispatcher_in_flight.clamp(1, 512),

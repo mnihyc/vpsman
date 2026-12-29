@@ -4530,6 +4530,12 @@ export type SuiteConfigValidationRecord = {
 };
 
 export type SuiteConfigResponse = {
+  /** Optional when talking to an older API. */
+  revision?: string;
+  api_started_at?: string;
+  api_environment?: Record<string, string>;
+  keys_changed_since_api_start?: string[];
+  api_build?: { version: string; release_tag?: string; build_number: number };
   path: string;
   exists: boolean;
   effective_require_registered_agent_updates: boolean;

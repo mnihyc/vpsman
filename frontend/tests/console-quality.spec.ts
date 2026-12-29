@@ -131,6 +131,7 @@ const INNER_ADDRESSES: Record<string, string[]> = {
     "#/settings/server-keys/retired",
     "#/settings/server-key/agent-sfo-01",
     "#/settings/health/gateway",
+    "#/settings/control-plane/deployment",
     "#/settings/maintenance/files",
   ],
 };

@@ -165,3 +165,52 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+
+.setDeployment,
+.setDeployment > section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s3);
+  overflow-wrap: anywhere;
+}
+
+.setDeployment {
+  gap: var(--s4);
+  font-size: var(--fs-sm);
+}
+
+.setDeployment > section + section {
+  border-top: 1px solid var(--line);
+  padding-top: var(--s4);
+}
+
+.setDeployment a:not(.btn) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.setDeployment .code {
+  white-space: normal;
+}
+
+.setRestart {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s2);
+}
+
+.setRestart .copyValue > svg {
+  opacity: 1;
+}
+
+.setRestart .copyValue {
+  max-width: 100%;
+  min-height: 28px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}

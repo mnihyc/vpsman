@@ -146,12 +146,21 @@ export function useSystemData(apiToken: AuthSession | null, onUnauthorized: () =
   );
 
   const updateSuiteConfig = useCallback(
-    async (toml: string, privilegeAssertion: unknown) => {
-      const response = await apiPut<SuiteConfigUpdateResponse>("/api/v1/admin/suite-config", apiToken, {
-        confirmed: true,
-        privilege_assertion: privilegeAssertion,
-        toml,
-      });
+    async (
+      toml: string,
+      privilegeAssertion: unknown,
+      expectedRevision?: string,
+    ) => {
+      const response = await apiPut<SuiteConfigUpdateResponse>(
+        "/api/v1/admin/suite-config",
+        apiToken,
+        {
+          confirmed: true,
+          expected_revision: expectedRevision,
+          privilege_assertion: privilegeAssertion,
+          toml,
+        },
+      );
       if (currentApiToken.current !== apiToken) {
         return response;
       }

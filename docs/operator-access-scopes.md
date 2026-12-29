@@ -160,6 +160,16 @@ and earlier. Preview and deletion use the same fixed cutoff.
 
 ## Retained evidence
 
+**Settings > Control plane** is admin-only. `GET /api/v1/admin/suite-config`
+includes a revision and API startup evidence. When `expected_revision` is
+sent on update, the `suite_config.update` intent binds the hash of the
+compact JSON array `[expected_revision, replacement_toml_hash]`. Both the
+array and the exact replacement bytes use SHA-256. Older clients that omit
+the revision still sign the replacement alone and cannot detect concurrent
+saves. The API serializes updates within the running process and rechecks the
+file immediately before replacing it. Direct host editors operate outside
+that lock.
+
 **Settings > Health** displays gateway delivery counters to fleet readers.
 The recent output list also requires `jobs:read`. It includes visible servers
 only, and opens a job only when the corresponding target record still exists.

@@ -577,6 +577,13 @@ button.stat:hover > strong {
   opacity: 1;
 }
 
+/* On touch screens there is no hover to reveal that a value can be copied. */
+@media (hover: none) {
+  .copyValue > svg {
+    opacity: 1;
+  }
+}
+
 .btnRow {
   display: flex;
   flex-wrap: wrap;
