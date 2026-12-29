@@ -51,10 +51,12 @@ export function Freshness({
 export function SnapshotNotices({
   access,
   children,
+  recoveryAction,
   observedAt,
   snapshot,
 }: {
   access: ServerAccess;
+  recoveryAction?: ReactNode;
   /** What is not possible on this server, when that is known. */
   children?: ReactNode;
   observedAt: string | null | undefined;
@@ -94,9 +96,12 @@ export function SnapshotNotices({
       <ToolNotice
         action={
           access.blocked === null && (
-            <Button onClick={() => void snapshot.refresh()} size="sm">
-              Retry
-            </Button>
+            <div className="btnRow">
+              <Button onClick={() => void snapshot.refresh()} size="sm">
+                Retry
+              </Button>
+              {recoveryAction}
+            </div>
           )
         }
         title="Could not refresh"
@@ -122,10 +127,7 @@ export function SnapshotEmpty({
   access: ServerAccess;
   /** "Read the services" */
   label: string;
-  snapshot: Pick<
-    Snapshot<never>,
-    "loadError" | "refresh" | "refreshProblem"
-  >;
+  snapshot: Pick<Snapshot<never>, "loadError" | "refresh" | "refreshProblem">;
 }) {
   if (snapshot.loadError) return null;
   return (

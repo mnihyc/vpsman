@@ -3,22 +3,28 @@ import { useByteCountFormatter } from "../../../panelDisplay";
 import type {
   HostBlockDeviceRecord,
   HostMountRecord,
+  HostStorageInventoryRecord,
 } from "../../../types";
 import { Facts, Status, type Fact } from "../../../ui/display";
 import { Disclosure } from "../../../ui/page";
+import { HostCommands } from "../HostCommands";
 import { ToolLink } from "../ToolLink";
 import {
   deviceTypeText,
   deviceUse,
   isUnexpectedlyReadOnly,
+  sameDevice,
+  storageCommands,
   type FilesystemRow,
 } from "./storageModel";
 
 export function FilesystemDetails({
   clientId,
+  inventory,
   row,
 }: {
   clientId: string;
+  inventory: HostStorageInventoryRecord | null;
   row: FilesystemRow;
 }) {
   const formatBytes = useByteCountFormatter();
@@ -26,15 +32,18 @@ export function FilesystemDetails({
   return (
     <div className="remDetails">
       <OpenFilesHere clientId={clientId} path={row.mountPoint} />
+      <HostCommands
+        clientId={clientId}
+        label="Storage commands"
+        choices={storageCommands(row.mountPoint, device)}
+      />
       <Facts
         items={[
           { label: "Server", value: <ServerLink id={clientId} /> },
           {
             label: "Used",
             value:
-              row.usedPercent === null
-                ? "Not reported"
-                : `${row.usedPercent}% of ${formatBytes(device.size_bytes)}`,
+              row.usedPercent === null ? "Not reported" : `${row.usedPercent}%`,
           },
           row.availableBytes !== null && {
             label: "Free",
@@ -44,14 +53,16 @@ export function FilesystemDetails({
             label: "Writing",
             value: <Status tone="warn">Read-only</Status>,
           },
-          row.otherMountPoints.length > 0 && {
-            label: "Also mounted at",
-            value: <PathList paths={row.otherMountPoints} />,
-          },
           { label: "Type", value: device.filesystem_type ?? "Not reported" },
           { label: "Device", value: <code>{device.path}</code> },
+          { label: "Device size", value: formatBytes(device.size_bytes) },
           Boolean(device.label) && { label: "Label", value: device.label },
         ]}
+      />
+      <DeviceContext
+        clientId={clientId}
+        device={device}
+        inventory={inventory}
       />
       <DeviceTechnicalDetails device={device} />
     </div>
@@ -60,9 +71,11 @@ export function FilesystemDetails({
 
 export function DeviceDetails({
   clientId,
+  inventory,
   device,
 }: {
   clientId: string;
+  inventory: HostStorageInventoryRecord | null;
   device: HostBlockDeviceRecord;
 }) {
   const formatBytes = useByteCountFormatter();
@@ -70,12 +83,20 @@ export function DeviceDetails({
   return (
     <div className="remDetails">
       {folder && <OpenFilesHere clientId={clientId} path={folder} />}
+      <HostCommands
+        clientId={clientId}
+        label="Storage commands"
+        choices={storageCommands(folder, device)}
+      />
       <Facts
         items={[
           { label: "Server", value: <ServerLink id={clientId} /> },
           { label: "Type", value: deviceTypeText(device.device_type) },
           { label: "Size", value: formatBytes(device.size_bytes) },
-          { label: "Used for", value: deviceUse(device) || "Nothing" },
+          {
+            label: "Used for",
+            value: deviceUse(device) || "No filesystem reported",
+          },
           device.filesystem_used_percent !== null && {
             label: "Full",
             value: `${device.filesystem_used_percent}%`,
@@ -86,8 +107,16 @@ export function DeviceDetails({
           },
           Boolean(device.label) && { label: "Label", value: device.label },
           Boolean(device.model) && { label: "Model", value: device.model },
-          { label: "Writing", value: device.read_only ? "Read-only" : "Yes" },
+          {
+            label: "Device mode",
+            value: device.read_only ? "Read-only" : "Read-write",
+          },
         ]}
+      />
+      <DeviceContext
+        clientId={clientId}
+        device={device}
+        inventory={inventory}
       />
       <DeviceTechnicalDetails device={device} />
     </div>
@@ -116,18 +145,58 @@ function DeviceTechnicalDetails({ device }: { device: HostBlockDeviceRecord }) {
 
 export function MountDetails({
   clientId,
+  inventory,
   mount,
 }: {
   clientId: string;
+  inventory: HostStorageInventoryRecord | null;
   mount: HostMountRecord;
 }) {
+  const formatBytes = useByteCountFormatter();
+  const device = inventory?.devices.find((candidate) =>
+    sameDevice(candidate, mount),
+  );
+  const parent = inventory?.mounts.find(
+    (candidate) =>
+      candidate.mount_id === mount.parent_id &&
+      candidate.mount_id !== mount.mount_id,
+  );
   return (
     <div className="remDetails">
       <OpenFilesHere clientId={clientId} path={mount.target} />
+      <HostCommands
+        clientId={clientId}
+        label="Storage commands"
+        choices={storageCommands(mount.target, device)}
+      />
       <Facts
         items={[
           { label: "Server", value: <ServerLink id={clientId} /> },
           { label: "Source", value: <code>{mount.source}</code> },
+          device &&
+            device.path !== mount.source && {
+              label: "Device",
+              value: <code>{device.path}</code>,
+            },
+          device?.parent_path
+            ? { label: "Part of", value: <code>{device.parent_path}</code> }
+            : null,
+          device?.filesystem_available_bytes != null && {
+            label: "Free",
+            value: formatBytes(device.filesystem_available_bytes),
+          },
+          parent && {
+            label: "Parent mount",
+            value: (
+              <ToolLink
+                tool="files"
+                clientId={clientId}
+                params={{ path: parent.target }}
+              >
+                {parent.target}
+              </ToolLink>
+            ),
+          },
           mount.root !== "/" && {
             label: "Folder in the source",
             value: <code>{mount.root}</code>,
@@ -150,7 +219,7 @@ export function MountDetails({
         <Facts
           items={[
             { label: "Mount ID", value: mount.mount_id },
-            { label: "Mounted below", value: mount.parent_id },
+            { label: "Parent mount ID", value: mount.parent_id },
             { label: "Device number", value: <code>{mount.major_minor}</code> },
             { label: "System mount", value: mount.pseudo ? "Yes" : "No" },
           ]}
@@ -170,14 +239,93 @@ function OpenFilesHere({ clientId, path }: { clientId: string; path: string }) {
   );
 }
 
-function PathList({ paths }: { paths: readonly string[] }) {
+function DeviceContext({
+  clientId,
+  device,
+  inventory,
+}: {
+  clientId: string;
+  device: HostBlockDeviceRecord;
+  inventory: HostStorageInventoryRecord | null;
+}) {
+  const children =
+    inventory?.devices.filter(
+      (candidate) => candidate.parent_path === device.path,
+    ) ?? [];
+  const mounts =
+    inventory?.mounts.filter((mount) => sameDevice(device, mount)) ?? [];
+  const other = device.mount_points.filter(
+    (path) =>
+      path.startsWith("/") && !mounts.some((mount) => mount.target === path),
+  );
+  if (
+    !children.length &&
+    !mounts.length &&
+    !other.length &&
+    !device.parent_path
+  )
+    return null;
   return (
-    <ul className="remPaths">
-      {paths.map((path) => (
-        <li key={path}>
-          <code>{path}</code>
-        </li>
-      ))}
-    </ul>
+    <Disclosure label="Related devices and mounts">
+      <div className="remForm">
+        {device.parent_path && (
+          <div>
+            On <code>{device.parent_path}</code>
+          </div>
+        )}
+        {children.length > 0 && (
+          <ul className="remPaths">
+            {children.map((child) => (
+              <li key={child.path}>
+                <code>{child.path}</code> {deviceUse(child)}
+                {child.mount_points
+                  .filter((point) => point.startsWith("/"))
+                  .map((path) => (
+                    <ToolLink
+                      key={path}
+                      size="sm"
+                      clientId={clientId}
+                      tool="files"
+                      params={{ path }}
+                    >
+                      Open {path}
+                    </ToolLink>
+                  ))}
+              </li>
+            ))}
+          </ul>
+        )}
+        {mounts.map((mount) => (
+          <div className="btnRow" key={mount.mount_id}>
+            <ToolLink
+              clientId={clientId}
+              tool="files"
+              size="sm"
+              params={{ path: mount.target }}
+            >
+              {mount.target}
+            </ToolLink>
+            <span>{mount.read_only ? "Read-only" : "Read-write"}</span>
+            <code>{mount.options.join(", ")}</code>
+          </div>
+        ))}
+        {other.map((path) => (
+          <ToolLink
+            key={path}
+            clientId={clientId}
+            tool="files"
+            size="sm"
+            params={{ path }}
+          >
+            {path}
+          </ToolLink>
+        ))}
+        {inventory?.mounts_truncated && (
+          <p className="muted">
+            The server reported only part of its mount list.
+          </p>
+        )}
+      </div>
+    </Disclosure>
   );
 }

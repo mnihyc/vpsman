@@ -8,6 +8,7 @@ import { useConsole } from "../../../console/ConsoleContext";
 import type { HostServiceAction, HostServiceRecord } from "../../../types";
 import { Button, Segmented } from "../../../ui/controls";
 import { Empty, Status } from "../../../ui/display";
+import { InventoryDownload } from "../HostCommands";
 import { useServerAccess } from "../access";
 import {
   ActionProblemNotice,
@@ -171,6 +172,16 @@ export function ServerServices({ clientId }: { clientId: string }) {
         access={access}
         observedAt={data?.observed_at}
         snapshot={snapshot}
+        recoveryAction={
+          capability?.provider && (
+            <Button
+              size="sm"
+              onClick={() => void snapshot.refresh({ detect: true })}
+            >
+              Detect service manager again
+            </Button>
+          )
+        }
       >
         {serviceLimitsText(capability)}
       </SnapshotNotices>
@@ -249,6 +260,7 @@ export function ServerServices({ clientId }: { clientId: string }) {
               ]}
               value={filter}
             />
+            <InventoryDownload inventory={data} />
             <Freshness
               access={access}
               observedAt={data?.observed_at}

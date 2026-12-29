@@ -8,6 +8,7 @@ import type {
   JobOperation,
 } from "../../../types";
 import { asSentence } from "../text";
+import type { HostCommand } from "../HostCommands";
 import type { ServerAction } from "../useServerActions";
 
 export const SERVICE_LIMIT = 1024;
@@ -37,7 +38,10 @@ export function serviceStateLook(service: HostServiceRecord): StateLook {
     case "reloading":
       return { active: true, label: "Reloading", tone: "info" };
     default:
-      return { label: inWords(service.active_state) || "Unknown", tone: "warn" };
+      return {
+        label: inWords(service.active_state) || "Unknown",
+        tone: "warn",
+      };
   }
 }
 
@@ -50,7 +54,7 @@ export function serviceReason(service: HostServiceRecord): string | null {
 }
 
 export function startsAtBoot(service: HostServiceRecord): boolean {
-  return service.enabled_state.startsWith("enabled");
+  return service.enabled_state === "enabled";
 }
 
 export function bootText(service: HostServiceRecord): string {
@@ -58,8 +62,11 @@ export function bootText(service: HostServiceRecord): string {
   switch (service.enabled_state) {
     case "disabled":
       return "No";
-    case "masked":
+    case "enabled-runtime":
+      return "Enabled until reboot";
     case "masked-runtime":
+      return "Blocked until reboot";
+    case "masked":
       return "Blocked";
     case "static":
     case "indirect":
@@ -131,13 +138,24 @@ export function serviceActions(
   service: HostServiceRecord,
 ): HostServiceAction[] {
   const active = service.active_state === "active";
-  return [
-    ...(active ? [] : (["start"] as const)),
-    "restart",
-    ...(active ? (["stop"] as const) : []),
-    ...(service.enabled_state === "disabled" ? (["enable"] as const) : []),
-    ...(startsAtBoot(service) ? (["disable"] as const) : []),
-  ];
+  const blocked =
+    ["masked", "masked-runtime"].includes(service.enabled_state) ||
+    ["masked", "not-found", "error", "bad-setting"].includes(
+      service.load_state,
+    );
+  const actions: HostServiceAction[] = [];
+  if (!blocked) {
+    if (!active) actions.push("start");
+    actions.push("restart");
+  }
+  if (active) actions.push("stop");
+  if (
+    !blocked &&
+    ["disabled", "enabled-runtime"].includes(service.enabled_state)
+  )
+    actions.push("enable");
+  if (startsAtBoot(service)) actions.push("disable");
+  return actions;
 }
 
 /** Whether the server lets the agent do it at all. */
@@ -204,18 +222,15 @@ export function serviceConfirmation(
     case "start":
       return {
         confirmLabel: `Start ${name}`,
-        detail: startsAtBoot(service)
-          ? "It also starts with the server."
-          : "It does not start with the server after a reboot.",
+        detail: "Starts it now. The boot setting stays the same.",
         title: `Start ${name} on ${serverName}?`,
         tone: "normal",
       };
     case "stop":
       return {
         confirmLabel: `Stop ${name}`,
-        detail: startsAtBoot(service)
-          ? "It stays stopped until somebody starts it or the server reboots."
-          : "It stays stopped until somebody starts it.",
+        detail:
+          "Stops it now. The boot setting stays the same. Another service can start it again.",
         title: `Stop ${name} on ${serverName}?`,
         tone: "danger",
       };
@@ -223,9 +238,7 @@ export function serviceConfirmation(
       return {
         confirmLabel: ACTION_LABELS.enable,
         detail:
-          service.active_state === "active"
-            ? "It keeps running as it is now."
-            : "It is not started now, only with the next reboot.",
+          "Enables startup on future boots. Its current state stays the same.",
         title: `Turn on start at boot for ${name} on ${serverName}?`,
         tone: "normal",
       };
@@ -233,9 +246,7 @@ export function serviceConfirmation(
       return {
         confirmLabel: ACTION_LABELS.disable,
         detail:
-          service.active_state === "active"
-            ? "It keeps running now, but not after the next reboot."
-            : "It stays stopped after the next reboot.",
+          "Removes automatic startup without stopping it. Dependencies can still start it.",
         title: `Turn off start at boot for ${name} on ${serverName}?`,
         tone: "danger",
       };
@@ -311,10 +322,7 @@ const SERVICE_FAILURES: ReadonlyArray<readonly [code: string, text: string]> = [
     "host_service_provider_mismatch",
     "The service manager of this server has changed, so nothing was done.",
   ],
-  [
-    "host_service_not_found",
-    "This service no longer exists on the server.",
-  ],
+  ["host_service_not_found", "This service no longer exists on the server."],
   [
     "host_service_action_unsupported",
     "The agent is not allowed to do this on this server.",
@@ -399,6 +407,72 @@ export function servicesCutText(
   inventory: HostServiceInventoryRecord | null,
 ): string | null {
   return inventory?.truncated
-    ? `This server has more services. Showing the first ${inventory.services.length.toLocaleString("en-US")}`
+    ? `Showing ${inventory.services.length.toLocaleString("en-US")} services. The inventory is incomplete.`
     : null;
+}
+
+/** Additional provider-specific tasks go to the editable Run form. Keep
+ * native actions above bound to the exact observed states. */
+export function serviceCommands(
+  service: HostServiceRecord,
+  capability: HostServiceCapabilityRecord | null,
+): HostCommand[] {
+  const { name } = service;
+  if (
+    !capability?.provider ||
+    capability.status !== "supported" ||
+    !/^[a-zA-Z0-9][a-zA-Z0-9._@:+\\-]{0,254}$/.test(name)
+  )
+    return [];
+  const reload =
+    capability.can_start_stop_restart && service.active_state === "active";
+  if (capability.provider === "systemd") {
+    const commands: HostCommand[] = [
+      {
+        label: "Inspect unit and overrides",
+        argv: ["systemctl", "--no-pager", "cat", name],
+      },
+      {
+        label: "List dependencies",
+        argv: ["systemctl", "--no-pager", "list-dependencies", name],
+      },
+      {
+        label: "Inspect runtime properties",
+        argv: ["systemctl", "--no-pager", "show", name],
+      },
+    ];
+    if (capability.can_read_logs) {
+      const journal = ["journalctl", "--no-pager", "--unit", name];
+      commands.push(
+        {
+          label: "Journal since boot",
+          argv: [...journal, "--boot", "--lines=500"],
+        },
+        {
+          label: "Errors since yesterday",
+          argv: [...journal, "--priority=err", "--since=yesterday"],
+        },
+      );
+    }
+    if (reload)
+      commands.push({
+        label: "Reload service configuration",
+        argv: ["systemctl", "reload", name],
+        hint: "Requires a service that supports reload. This uses a command without a state check.",
+      });
+    return commands;
+  }
+  const manager = capability.provider === "openrc" ? "rc-service" : "service";
+  const commands: HostCommand[] = [
+    { label: "Full service status", argv: [manager, name, "status"] },
+  ];
+  if (capability.provider === "openrc")
+    commands.push({ label: "List runlevels", argv: ["rc-status", "--all"] });
+  if (reload)
+    commands.push({
+      label: "Reload service configuration",
+      argv: [manager, name, "reload"],
+      hint: "Requires a service script that supports reload. This uses a command without a state check.",
+    });
+  return commands;
 }

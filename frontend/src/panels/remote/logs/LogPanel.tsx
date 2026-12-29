@@ -1,9 +1,24 @@
 import { RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { OutputViewer, type OutputView } from "../../../components/OutputViewer";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import {
+  OutputViewer,
+  type OutputView,
+} from "../../../components/OutputViewer";
 import { JobLink } from "../../../console/navigation";
 import { errorText } from "../../../errorText";
-import { Button, IconButton, Select } from "../../../ui/controls";
+import {
+  Button,
+  Field,
+  IconButton,
+  Select,
+  TextInput,
+} from "../../../ui/controls";
 import { LoadingRows, Notice } from "../../../ui/display";
 import { ServerJobAbandoned, ServerJobError } from "../serverJob";
 import { WaitingNote } from "../WaitingNote";
@@ -16,6 +31,7 @@ export function LogPanel({
   automatic,
   blocked,
   clientId,
+  customLinesMax,
   describe,
   emptyText,
   label,
@@ -27,6 +43,7 @@ export function LogPanel({
   /** Why the log cannot be read, or null. */
   blocked: string | null;
   clientId: string;
+  customLinesMax?: number;
   /** Puts a failure into words; null uses the general text. */
   describe?: (detail: string | null) => string | null;
   emptyText: string;
@@ -36,6 +53,19 @@ export function LogPanel({
   sizes: ReadonlyArray<{ label: string; value: number }>;
 }) {
   const [size, setSize] = useState(sizes[0].value);
+  const [custom, setCustom] = useState(false);
+  const [typed, setTyped] = useState("");
+  const count = Number(typed);
+  const valid =
+    !!customLinesMax &&
+    Number.isInteger(count) &&
+    count > 0 &&
+    count <= customLinesMax;
+  const initialRead = useRef<number | null>(null);
+  const stopInitialRead = () => {
+    if (initialRead.current !== null) window.clearTimeout(initialRead.current);
+    initialRead.current = null;
+  };
   const [streams, setStreams] = useState<OutputView[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [problem, setProblem] = useState<{
@@ -52,6 +82,7 @@ export function LogPanel({
 
   const read = useCallback(
     async (lines: number) => {
+      stopInitialRead();
       reading.current?.abort();
       const controller = new AbortController();
       reading.current = controller;
@@ -68,7 +99,8 @@ export function LogPanel({
           error instanceof ServerJobError
             ? {
                 jobId: error.jobId,
-                text: describeRef.current?.(error.detail) ?? `${error.message}.`,
+                text:
+                  describeRef.current?.(error.detail) ?? `${error.message}.`,
               }
             : { jobId: null, text: errorText(error) },
         );
@@ -82,11 +114,18 @@ export function LogPanel({
   useEffect(() => {
     setStreams(null);
     setProblem(null);
-    if (blocked !== null || !automaticRef.current) return undefined;
-    // Stepping through a list with "next" should not read every log.
-    const timer = window.setTimeout(() => void read(sizes[0].value), 250);
+    setLoading(false);
+    setSize(sizes[0].value);
+    setCustom(false);
+    if (blocked === null && automaticRef.current) {
+      // Stepping through a list with "next" should not read every log.
+      initialRead.current = window.setTimeout(
+        () => void read(sizes[0].value),
+        250,
+      );
+    }
     return () => {
-      window.clearTimeout(timer);
+      stopInitialRead();
       reading.current?.abort();
     };
   }, [blocked, read, sizes]);
@@ -105,25 +144,68 @@ export function LogPanel({
           controlSize="sm"
           disabled={blocked !== null}
           onChange={(event) => {
+            if (event.target.value === "custom") {
+              setCustom(true);
+              setTyped(String(size));
+              return;
+            }
+            setCustom(false);
             const next = Number(event.target.value);
             setSize(next);
-            if (streams || problem) void read(next);
+            if (automatic || streams || problem || loading) void read(next);
           }}
-          options={sizes.map((option) => ({
-            label: option.label,
-            value: String(option.value),
-          }))}
-          value={String(size)}
+          options={[
+            ...sizes.map((option) => ({
+              label: option.label,
+              value: String(option.value),
+            })),
+            ...(customLinesMax
+              ? [{ value: "custom", label: "Custom lines…" }]
+              : []),
+          ]}
+          value={custom ? "custom" : String(size)}
         />
-        <IconButton
-          busy={loading && streams !== null}
-          disabledReason={blocked}
-          icon={RefreshCw}
-          label="Read the log again"
-          onClick={() => void read(size)}
-          size="sm"
-        />
+        {!custom && (
+          <IconButton
+            busy={loading && streams !== null}
+            disabledReason={blocked}
+            icon={RefreshCw}
+            label="Read the log again"
+            onClick={() => void read(size)}
+            size="sm"
+          />
+        )}
       </div>
+      {custom && customLinesMax && (
+        <form
+          className="btnRow remLogCount"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!valid || blocked !== null) return;
+            setSize(count);
+            void read(count);
+          }}
+        >
+          <Field
+            label="Last lines"
+            error={valid ? null : `Enter 1 to ${customLinesMax} lines.`}
+          >
+            <TextInput
+              value={typed}
+              inputMode="numeric"
+              onChange={(event) => setTyped(event.target.value)}
+            />
+          </Field>
+          <Button
+            type="submit"
+            disabled={!valid || blocked !== null}
+            busy={loading}
+            size="sm"
+          >
+            Read lines
+          </Button>
+        </form>
+      )}
       {problem && (
         <Notice
           action={
@@ -134,7 +216,7 @@ export function LogPanel({
           title="Could not read the log"
           tone="bad"
         >
-          {problem.text}{" "}
+          {problem.text} {streams ? "The previous log is still shown. " : ""}
           {problem.jobId && <JobLink id={problem.jobId}>Show the job</JobLink>}
         </Notice>
       )}

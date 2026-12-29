@@ -158,10 +158,18 @@ test.describe("services", () => {
     );
   });
 
+  test("runtime enablement is temporary and a masked unit cannot be started", () => {
+    const temporary = service({ enabled_state: "enabled-runtime" });
+    expect(bootText(temporary)).toBe("Enabled until reboot");
+    expect(serviceActions(temporary)).toEqual(["restart", "stop", "enable"]);
+    expect(serviceActions(service({ enabled_state: "masked", active_state: "inactive" }))).toEqual([]);
+    expect(serviceActions(service({ enabled_state: "masked-runtime" }))).toEqual(["stop"]);
+  });
+
   test("say what an action means for the server", () => {
     expect(serviceConfirmation(service(), "stop", "edge-1")).toEqual({
       confirmLabel: "Stop nginx",
-      detail: "It stays stopped until somebody starts it or the server reboots.",
+      detail: "Stops it now. The boot setting stays the same. Another service can start it again.",
       title: "Stop nginx on edge-1?",
       tone: "danger",
     });

@@ -17,7 +17,9 @@ use vpsman_common::{
 };
 
 use crate::{
-    child_process::{run_child_with_bounded_output_cancelable, ChildCleanupPolicy, ChildRunResult},
+    child_process::{
+        run_child_with_bounded_output_cancelable, ChildCleanupPolicy, ChildRunResult, StdoutCapture,
+    },
     command_worker::CommandCancelToken,
 };
 
@@ -267,10 +269,17 @@ async fn collect_service_snapshot(
             collect_script_services(&environment, provider, cancel_token.clone()).await?
         }
     };
-    services.sort_by(|left, right| left.name.cmp(&right.name));
     let limit = limit as usize;
     let truncated = services.len() > limit;
-    services.truncate(limit);
+    if truncated {
+        // Keep failures visible even when the unit list exceeds the display budget.
+        services.sort_by(|left, right| {
+            (left.active_state != "failed", &left.name)
+                .cmp(&(right.active_state != "failed", &right.name))
+        });
+        services.truncate(limit);
+    }
+    services.sort_by(|left, right| left.name.cmp(&right.name));
     cancel_token.check("service_inventory")?;
     Ok(HostServiceSnapshot {
         r#type: "service_inventory".to_string(),
@@ -402,6 +411,7 @@ async fn collect_systemd_services(
         &[
             "list-units",
             "--type=service",
+            "--full",
             "--all",
             "--no-legend",
             "--no-pager",
@@ -418,6 +428,7 @@ async fn collect_systemd_services(
         &[
             "list-unit-files",
             "--type=service",
+            "--full",
             "--no-legend",
             "--no-pager",
         ],
@@ -495,12 +506,15 @@ async fn collect_script_services(
         let permit = semaphore.clone().acquire_owned().await?;
         let environment = environment.clone();
         let cancel_token = cancel_token.clone();
-        let enabled_state = if enabled.contains(&name) {
-            "enabled"
-        } else {
-            "disabled"
-        }
-        .to_string();
+        let enabled_state =
+            if provider == HostServiceProvider::Openrc && environment.rc_update.is_none() {
+                "unknown"
+            } else if enabled.contains(&name) {
+                "enabled"
+            } else {
+                "disabled"
+            }
+            .to_string();
         tasks.spawn(async move {
             let _permit = permit;
             inspect_script_service(&environment, provider, &name, enabled_state, cancel_token).await
@@ -761,7 +775,9 @@ async fn inspect_one_service(
                 environment,
                 provider,
                 service,
-                if enabled.contains(service) {
+                if environment.rc_update.is_none() {
+                    "unknown"
+                } else if enabled.contains(service) {
                     "enabled"
                 } else {
                     "disabled"
@@ -925,19 +941,21 @@ async fn collect_service_logs(
         .journalctl
         .as_deref()
         .context("journalctl disappeared after provider probe")?;
-    let line_count = max_lines.to_string();
+    // Ask for one extra entry to distinguish a complete window from a tail.
+    let line_count = (u32::from(max_lines) + 1).to_string();
     let result = run_command(
         journalctl,
         &[
             "--unit",
             service,
             "--no-pager",
+            "--quiet",
             "--output=short-iso",
             "--lines",
             &line_count,
         ],
         max_timeout_secs.clamp(1, 60),
-        512 * 1024,
+        StdoutCapture::Last(512 * 1024),
         cancel_token,
     )
     .await?;
@@ -984,7 +1002,7 @@ async fn run_command(
     binary: &Path,
     args: &[&str],
     timeout_secs: u64,
-    max_output_bytes: usize,
+    capture: impl Into<StdoutCapture>,
     cancel_token: CommandCancelToken,
 ) -> Result<CommandResult> {
     let mut command = Command::new(binary);
@@ -996,7 +1014,7 @@ async fn run_command(
     match run_child_with_bounded_output_cancelable(
         command,
         timeout_secs.max(1),
-        max_output_bytes,
+        capture,
         ChildCleanupPolicy::ProcessGroup,
         cancel_token,
     )

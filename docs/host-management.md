@@ -50,6 +50,23 @@ ambiguous when both enablement tools are installed. In either case vpsman does
 not guess. Inventory can remain available while a narrower action such as logs
 or boot enablement is unavailable. Runtime actions require a root agent.
 
+A service enabled only until reboot appears separately from persistent
+startup. Stopping a service leaves its boot setting intact. Starting it and
+enabling it are independent actions. See the [systemctl unit file states](https://www.freedesktop.org/software/systemd/man/latest/systemctl.html).
+The log reader accepts 1 to 2,000 lines. A large journal keeps the newest
+512 KiB, with a warning if it was shortened. To inspect an older failure,
+open **Service commands**, choose a [journal query](https://www.freedesktop.org/software/systemd/man/latest/journalctl.html)
+and select **Edit in Run**. This prepares a command for the same server.
+A manual command uses the usual Run review and has no service-state guard.
+
+**Storage** distinguishes device size from filesystem usage and available
+bytes. **Related devices and mounts** connects the entries in the reported
+snapshot. **Storage commands** prepares a directory usage scan, a filesystem
+or inode check, or a mount inspection. The [directory scan](https://www.gnu.org/software/coreutils/manual/html_node/du-invocation.html)
+stays on one filesystem and shows one level of subdirectories. The server
+must provide the chosen command. Each inventory has a JSON download with the
+observation time and truncation flags, independent of the list filter.
+
 ### OS Packages
 
 | Distribution identity | Selected provider | Notes |

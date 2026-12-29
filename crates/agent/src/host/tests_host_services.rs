@@ -208,3 +208,51 @@ fn script_status_uses_lsb_exit_codes_and_keeps_unknown_explicit() {
     };
     assert_eq!(script_service_state(&unknown).0, "unknown");
 }
+
+#[tokio::test]
+async fn a_full_journal_window_reports_omissions_and_keeps_the_latest_lines() {
+    let (root, mut environment) = test_environment("systemd");
+    std::fs::create_dir_all(environment.run_root.join("systemd/system")).unwrap();
+    environment.systemctl = Some(root.join("bin/systemctl"));
+    let journal = root.join("bin/journalctl");
+    environment.journalctl = Some(journal.clone());
+    for (script, shortened) in [
+        ("printf 'previous\\nlatest\\n'", false),
+        ("printf 'older\\nprevious\\nlatest\\n'", true),
+        (
+            "head -c 530000 /dev/zero | tr '\\000' '-'; printf '\\nprevious\\nlatest\\n'",
+            true,
+        ),
+    ] {
+        write_executable(&journal, &format!("#!/bin/sh\n{script}\n"));
+        let log = collect_service_logs(
+            &environment,
+            HostServiceProvider::Systemd,
+            "worker.service",
+            2,
+            5,
+            CommandCancelToken::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(log.lines, ["previous", "latest"]);
+        assert_eq!(log.truncated, shortened);
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn truncated_service_inventory_includes_failures_beyond_the_alphabetical_limit() {
+    let (root, mut environment) = test_environment("systemd");
+    std::fs::create_dir_all(environment.run_root.join("systemd/system")).unwrap();
+    let binary = root.join("bin/systemctl");
+    write_executable(&binary, "#!/bin/sh\nif [ \"$1\" = list-units ]; then printf 'a.service loaded active running A\\nz.service loaded failed failed Z\\n'; fi\n");
+    environment.systemctl = Some(binary);
+    let list = collect_service_snapshot(environment, None, 1, CommandCancelToken::default())
+        .await
+        .unwrap();
+    assert!(list.truncated);
+    assert_eq!(list.services.len(), 1);
+    assert_eq!(list.services[0].name, "z.service");
+    std::fs::remove_dir_all(root).unwrap();
+}

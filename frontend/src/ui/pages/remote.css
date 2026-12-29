@@ -187,6 +187,10 @@
   width: auto;
 }
 
+.remLogCount {
+  align-items: flex-end;
+}
+
 .remLogText {
   display: flex;
   border: 1px solid var(--line);

@@ -12,6 +12,7 @@ import type {
 } from "../../../types";
 import { Segmented, Switch } from "../../../ui/controls";
 import { Empty, MeterCell, Status } from "../../../ui/display";
+import { InventoryDownload } from "../HostCommands";
 import { useServerAccess } from "../access";
 import { usePageParam } from "../pageParam";
 import { counted } from "../text";
@@ -73,7 +74,9 @@ export function ServerStorage({ clientId }: { clientId: string }) {
   const changeSystemMounts = (next: boolean) => {
     wantsSystemMounts.current = next;
     setSystemMounts(next);
-    void snapshot.refresh();
+    // Keep the requested value available to Retry. After a response, the
+    // switch describes the inventory that actually arrived.
+    void snapshot.refresh().finally(() => setSystemMounts(null));
   };
 
   const View = VIEWS[view];
@@ -101,7 +104,9 @@ export function ServerStorage({ clientId }: { clientId: string }) {
             />
           )
         }
-        loading={snapshot.loading || (snapshot.refreshing && !data?.observed_at)}
+        loading={
+          snapshot.loading || (snapshot.refreshing && !data?.observed_at)
+        }
         serverName={access.name}
         toolbar={
           <>
@@ -126,6 +131,7 @@ export function ServerStorage({ clientId }: { clientId: string }) {
                 onChange={changeSystemMounts}
               />
             )}
+            <InventoryDownload inventory={data} />
             <Freshness
               access={access}
               observedAt={data?.observed_at}
@@ -215,14 +221,9 @@ function Filesystems({
       {
         cell: (row) =>
           row.availableBytes === null ? (
-            <span className="num">{formatBytes(row.device.size_bytes)}</span>
+            <span className="muted">Not reported</span>
           ) : (
-            <span className="num">
-              {formatBytes(row.availableBytes)}{" "}
-              <span className="muted">
-                of {formatBytes(row.device.size_bytes)}
-              </span>
-            </span>
+            <span className="num">{formatBytes(row.availableBytes)}</span>
           ),
         header: "Free",
         id: "free",
@@ -241,7 +242,14 @@ function Filesystems({
         header: "Device",
         hideBelow: 640,
         id: "device",
-        searchValue: (row) => `${row.device.path} ${row.device.label ?? ""}`,
+        searchValue: (row) =>
+          [
+            row.device.path,
+            row.device.label,
+            row.device.uuid,
+            row.device.major_minor,
+            row.device.parent_path,
+          ].join(" "),
         size: 320,
         sortValue: (row) => row.device.path,
         width: "grow",
@@ -263,7 +271,7 @@ function Filesystems({
       loading={loading}
       pageResetKey={clientId}
       renderExpandedRow={(row) => (
-        <FilesystemDetails clientId={clientId} row={row} />
+        <FilesystemDetails clientId={clientId} inventory={data} row={row} />
       )}
       rows={rows}
       rowsTruncated={data?.devices_truncated ?? false}
@@ -301,7 +309,14 @@ function Disks({
         header: "Disk or partition",
         id: "name",
         searchValue: ({ device }) =>
-          `${device.name} ${device.path} ${device.label ?? ""}`,
+          [
+            device.name,
+            device.path,
+            device.label,
+            device.uuid,
+            device.major_minor,
+            device.parent_path,
+          ].join(" "),
         size: 120,
         sortValue: ({ device }) => device.name,
         width: "fit",
@@ -334,8 +349,7 @@ function Disks({
         width: "grow",
       },
       {
-        cell: ({ device }) =>
-          device.model || <span className="muted">–</span>,
+        cell: ({ device }) => device.model || <span className="muted">–</span>,
         header: "Model",
         hideBelow: 760,
         id: "model",
@@ -361,7 +375,7 @@ function Disks({
       onSortingChange={setSorting}
       pageResetKey={clientId}
       renderExpandedRow={({ device }) => (
-        <DeviceDetails clientId={clientId} device={device} />
+        <DeviceDetails clientId={clientId} inventory={data} device={device} />
       )}
       rows={rows}
       rowsTruncated={data?.devices_truncated ?? false}
@@ -403,7 +417,8 @@ function Mounts({
         cell: (mount) => <span className="code">{mount.source}</span>,
         header: "Source",
         id: "source",
-        searchValue: (mount) => mount.source,
+        searchValue: (mount) =>
+          [mount.source, mount.root, mount.major_minor].join(" "),
         size: 140,
         sortValue: (mount) => mount.source,
         width: "grow",
@@ -445,7 +460,7 @@ function Mounts({
       loading={loading}
       pageResetKey={clientId}
       renderExpandedRow={(mount) => (
-        <MountDetails clientId={clientId} mount={mount} />
+        <MountDetails clientId={clientId} inventory={data} mount={mount} />
       )}
       rows={rows}
       rowsTruncated={data?.mounts_truncated ?? false}

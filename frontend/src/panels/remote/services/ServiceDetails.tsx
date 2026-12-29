@@ -11,6 +11,7 @@ import { Button } from "../../../ui/controls";
 import { Facts, Status, Time } from "../../../ui/display";
 import { Disclosure } from "../../../ui/page";
 import type { ServerAccess } from "../access";
+import { HostCommands } from "../HostCommands";
 import { LogPanel } from "../logs/LogPanel";
 import { runServerJob } from "../serverJob";
 import { saveTextFile } from "../text";
@@ -22,6 +23,7 @@ import {
   serviceActionLabel,
   serviceActions,
   serviceFailureText,
+  serviceCommands,
   serviceReason,
   serviceStateLook,
   serviceTitle,
@@ -87,7 +89,9 @@ export function ServiceDetails({
       if (
         snapshot.type !== "service_logs" ||
         snapshot.service !== name ||
-        !Array.isArray(snapshot.lines)
+        snapshot.provider !== provider ||
+        !Array.isArray(snapshot.lines) ||
+        snapshot.lines.some((line) => typeof line !== "string")
       ) {
         throw new Error("The server sent something that is not this log.");
       }
@@ -148,6 +152,11 @@ export function ServiceDetails({
           },
         ]}
       />
+      <HostCommands
+        clientId={clientId}
+        label="Service commands"
+        choices={serviceCommands(service, capability)}
+      />
       <Disclosure label="Technical details">
         <Facts
           items={[
@@ -181,6 +190,7 @@ export function ServiceDetails({
         emptyText="This service has not logged anything"
         label={`Log of ${title}`}
         load={loadLog}
+        customLinesMax={2000}
         sizes={LOG_SIZES}
       />
     </div>

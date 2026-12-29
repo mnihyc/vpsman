@@ -140,3 +140,85 @@ test("offers nothing where the service manager is not known", async ({
   expect(await sentJobs(page, "service_action")).toEqual([]);
   expect(await pageProblems(page)).toEqual([]);
 });
+
+test("temporary enablement is distinct from boot and a log query hands off only this unit", async ({
+  page,
+}) => {
+  const inventory = hostServiceInventory(EDGE);
+  inventory.services[0].enabled_state = "enabled-runtime";
+  await installConsoleApiMock(page, {
+    storedAuthSession: true,
+    hostServiceInventoryOverride: inventory,
+  });
+  await openAddress(page, `/#/remote/services/${EDGE}`);
+  const ssh = row(page, "sshd.service");
+  await expect(ssh).toContainText("Enabled until reboot");
+  await page
+    .getByRole("button", { name: "Start at boot", exact: true })
+    .click();
+  await expect(ssh).toHaveCount(0);
+  await page.getByRole("button", { name: "Show all services" }).click();
+  await ssh.click();
+  const details = dialog(page, "sshd");
+  await expect(
+    details.getByRole("button", { name: "Turn on start at boot" }),
+  ).toBeVisible();
+  await expect(
+    details.getByRole("button", { name: "Turn off start at boot" }),
+  ).toHaveCount(0);
+  await expect(
+    details.getByRole("region", { name: "Log of sshd" }),
+  ).toContainText("Accepted publickey");
+  await details.getByLabel("How much to read").selectOption("custom");
+  await details.getByLabel("Last lines").fill("2001");
+  await expect(
+    details.getByRole("button", { name: "Read lines" }),
+  ).toBeDisabled();
+  await details.getByLabel("Last lines").fill("89");
+  await details.getByRole("button", { name: "Read lines" }).click();
+  await expect
+    .poll(async () =>
+      (await sentJobs(page, "service_logs")).map(
+        (job) => job.operation?.max_lines,
+      ),
+    )
+    .toEqual([500, 89]);
+  await details.getByText("Service commands").click();
+  await details
+    .getByRole("combobox", { name: "Command" })
+    .selectOption({ label: "Errors since yesterday" });
+  expect(await pageProblems(page)).toEqual([]);
+  await details.getByRole("button", { name: "Edit in Run…" }).click();
+  await expect(page).toHaveURL(/#\/run$/);
+  await expect(page.getByRole("textbox", { name: "Command" })).toHaveValue(
+    "journalctl --no-pager --unit sshd.service --priority=err --since=yesterday",
+  );
+  await expect(page.getByText(/edge-sfo-01/).first()).toBeVisible();
+  expect(await sentJobs(page, "shell_argv")).toHaveLength(0);
+  expect(await sentJobs(page, "service_action")).toHaveLength(0);
+});
+
+test("redetect the service manager after a failed provider check", async ({
+  page,
+}) => {
+  const inventory = hostServiceInventory(EDGE);
+  inventory.observed_at = new Date().toISOString();
+  inventory.last_attempt = {
+    ...inventory.last_attempt!,
+    status: "failed",
+    message: "host_service_provider_changed",
+  };
+  await installConsoleApiMock(page, {
+    storedAuthSession: true,
+    hostServiceInventoryOverride: inventory,
+  });
+  await openAddress(page, `/#/remote/services/${EDGE}`);
+  await page
+    .getByRole("button", { name: "Detect service manager again" })
+    .click();
+  await expect.poll(() => sentJobs(page, "service_inventory")).toHaveLength(1);
+  expect((await sentJobs(page, "service_inventory"))[0]).toMatchObject({
+    target_client_ids: [EDGE],
+    operation: { type: "service_inventory", expected_provider: null },
+  });
+});

@@ -315,3 +315,13 @@ async fn wait_for_pid_file(path: &std::path::Path) -> u32 {
 fn process_running(pid: u32) -> bool {
     unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
 }
+
+#[tokio::test]
+async fn bounded_tail_keeps_the_last_bytes_across_read_boundaries() {
+    let bytes = (0..40_000).map(|pos| (pos % 251) as u8).collect::<Vec<_>>();
+    for limit in [0, 100, 8192, 9000, bytes.len(), bytes.len() + 1] {
+        let captured = read_bounded_tail(&bytes[..], limit).await.unwrap();
+        assert_eq!(captured.truncated, bytes.len() > limit);
+        assert_eq!(captured.bytes, bytes[bytes.len().saturating_sub(limit)..]);
+    }
+}

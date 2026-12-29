@@ -34,7 +34,7 @@ export type Snapshot<T> = {
   loadError: string | null;
   loading: boolean;
   /** Reads the server again. False when it did not work or was not needed. */
-  refresh: () => Promise<boolean>;
+  refresh: (options?: { detect: boolean }) => Promise<boolean>;
   /** Why the list is older than it should be. */
   refreshProblem: SnapshotProblem | null;
   refreshing: boolean;
@@ -87,33 +87,38 @@ export function useSnapshot<T extends SnapshotRecord>({
     }
   }, [clientId]);
 
-  const refresh = useCallback(async () => {
-    const wanted = latest.current.operation(latest.current.data);
-    const key = `${clientId}:${JSON.stringify(wanted)}`;
-    if (!beginSubmission(guard.current, key)) return false;
-    const current = generation.current;
-    let successful = false;
-    setRefreshing(true);
-    setRefreshProblem(null);
-    try {
-      await runServerJob(latest.current.dashboard, {
-        clientId,
-        confirmed: false,
-        maxTimeoutSecs,
-        operation: wanted,
-        privilegeMaterial: null,
-      });
-      successful = true;
-    } catch (error) {
-      if (generation.current === current) {
-        setRefreshProblem(problemOf(error));
+  const refresh = useCallback(
+    async (options?: { detect: boolean }) => {
+      const wanted = latest.current.operation(
+        options?.detect ? null : latest.current.data,
+      );
+      const key = `${clientId}:${JSON.stringify(wanted)}`;
+      if (!beginSubmission(guard.current, key)) return false;
+      const current = generation.current;
+      let successful = false;
+      setRefreshing(true);
+      setRefreshProblem(null);
+      try {
+        await runServerJob(latest.current.dashboard, {
+          clientId,
+          confirmed: false,
+          maxTimeoutSecs,
+          operation: wanted,
+          privilegeMaterial: null,
+        });
+        successful = true;
+      } catch (error) {
+        if (generation.current === current) {
+          setRefreshProblem(problemOf(error));
+        }
       }
-    }
-    await reload();
-    finishSubmission(guard.current, key, successful);
-    if (generation.current === current) setRefreshing(false);
-    return successful;
-  }, [clientId, maxTimeoutSecs, reload]);
+      await reload();
+      finishSubmission(guard.current, key, successful);
+      if (generation.current === current) setRefreshing(false);
+      return successful;
+    },
+    [clientId, maxTimeoutSecs, reload],
+  );
 
   useEffect(() => {
     generation.current += 1;

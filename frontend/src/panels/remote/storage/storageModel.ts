@@ -3,6 +3,7 @@ import type {
   HostMountRecord,
   HostStorageInventoryRecord,
 } from "../../../types";
+import type { HostCommand } from "../HostCommands";
 import { asSentence } from "../text";
 
 export const STORAGE_LIMIT = 2048;
@@ -40,7 +41,10 @@ export function filesystemRows(
           !isReadOnlyFormat(device.filesystem_type) &&
           (device.read_only ||
             (inventory?.mounts ?? []).some(
-              (mount) => mount.target === mountPoint && mount.read_only,
+              (mount) =>
+                mount.target === mountPoint &&
+                sameDevice(device, mount) &&
+                mount.read_only,
             )),
         usedPercent: device.filesystem_used_percent,
       };
@@ -63,9 +67,7 @@ export type DiskRow = {
 };
 
 /** Disks with their partitions and volumes below them. */
-export function diskTree(
-  devices: readonly HostBlockDeviceRecord[],
-): DiskRow[] {
+export function diskTree(devices: readonly HostBlockDeviceRecord[]): DiskRow[] {
   const known = new Set(devices.map((device) => device.path));
   const children = new Map<string | null, HostBlockDeviceRecord[]>();
   for (const device of devices) {
@@ -135,9 +137,7 @@ export function deviceUse(device: HostBlockDeviceRecord): string {
   ) {
     return "Swap";
   }
-  return device.filesystem_type
-    ? `${device.filesystem_type}, not mounted`
-    : "";
+  return device.filesystem_type ? `${device.filesystem_type}, not mounted` : "";
 }
 
 /** Total of the physical disks. */
@@ -180,4 +180,40 @@ export function storageLimitsText(
   return capability.can_report_filesystem_usage
     ? null
     : "This server does not report how full its filesystems are, its lsblk is too old. Use df in a terminal.";
+}
+
+/** A name can refer to an alias. When reported, the kernel device number
+ * identifies the backing device within this snapshot. */
+export function sameDevice(
+  device: HostBlockDeviceRecord,
+  mount: HostMountRecord,
+): boolean {
+  return device.major_minor && mount.major_minor
+    ? device.major_minor === mount.major_minor
+    : device.path === mount.source;
+}
+
+export function storageCommands(
+  folder?: string,
+  device?: HostBlockDeviceRecord,
+): HostCommand[] {
+  const choices: HostCommand[] = [];
+  if (folder?.startsWith("/")) {
+    choices.push(
+      {
+        label: "Space by subfolder",
+        argv: ["du", "-x", "-h", "-d", "1", "--", folder],
+        hint: "Scans the selected filesystem. Large folders can take time.",
+      },
+      { label: "Filesystem space", argv: ["df", "-h", "--", folder] },
+      { label: "Free inodes", argv: ["df", "-i", "--", folder] },
+      { label: "Mount options", argv: ["findmnt", "--target", folder] },
+    );
+  }
+  if (device?.path.startsWith("/"))
+    choices.push({
+      label: "Device tree and filesystems",
+      argv: ["lsblk", "-f", "--", device.path],
+    });
+  return choices;
 }

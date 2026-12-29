@@ -64,6 +64,20 @@ pub(crate) enum ChildCleanupPolicy {
     DirectChild,
 }
 
+/// Command replies need the beginning of stdout, while log snapshots need
+/// the most recent bytes. Keep stderr and incremental streams unchanged.
+#[derive(Clone, Copy)]
+pub(crate) enum StdoutCapture {
+    First(usize),
+    Last(usize),
+}
+
+impl From<usize> for StdoutCapture {
+    fn from(limit: usize) -> Self {
+        Self::First(limit)
+    }
+}
+
 pub(crate) async fn run_child_with_bounded_output(
     command: tokio::process::Command,
     max_timeout_secs: u64,
@@ -73,7 +87,7 @@ pub(crate) async fn run_child_with_bounded_output(
     run_child(
         command,
         max_timeout_secs,
-        max_output_bytes,
+        StdoutCapture::First(max_output_bytes),
         cleanup_policy,
         None,
         None,
@@ -85,14 +99,14 @@ pub(crate) async fn run_child_with_bounded_output(
 pub(crate) async fn run_child_with_bounded_output_cancelable(
     command: tokio::process::Command,
     max_timeout_secs: u64,
-    max_output_bytes: usize,
+    capture: impl Into<StdoutCapture>,
     cleanup_policy: ChildCleanupPolicy,
     cancel_token: CommandCancelToken,
 ) -> Result<ChildRunResult> {
     run_child(
         command,
         max_timeout_secs,
-        max_output_bytes,
+        capture.into(),
         cleanup_policy,
         Some(cancel_token),
         None,
@@ -112,7 +126,7 @@ pub(crate) async fn run_child_with_input_bounded_output_cancelable(
     run_child(
         command,
         max_timeout_secs,
-        max_output_bytes,
+        StdoutCapture::First(max_output_bytes),
         cleanup_policy,
         Some(cancel_token),
         None,
@@ -132,7 +146,7 @@ pub(crate) async fn run_child_with_streaming_output(
     run_child(
         command,
         max_timeout_secs,
-        max_output_bytes,
+        StdoutCapture::First(max_output_bytes),
         cleanup_policy,
         None,
         Some(sink),
@@ -152,7 +166,7 @@ pub(crate) async fn run_child_with_streaming_output_cancelable(
     run_child(
         command,
         max_timeout_secs,
-        max_output_bytes,
+        StdoutCapture::First(max_output_bytes),
         cleanup_policy,
         Some(cancel_token),
         Some(sink),
@@ -238,7 +252,7 @@ pub(crate) async fn run_pty_with_streaming_output_cancelable(
 async fn run_child(
     mut command: tokio::process::Command,
     max_timeout_secs: u64,
-    max_output_bytes: usize,
+    capture: StdoutCapture,
     cleanup_policy: ChildCleanupPolicy,
     cancel_token: Option<CommandCancelToken>,
     sink: Option<ChildOutputSink>,
@@ -265,12 +279,18 @@ async fn run_child(
     });
     let stdout = child.take_stdout();
     let stderr = child.take_stderr();
-    let stdout_task = tokio::spawn(read_bounded_output_with_sink(
-        stdout,
-        max_output_bytes,
-        sink.clone(),
-        OutputStream::Stdout,
-    ));
+    let max_output_bytes = match capture {
+        StdoutCapture::First(limit) | StdoutCapture::Last(limit) => limit,
+    };
+    let stdout_task = match capture {
+        StdoutCapture::First(limit) => tokio::spawn(read_bounded_output_with_sink(
+            stdout,
+            limit,
+            sink.clone(),
+            OutputStream::Stdout,
+        )),
+        StdoutCapture::Last(limit) => tokio::spawn(read_bounded_tail(stdout, limit)),
+    };
     let stderr_task = tokio::spawn(read_bounded_output_with_sink(
         stderr,
         max_output_bytes,
@@ -807,6 +827,29 @@ where
         Err(error) if error.raw_os_error() == Some(libc::EIO) => Ok(0),
         Err(error) => Err(error),
     }
+}
+
+async fn read_bounded_tail<R: AsyncRead + Unpin>(
+    mut reader: R,
+    limit: usize,
+) -> std::io::Result<BoundedReadOutput> {
+    let mut tail = std::collections::VecDeque::new();
+    let mut buffer = [0_u8; 8192];
+    let mut truncated = false;
+    loop {
+        let n = reader.read(&mut buffer).await?;
+        if n == 0 {
+            break;
+        }
+        let excess = (tail.len() + n).saturating_sub(limit);
+        truncated |= excess > 0;
+        tail.drain(..excess.min(tail.len()));
+        tail.extend(&buffer[n.saturating_sub(limit)..n]);
+    }
+    Ok(BoundedReadOutput {
+        bytes: tail.into(),
+        truncated,
+    })
 }
 
 async fn read_bounded_output_with_sink<R>(

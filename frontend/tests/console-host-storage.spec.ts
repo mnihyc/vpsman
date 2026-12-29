@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import {
   hostStorageInventory,
@@ -43,9 +44,10 @@ test("shows the fullest filesystem first, the disks below it, and every mount", 
   await expect(details).toContainText("cloud-archive-001");
   expect(await pageProblems(page)).toEqual([]);
   // A look at a disk often ends in its files.
-  await expect(
-    details.getByRole("link", { name: /files/i }),
-  ).toHaveAttribute("href", `/?path=%2Fsrv%2Farchive#/remote/files/${EDGE}`);
+  await expect(details.getByRole("link", { name: /files/i })).toHaveAttribute(
+    "href",
+    `/?path=%2Fsrv%2Farchive#/remote/files/${EDGE}`,
+  );
   await page.keyboard.press("Escape");
 
   await page.getByRole("button", show("Disks")).click();
@@ -114,6 +116,15 @@ test("never invents how full a disk is", async ({ page }) => {
   await expect(page.locator("[data-row-id]").first()).toContainText(
     "Not reported",
   );
+  await expect(
+    page
+      .locator("[data-row-id]")
+      .first()
+      .getByText("Not reported", { exact: true }),
+  ).toHaveCount(2);
+  await expect(page.locator("[data-row-id]").first()).not.toContainText(
+    /537 GB|107 GB/,
+  );
   await expect(page.getByRole("meter")).toHaveCount(0);
   await expect(page.getByText(/\d%/)).toHaveCount(0);
 });
@@ -141,4 +152,54 @@ test("says when a server cannot list its disks", async ({ page }) => {
     page.getByRole("button", { name: /format|unmount|resize/i }),
   ).toHaveCount(0);
   expect(await pageProblems(page)).toEqual([]);
+});
+
+test("the reported snapshot includes the mount policy and a path with spaces stays one argument in Run", async ({
+  page,
+}) => {
+  const inventory = hostStorageInventory(EDGE);
+  const path = "/srv/store for ops";
+  const device = inventory.devices.find((item) => item.path === "/dev/vdb")!;
+  device.mount_points = [path];
+  const mount = inventory.mounts.find((item) => item.source === device.path)!;
+  mount.target = path;
+  mount.source = "/dev/disk/by-label/archive";
+  await installConsoleApiMock(page, {
+    storedAuthSession: true,
+    hostStorageInventoryOverride: inventory,
+  });
+  await openAddress(page, `/#/remote/storage/${EDGE}`);
+  const pending = page.waitForEvent("download");
+  await page
+    .getByRole("button", {
+      name: "Download reported storage inventory as JSON",
+    })
+    .click();
+  const result = await pending;
+  expect(JSON.parse(await readFile(await result.path(), "utf8"))).toMatchObject(
+    {
+      client_id: EDGE,
+      devices_truncated: false,
+      mounts_truncated: false,
+      mounts: expect.arrayContaining([
+        expect.objectContaining({ target: path, read_only: true }),
+      ]),
+    },
+  );
+  const first = page.locator("[data-row-id]").first();
+  await expect(first).toContainText("Read-only");
+  await first.click();
+  const details = dialog(page, path);
+  await details.getByText("Related devices and mounts").click();
+  await expect(details).toContainText("inode64");
+  await details.getByText("Storage commands").click();
+  await expect(details.getByRole("combobox", { name: "Command" })).toHaveValue(
+    "Space by subfolder",
+  );
+  expect(await pageProblems(page)).toEqual([]);
+  await details.getByRole("button", { name: "Edit in Run…" }).click();
+  await expect(page.getByRole("textbox", { name: "Command" })).toHaveValue(
+    "du -x -h -d 1 -- '/srv/store for ops'",
+  );
+  expect(await sentJobs(page, "shell_argv")).toHaveLength(0);
 });
