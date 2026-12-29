@@ -802,6 +802,21 @@ pub(crate) async fn create_backup_request(
     ))
 }
 
+fn backup_artifact_record_error(error: anyhow::Error) -> ApiError {
+    match error.to_string().as_str() {
+        "backup_artifact_cleanup_changed" => ApiError::conflict_with_message(
+            "backup_artifact_cleanup_changed",
+            "The backup was cleaned up while the file was being prepared. Refresh before attaching a replacement.",
+        ),
+        "backup_artifact_already_recorded" => ApiError::conflict("backup_artifact_already_recorded"),
+        _ => ApiError::internal(
+            "backup_artifact_record_failed",
+            "The backup artifact could not be recorded.",
+            error,
+        ),
+    }
+}
+
 pub(crate) async fn record_backup_artifact_metadata(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -843,6 +858,7 @@ pub(crate) async fn record_backup_artifact_metadata(
             artifact_id,
             &request,
             Some(reservation_token),
+            None,
             &operator,
         )
         .await
@@ -851,17 +867,7 @@ pub(crate) async fn record_backup_artifact_metadata(
         Err(error) => {
             release_server_artifact_reservation(&state, &request.object_key, reservation_token)
                 .await;
-            if error
-                .to_string()
-                .contains("backup_artifact_already_recorded")
-            {
-                return Err(ApiError::conflict("backup_artifact_already_recorded"));
-            }
-            return Err(ApiError::internal(
-                "backup_artifact_record_failed",
-                "The backup artifact could not be recorded.",
-                error,
-            ));
+            return Err(backup_artifact_record_error(error));
         }
     };
     state.publish(WsEvent::BackupArtifactRecorded {
@@ -939,6 +945,7 @@ pub(crate) async fn upload_backup_artifact(
             artifact_id,
             &metadata_request,
             Some(reservation_token),
+            None,
             &operator,
         )
         .await
@@ -961,18 +968,7 @@ pub(crate) async fn upload_backup_artifact(
                 true,
             )
             .await;
-            if error
-                .to_string()
-                .contains("backup_artifact_already_recorded")
-            {
-                Err(ApiError::conflict("backup_artifact_already_recorded"))
-            } else {
-                Err(ApiError::internal(
-                    "backup_artifact_record_failed",
-                    "The backup artifact could not be recorded.",
-                    error,
-                ))
-            }
+            Err(backup_artifact_record_error(error))
         }
     }
 }
@@ -1117,6 +1113,7 @@ pub(crate) async fn commit_backup_artifact_upload_session(
             artifact_id,
             &metadata_request,
             Some(reservation_token),
+            None,
             &operator,
         )
         .await
@@ -1140,18 +1137,7 @@ pub(crate) async fn commit_backup_artifact_upload_session(
                 created_object,
             )
             .await;
-            if error
-                .to_string()
-                .contains("backup_artifact_already_recorded")
-            {
-                Err(ApiError::conflict("backup_artifact_already_recorded"))
-            } else {
-                Err(ApiError::internal(
-                    "backup_artifact_record_failed",
-                    "The backup artifact could not be recorded.",
-                    error,
-                ))
-            }
+            Err(backup_artifact_record_error(error))
         }
     }
 }
@@ -1220,8 +1206,15 @@ pub(crate) async fn create_backup_artifact_handoff(
         let _ = tokio::fs::remove_file(&prepared.staging_path).await;
         return Err(error);
     }
-    let object_key = backup_artifact_object_key(&backup_request.client_id, backup_request.id);
     let artifact_id = uuid::Uuid::new_v4();
+    // Metadata-only cleanup can leave the original object in its store.
+    // Rebuilding from retained output must not reuse or overwrite it.
+    let key_id = if backup_request.artifact_pruned_at.is_some() {
+        artifact_id
+    } else {
+        backup_request.id
+    };
+    let object_key = backup_artifact_object_key(&backup_request.client_id, key_id);
     let metadata_request = RecordBackupArtifactMetadataRequest {
         object_key: object_key.clone(),
         sha256_hex: prepared.sha256_hex.clone(),
@@ -1261,6 +1254,7 @@ pub(crate) async fn create_backup_artifact_handoff(
             artifact_id,
             &metadata_request,
             Some(reservation_token),
+            Some(candidate.job_id),
             &operator,
         )
         .await
@@ -1291,18 +1285,7 @@ pub(crate) async fn create_backup_artifact_handoff(
                 created_object,
             )
             .await;
-            if error
-                .to_string()
-                .contains("backup_artifact_already_recorded")
-            {
-                Err(ApiError::conflict("backup_artifact_already_recorded"))
-            } else {
-                Err(ApiError::internal(
-                    "backup_artifact_record_failed",
-                    "The backup artifact could not be recorded.",
-                    error,
-                ))
-            }
+            Err(backup_artifact_record_error(error))
         }
     };
     let _ = tokio::fs::remove_file(&prepared.staging_path).await;

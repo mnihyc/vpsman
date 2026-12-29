@@ -101,6 +101,9 @@ impl Repository {
                         causation_id,
                         schedule_lineage,
                         note,
+                        artifact_pruned_at::text AS artifact_pruned_at,
+                        artifact_output_job_id,
+                        artifact_output_at::text AS artifact_output_at,
                         created_at::text AS created_at
                     FROM backup_requests
                     WHERE client_id = ANY($1::text[])
@@ -150,6 +153,9 @@ impl Repository {
                         causation_id,
                         schedule_lineage,
                         note,
+                        artifact_pruned_at::text AS artifact_pruned_at,
+                        artifact_output_job_id,
+                        artifact_output_at::text AS artifact_output_at,
                         created_at::text AS created_at
                     FROM backup_requests
                     WHERE (
@@ -224,6 +230,9 @@ impl Repository {
             payload_hash: payload_hash.to_string(),
             command_scope: command_scope.to_string(),
             artifact_id: None,
+            artifact_pruned_at: None,
+            artifact_output_job_id: None,
+            artifact_output_at: None,
             source_job_id: source.job_id,
             source_schedule_id: source.schedule_id,
             causation_id: source.causation_id,
@@ -344,6 +353,9 @@ impl Repository {
                         causation_id,
                         schedule_lineage,
                         note,
+                        artifact_pruned_at::text AS artifact_pruned_at,
+                        artifact_output_job_id,
+                        artifact_output_at::text AS artifact_output_at,
                         created_at::text AS created_at
                     FROM backup_requests
                     WHERE id = $1
@@ -393,12 +405,16 @@ impl Repository {
                         causation_id,
                         schedule_lineage,
                         note,
+                        artifact_pruned_at::text AS artifact_pruned_at,
+                        artifact_output_job_id,
+                        artifact_output_at::text AS artifact_output_at,
                         created_at::text AS created_at
                     FROM backup_requests
                     WHERE client_id = $1
                       AND payload_hash = $2
                       AND artifact_id IS NULL
                       AND status = 'requested_metadata_only'
+                      AND artifact_pruned_at IS NULL
                       AND source_job_id IS NOT DISTINCT FROM $3
                       AND source_schedule_id IS NOT DISTINCT FROM $4
                       AND causation_id IS NOT DISTINCT FROM $5
@@ -447,6 +463,9 @@ impl Repository {
                         causation_id,
                         schedule_lineage,
                         note,
+                        artifact_pruned_at::text AS artifact_pruned_at,
+                        artifact_output_job_id,
+                        artifact_output_at::text AS artifact_output_at,
                         created_at::text AS created_at
                     FROM backup_requests
                     WHERE client_id = $1
@@ -454,6 +473,7 @@ impl Repository {
                       AND source_job_id = $3
                       AND artifact_id IS NULL
                       AND status = 'requested_metadata_only'
+                      AND artifact_pruned_at IS NULL
                     ORDER BY created_at DESC, id DESC
                     LIMIT 1
                     "#,
@@ -553,6 +573,7 @@ impl Repository {
                       AND client_id = $2
                       AND artifact_id IS NULL
                       AND status = 'requested_metadata_only'
+                      AND artifact_pruned_at IS NULL
                     RETURNING
                         id,
                         actor_id,
@@ -570,6 +591,9 @@ impl Repository {
                         causation_id,
                         schedule_lineage,
                         note,
+                        artifact_pruned_at::text AS artifact_pruned_at,
+                        artifact_output_job_id,
+                        artifact_output_at::text AS artifact_output_at,
                         created_at::text AS created_at
                     "#,
                 )
@@ -644,7 +668,10 @@ impl Repository {
                 )
                 .bind(&backup_request.payload_hash)
                 .bind(&backup_request.client_id)
-                .bind(selected_job_id)
+                // Identical options on the same host do not identify a
+                // point in time. Fall back to the newest match only for
+                // manual records with no job association.
+                .bind(selected_job_id.or(backup_request.source_job_id))
                 .fetch_optional(pool)
                 .await?;
                 row.map(|row| row.try_get("id")).transpose()?
@@ -688,6 +715,9 @@ pub(crate) fn backup_request_from_row(row: sqlx::postgres::PgRow) -> Result<Back
         payload_hash: row.try_get("payload_hash")?,
         command_scope: row.try_get("command_scope")?,
         artifact_id: row.try_get("artifact_id")?,
+        artifact_pruned_at: row.try_get("artifact_pruned_at")?,
+        artifact_output_job_id: row.try_get("artifact_output_job_id")?,
+        artifact_output_at: row.try_get("artifact_output_at")?,
         source_job_id: row.try_get("source_job_id")?,
         source_schedule_id: row.try_get("source_schedule_id")?,
         causation_id: row.try_get("causation_id")?,

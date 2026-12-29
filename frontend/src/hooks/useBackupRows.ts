@@ -4,7 +4,6 @@ import {
   needsJobState,
   type BackupRow,
 } from "../backups/backupRows";
-import { useConsole } from "../console/ConsoleContext";
 import type { BackupArtifactRecord, BackupRequestRecord } from "../types";
 import { useRecentJobs } from "./useRecentJobs";
 
@@ -16,7 +15,6 @@ export function useBackupRows(
   backups: readonly BackupRequestRecord[],
   artifacts: readonly BackupArtifactRecord[],
 ): BackupRow[] {
-  const { backupPolicies } = useConsole().dashboard;
   const { jobs } = useRecentJobs(
     backups.some(needsJobState) ? "type in [backup, scheduled_backup]" : null,
     JOBS_READ,
@@ -27,8 +25,7 @@ export function useBackupRows(
         backups,
         artifacts,
         new Map((jobs ?? []).map((job) => [job.id, job.status])),
-        backupPolicies,
       ),
-    [artifacts, backupPolicies, backups, jobs],
+    [artifacts, backups, jobs],
   );
 }

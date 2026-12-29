@@ -158,6 +158,7 @@ pub(crate) async fn try_auto_record_backup_artifact(
             artifact_id,
             &metadata,
             Some(reservation_token),
+            Some(job_id),
             operator,
         )
         .await

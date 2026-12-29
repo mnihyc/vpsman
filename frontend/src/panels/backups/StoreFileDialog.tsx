@@ -23,10 +23,12 @@ const ONE_REQUEST_MAX_BYTES = 16 * 1024 * 1024;
 export function StoreFileDialog({
   backup,
   mode,
+  onStored,
   onClose,
 }: {
   backup: BackupRequestRecord;
   mode: StoreFileMode;
+  onStored?: () => void;
   onClose: () => void;
 }) {
   const {
@@ -47,7 +49,7 @@ export function StoreFileDialog({
     if (recover) {
       await handoffBackupArtifact(backup.id, {
         confirmed: true,
-        job_id: jobId.trim() || null,
+        job_id: jobId.trim() || backup.source_job_id || null,
       });
       return;
     }
@@ -77,6 +79,7 @@ export function StoreFileDialog({
     try {
       await store();
       toast({ title: recover ? "File recovered" : "File uploaded" });
+      onStored?.();
       onClose();
     } catch (failure) {
       setError(errorText(failure));
@@ -114,6 +117,12 @@ export function StoreFileDialog({
         onSubmit={(event) => void submit(event)}
         ref={formRef}
       >
+        {backup.artifact_pruned_at && (
+          <Notice tone="info">
+            Attaching a new copy keeps the original backup date. The same
+            retention rules will apply at the next cleanup.
+          </Notice>
+        )}
         {recover ? (
           <>
             <p>
@@ -122,9 +131,21 @@ export function StoreFileDialog({
             </p>
             <Disclosure
               label="Job to read from"
-              summary={jobId.trim() ? "Another one" : "The one that made it"}
+              summary={
+                jobId.trim() ||
+                backup.source_job_id ||
+                "Newest matching job on this server"
+              }
             >
-              <Field label="Job ID" optional>
+              <Field
+                label="Job ID"
+                optional
+                hint={
+                  backup.source_job_id
+                    ? "Leave empty to use the original job"
+                    : "Leave empty for the most recent matching backup with output"
+                }
+              >
                 <TextInput
                   autoComplete="off"
                   code
@@ -133,6 +154,13 @@ export function StoreFileDialog({
                 />
               </Field>
             </Disclosure>
+            {(!backup.source_job_id ||
+              (jobId.trim() && jobId.trim() !== backup.source_job_id)) && (
+              <Notice tone="warn">
+                The same files may have different contents at another time.
+                Check the job before recovering the archive.
+              </Notice>
+            )}
           </>
         ) : (
           <>

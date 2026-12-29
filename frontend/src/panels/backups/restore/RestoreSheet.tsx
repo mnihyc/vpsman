@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { backupTime } from "../../../backups/protection";
 import { contentsText } from "../../../backups/backupRows";
 import {
   afterCommandProblem,
@@ -13,7 +14,7 @@ import {
 } from "../../../components/RequestDetails";
 import { useConfirm } from "../../../console/confirm";
 import { useConsole } from "../../../console/ConsoleContext";
-import { useNavigation, useServers } from "../../../console/navigation";
+import { JobLink, useNavigation, useServers } from "../../../console/navigation";
 import { normalizePath, pathProblem } from "../../remote/files/paths";
 import { automaticJobTimeout, jobTimeoutProblem } from "../../../jobMaxTimeout";
 import { durationText } from "../../../jobLabels";
@@ -298,10 +299,12 @@ function RestoreFlow({
                 value: (
                   <>
                     {name(backup.client_id)}, made{" "}
-                    <Time value={backup.created_at} />
+                    <Time value={backupTime(backup)} />
                   </>
                 ),
               },
+              backup.artifact_output_job_id && backup.artifact_output_job_id !== backup.source_job_id
+                ? {label:"File from job",value:<code>{backup.artifact_output_job_id}</code>} : null,
               { label: "Into", value: <code>{destination}</code> },
               { label: "Contents", value: <PlanContents plan={backup} /> },
               {
@@ -411,7 +414,7 @@ function RestoreFlow({
     <Sheet
       description={
         <>
-          Made <Time value={backup.created_at} />,{" "}
+          Made <Time value={backupTime(backup)} />,{" "}
           {formatByteCount(file.size_bytes)}
         </>
       }
@@ -448,6 +451,12 @@ function RestoreFlow({
       title={`Restore ${name(backup.client_id)}`}
     >
       <div className="autoSheet">
+        {backup.artifact_output_job_id && backup.artifact_output_job_id !== backup.source_job_id && (
+          <Notice tone="info">
+            Recovered from <JobLink id={backup.artifact_output_job_id}>another job</JobLink>.
+            The date shown is the time of that backup.
+          </Notice>
+        )}
         {prepared ? (
           <>
             <Facts

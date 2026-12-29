@@ -1,16 +1,15 @@
 import { jobIsFinal, jobStatusLook } from "../jobLabels";
 import type { BackupArtifactRecord, BackupRequestRecord } from "../types";
 import type { Tone } from "../ui/display";
+import { formatFullTime } from "../utils";
 import { fileIsUsable } from "./protection";
 
 /**
- * What became of one backup of one server. The record alone cannot tell a
- * backup that is still running from one whose file was cleaned up later; the
- * state of its job can.
+ * A cleanup receipt proves an archive was detached. Age is insufficient
+ * because a plan can protect its newest copies beyond the day limit.
  */
 export type BackupRunState = {
-  code:
-    /** Its plan does not keep backups for that long. */
+  code: /** A recorded retention action removed the artifact link. */
     | "cleaned_up"
     | "failed"
     | "file_missing"
@@ -29,12 +28,10 @@ export type BackupRunState = {
 };
 
 export function backupRunState(
-  backup: Pick<BackupRequestRecord, "status">,
+  backup: Pick<BackupRequestRecord, "status" | "artifact_pruned_at">,
   file: BackupArtifactRecord | null,
   /** State of the job that made it; null when it is not known here. */
   jobStatus: string | null,
-  /** Days its plan keeps it, when that time is over. */
-  keptDays: number | null = null,
 ): BackupRunState {
   switch (backup.status) {
     case "artifact_metadata_recorded":
@@ -53,6 +50,14 @@ export function backupRunState(
     default:
       break;
   }
+  if (backup.artifact_pruned_at) {
+    return {
+      code: "cleaned_up",
+      detail: `Cleanup removed the link to this file on ${formatFullTime(backup.artifact_pruned_at)}.`,
+      label: "Cleaned up",
+      tone: "off",
+    };
+  }
   if (jobStatus && !jobIsFinal(jobStatus)) {
     const look = jobStatusLook(jobStatus);
     return {
@@ -63,17 +68,13 @@ export function backupRunState(
       tone: "info",
     };
   }
-  if (jobStatus && jobStatus !== "completed" && jobStatus !== "partial_success") {
+  if (
+    jobStatus &&
+    jobStatus !== "completed" &&
+    jobStatus !== "partial_success"
+  ) {
     const look = jobStatusLook(jobStatus);
     return { code: "failed", detail: null, label: look.label, tone: look.tone };
-  }
-  if (keptDays !== null) {
-    return {
-      code: "cleaned_up",
-      detail: `Its plan keeps backups for ${keptDays} ${keptDays === 1 ? "day" : "days"}, so the file is gone.`,
-      label: "Cleaned up",
-      tone: "off",
-    };
   }
   return {
     code: "no_file",
@@ -111,7 +112,10 @@ export function downloadName(
 
 /** Where a file uploaded by hand is stored. */
 export function objectKeyFor(
-  backup: Pick<BackupRequestRecord, "client_id" | "id">,
+  backup: Pick<BackupRequestRecord, "client_id" | "id" | "artifact_pruned_at">,
 ): string {
-  return `backups/${backup.client_id}/${backup.id}.tar`;
+  const name = backup.artifact_pruned_at
+    ? `${backup.id}-replacement-${Date.parse(backup.artifact_pruned_at)}`
+    : backup.id;
+  return `backups/${backup.client_id}/${name}.tar`;
 }

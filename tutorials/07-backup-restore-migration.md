@@ -200,8 +200,19 @@ cargo run -p vpsctl -- backup-artifacts
 
 If the backup job completed but the artifact did not auto-link, promote the
 retained plain stdout into the object store (**Recover the file** in the
-console). Use `--job-id` when multiple
-completed backup jobs used the same backup scope:
+console). By default, recovery uses the exact job recorded on the request.
+If its output has expired, recovery stops. To deliberately use another job,
+supply `--job-id`. The control plane checks for the same server and backup
+scope. A manually created request with no job association uses the newest
+matching job with retained output unless you supply an ID.
+
+Recovery keeps the original request, records the job that supplied the file,
+and uses its capture time for freshness and restore. The plan still uses
+the original request date for retention. **Cleaned up** requires a recorded
+cleanup. Older records with no proof of removal say **No file**. An
+intentional replacement uses a new storage path after cleanup.
+
+An explicit recovery can be run with
 
 ```sh
 cargo run -p vpsctl -- backup-artifact-handoff \

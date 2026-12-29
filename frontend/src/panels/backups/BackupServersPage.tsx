@@ -2,6 +2,7 @@ import { ChevronDown } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { isBackupPlan } from "../../backups/planSchedule";
 import {
+  backupTime,
   PROTECTION_ORDER,
   serverProtections,
   summarizeProtection,
@@ -331,11 +332,11 @@ function columns(
       width: "fit",
     },
     {
-      cell: (row) => <Time value={row.lastGood?.created_at} />,
+      cell: (row) => <Time value={row.lastGood ? backupTime(row.lastGood) : undefined} />,
       header: "Last good backup",
       id: "last",
       sortValue: (row) =>
-        row.lastGood ? timestampMillis(row.lastGood.created_at) : 0,
+        row.lastGood ? timestampMillis(backupTime(row.lastGood)) : 0,
       width: "fit",
     },
     {

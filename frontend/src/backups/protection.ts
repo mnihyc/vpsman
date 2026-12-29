@@ -129,10 +129,11 @@ function protectionOf(
     backups.filter((backup) =>
       backupIsRestorable(backup, fileOf(backup, files)),
     ),
+    backupTime,
   );
   const code = ((): ProtectionCode => {
     if (lastGood) {
-      if (now > expectedBy(timestampMillis(lastGood.created_at), plans)) {
+      if (now > expectedBy(timestampMillis(backupTime(lastGood)), plans)) {
         return "late";
       }
       return lastAttempt && backupFailed(lastAttempt)
@@ -188,10 +189,11 @@ function shortestGap(runs: readonly number[]): number | null {
 }
 
 export function fileOf(
-  backup: Pick<BackupRequestRecord, "artifact_id">,
+  backup: Pick<BackupRequestRecord, "artifact_id" | "client_id">,
   files: ReadonlyMap<string, BackupArtifactRecord>,
 ): BackupArtifactRecord | null {
-  return backup.artifact_id ? (files.get(backup.artifact_id) ?? null) : null;
+  const file = backup.artifact_id ? files.get(backup.artifact_id) : null;
+  return file?.client_id === backup.client_id ? file : null;
 }
 
 /** The file is stored and its content can be read. */
@@ -205,7 +207,7 @@ function backupIsRestorable(
   backup: BackupRequestRecord,
   file: BackupArtifactRecord | null,
 ): boolean {
-  return !backupFailed(backup) && fileIsUsable(file);
+  return backup.status === "artifact_metadata_recorded" && fileIsUsable(file);
 }
 
 function backupFailed(backup: Pick<BackupRequestRecord, "status">): boolean {
@@ -215,13 +217,20 @@ function backupFailed(backup: Pick<BackupRequestRecord, "status">): boolean {
   );
 }
 
+/** Recovery from another job can supply a different point in time. The
+ * request date still determines when the original attempt took place. */
+export function backupTime(backup: BackupRequestRecord): string {
+  return backup.artifact_output_at ?? backup.created_at;
+}
+
 function newest(
   backups: readonly BackupRequestRecord[],
+  timeOf = (backup: BackupRequestRecord) => backup.created_at,
 ): BackupRequestRecord | null {
   return backups.reduce<BackupRequestRecord | null>(
     (latest, backup) =>
       !latest ||
-      timestampMillis(backup.created_at) > timestampMillis(latest.created_at)
+      timestampMillis(timeOf(backup)) > timestampMillis(timeOf(latest))
         ? backup
         : latest,
     null,

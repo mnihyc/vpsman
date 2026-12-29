@@ -3,7 +3,7 @@ import { contentsText, type BackupRow } from "../../backups/backupRows";
 import { isBackupPlan } from "../../backups/planSchedule";
 import { nextRunAt, scheduleState } from "../../schedules/scheduleState";
 import { scopeFromRecord } from "../../backups/backupScope";
-import type { ServerProtection } from "../../backups/protection";
+import { backupTime, type ServerProtection } from "../../backups/protection";
 import {
   ConsoleDataGrid,
   type ConsoleDataGridColumn,
@@ -157,7 +157,7 @@ function ProtectionText({
   if (lastGood) {
     return (
       <>
-        Newest good backup <Time value={lastGood.created_at} />.
+        Newest good backup <Time value={backupTime(lastGood)} />.
         {code === "last_failed" && lastAttempt && (
           <>
             {" "}

@@ -144,6 +144,9 @@ impl Repository {
                         causation_id,
                         schedule_lineage,
                         note,
+                        artifact_pruned_at::text AS artifact_pruned_at,
+                        artifact_output_job_id,
+                        artifact_output_at::text AS artifact_output_at,
                         created_at::text AS created_at
                     FROM backup_requests
                     WHERE id = $1

@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { buildGroups, buildOf } from "../../agentUpdates/agentBuilds";
-import { fileOf } from "../../backups/protection";
+import { backupTime, fileOf } from "../../backups/protection";
 import { PendingValue } from "../../components/monitoring/VitalsCard";
 import { useConsole } from "../../console/ConsoleContext";
 import { RouteLink } from "../../console/navigation";
@@ -81,7 +81,7 @@ function BackupState({
       )}
       {lastGood && (
         <span className="muted">
-          newest <Time value={lastGood.created_at} />
+          newest <Time value={backupTime(lastGood)} />
           {file && `, ${bytes(file.size_bytes)}`}
         </span>
       )}

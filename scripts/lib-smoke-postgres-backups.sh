@@ -177,9 +177,9 @@ jq -e --arg schedule_id "$backup_prune_policy_schedule_id" '
     echo "expected worker object deletion to keep retained local object file" >&2
     exit 1
   fi
-  cleared_link_count="$(docker exec "$container_name" psql -U vpsman -d vpsman -tAc "SELECT count(*) FROM backup_requests WHERE id IN ('$prune_old_a_request_id', '$prune_old_b_request_id') AND artifact_id IS NULL AND status = 'requested_metadata_only'")"
+  cleared_link_count="$(docker exec "$container_name" psql -U vpsman -d vpsman -tAc "SELECT count(*) FROM backup_requests WHERE id IN ('$prune_old_a_request_id', '$prune_old_b_request_id') AND artifact_id IS NULL AND status = 'requested_metadata_only' AND artifact_pruned_at IS NOT NULL AND artifact_output_job_id IS NULL AND artifact_output_at IS NULL")"
   if [[ "$cleared_link_count" != "2" ]]; then
-    echo "expected policy prune to clear old backup request artifact links" >&2
+    echo "expected policy prune to record both removals and clear the old artifact links" >&2
     exit 1
   fi
   api_get "/api/v1/audit?limit=120" | jq -e '

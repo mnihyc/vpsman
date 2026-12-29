@@ -1,5 +1,7 @@
 #[path = "tests_postgres_agent_restart.rs"]
 mod agent_restart;
+#[path = "tests_postgres_backup_history.rs"]
+mod backup_history;
 #[path = "tests_postgres_command_library.rs"]
 mod command_library;
 #[path = "tests_postgres_directional_ospf.rs"]

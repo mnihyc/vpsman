@@ -57,7 +57,10 @@ export function BackupSheet({
   const ready = row?.state.code === "ready";
   // The control plane accepts a file only for a backup that has none.
   const withoutFile =
-    row !== null && backup !== null && row.state.code === "no_file";
+    row !== null &&
+    backup !== null &&
+    !backup.artifact_id &&
+    (row.state.code === "no_file" || row.state.code === "cleaned_up");
   const noStore = permissions.manageBackups
     ? null
     : "Your account may not change backups";
@@ -92,14 +95,13 @@ export function BackupSheet({
                   label: "Back up again",
                   onSelect: () => onRunAgain(backup),
                 },
-                withoutFile &&
-                  backup.source_job_id !== null && {
-                    description: "Rebuilds the file from what the job sent",
-                    disabledReason: noStore,
-                    label: "Recover the file",
-                    onSelect: () => setStoring("recover"),
-                    separatorBefore: true,
-                  },
+                withoutFile && {
+                  description: "Rebuilds the file from what the job sent",
+                  disabledReason: noStore,
+                  label: "Recover the file",
+                  onSelect: () => setStoring("recover"),
+                  separatorBefore: true,
+                },
                 withoutFile && {
                   description: "Stores a copy you downloaded before",
                   disabledReason: noStore,
@@ -148,6 +150,7 @@ export function BackupSheet({
             <StoreFileDialog
               backup={backup}
               mode={storing}
+              onStored={onRetry}
               onClose={() => setStoring(null)}
             />
           )}
@@ -177,6 +180,17 @@ function BackupFacts({
       ? {
           label: "Job",
           value: <JobLink id={backup.source_job_id}>Open job</JobLink>,
+        }
+      : null,
+    backup?.artifact_output_job_id &&
+    backup.artifact_output_job_id !== backup.source_job_id
+      ? {
+          label: "File from",
+          value: (
+            <JobLink id={backup.artifact_output_job_id}>
+              Open source job
+            </JobLink>
+          ),
         }
       : null,
     note ? { label: "Note", value: note } : null,

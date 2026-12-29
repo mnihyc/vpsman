@@ -380,6 +380,8 @@ test.describe("is a server protected", () => {
   test("counts only backups that can be restored", () => {
     const good = { artifacts: [file()], backups: [backup()], plans: [plan()] };
     expect(code(good)).toBe("protected");
+    expect(code({...good,artifacts:[file({client_id:"other"})]})).toBe("unconfirmed");
+    expect(code({...good,backups:[backup({artifact_output_at:"2026-02-01T04:00:00Z"})]})).toBe("late");
     expect(code({ ...good, artifacts: [file({ status: "missing" })] })).toBe(
       "unconfirmed",
     );
@@ -547,17 +549,19 @@ test.describe("state of one backup", () => {
       artifact_id: null,
       status: "requested_metadata_only",
     });
-    expect(backupRunState(open, null, "completed", 30)).toMatchObject({
+    const pruned = {...open, artifact_pruned_at:"2026-03-11T00:00:00Z"};
+    expect(backupRunState(pruned, null, "completed")).toMatchObject({
       code: "cleaned_up",
-      detail: "Its plan keeps backups for 30 days, so the file is gone.",
+      detail: expect.stringContaining("Cleanup removed the link"),
       tone: "off",
     });
+    expect(backupRunState(open,null,"completed").code).toBe("no_file");
     // A job that failed never had a file that could be cleaned up.
-    expect(backupRunState(open, null, "failed", 30).code).toBe("failed");
-    expect(backupRunState(open, null, "running", 30).code).toBe("running");
+    expect(backupRunState(open, null, "failed").code).toBe("failed");
+    expect(backupRunState(open, null, "running").code).toBe("running");
   });
 
-  test("the history joins backups with files, jobs and plans", () => {
+  test("history joins files and jobs and keeps unproven cleanup visible as missing", () => {
     const open = {
       artifact_id: null,
       status: "requested_metadata_only",
@@ -576,15 +580,13 @@ test.describe("state of one backup", () => {
       ],
       [file(), file({ created_at: "2026-01-03T00:00:00Z", id: "orphan" })],
       new Map([["job-2", "running"]]),
-      [plan()],
-      NOW,
     );
     expect(rows.map((row) => [row.id, row.state.code])).toEqual([
       ["aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", "ready"],
       ["running", "running"],
       ["orphan", "file_only"],
       ["by-hand", "no_file"],
-      ["expired", "cleaned_up"],
+      ["expired", "no_file"],
     ]);
     expect(rows[2]).toMatchObject({ backup: null, clientId: "agent-a" });
     expect(storedBytes(rows)).toBe(1024);

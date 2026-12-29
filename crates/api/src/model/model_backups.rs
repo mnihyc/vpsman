@@ -8,6 +8,9 @@ pub(crate) use vpsman_common::{
 
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct BackupRequestView {
+    pub(crate) artifact_pruned_at: Option<String>,
+    pub(crate) artifact_output_job_id: Option<Uuid>,
+    pub(crate) artifact_output_at: Option<String>,
     pub(crate) id: Uuid,
     pub(crate) actor_id: Option<Uuid>,
     pub(crate) client_id: String,

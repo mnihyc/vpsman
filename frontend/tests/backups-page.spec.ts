@@ -252,7 +252,7 @@ test("lists every backup with what became of it and its file", async ({
       backup(3),
       backupWithoutFile(4, { status: "execution_failed" }),
       backupWithoutFile(5, { source_job_id: null }),
-      backupWithoutFile(800, made),
+      backupWithoutFile(800, {...made,artifact_pruned_at:hoursAgo(12)}),
     ],
     jobsOverride: [
       {
@@ -331,7 +331,7 @@ test("lists every backup with what became of it and its file", async ({
   ).toBeVisible();
 });
 
-test("gives a backup its file back, from the job or from a copy", async ({
+test("an explicit recovery job stays distinct from the original backup order", async ({
   page,
 }) => {
   await openAt(page, `#/backups/run/${backupId(5)}`, {
@@ -344,7 +344,9 @@ test("gives a backup its file back, from the job or from a copy", async ({
   await choose(page, "Recover the file");
   const recover = page.getByRole("dialog", { name: "Recover the file?" });
   await recover.getByText("Job to read from").click();
-  await recover.getByLabel(/^Job ID/).fill(" 99999999-2222-4333-8444-555555555555 ");
+  await recover
+    .getByLabel(/^Job ID/)
+    .fill(" 99999999-2222-4333-8444-555555555555 ");
   await recover.getByRole("button", { name: "Recover file" }).dblclick();
   await expect(recover).toBeHidden();
   await expect(toast(page)).toContainText("File recovered");
@@ -352,6 +354,25 @@ test("gives a backup its file back, from the job or from a copy", async ({
     { confirmed: true, job_id: "99999999-2222-4333-8444-555555555555" },
   ]);
 
+  await expect(sheet).toContainText("Ready");
+  await expect(
+    sheet.getByRole("link", { name: "Open source job" }),
+  ).toHaveAttribute("href", /99999999-2222-4333-8444-555555555555/);
+  await expect(
+    sheet.getByRole("link", { name: "Open job", exact: true }),
+  ).toHaveAttribute("href", new RegExp(backupWithoutFile(5).source_job_id!));
+  await sheet.getByRole("button", { name: "Restore", exact: true }).click();
+  await expect(
+    page.getByRole("dialog", { name: /^Restore edge/ }),
+  ).toContainText("Recovered from another job");
+});
+
+test("a missing archive can be supplied from a copy", async ({ page }) => {
+  await openAt(page, `#/backups/run/${backupId(5)}`, {
+    backupArtifactsOverride: [],
+    backupsOverride: [backupWithoutFile(5)],
+    jobsOverride: [],
+  });
   await choose(page, "Upload the file");
   const upload = page.getByRole("dialog", { name: "Upload the file" });
   const button = upload.getByRole("button", { name: "Upload file" });
@@ -387,3 +408,40 @@ async function choose(page: Page, action: string) {
     .click();
   await page.getByRole("menuitem", { name: action }).click();
 }
+
+test("recovery after a cleanup uses the original job, while an older unconfirmed request stays a missing file", async ({
+  page,
+}) => {
+  const made = { source_schedule_id: plan().schedule_id };
+  const removed = backupWithoutFile(800, {
+    ...made,
+    artifact_pruned_at: hoursAgo(1),
+  });
+  const old = backupWithoutFile(900, made);
+  await openAt(page, "#/backups/history", {
+    backupArtifactsOverride: [],
+    backupPoliciesOverride: [plan()],
+    backupsOverride: [removed, old],
+    jobsOverride: [],
+  });
+  await expect(page.locator(`[data-row-id="${old.id}"]`)).toContainText(
+    "No file",
+  );
+  const row = page.locator(`[data-row-id="${removed.id}"]`);
+  await expect(row).toContainText("Cleaned up");
+  await row.getByRole("link", { name: /edge-sfo/ }).click();
+  await choose(page, "Upload the file");
+  const upload = page.getByRole("dialog", { name: "Upload the file" });
+  await expect(upload).toContainText("-replacement-");
+  await upload.getByRole("button", { name: "Cancel" }).click();
+  await choose(page, "Recover the file");
+  const recover = page.getByRole("dialog", { name: "Recover the file?" });
+  await expect(recover).toContainText("same retention rules");
+  await recover.getByRole("button", { name: "Recover file" }).click();
+  await expect(
+    page.getByRole("dialog", { name: /Backup of edge/ }),
+  ).toContainText("Ready");
+  expect(await sent(page, "backupArtifactHandoffs")).toEqual([
+    { confirmed: true, job_id: removed.source_job_id },
+  ]);
+});

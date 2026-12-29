@@ -3777,6 +3777,9 @@ export type AllocateTunnelEndpointsResponse = {
 
 export type BackupRequestRecord = {
   id: string;
+  artifact_pruned_at?: string | null;
+  artifact_output_job_id?: string | null;
+  artifact_output_at?: string | null;
   actor_id: string | null;
   client_id: string;
   paths: string[];

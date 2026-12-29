@@ -147,6 +147,7 @@ impl Repository {
         artifact_id: Uuid,
         request: &RecordBackupArtifactMetadataRequest,
         reservation_token: Option<Uuid>,
+        output_job_id: Option<Uuid>,
         operator: &AuthContext,
     ) -> Result<BackupArtifactView> {
         let artifact = BackupArtifactView {
@@ -162,19 +163,25 @@ impl Repository {
         match self {
             Self::Postgres(pool) => {
                 let mut tx = pool.begin().await?;
-                let linked_artifact_id: Option<Option<Uuid>> = sqlx::query_scalar(
+                // A late completion read the request while the file was still
+                // missing. A cleanup since that read must not be undone by it.
+                let (linked_artifact_id, unchanged) = sqlx::query_as::<_, (Option<Uuid>, bool)>(
                     r#"
-                    SELECT artifact_id
+                    SELECT artifact_id, artifact_pruned_at IS NOT DISTINCT FROM $2::text::timestamptz
                     FROM backup_requests
                     WHERE id = $1
                     FOR UPDATE
                     "#,
                 )
                 .bind(backup_request.id)
+                .bind(backup_request.artifact_pruned_at.as_deref())
                 .fetch_optional(&mut *tx)
-                .await?;
-                let linked_artifact_id = linked_artifact_id
-                    .ok_or_else(|| anyhow::anyhow!("backup_request_not_found"))?;
+                .await?
+                .ok_or_else(|| anyhow::anyhow!("backup_request_not_found"))?;
+                ensure!(
+                    unchanged || linked_artifact_id.is_some(),
+                    "backup_artifact_cleanup_changed"
+                );
                 if let Some(linked_artifact_id) = linked_artifact_id {
                     let row = sqlx::query(
                         r#"
@@ -246,13 +253,20 @@ impl Repository {
                 let update = sqlx::query(
                     r#"
                     UPDATE backup_requests
-                    SET artifact_id = $1, status = $2
+                    SET artifact_id = $1, status = $2, artifact_pruned_at = NULL,
+                        artifact_output_job_id = $4,
+                        artifact_output_at = (
+                            SELECT COALESCE(t.started_at,j.created_at)
+                            FROM jobs j JOIN job_targets t ON t.job_id=j.id
+                            WHERE j.id=$4 AND t.client_id=backup_requests.client_id
+                        )
                     WHERE id = $3 AND artifact_id IS NULL
                     "#,
                 )
                 .bind(persisted.id)
                 .bind(BackupRequestStatus::ArtifactMetadataRecorded.as_str())
                 .bind(backup_request.id)
+                .bind(output_job_id)
                 .execute(&mut *tx)
                 .await?;
                 ensure!(
@@ -276,6 +290,7 @@ impl Repository {
                     backup_request,
                     &persisted,
                     request.confirmed,
+                    output_job_id,
                     operator,
                 ))
                 .execute(&mut *tx)
@@ -335,6 +350,7 @@ fn backup_artifact_metadata(
     backup_request: &BackupRequestView,
     artifact: &BackupArtifactView,
     confirmed: bool,
+    output_job_id: Option<Uuid>,
     operator: &AuthContext,
 ) -> serde_json::Value {
     json!({
@@ -343,6 +359,7 @@ fn backup_artifact_metadata(
         "object_key": &artifact.object_key,
         "sha256_hex": &artifact.sha256_hex,
         "size_bytes": artifact.size_bytes,
+        "artifact_output_job_id": output_job_id,
         "confirmed": confirmed,
         "result": "succeeded",
         "operator_id": operator.operator.id,

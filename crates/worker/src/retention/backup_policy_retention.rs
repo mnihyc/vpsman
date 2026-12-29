@@ -325,6 +325,9 @@ async fn prune_backup_policy_rows(
         cleared_requests AS (
             UPDATE backup_requests request
             SET artifact_id = NULL,
+                artifact_pruned_at = statement_timestamp(),
+                artifact_output_job_id = NULL,
+                artifact_output_at = NULL,
                 status = 'requested_metadata_only'
             FROM doomed
             WHERE request.id = doomed.request_id
@@ -413,6 +416,9 @@ async fn finalize_backup_policy_artifact_deletion(
         cleared_requests AS (
             UPDATE backup_requests request
             SET artifact_id = NULL,
+                artifact_pruned_at = statement_timestamp(),
+                artifact_output_job_id = NULL,
+                artifact_output_at = NULL,
                 status = 'requested_metadata_only'
             FROM doomed
             WHERE request.id = doomed.request_id

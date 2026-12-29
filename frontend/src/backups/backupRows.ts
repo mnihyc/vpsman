@@ -1,10 +1,6 @@
-import type {
-  BackupArtifactRecord,
-  BackupPolicyRecord,
-  BackupRequestRecord,
-} from "../types";
+import type { BackupArtifactRecord, BackupRequestRecord } from "../types";
 import { timestampMillis } from "../utils";
-import { fileOf } from "./protection";
+import { backupTime, fileOf } from "./protection";
 import { backupRunState, type BackupRunState } from "./runState";
 
 /** One backup of one server with its file, as the history lists it. */
@@ -18,27 +14,12 @@ export type BackupRow = {
   state: BackupRunState;
 };
 
-const DAY_MS = 86_400_000;
-
 /** Every backup, and every file nobody claims, newest first. */
 export function backupRows(
   backups: readonly BackupRequestRecord[],
   artifacts: readonly BackupArtifactRecord[],
   jobStates: ReadonlyMap<string, string>,
-  plans: readonly BackupPolicyRecord[],
-  now = Date.now(),
 ): BackupRow[] {
-  const keptDays = new Map(
-    plans.map((plan) => [plan.schedule_id, plan.retention_days]),
-  );
-  /** Days its plan keeps it, once they are over. */
-  const expiredAfter = (backup: BackupRequestRecord): number | null => {
-    const days = keptDays.get(backup.source_schedule_id ?? "");
-    return days !== undefined &&
-      now - timestampMillis(backup.created_at) > days * DAY_MS
-      ? days
-      : null;
-  };
   const files = new Map(artifacts.map((file) => [file.id, file]));
   const claimed = new Set(backups.map((backup) => backup.artifact_id));
   const rows: BackupRow[] = backups.map((backup) => {
@@ -46,14 +27,13 @@ export function backupRows(
     return {
       backup,
       clientId: backup.client_id,
-      createdAt: backup.created_at,
+      createdAt: backupTime(backup),
       file,
       id: backup.id,
       state: backupRunState(
         backup,
         file,
         (backup.source_job_id && jobStates.get(backup.source_job_id)) || null,
-        expiredAfter(backup),
       ),
     };
   });
@@ -83,7 +63,9 @@ export function backupRows(
 /** Jobs are only needed for backups whose record leaves the end open. */
 export function needsJobState(backup: BackupRequestRecord): boolean {
   return (
-    backup.status === "requested_metadata_only" && backup.source_job_id !== null
+    backup.status === "requested_metadata_only" &&
+    !backup.artifact_pruned_at &&
+    backup.source_job_id !== null
   );
 }
 
@@ -100,8 +82,7 @@ export function writtenNote({
 /** Bytes of all stored files that can be read. */
 export function storedBytes(rows: readonly BackupRow[]): number {
   return rows.reduce(
-    (sum, { file }) =>
-      sum + (file?.content_available ? file.size_bytes : 0),
+    (sum, { file }) => sum + (file?.content_available ? file.size_bytes : 0),
     0,
   );
 }

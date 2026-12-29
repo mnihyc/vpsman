@@ -12122,21 +12122,34 @@ export async function installConsoleApiMock(
             job_id?: string | null;
           };
           requests.backupArtifactHandoffs.push(body);
+          const backup = backupsFixture.find(
+            (row) => row.id === backupArtifactHandoffMatch[1],
+          );
+          const artifact = {
+            client_id: backup?.client_id ?? "agent-sfo-01",
+            created_at: new Date().toISOString(),
+            id: "dddddddd-eeee-4fff-8000-111111111111",
+            object_key: `backups/agent-sfo-01/${backupArtifactHandoffMatch[1]}.tar`,
+            sha256_hex: "1".repeat(64),
+            size_bytes: 321,
+            status: "active",
+            content_available: true,
+          };
+          if (backup) {
+            artifactsFixture.push(artifact);
+            Object.assign(backup, {
+              status: "artifact_metadata_recorded",
+              artifact_id: artifact.id,
+              artifact_output_job_id: body.job_id ?? backup.source_job_id,
+              artifact_output_at: backup.created_at,
+              artifact_pruned_at: null,
+            });
+          }
           return jsonResponse({
-            artifact: {
-              client_id: "agent-sfo-01",
-              created_at: "1700009999",
-              id: "dddddddd-eeee-4fff-8000-111111111111",
-              object_key: `backups/agent-sfo-01/${backupArtifactHandoffMatch[1]}.tar`,
-              sha256_hex: "1".repeat(64),
-              size_bytes: 321,
-              status: "active",
-              content_available: true,
-            },
+            artifact,
             source: "retained_job_outputs",
             source_chunk_count: 2,
-            source_job_id:
-              body.job_id ?? "99999999-2222-4333-8444-555555555555",
+            source_job_id: body.job_id ?? "99999999-2222-4333-8444-555555555555",
           });
         }
         if (pathname === "/api/v1/restore-plans" && method === "GET") {
