@@ -7575,6 +7575,15 @@ export async function installConsoleApiMock(
         }, 0);
       };
 
+      // Anchor all four examples to one instant, preserving the original
+      // intervals. Advancing the test clock should age real observations.
+      const shiftNetworkTime = Date.now() - Date.parse("2026-05-31T10:10:00Z");
+      const observationDate = (time: string) => new Date(Date.parse(time) + shiftNetworkTime).toISOString();
+      const observed = networkObservationsFixture.map((row) => ({
+        ...row,
+        observed_at: observationDate(row.observed_at),
+        received_at: observationDate(row.received_at),
+      }));
       window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = input instanceof Request ? input.url : String(input);
         const pathname = new URL(url, window.location.href).pathname;
@@ -11154,15 +11163,48 @@ export async function installConsoleApiMock(
           });
         }
         if (pathname === "/api/v1/network/observations" && method === "GET") {
-          if (new URL(url, window.location.href).searchParams.get("format") === "compact") {
-            return jsonResponse({
-              fields: networkObservationFieldsFixture,
-              rows: networkObservationsFixture.map((observation) =>
-                networkObservationFieldsFixture.map((field) => observation[field]),
-              ),
-            });
-          }
-          return jsonResponse(networkObservationsFixture);
+          const params = new URL(url, window.location.href).searchParams;
+          const plans = params.get("plan_ids")?.split(",");
+          const source = params.get("source");
+          const kind = params.get("kind");
+          const client = params.get("client_id");
+          const health = params.get("health");
+          const end = Number(params.get("end_unix") ?? Math.floor(Date.now() / 1000));
+          const range = params.get("window") ?? "1d";
+          const seconds: Record<string, number> = {
+            m: 60,
+            h: 3600,
+            d: 86400,
+            y: 365 * 86400,
+          };
+          const start =
+            range === "custom"
+              ? Number(params.get("start_unix"))
+              : range === "all"
+                ? 0
+                : end - parseInt(range, 10) * seconds[range.slice(-1)];
+          const rows = observed.filter((row) => {
+            const at = Date.parse(row.observed_at) / 1000;
+            return (
+              at >= start &&
+              at <= end &&
+              (!plans || plans.includes(row.plan_id)) &&
+              (!source || source === row.source) &&
+              (!kind || kind === row.kind) &&
+              (!health || health === (row.healthy ? "healthy" : "unhealthy")) &&
+              (!client || client === row.client_id || client === row.peer_client_id)
+            );
+          });
+          return jsonResponse(
+            params.get("format") === "compact"
+              ? {
+                  fields: networkObservationFieldsFixture,
+                  rows: rows.map((row) =>
+                    networkObservationFieldsFixture.map((field) => row[field]),
+                  ),
+                }
+              : rows,
+          );
         }
         if (
           pathname === "/api/v1/network/observation-trends" &&

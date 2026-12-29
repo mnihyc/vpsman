@@ -15,8 +15,8 @@ import {
   row,
   selectRows,
 } from "./support/networkHelpers";
-import { answerWith } from "./support/runHelpers";
-import { goTo, openConsole, sent, toast } from "./support/serverHelpers";
+import { answerWith, holdRequests } from "./support/runHelpers";
+import { goTo, openConsole, sent, toast, visit } from "./support/serverHelpers";
 
 /** The list of tunnels, the page of one, and everything that changes them. */
 
@@ -99,7 +99,10 @@ test("a tunnel somebody else changed meanwhile stays as it is and says so", asyn
   );
   await selectRows(page, "Tunnels", [GRE.id, WATCHED.id]);
   await chooseForSelection(page, "Turn off");
-  await button(dialog(page, "Turn off 2 tunnels?"), "Turn off 2 tunnels").click();
+  await button(
+    dialog(page, "Turn off 2 tunnels?"),
+    "Turn off 2 tunnels",
+  ).click();
   const report = page.locator(".netNotices");
   await expect(report).toContainText("1 of 2 tunnels turned off");
   await expect(report).toContainText(
@@ -300,7 +303,9 @@ test("a refusal names the tunnel at fault, its reason and what to do", async ({
   ]);
 });
 
-test("settings that wait behind another job name that job", async ({ page }) => {
+test("settings that wait behind another job name that job", async ({
+  page,
+}) => {
   const WAITING = "c1c1c1c1-1111-4222-8333-444444444444";
   const TERMINAL = "c2c2c2c2-1111-4222-8333-444444444444";
   const job = (id: string, command: string, createdAt: string) => ({
@@ -363,7 +368,9 @@ test("a server's own page has its tunnels and rules, and nothing it only runs", 
 }) => {
   await openConsole(page, `#/server/${SFO}/network`);
   await expectRows(page, "Tunnels", [GRE.id, WATCHED.id]);
-  await expect(row(page, "Tunnels", GRE.id)).toContainText("core-fra-02 (ra02)");
+  await expect(row(page, "Tunnels", GRE.id)).toContainText(
+    "core-fra-02 (ra02)",
+  );
   await expect(grid(page, "Forwarding rules")).toContainText(
     "Public web ingress",
   );
@@ -403,11 +410,41 @@ test("results of all tunnels open with those that were run by hand", async ({
   const results = grid(page, "Test results");
   await expect(results).toContainText("sfo-fra-gre");
   await expect(results).toContainText("10.1 Mbps");
+  await expect(results.locator("[data-row-id]")).toHaveCount(3);
+  await expect(results).not.toContainText("Automatic");
+  await choice(page, "Show", /^Failed/).click();
+  await expect(results.locator("[data-row-id]")).toHaveCount(1);
+  await expect(results).toContainText("No reply");
+  await expect(results).not.toContainText("Passed");
   await choice(page, "Show", /^All/).click();
+  await expect(results.locator("[data-row-id]")).toHaveCount(4);
   await expect(page).toHaveURL(/\?show=all/);
   await expect(results).toContainText("12.4 ms");
   await results.getByText("sfo-fra-gre").first().click();
   await expect(page).toHaveURL(new RegExp(`#/network/tunnel/${GRE.id}`));
+});
+
+test("a changed period never presents a different window of measurements", async ({
+  page,
+}) => {
+  await openConsole(page, "#/network/tunnels/results");
+  const results = grid(page, "Test results");
+  await expect(results.locator("[data-row-id]")).toHaveCount(3);
+  const release = await holdRequests(page, {
+    method: "GET",
+    path: /\/network\/observations$/,
+  });
+  await results.getByRole("button", { name: /Last hour/i }).click();
+  await expect(page).toHaveURL(/window=1h/);
+  await expect(results.locator("[data-row-id]")).toHaveCount(0);
+  await release();
+  await expect(results.locator("[data-row-id]")).toHaveCount(3);
+  await visit(
+    page,
+    "?start_at=2024-01-01T00:00:00Z&end_at=2024-01-02T00:00:00Z#/network/tunnels/results",
+  );
+  await expect(results).toContainText("No tests by hand in this period");
+  await expect(results.locator("[data-row-id]")).toHaveCount(0);
 });
 
 test("a result of a deleted tunnel keeps its name, but leads nowhere", async ({

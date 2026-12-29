@@ -451,6 +451,23 @@
   }
 }
 
+/* Leave the first command line visible between the tabs and action bar
+   on a rotated phone. The field grows with the command. */
+@media (max-height: 480px) {
+  .runWhat, .runWhere {
+    gap: var(--s2);
+    padding-block: var(--s2);
+  }
+
+  .textarea.runCommand {
+    min-height: var(--ctl);
+  }
+
+  .runBar {
+    padding-block: var(--s1);
+  }
+}
+
 /* The list of jobs ------------------------------------------------------------------- */
 
 .jobCommand {

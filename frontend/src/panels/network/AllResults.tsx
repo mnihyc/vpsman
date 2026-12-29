@@ -101,11 +101,12 @@ export function AllResults() {
             "results",
             {
               path: `/api/v1/network/observations?${search}`,
-              subject: view.id,
+              // Results from another period cannot be shown under this range.
+              subject: search,
             },
           ],
         ]),
-      [search, view.id],
+      [search],
     ),
   });
   const { error, loadedAt, view: loaded } = reads.entry("results");
@@ -189,7 +190,7 @@ export function AllResults() {
         getRowId={(result) => result.id}
         itemLabel="results"
         loading={!loaded && !error}
-        pageResetKey={view.id}
+        pageResetKey={search}
         renderExpandedRow={(result) => <ResultDetails result={result} />}
         rows={results}
         searchPlaceholder="Filter by tunnel, server, result, test or job"

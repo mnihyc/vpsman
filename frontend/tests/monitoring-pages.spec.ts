@@ -434,3 +434,50 @@ async function windowsOf(page: Page, id: string): Promise<string[]> {
     (search) => new URLSearchParams(search).get("window") ?? "",
   );
 }
+
+test("on touch screens a comparison bar and the row's actions stay visible together", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile, "touch layout");
+  await openMonitoring(page, "#/monitoring");
+  const server = row(page, TOKYO);
+  const meter = server.getByRole("meter");
+  const actions = server.getByRole("button", { name: /^Options for/ });
+  await expect(meter).toBeVisible();
+  await expect(actions).toBeVisible();
+  await actions.tap();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(meter).toBeVisible();
+  expect(await pageProblems(page)).toEqual([]);
+});
+
+test("a short screen pairs the CPU metric and period and keeps the full date picker", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await openConsole(page, "?window=1d#/monitoring");
+  const period = page.getByRole("group", { name: "Time range", exact: true });
+  await expect(period.getByRole("button", { name: /Last day/ })).toBeVisible();
+  for (const name of ["Order", "Group"]) {
+    const input = page.getByRole("combobox", { name, exact: true });
+    await expect(input).toBeVisible();
+    await expect
+      .poll(() =>
+        input.evaluate(
+          (control) =>
+            control.getBoundingClientRect().bottom <=
+            document.querySelector(".mobileTabs")!.getBoundingClientRect().top,
+        ),
+      )
+      .toBe(true);
+  }
+  await period.getByRole("button", { name: /Last day/ }).click();
+  await expect(
+    page.getByRole("button", { name: "Last hour", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Last hour", exact: true }).click();
+  await expect(period.getByRole("button", { name: /Last hour/ })).toBeVisible();
+  await expect(page).toHaveURL(/window=1h/);
+});

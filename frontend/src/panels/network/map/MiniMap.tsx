@@ -36,7 +36,12 @@ export function MiniMap({
       className="netMini"
       onPointerDown={go}
       onPointerMove={go}
-      style={{ aspectRatio: `${world.width} / ${world.height}` }}
+      // Leave most of a short canvas visible. Constrain the width to keep
+      // pointer positions proportional in both dimensions.
+      style={{
+        aspectRatio: `${world.width} / ${world.height}`,
+        maxWidth: `${(40 * world.width) / world.height}cqh`,
+      }}
       viewBox={`0 0 ${world.width} ${world.height}`}
     >
       {routes.map(({ line, path }) => (

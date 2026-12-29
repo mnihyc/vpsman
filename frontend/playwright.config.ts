@@ -40,7 +40,7 @@ export default defineConfig({
     },
     {
       name: "mobile-chrome",
-      use: { isMobile: true, viewport: { width: 390, height: 844 } },
+      use: { isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 } },
     },
   ],
 });

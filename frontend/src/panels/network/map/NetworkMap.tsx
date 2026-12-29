@@ -17,6 +17,7 @@ import {
   IconButton,
   SearchInput,
   Segmented,
+  Select,
 } from "../../../ui/controls";
 import { Empty, LoadingRows } from "../../../ui/display";
 import { Sheet } from "../../../ui/overlays";
@@ -34,7 +35,12 @@ import {
 } from "../useTunnelRows";
 import { MapCanvas, type MapSelection } from "./MapCanvas";
 import type { Point } from "./mapLayout";
-import { MapServerPanel, MapTunnelPanel, SideHead, TunnelRows } from "./MapSide";
+import {
+  MapServerPanel,
+  MapTunnelPanel,
+  SideHead,
+  TunnelRows,
+} from "./MapSide";
 import { longestName, mapServer, mapTunnel, searchText } from "./mapWords";
 
 const FILTERS: ReadonlyArray<{
@@ -76,6 +82,11 @@ export function NetworkMap() {
   );
   const [mapFirst, setMapFirst] = useState(false);
   const narrow = useMediaQuery("(max-width: 900px)");
+  // Keep the five counts in one picker when they would wrap across the
+  // drawing or push it below a short phone's navigation bar.
+  const compact = useMediaQuery(
+    "(max-width: 540px), (max-width: 900px) and (max-height: 540px)",
+  );
 
   /* What is shown --------------------------------------------------------------- */
 
@@ -237,7 +248,9 @@ export function NetworkMap() {
       body: selectedRow ? (
         <MapTunnelPanel
           key={selectedRow.id}
-          onOnly={() => setOnly(only === selectedRow.id ? null : selectedRow.id)}
+          onOnly={() =>
+            setOnly(only === selectedRow.id ? null : selectedRow.id)
+          }
           only={only === selectedRow.id}
           row={selectedRow}
         />
@@ -304,33 +317,58 @@ export function NetworkMap() {
     />
   );
   const showsMap = !narrow || mapFirst;
+  const filters = FILTERS.map(({ id, label }) => ({
+    count: knows(id)
+      ? on.filter((row) => matchesTunnelFilter(row, id)).length
+      : undefined,
+    label,
+    value: id,
+  }));
+  function filterBy(next: string) {
+    setOnly(null);
+    setTab(FILTERS.find(({ id }) => id === next)?.tab ?? null);
+  }
   return (
     <>
       {header}
-      <PageFill>
-        <div className="toolbar netMapBar">
+      <PageFill className="netMapWorkspace">
+        <div className="toolbar netMapBar" data-compact={compact || undefined}>
           <span data-grow="">
             <SearchInput
               label="Filter the map"
-              onChange={setSearch}
-              placeholder="Filter by tunnel, server, tag or address"
+              onChange={(value) => {
+                setOnly(null);
+                setSearch(value);
+              }}
+              placeholder={
+                compact
+                  ? "Filter the map"
+                  : "Filter by tunnel, server, tag or address"
+              }
               value={search}
             />
           </span>
-          <Segmented
-            label="Show"
-            onChange={(next) =>
-              setTab(FILTERS.find(({ id }) => id === next)?.tab ?? null)
-            }
-            options={FILTERS.map(({ id, label }) => ({
-              count: knows(id)
-                ? on.filter((row) => matchesTunnelFilter(row, id)).length
-                : undefined,
-              label,
-              value: id,
-            }))}
-            value={filter.id}
-          />
+          {compact ? (
+            <Select
+              aria-label="Show"
+              value={filter.id}
+              onChange={(event) => filterBy(event.target.value)}
+            >
+              {filters.map(({ count, label, value }) => (
+                <option key={value} value={value}>
+                  {label}
+                  {count === undefined ? "" : ` (${count})`}
+                </option>
+              ))}
+            </Select>
+          ) : (
+            <Segmented
+              label="Show"
+              value={filter.id}
+              options={filters}
+              onChange={filterBy}
+            />
+          )}
           {onlyRow && (
             <Button
               iconRight={X}
@@ -341,9 +379,9 @@ export function NetworkMap() {
               Only {onlyRow.plan.name}
             </Button>
           )}
-          <span className="toolbarSpacer" />
+          {!compact && <span className="toolbarSpacer" />}
           <RangePicker
-            common={["1h", "1d", "7d"]}
+            common={compact ? [] : ["1h", "1d", "7d"]}
             onChange={setRange}
             value={range}
           />

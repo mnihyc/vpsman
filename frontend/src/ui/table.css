@@ -578,7 +578,9 @@ button.gridHeaderButton:hover {
   overflow-wrap: anywhere;
 }
 
-@media (max-width: 720px) {
+/* Let the whole page scroll once a short window can no longer fit the
+   page and table controls plus several rows. Keep horizontal comparison. */
+@media (max-width: 720px), (max-height: 480px) {
   .main:has(.pageBody .dataTable[data-fill="true"]) {
     overflow-y: auto;
   }
@@ -588,7 +590,9 @@ button.gridHeaderButton:hover {
     display: block;
     overflow: visible;
   }
+}
 
+@media (max-width: 720px) {
   .gridToolbar {
     padding-block: var(--s2);
   }

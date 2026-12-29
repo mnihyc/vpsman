@@ -16,6 +16,12 @@ import {
 } from "../../ui/controls";
 import { type ProcessAction, type RunForm, type RunProblems } from "./runForm";
 
+// Touch screens should open at the top with the saved commands in reach.
+// Desktop keyboard users can start typing as soon as the form opens.
+function focusEmptyEditor() {
+  return !window.matchMedia("(pointer: coarse)").matches;
+}
+
 type FieldsProps = {
   form: RunForm;
   onChange: (form: RunForm) => void;
@@ -31,7 +37,7 @@ export function WhatFields(props: FieldsProps) {
     case "script":
       return (
         <ShellScriptField
-          autoFocus={!props.form.script}
+          autoFocus={!props.form.script && focusEmptyEditor()}
           error={props.problems.script}
           onChange={(script) => props.onChange({ ...props.form, script })}
           value={props.form.script}
@@ -92,7 +98,7 @@ function CommandFields({ form, onChange, problems }: FieldsProps) {
           autoCapitalize="off"
           autoComplete="off"
           autoCorrect="off"
-          autoFocus={!text}
+          autoFocus={!text && focusEmptyEditor()}
           className="runCommand"
           code
           onChange={(event) =>

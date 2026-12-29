@@ -12,6 +12,7 @@ import {
 import { IconButton } from "../../../ui/controls";
 import {
   insideWorld,
+  PAIR_HEIGHT,
   placeLabels,
   placeServers,
   pointOn,
@@ -144,10 +145,10 @@ export function MapCanvas({
   const least = servers.length <= 2 ? 320 : 640;
   const room = useMemo(
     (): Size => ({
-      height: Math.max(360, viewport.height),
+      height: Math.max(servers.length <= 2 ? PAIR_HEIGHT : 360, viewport.height),
       width: Math.max(least, viewport.width),
     }),
-    [least, viewport.height, viewport.width],
+    [least, servers.length, viewport.height, viewport.width],
   );
   const { nodes: placed, world } = useMemo(
     () =>
@@ -420,9 +421,15 @@ export function MapCanvas({
       weight(tunnelById.get(left.line.id)) -
       weight(tunnelById.get(right.line.id)),
   );
-  const overflows =
-    world.width * view.zoom > viewport.width + 1 ||
-    world.height * view.zoom > viewport.height + 1;
+  // A wide, short viewport can crop the drawing margins while keeping
+  // both endpoints in sight. An overview would cover the very path it shows.
+  const overflows = nodes.some(
+    ({ x, y, width, height }) =>
+      view.x + (x - width / 2) * view.zoom < 0 ||
+      view.y + (y - height / 2) * view.zoom < 0 ||
+      view.x + (x + width / 2) * view.zoom > viewport.width ||
+      view.y + (y + height / 2) * view.zoom > viewport.height,
+  );
 
   return (
     <div className="netCanvas" ref={frame}>

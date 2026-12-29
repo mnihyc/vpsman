@@ -42,31 +42,42 @@ export function RangePicker({
   );
   const rest = RANGE_OPTIONS.filter((option) => !common.includes(option.value));
   const tucked = !inView.some((option) => option.value === value.window);
+  // With no pinned presets, one menu shows the selected range. A long
+  // custom span stays readable in the open form and the accessible name.
+  const compact = inView.length === 0;
+  const triggerText = compact
+    ? (RANGE_OPTIONS.find((option) => option.value === value.window)?.label ??
+      "Custom")
+    : tucked
+      ? rangeName(value, timeZone)
+      : "More";
   const pick = (range: ChartRange) => {
     setOpen(false);
     onChange(range);
   };
   return (
     <div aria-label={label} className="rangePicker" role="group">
-      <div className="segmented">
-        {inView.map((option) => (
-          // "8h" is quick to see and unclear to hear, so it is named in full.
-          <Tooltip content={option.name} key={option.value}>
-            <button
-              aria-label={
-                option.name === option.label
-                  ? option.name
-                  : `${option.label}, ${option.name}`
-              }
-              aria-pressed={option.value === value.window}
-              onClick={() => onChange({ window: option.value })}
-              type="button"
-            >
-              {option.label}
-            </button>
-          </Tooltip>
-        ))}
-      </div>
+      {!compact && (
+        <div className="segmented">
+          {inView.map((option) => (
+            // "8h" is quick to see and unclear to hear, so it is named in full.
+            <Tooltip content={option.name} key={option.value}>
+              <button
+                aria-label={
+                  option.name === option.label
+                    ? option.name
+                    : `${option.label}, ${option.name}`
+                }
+                aria-pressed={option.value === value.window}
+                onClick={() => onChange({ window: option.value })}
+                type="button"
+              >
+                {option.label}
+              </button>
+            </Tooltip>
+          ))}
+        </div>
+      )}
       <Popover
         align="end"
         className="rangePopover"
@@ -75,11 +86,16 @@ export function RangePicker({
         open={open}
         trigger={
           <Button
+            aria-label={
+              compact
+                ? `${triggerText}, ${rangeName(value, timeZone)}`
+                : undefined
+            }
             icon={tucked ? CalendarRange : undefined}
             iconRight={ChevronDown}
             pressed={tucked || undefined}
           >
-            {tucked ? rangeName(value, timeZone) : "More"}
+            {triggerText}
           </Button>
         }
       >

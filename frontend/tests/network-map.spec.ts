@@ -100,7 +100,9 @@ test.describe("on a desk", () => {
     page,
   }) => {
     await openMap(page, "#/network");
-    await side(page).getByRole("button", { name: /external-openvpn/ }).click();
+    await side(page)
+      .getByRole("button", { name: /external-openvpn/ })
+      .click();
     const address = new RegExp(`tunnel=${WATCHED.id}`);
     await expect(page).toHaveURL(address);
     await reload(page);
@@ -216,4 +218,59 @@ test("a phone starts with the list and opens a tunnel over it", async ({
   await choice(page, "View", "Map").click();
   await drawn(page, "sfo-fra-gre").press("Enter");
   await expect(sheet).toBeVisible();
+});
+
+test("compact maps keep endpoint labels and zoom above navigation in either orientation", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await openMap(page, "#/network");
+  const show = page.getByRole("combobox", { name: "Show", exact: true });
+  await expect(show.getByRole("option")).toHaveCount(5);
+  await show.selectOption("problems");
+  await expect(page).toHaveURL(/#\/network\/problems$/);
+  await choice(page, "View", "Map").click();
+  for (const [width, height] of [
+    [320, 568],
+    [568, 320],
+    [390, 844],
+    [844, 390],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const nav = document
+            .querySelector(".mobileTabs")!
+            .getBoundingClientRect();
+          const bounds = document
+            .querySelector(".netCanvas")!
+            .getBoundingClientRect();
+          const zoom = document
+            .querySelector(".netZoom")!
+            .getBoundingClientRect();
+          const nodes = Array.from(
+            document.querySelectorAll(".netNode,.netLabel"),
+          ).map((node) => node.getBoundingClientRect());
+          return (
+            nodes.length >= 3 &&
+            nodes.every(
+              (rect) =>
+                rect.width > 0 &&
+                rect.top >= bounds.top &&
+                rect.left >= 0 &&
+                rect.right <= innerWidth &&
+                rect.bottom <= nav.top &&
+                (rect.bottom <= zoom.top ||
+                  rect.right <= zoom.left ||
+                  rect.left >= zoom.right ||
+                  rect.top >= zoom.bottom),
+            ) &&
+            zoom.bottom <= nav.top
+          );
+        }),
+      )
+      .toBe(true);
+    expect(await pageProblems(page)).toEqual([]);
+  }
 });

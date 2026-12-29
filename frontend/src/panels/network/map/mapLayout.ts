@@ -40,6 +40,10 @@ const RING_LIMIT = 8;
 const CELL = { height: 124, width: 230 };
 const MARGIN = 30;
 
+// Two vertical nodes need room for a label and its clearance between them.
+// Their centers each sit NODE_HEIGHT + MARGIN from the nearest outer edge.
+export const PAIR_HEIGHT = 2 * (NODE_HEIGHT + MARGIN) + NODE_HEIGHT + LABEL_HEIGHT + 2 * CLEARANCE;
+
 /* Servers -------------------------------------------------------------------- */
 
 /**

@@ -20,6 +20,31 @@ import {
 
 const JOB_ID = "11111111-2222-4333-8444-555555555555";
 
+test("a touch user can see both the saved library and the first command line on opening Run", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile, "touch layout");
+  await page.setViewportSize({ width: 568, height: 320 });
+  await openAt(page, "#/run");
+  await expect(
+    page.getByRole("button", { name: "Saved commands" }),
+  ).toBeInViewport({ ratio: 1 });
+  const field = page.getByLabel("Command", { exact: true });
+  await expect(field).not.toBeFocused();
+  await expect
+    .poll(() =>
+      field.evaluate((input) => {
+        const bar = document.querySelector(".runBar")!;
+        return (
+          input.getBoundingClientRect().bottom <=
+          bar.getBoundingClientRect().top
+        );
+      }),
+    )
+    .toBe(true);
+});
+
 test("the reviewed and submitted default fits the installation", async ({ page }) => {
   await openAt(page, "#/run");
   await unlockPrivilegeFromTop(page);
