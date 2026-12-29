@@ -135,23 +135,6 @@ export async function loadTerminal(
   );
 }
 
-/** Every terminal the control plane remembers of one server. */
-export function loadServerTerminals(
-  session: AuthSession | null,
-  clientId: string,
-): Promise<TerminalSessionRecord[]> {
-  const query = new URLSearchParams({
-    client_id: clientId,
-    limit: String(SERVER_TERMINALS_LIMIT),
-  });
-  return apiGet<TerminalSessionRecord[]>(
-    `/api/v1/terminal-sessions?${query}`,
-    session,
-  );
-}
-
-const SERVER_TERMINALS_LIMIT = 200;
-
 /**
  * One page of kept output. `truncated` says that there is more: every key
  * that was echoed is a piece of its own, so even short sessions have many.

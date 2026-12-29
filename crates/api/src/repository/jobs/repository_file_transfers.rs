@@ -560,7 +560,7 @@ fn file_transfer_chunk_output_from_row(
     })
 }
 
-fn file_transfer_session_from_row(
+pub(crate) fn file_transfer_session_from_row(
     row: PgRow,
 ) -> std::result::Result<FileTransferSessionView, sqlx::Error> {
     Ok(FileTransferSessionView {

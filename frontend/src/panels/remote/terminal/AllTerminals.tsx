@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { useConsole } from "../../../console/ConsoleContext";
 import { useNavigation } from "../../../console/navigation";
 import { Button, Popover, Segmented } from "../../../ui/controls";
-import { Empty } from "../../../ui/display";
+import { Empty, LoadingRows } from "../../../ui/display";
 import { PageActions } from "../../../ui/page";
 import { remotePermissionsOf } from "../access";
 import { useRemoteBackground } from "../background";
@@ -40,6 +40,7 @@ export function AllTerminals() {
     go("Remote Operations", "terminal", { item: clientId });
   }
 
+  if (!dashboard.operator) return <LoadingRows label="Loading terminals" />;
   if (!readTerminals) {
     return (
       <Empty title="Your account may not use terminals">
@@ -99,7 +100,7 @@ export function AllTerminals() {
         onOpen={(session) => {
           const { client_id: clientId } = session;
           shells.bringToFront(clientId, terminalKey(session));
-          if (past) shells.read(session);
+          if (past || !operate) shells.read(session);
           go("Remote Operations", "terminal", { item: clientId });
         }}
         past={past}
@@ -110,7 +111,14 @@ export function AllTerminals() {
             label="Show"
             onChange={(next) => setView(next === "past" ? next : null)}
             options={[
-              { count: open.length, label: "Open", value: "open" },
+              {
+                count:
+                  error || loading || dashboard.terminalSessionsTruncated
+                    ? undefined
+                    : open.length,
+                label: "Open",
+                value: "open",
+              },
               { label: "Past", value: "past" },
             ]}
             value={past ? "past" : "open"}

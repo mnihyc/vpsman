@@ -7,6 +7,8 @@ use axum::{
 use crate::{
     error::ApiError,
     model::{AuditLogView, GatewaySessionView, JobApprovalView, ListQuery, OperatorSessionView},
+    model_file_transfer::FileTransferSessionView,
+    model_terminal::TerminalSessionView,
     repository_job_search::evidence::{
         ApprovalCounts, ApprovalScope, ArtifactAccess, ArtifactEvidence, BackupCoverageRequest,
         BackupEvidence, BackupHistoryPage, EvidencePage, EvidenceRequest, RestoreEvidence,
@@ -148,6 +150,30 @@ pub(crate) async fn approval_counts(
         .require_operator_scope(&headers, SCOPE_JOBS_READ)
         .await?;
     state.repo.approval_counts(scope).await.map(Json)
+}
+
+pub(crate) async fn terminal_history(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<EvidenceRequest>,
+) -> Result<Json<EvidencePage<TerminalSessionView>>, ApiError> {
+    let access = state
+        .require_operator_scope(&headers, SCOPE_TERMINAL_READ)
+        .await?;
+    let fleet = operator_has_scope(&access.operator.scopes, SCOPE_FLEET_READ);
+    state.repo.terminal_history(request, fleet).await.map(Json)
+}
+
+pub(crate) async fn transfer_history(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<EvidenceRequest>,
+) -> Result<Json<EvidencePage<FileTransferSessionView>>, ApiError> {
+    let access = state
+        .require_operator_scope(&headers, SCOPE_JOBS_READ)
+        .await?;
+    let fleet = operator_has_scope(&access.operator.scopes, SCOPE_FLEET_READ);
+    state.repo.transfer_history(request, fleet).await.map(Json)
 }
 
 pub(crate) async fn search_terminals(

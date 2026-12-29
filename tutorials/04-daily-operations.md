@@ -382,11 +382,15 @@ In the browser, open **Remote > Terminal** and choose a server, or use the
 options of the last time; the arrow beside it changes shell, user, folder and
 time limits. Each shell is a tab and keeps running while you work on other
 pages. Everything you type goes to the shell, including Tab, Escape and Ctrl+C.
-**Past terminals** shows what earlier sessions printed, also those of other
-operators; only the operator who opened a shell can type into it. Closing a
-running shell asks once. An open shell counts as a running job: applying
-settings and updating the agent wait until it is closed, and everything queued
-after them waits as well. The page then says which job comes first.
+**Past terminals** shows earlier output. If a shell is open for someone else,
+**Open and past terminals** includes it for reading. Only the operator who
+opened the shell can type into it. Open and past sessions remain searchable
+even when hundreds of newer shells have closed. **Activity > Sessions** adds
+operator and audit information for accounts with those permissions.
+
+**Disconnect** leaves the shell running. Closing it asks once. An open shell
+counts as a running job, so applying settings and updating the agent wait
+until the shell closes. The page shows which job is ahead of yours.
 
 ## File Transfers
 
@@ -434,6 +438,12 @@ parts can be stopped and continued within its tab. **Save** fetches a
 finished download again from the control plane. When you select several,
 each file name includes the server and session. Files above 128 MiB
 require a browser that can stream to disk.
+
+When only recent transfers fit in the list, **Search history** finds retained
+multipart transfers by server, file name, path, session, SHA-256 or job ID.
+The history lists each destination separately. Check an older download's
+availability or open **Resume transfer** for an interrupted upload. **Recent
+transfers** returns to work in this tab, including small single-job transfers.
 
 For a multipart upload with a user or group, use an agent that supports
 ownership on transfers. In the CLI and VTY, pass `--owner`, `--group` or

@@ -25,13 +25,16 @@ const SOURCE = ["fileTransferSources"] as const;
 
 /** Files kept on the control plane, for uploads to any server. */
 function useSavedFiles() {
-  const { dashboard } = useConsole();
+  const {
+    dashboard,
+    permissions: { readJobDetails },
+  } = useConsole();
   const { downloadFileTransferSource, loadFileTransferSources } = dashboard;
   useEffect(() => {
-    void loadFileTransferSources();
-  }, [loadFileTransferSources]);
+    if (readJobDetails) void loadFileTransferSources();
+  }, [loadFileTransferSources, readJobDetails]);
   return {
-    files: dashboard.fileTransferSources,
+    files: readJobDetails ? dashboard.fileTransferSources : [],
     get: async (saved: FileTransferSourceArtifactRecord) =>
       new File(
         [await downloadFileTransferSource(saved.download_path)],
@@ -123,12 +126,15 @@ function SavedFiles({
   selectedId?: string | null;
   onUpload: (file: File) => void;
 }) {
-  const { dashboard } = useConsole();
+  const {
+    dashboard,
+    permissions: { readJobDetails },
+  } = useConsole();
   const { files: all, get } = useSavedFiles();
   const listed = all.find((file) => file.id === selectedId);
   const remote = useRecordById<FileTransferSourceArtifactRecord>(
     "/api/v1/file-transfer-sources",
-    listed ? null : (selectedId ?? null),
+    listed || !readJobDetails ? null : (selectedId ?? null),
   );
   const selected = listed ?? remote.value;
   const files = selectedId ? (selected ? [selected] : []) : all;
@@ -219,7 +225,9 @@ function SavedFiles({
           {problem ?? loadError}
         </Notice>
       )}
-      {loading ? (
+      {!readJobDetails ? (
+        <Empty compact title="Reading saved files requires jobs:read" />
+      ) : loading ? (
         <LoadingRows label="Loading saved files" rows={3} />
       ) : files.length === 0 ? (
         !loadError && <Empty compact title="No saved files" />

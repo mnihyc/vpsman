@@ -22,6 +22,8 @@ use uuid::Uuid;
 mod access;
 #[path = "restore_evidence.rs"]
 mod restores;
+#[path = "session_history.rs"]
+mod sessions;
 pub(crate) use restores::RestoreEvidence;
 
 #[path = "backup_evidence.rs"]
@@ -308,7 +310,7 @@ pub(super) fn fields(scope: Scope) -> Vec<SearchField> {
         &[],
     );
     match scope {
-        Scope::Terminal => {
+        Scope::Terminal | Scope::TerminalHistory => {
             add(
                 "id",
                 "text",
@@ -325,14 +327,16 @@ pub(super) fn fields(scope: Scope) -> Vec<SearchField> {
                 &["job_id"],
                 &[],
             );
-            add(
-                "actor",
-                "text",
-                "r.actor",
-                "Operator who opened the terminal",
-                &["operator"],
-                &[],
-            );
+            if scope == Scope::Terminal {
+                add(
+                    "actor",
+                    "text",
+                    "r.actor",
+                    "Operator who opened the terminal",
+                    &["operator"],
+                    &[],
+                );
+            }
             add(
                 "program",
                 "text",
@@ -357,14 +361,16 @@ pub(super) fn fields(scope: Scope) -> Vec<SearchField> {
                 &[],
                 &["0"],
             );
-            add(
-                "events",
-                "integer",
-                "r.events",
-                "Retained events on the opening job",
-                &[],
-                &["0"],
-            );
+            if scope == Scope::Terminal {
+                add(
+                    "events",
+                    "integer",
+                    "r.events",
+                    "Retained events on the opening job",
+                    &[],
+                    &["0"],
+                );
+            }
             add(
                 "opened",
                 "timestamp",
@@ -378,6 +384,74 @@ pub(super) fn fields(scope: Scope) -> Vec<SearchField> {
                 "timestamp",
                 "r.observed_stamp",
                 "Time of the latest activity",
+                &["observed_at", "activity"],
+                &["now-24h"],
+            );
+        }
+
+        Scope::Transfer => {
+            add(
+                "id",
+                "text",
+                "r.session_id::text",
+                "Transfer session ID",
+                &["session_id"],
+                &[],
+            );
+            add(
+                "job",
+                "text",
+                "r.last_job_id::text",
+                "Last job ID",
+                &["job_id"],
+                &[],
+            );
+            add("name", "text", "r.name", "File name", &["file"], &["*.log"]);
+            add(
+                "path",
+                "text",
+                "r.path",
+                "Full remote path",
+                &[],
+                &["/srv/*"],
+            );
+            add(
+                "direction",
+                "text",
+                "r.direction",
+                "Transfer direction",
+                &[],
+                &["upload", "download"],
+            );
+            add(
+                "sha256",
+                "text",
+                "r.sha256_hex",
+                "File SHA-256",
+                &["hash"],
+                &[],
+            );
+            add(
+                "size",
+                "integer",
+                "r.size_bytes",
+                "File size in bytes",
+                &["bytes"],
+                &["1024"],
+            );
+            add(
+                "progress",
+                "integer",
+                "r.progress_bytes",
+                "Transferred bytes",
+                &[],
+                &["0"],
+            );
+            add(
+                "time",
+                "timestamp",
+                "r.observed_stamp",
+                "Last transfer activity",
                 &["observed_at"],
                 &["now-24h"],
             );
@@ -755,7 +829,9 @@ async fn read_page<T>(
             .push(" NULLS LAST, ");
     }
     source.push(match scope {
-        Scope::Terminal => "r.observed_stamp DESC, r.client_id, r.session_id",
+        Scope::Terminal | Scope::TerminalHistory | Scope::Transfer => {
+            "r.observed_stamp DESC, r.client_id, r.session_id"
+        }
         Scope::Artifact => "r.created_at DESC, r.kind, r.id",
         Scope::Backup => "r.made DESC, r.id DESC",
         Scope::Gateway => "r.last_activity DESC,r.id DESC",

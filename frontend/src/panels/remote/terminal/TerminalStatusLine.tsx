@@ -203,7 +203,7 @@ export function terminalLine(
       }
       return isOpenTerminal(record)
         ? {
-            text: "Another operator is using this terminal. You can read along.",
+            text: "Read-only view of an open terminal.",
             tone: "off",
           }
         : { text: terminalEndText(record) ?? "Ended.", tone: "off" };

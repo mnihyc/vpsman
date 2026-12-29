@@ -81,6 +81,10 @@ Use **Jobs > In stages** to find every retained rollout. The expression
 recent page. Other values are `running`, `completed`, `aborted` and `none`.
 `rollout != none` includes every staged job. Access to this field and its
 per-page stage counts requires `jobs:read` in addition to `fleet:read`.
+Job details, the recent list and search results include `has_rollout` for
+readers with those grants. Ordinary jobs report `false`. A missing field
+leaves delivery order unknown. A client reading an older API can still
+look up the job's rollout directly.
 Opening the job fetches the complete plan and its current review hash.
 
 The search box on **Jobs** covers all retained executions on the server. The

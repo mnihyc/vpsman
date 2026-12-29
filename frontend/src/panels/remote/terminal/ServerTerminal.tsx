@@ -80,8 +80,10 @@ function LinkedTerminal({
   const { setTab } = useNavigation();
   const [problem, setProblem] = useState<string | null>(null);
   const { readTerminals } = useServerAccess(clientId);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (!readTerminals) return;
+    setProblem(null);
     let active = true;
     void loadTerminal(dashboard.apiToken, clientId, sessionId)
       .then((record) => {
@@ -99,11 +101,23 @@ function LinkedTerminal({
     return () => {
       active = false;
     };
-  }, [clientId, dashboard.apiToken, readTerminals, sessionId, setTab, shells]);
+  }, [
+    clientId,
+    dashboard.apiToken,
+    readTerminals,
+    sessionId,
+    setTab,
+    shells,
+    attempt,
+  ]);
+  if (!dashboard.operator) return <LoadingRows label="Opening this terminal" />;
   if (!readTerminals)
     return <Empty title="Your account may not read terminals" />;
   return problem ? (
-    <Empty title={problem} />
+    <Empty
+      title={problem}
+      actions={<Button onClick={() => setAttempt((n) => n + 1)}>Retry</Button>}
+    />
   ) : (
     <LoadingRows label="Opening this terminal" />
   );
@@ -278,6 +292,7 @@ function Workspace({ clientId }: { clientId: string }) {
     shells.read(record);
   }, [shell, shells, snapshot?.errorCode]);
 
+  if (!dashboard.operator) return <LoadingRows label="Loading terminals" />;
   if (!access.readTerminals) {
     return (
       <Empty title="Your account may not use terminals">
@@ -286,6 +301,13 @@ function Workspace({ clientId }: { clientId: string }) {
     );
   }
 
+  const readOnly = sessions.filter(
+    (session) => isOpenTerminal(session) && known && !isMine(session),
+  );
+  function readSession(session: TerminalSessionRecord) {
+    shells.read(session);
+    show(terminalKey(session));
+  }
   const record = snapshot?.record ?? active?.record ?? null;
   const live = record !== null && isOpenTerminal(record);
   const menu: Array<MenuItem | false> = [
@@ -363,12 +385,14 @@ function Workspace({ clientId }: { clientId: string }) {
           onSelect={select}
           optionsText={optionsSummary(options)}
           past={past}
+          readOnlyCount={readOnly.length}
           tabs={tabs}
         />
         {past && (
           <div className="fill">
             <TerminalList
               allServers={false}
+              clientId={clientId}
               empty={
                 error ? null : (
                   <Empty title="No past terminals on this server" />
@@ -376,18 +400,13 @@ function Workspace({ clientId }: { clientId: string }) {
               }
               loading={loading && sessions.length === 0}
               past
-              onOpen={(session) => {
-                shells.read(session);
-                show(terminalKey(session));
-              }}
-              sessions={[
-                ...sessions.filter(
-                  (session) =>
-                    isOpenTerminal(session) && known && !isMine(session),
-                ),
-                ...pastTerminals(sessions),
-              ]}
-              title={`Past terminals on ${access.name}`}
+              onOpen={readSession}
+              sessions={[...readOnly, ...pastTerminals(sessions)]}
+              title={
+                readOnly.length
+                  ? `Read-only and past terminals on ${access.name}`
+                  : `Past terminals on ${access.name}`
+              }
               truncated={dashboard.terminalSessionsTruncated}
             />
           </div>
@@ -464,8 +483,42 @@ function Workspace({ clientId }: { clientId: string }) {
               {active.record && terminalCommandText(active.record)} keeps
               running on {access.name}.
             </Empty>
-          ) : active ? null : loading && sessions.length === 0 ? (
+          ) : active ? null : loading || !known ? (
             <LoadingRows label="Loading terminals" rows={3} />
+          ) : readOnly.length ? (
+            <Empty
+              title={
+                readOnly.length === 1
+                  ? `1 terminal is open on ${access.name}`
+                  : `${readOnly.length} terminals are open on ${access.name}`
+              }
+              actions={
+                <>
+                  <Button
+                    variant="primary"
+                    onClick={() =>
+                      readOnly.length === 1
+                        ? readSession(readOnly[0])
+                        : setPage("past")
+                    }
+                  >
+                    {readOnly.length === 1
+                      ? "View read-only"
+                      : "Choose a terminal to read"}
+                  </Button>
+                  {access.operate && (
+                    <Button
+                      disabledReason={access.blocked}
+                      onClick={() => void open(options)}
+                    >
+                      Open your own terminal
+                    </Button>
+                  )}
+                </>
+              }
+            >
+              You can read the stored output without connecting to the shell.
+            </Empty>
           ) : (
             <Empty
               actions={

@@ -104,6 +104,7 @@ const INNER_ADDRESSES: Record<string, string[]> = {
   ],
   remote: [
     "#/remote/terminal/agent-sfo-01",
+    "#/remote/transfers/history",
     "#/remote/files/agent-sfo-01",
     "#/remote/processes/agent-sfo-01",
     "#/remote/services/agent-sfo-01",

@@ -642,3 +642,104 @@ async fn postgres_approval_evidence_keeps_old_actions_visible_and_exactly_scoped
     }
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn postgres_remote_tools_find_quiet_sessions_without_exposing_audits_or_lost_downloads() {
+    let Some(db) = PgReliabilityTestDb::maybe_new().await else {
+        return;
+    };
+    let (operator, headers) = postgres_operator_session(&db.repo, "session-history").await;
+    insert_client(&db.pool, "quiet", None).await;
+    insert_client(&db.pool, "busy", None).await;
+    sqlx::query(r#"
+        WITH opened AS (
+          INSERT INTO jobs(id,actor_id,command_type,status,target_count,payload_hash,request_fingerprint,created_at)
+          SELECT md5('remote-'||n)::uuid,$1,'terminal_open',CASE WHEN n=241 THEN 'running' ELSE 'completed' END,1,'hash','remote-'||n,now()-n*interval '1 minute'
+          FROM generate_series(1,241) n RETURNING id,created_at,status)
+        INSERT INTO terminal_sessions(client_id,session_id,job_id,state,last_status,last_event,argv,observed_at,opened_at)
+        SELECT CASE WHEN status='running' THEN 'quiet' ELSE 'busy' END,id,id,
+            CASE WHEN status='running' THEN 'open' ELSE 'closed' END,
+            CASE WHEN status='running' THEN 'opened' ELSE 'closed' END,
+            CASE WHEN status='running' THEN 'terminal_open' ELSE 'terminal_close' END,
+            '["/bin/sh"]',created_at,created_at FROM opened"#).bind(operator.operator.id).execute(&db.pool).await.unwrap();
+    sqlx::query(r#"
+        WITH started AS (
+           INSERT INTO jobs(id,actor_id,command_type,status,target_count,payload_hash,request_fingerprint,created_at,operation)
+           SELECT md5('pull-'||n)::uuid,$1,'file_transfer_download_chunk','completed',1,'hash','pull-'||n,now()-n*interval '1 minute',
+              jsonb_build_object('type','file_transfer_download_chunk','session_id',md5('pull-'||n)::uuid,
+                 'offset',0,'max_bytes',65536,'resume_token_hash','fixture')
+           FROM generate_series(1,241) n RETURNING id,created_at,request_fingerprint AS key)
+        INSERT INTO file_transfer_sessions(session_id,client_id,direction,status,path,size_bytes,progress_bytes,sha256_hex,last_event,last_job_id,last_command_type,last_seq,observed_at,handoff_available)
+        SELECT id,CASE WHEN key='pull-241' THEN 'quiet' ELSE 'busy' END,
+           'download','completed','/srv/log/'||key,42,42,repeat('ab',32),'file_transfer_download_chunk',id,'file_transfer_download_chunk',0,created_at,true FROM started"#
+    ).bind(operator.operator.id).execute(&db.pool).await.unwrap();
+    let terminal = "/api/v1/terminal-sessions/history";
+    let files = "/api/v1/file-transfers/search";
+    let older = request(
+        &db,
+        &headers,
+        files,
+        Some(json!({"q":"/srv/log/pull-241","client_ids":["quiet"]})),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(older["total"], 1);
+    assert_eq!(older["rows"][0]["client_id"], "quiet");
+    assert_eq!(older["rows"][0]["handoff_available"], false);
+    let more=request(&db,&headers,files,Some(json!({"q":"direction = download && size >= 42","offset":240,"limit":1,"sort":[{"id":"time","desc":true}]})),StatusCode::OK).await;
+    assert_eq!(
+        more["rows"][0]["session_id"],
+        older["rows"][0]["session_id"]
+    );
+    assert_eq!(
+        request(
+            &db,
+            &headers,
+            files,
+            Some(json!({"client_ids":[]})),
+            StatusCode::OK
+        )
+        .await["total"],
+        0
+    );
+    sqlx::query(
+        r#"UPDATE operators SET role='viewer',scopes='["terminal:read"]'::jsonb WHERE id=$1"#,
+    )
+    .bind(operator.operator.id)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let open = request(
+        &db,
+        &headers,
+        terminal,
+        Some(json!({"q":"state in [open, opening]","sort":[{"id":"activity","desc":true}]})),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(open["total"], 1);
+    assert_eq!(open["rows"][0]["client_id"], "quiet");
+    assert!(open["rows"][0].get("actor").is_none());
+    assert!(open["rows"][0].get("events").is_none());
+    assert_eq!(
+        request(
+            &db,
+            &headers,
+            terminal,
+            Some(json!({"q":"state not in [open, opening]","client_ids":["busy"]})),
+            StatusCode::OK
+        )
+        .await["total"],
+        240
+    );
+    request(
+        &db,
+        &headers,
+        terminal,
+        Some(json!({"q":"actor = admin"})),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    request(&db, &headers, files, Some(json!({})), StatusCode::FORBIDDEN).await;
+    db.cleanup().await;
+}

@@ -11148,8 +11148,67 @@ export async function installConsoleApiMock(
             ? jsonResponse(plan)
             : jsonResponse({ error: "agent_not_found" }, 404);
         }
-        if (pathname === "/api/v1/file-transfers" && method === "GET") {
-          return jsonResponse(fileTransfersFixture);
+        if (
+          (pathname === "/api/v1/file-transfers" ||
+            pathname === "/api/v1/terminal-sessions") &&
+          method === "GET"
+        ) {
+          const params = new URL(url, window.location.href).searchParams;
+          const client = params.get("client_id");
+          const session = params.get("session_id");
+          const digest = params.get("upload_sha256_hex");
+          const limit = Math.min(200, Number(params.get("limit") ?? 100));
+          const records = pathname.endsWith("terminal-sessions")
+            ? terminalSessionsFixture
+            : fileTransfersFixture.filter(
+                (file) =>
+                  !digest ||
+                  (file.direction === "upload" &&
+                    file.status === "completed" &&
+                    file.sha256_hex?.toLowerCase() === digest.toLowerCase()),
+              );
+          return jsonResponse(
+            records
+              .filter(
+                (row) =>
+                  (!client || row.client_id === client) &&
+                  (!session || row.session_id === session),
+              )
+              .slice(0, limit),
+          );
+        }
+        if (
+          (pathname === "/api/v1/file-transfers/search" ||
+            pathname === "/api/v1/terminal-sessions/history") &&
+          method === "POST"
+        ) {
+          const body = (await readJsonBody(input, init)) as {
+            q: string;
+            client_ids?: string[];
+            offset: number;
+            limit: number;
+          };
+          const within = (id: string) =>
+            !body.client_ids || body.client_ids.includes(id);
+          const past = body.q.includes("not in");
+          const items = pathname.endsWith("/history")
+            ? terminalSessionsFixture.filter(
+                (row) =>
+                  within(row.client_id) &&
+                  (past !== ["open", "opening"].includes(row.state) ||
+                    body.q.includes(row.session_id)),
+              )
+            : fileTransfersFixture.filter(
+                (row) =>
+                  within(row.client_id) &&
+                  !row.path.startsWith("/tmp/vpsman-restore-") &&
+                  JSON.stringify(row).toLowerCase().includes(body.q.toLowerCase()),
+              );
+          return jsonResponse({
+            rows: items.slice(body.offset, body.offset + body.limit),
+            total: items.length,
+            fields: [],
+          });
         }
         if (pathname === "/api/v1/file-transfer-sources" && method === "GET") {
           return jsonResponse(fileTransferSourceArtifactsFixture);
@@ -11257,9 +11316,6 @@ export async function installConsoleApiMock(
               },
             }),
           );
-        }
-        if (pathname === "/api/v1/terminal-sessions" && method === "GET") {
-          return jsonResponse(terminalSessionsFixture);
         }
         if (
           pathname ===

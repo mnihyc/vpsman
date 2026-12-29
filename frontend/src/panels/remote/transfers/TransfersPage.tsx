@@ -8,6 +8,8 @@ import {
 } from "../../../components/ConsoleDataGrid";
 import { useConsole } from "../../../console/ConsoleContext";
 import { useNavigation, useServers } from "../../../console/navigation";
+import { useEvidenceSearch } from "../../../hooks/useEvidenceSearch";
+import type { FileTransferSessionRecord } from "../../../typesFileTransfer";
 import { useByteCountFormatter } from "../../../panelDisplay";
 import { Button, Segmented } from "../../../ui/controls";
 import { Empty, Status, Time } from "../../../ui/display";
@@ -41,14 +43,30 @@ type Filter = (typeof STAGES)[number];
 
 /** Uploads and downloads of all servers: running, broken off, and finished. */
 export function TransfersPage() {
-  const { agents, dashboard, scope } = useConsole();
+  const {
+    agents,
+    dashboard,
+    scope,
+    permissions: { readJobDetails },
+  } = useConsole();
   const { route, setTab } = useNavigation();
   const { byId, name } = useServers();
   const formatBytes = useByteCountFormatter();
   const local = useLocalTransfers(null);
   const { transfers } = useRemoteBackground();
   const { fileTransfers, loadFileTransfers, operator } = dashboard;
-  const loadError = dashboard.jobSourcesError(SOURCE);
+  const history = route.tab === "history" && readJobDetails;
+  const retained = useEvidenceSearch<FileTransferSessionRecord>(
+    "/api/v1/file-transfers/search",
+    "Search retained multipart transfers by file, remote path, server, session, SHA-256 or job. Try direction = download && time >= now-7d.",
+    null,
+    { enabled: history, source: fileTransfers },
+  );
+  const loadError = history
+    ? retained.remote.queryError
+      ? null
+      : retained.remote.error
+    : dashboard.jobSourcesError(SOURCE);
   const permissions = useMemo(() => remotePermissionsOf(operator), [operator]);
   const [now, setNow] = useState(Date.now);
   const [advanced, setAdvanced] = useState<TransferRow | "new" | null>(null);
@@ -62,10 +80,13 @@ export function TransfersPage() {
   const saving = useSaveTransfers();
 
   const rows = useMemo(() => {
+    // History records each server separately. Live actions such as Stop
+    // belong to the whole upload and stay on its original tab entry.
+    if (history) return transferRows([], retained.rows);
     const shown = new Set(
       (scope.active ? scope.agents : agents).map((server) => server.id),
     );
-    return transferRows(local, fileTransfers).filter(
+    return transferRows(local, readJobDetails ? fileTransfers : []).filter(
       (row) =>
         // What this browser is doing is shown whatever the scope is.
         row.local ||
@@ -74,7 +95,16 @@ export function TransfersPage() {
         ((!scope.active || shown.has(row.clientId)) &&
           !isRestoreCopy(row.path)),
     );
-  }, [agents, fileTransfers, local, scope.active, scope.agents]);
+  }, [
+    agents,
+    fileTransfers,
+    local,
+    scope.active,
+    scope.agents,
+    history,
+    retained.rows,
+    readJobDetails,
+  ]);
   const stages = useMemo(() => transferStages(rows, now), [now, rows]);
   const stageOf = (row: TransferRow) => stages.get(row.id) ?? "finished";
   const look = useRowLook(now, stageOf);
@@ -89,7 +119,7 @@ export function TransfersPage() {
   const refresh = useRef(() => {});
   refresh.current = () => {
     setNow(Date.now());
-    void loadFileTransfers();
+    if (readJobDetails) void loadFileTransfers();
   };
   // The control plane learns of every step of a transfer; one look at its list
   // after each change of state is enough.
@@ -277,18 +307,36 @@ export function TransfersPage() {
   return (
     <PageFill>
       <PageSummary>
-        {[
-          moving > 0 && `${moving} on the way`,
-          broken > 0 && `${broken} not finished`,
-        ]
-          .filter(Boolean)
-          .join(", ")}
+        {history
+          ? "Recorded multipart transfers by server"
+          : [
+              !readJobDetails &&
+                dashboard.operator &&
+                "Only transfers from this tab",
+              moving > 0 && `${moving} on the way`,
+              broken > 0 && `${broken} not finished`,
+            ]
+              .filter(Boolean)
+              .join(", ")}
       </PageSummary>
       <PageActions>
-        <Button disabledReason={!permissions.operate && LOOK_ONLY} onClick={() => setAdvanced("new")}>
+        <Button
+          disabledReason={!permissions.operate && LOOK_ONLY}
+          onClick={() => setAdvanced("new")}
+        >
           Advanced transfer
         </Button>
-        <Button icon={Archive} onClick={() => setShowSaved(true)} variant="quiet">
+        {readJobDetails &&
+          (history || dashboard.fileTransfersTruncated || !!loadError) && (
+            <Button onClick={() => setTab(history ? null : "history")}>
+              {history ? "Recent transfers" : "Search history"}
+            </Button>
+          )}
+        <Button
+          icon={Archive}
+          onClick={() => setShowSaved(true)}
+          variant="quiet"
+        >
           Saved files
         </Button>
         <Button
@@ -303,7 +351,12 @@ export function TransfersPage() {
       {loadError && (
         <ToolNotice
           action={
-            <Button onClick={() => void loadFileTransfers()} size="sm">
+            <Button
+              onClick={() =>
+                history ? retained.refresh() : void loadFileTransfers()
+              }
+              size="sm"
+            >
               Retry
             </Button>
           }
@@ -354,6 +407,7 @@ export function TransfersPage() {
         </ToolNotice>
       )}
       <ConsoleDataGrid
+        key={history ? "history" : "recent"}
         actions={actions}
         columns={columns}
         defaultSorting={[{ desc: true, id: "time" }]}
@@ -361,7 +415,22 @@ export function TransfersPage() {
         detailTitle={(row) => row.name}
         empty={
           // The notice above says why there are none.
-          loadError ? null : (
+          loadError ? null : history ? (
+            <Empty title="No matching transfer records" />
+          ) : !readJobDetails ? (
+            <Empty title="No transfers in this tab">
+              Reading earlier transfers requires jobs:read.
+            </Empty>
+          ) : dashboard.fileTransfersTruncated ? (
+            <Empty
+              title="No matches in recent transfers"
+              actions={
+                <Button onClick={() => setTab("history")}>
+                  Search all transfer records
+                </Button>
+              }
+            />
+          ) : (
             <Empty
               title={
                 filter === "all" ? "No uploads or downloads yet" : EMPTY[filter]
@@ -398,35 +467,52 @@ export function TransfersPage() {
         )}
         rowActions={menu}
         rows={visible}
-        rowsTruncated={dashboard.fileTransfersTruncated}
-        storageKey="vpsman.remote.transfers"
-        title="Transfers"
+        rowsTruncated={!history && dashboard.fileTransfersTruncated}
+        remote={history ? retained.remote : undefined}
+        searchPlaceholder={
+          history ? "File, path, server, SHA-256 or job" : undefined
+        }
+        storageKey={
+          history
+            ? "vpsman.remote.transfers.history"
+            : "vpsman.remote.transfers"
+        }
+        title={history ? "Transfer history" : "Transfers"}
         toolbarActions={
-          <Segmented
-            label="Show"
-            onChange={(next: Filter) =>
-              setTab(next === "all" ? null : next, { replace: true })
-            }
-            options={[
-              { label: "All", value: "all" },
-              {
-                count: moving || undefined,
-                label: "On the way",
-                value: "moving",
-              },
-              {
-                count: broken || undefined,
-                label: "Not finished",
-                value: "broken",
-              },
-              {
-                count: count("ready") || undefined,
-                label: "Ready to save",
-                value: "ready",
-              },
-            ]}
-            value={filter}
-          />
+          history ? (
+            <Button busy={retained.remote.loading} onClick={retained.refresh}>
+              Refresh
+            </Button>
+          ) : (
+            <Segmented
+              label="Show"
+              onChange={(next: Filter) =>
+                setTab(next === "all" ? null : next, { replace: true })
+              }
+              options={[
+                {
+                  label: dashboard.fileTransfersTruncated ? "Recent" : "All",
+                  value: "all",
+                },
+                {
+                  count: moving || undefined,
+                  label: "On the way",
+                  value: "moving",
+                },
+                {
+                  count: broken || undefined,
+                  label: "Not finished",
+                  value: "broken",
+                },
+                {
+                  count: count("ready") || undefined,
+                  label: "Ready to save",
+                  value: "ready",
+                },
+              ]}
+              value={filter}
+            />
+          )
         }
         truncatedStatus={`The newest ${fileTransfers.length} transfers`}
       />

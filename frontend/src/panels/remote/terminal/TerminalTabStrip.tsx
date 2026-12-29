@@ -28,6 +28,7 @@ export function TerminalTabStrip({
   onSelect,
   optionsText,
   past,
+  readOnlyCount,
   tabs,
 }: {
   active: string | null;
@@ -44,6 +45,7 @@ export function TerminalTabStrip({
   onSelect: (key: string, enter: boolean) => void;
   optionsText: string;
   past: boolean;
+  readOnlyCount: number;
   tabs: readonly TerminalTab[];
 }) {
   const strip = useRef<HTMLDivElement>(null);
@@ -158,7 +160,7 @@ export function TerminalTabStrip({
         size="sm"
         variant="quiet"
       >
-        Past terminals
+        {readOnlyCount ? "Open and past terminals" : "Past terminals"}
       </Button>
       <IconButton
         icon={fullWindow ? Minimize2 : Maximize2}

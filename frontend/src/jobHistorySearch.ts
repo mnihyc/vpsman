@@ -14,6 +14,8 @@ export type JobSearchField = {
     | "job"
     | "target"
     | "terminal"
+    | "terminal_history"
+    | "transfer"
     | "artifact"
     | "backup"
     | "restore"

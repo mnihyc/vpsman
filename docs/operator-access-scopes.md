@@ -177,6 +177,13 @@ The recent output list also requires `jobs:read`. It includes visible servers
 only, and opens a job only when the corresponding target record still exists.
 Home and historical samples receive counters without job references.
 
+**Remote > Terminal** uses `terminal:read` for current sessions and retained
+output. `POST /api/v1/terminal-sessions/history` searches session metadata
+without exposing operator or sign-in records. **Remote > Transfers** uses
+`jobs:read` for `POST /api/v1/file-transfers/search` and saved files.
+Transfers retain the usual per-action permission checks. Server names are
+searchable with `fleet:read`.
+
 **Activity > Sessions** searches retained terminals with `terminal:read` and
 `audit:read`. Each result follows the opening job. A successful sign-in with
 the same operator and session is visible here only to administrators. A later

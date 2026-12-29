@@ -11,6 +11,8 @@ pub(super) enum Scope {
     Job,
     Target,
     Terminal,
+    TerminalHistory,
+    Transfer,
     Artifact,
     Backup,
     Restore,
@@ -25,6 +27,8 @@ impl Scope {
             Self::Job => "job",
             Self::Target => "target",
             Self::Terminal => "terminal",
+            Self::TerminalHistory => "terminal_history",
+            Self::Transfer => "transfer",
             Self::Artifact => "artifact",
             Self::Backup => "backup",
             Self::Restore => "restore",
@@ -41,6 +45,8 @@ impl Scope {
                 .filter(|f| f.scope == self.name())
                 .collect(),
             Self::Terminal
+            | Self::TerminalHistory
+            | Self::Transfer
             | Self::Artifact
             | Self::Backup
             | Self::Restore
@@ -427,9 +433,13 @@ pub(super) fn parse_history(
     if input.len() > 16 * 1024 {
         return Err("Search expressions may contain at most 16 KiB.".into());
     }
-    // A pasted absolute backup path is a normal search. A regex stays
-    // available explicitly on the contents field.
-    if scope == Scope::Backup && input.trim().starts_with('/') {
+    // Treat a pasted absolute path as a search term. Regex operators are
+    // available explicitly on the individual fields.
+    if matches!(
+        scope,
+        Scope::Backup | Scope::TerminalHistory | Scope::Transfer
+    ) && input.trim().starts_with('/')
+    {
         return Ok(Filter::Bare(input.trim().into(), scope));
     }
     let mut budget = 256;
@@ -735,7 +745,7 @@ impl Filter {
                 sql.push(match scope {
                     Scope::Job => "concat_ws(' ',j.id,j.command_type,replace(j.command_type,'_',' '),j.status,j.actor_id,CASE WHEN j.actor_id IS NULL THEN 'worker automation' ELSE 'operator' END,CASE WHEN j.privileged THEN 'privileged' ELSE 'unprivileged' END,j.source_schedule_id,j.causation_id,j.payload_hash)"
                     ,Scope::Target=>"concat_ws(' ',t.client_id,c.display_name,t.status,t.message,t.exit_code,t.capability_degraded_reason)",
-                    Scope::Artifact | Scope::Terminal | Scope::Backup | Scope::Restore | Scope::Gateway | Scope::OperatorSession | Scope::Approval => "r.search_text",
+                    Scope::Artifact | Scope::Terminal | Scope::TerminalHistory | Scope::Transfer | Scope::Backup | Scope::Restore | Scope::Gateway | Scope::OperatorSession | Scope::Approval => "r.search_text",
                 });
                 sql.push(" ILIKE ")
                     .push_bind(like_pattern(raw, !raw.contains(['*', '?'])))

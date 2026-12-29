@@ -1,8 +1,17 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useConsole } from "../../../console/ConsoleContext";
 import type { TerminalSessionRecord } from "../../../typesTerminal";
-import { loadServerTerminals } from "../remoteApi";
-import { openTerminals, terminalKey } from "./sessionModel";
+import { hasPermission } from "../../access/permissions";
+import { remotePermissionsOf } from "../access";
+import { useEvidenceSearch } from "../../../hooks/useEvidenceSearch";
+import { FLEET_DETAIL_LIMIT } from "../../../constants";
+import { isOpenTerminal, openTerminals } from "./sessionModel";
 import type { TerminalSnapshot, TerminalSource } from "./terminalStream";
 
 const SOURCE = ["terminalSessions"] as const;
@@ -11,45 +20,53 @@ const SOURCE = ["terminalSessions"] as const;
 export function useTerminalSessions(clientId: string | null) {
   const { dashboard } = useConsole();
   const {
-    apiToken,
+    operator,
     terminalSessions,
     terminalSessionsTruncated,
     watchTerminalSessions,
   } = dashboard;
-  const [older, setOlder] = useState<readonly TerminalSessionRecord[]>([]);
-  useEffect(() => watchTerminalSessions(), [watchTerminalSessions]);
-
-  // The list of all servers holds the latest 200. Ask for this one alone when
-  // some of its terminals may be missing there.
+  const { readTerminals } = remotePermissionsOf(operator);
   useEffect(() => {
-    setOlder([]);
-    if (!clientId || !terminalSessionsTruncated) return undefined;
-    let left = false;
-    loadServerTerminals(apiToken, clientId).then(
-      (records) => {
-        if (!left) setOlder(records);
-      },
-      () => undefined,
-    );
-    return () => {
-      left = true;
-    };
-  }, [apiToken, clientId, terminalSessionsTruncated]);
+    if (readTerminals) return watchTerminalSessions();
+  }, [watchTerminalSessions, readTerminals]);
 
+  // A quiet but open shell can be older than every recent record. The
+  // per-server limit (8) fits in one page even after years of closed shells.
+  const scoped = readTerminals && terminalSessionsTruncated && !!clientId;
+  const active = useEvidenceSearch<TerminalSessionRecord>(
+    "/api/v1/terminal-sessions/history",
+    "",
+    "state in [open, opening]",
+    {
+      clientId: clientId ?? undefined,
+      enabled: scoped,
+      initialRequest: { query: "", pageSize: FLEET_DETAIL_LIMIT, sorting: [] },
+      source: terminalSessions,
+    },
+  );
   const sessions = useMemo(() => {
-    const known = new Map(older.map((record) => [terminalKey(record), record]));
-    for (const record of terminalSessions) {
-      if (clientId && record.client_id !== clientId) continue;
-      const other = known.get(terminalKey(record));
-      if (!other || record.observed_at >= other.observed_at) {
-        known.set(terminalKey(record), record);
-      }
-    }
-    return [...known.values()];
-  }, [clientId, older, terminalSessions]);
+    if (!readTerminals) return [];
+    if (!clientId) return terminalSessions;
+    const records = terminalSessions.filter(
+      (row) => row.client_id === clientId,
+    );
+    if (!scoped || !active.available) return records;
+    return [
+      ...active.rows,
+      ...records.filter((record) => !isOpenTerminal(record)),
+    ];
+  }, [
+    readTerminals,
+    clientId,
+    terminalSessions,
+    scoped,
+    active.available,
+    active.rows,
+  ]);
   return {
-    error: dashboard.jobSourcesError(SOURCE),
-    loading: dashboard.jobSourcesLoading(SOURCE),
+    error: (scoped && active.remote.error) || dashboard.jobSourcesError(SOURCE),
+    loading:
+      dashboard.jobSourcesLoading(SOURCE) || (scoped && active.remote.loading),
     sessions,
   };
 }
@@ -61,6 +78,11 @@ export function useTerminalSessions(clientId: string | null) {
 export function useTerminalOwners(sessions: readonly TerminalSessionRecord[]) {
   const { dashboard } = useConsole();
   const operatorId = dashboard.operator?.id ?? null;
+  const canIdentify = hasPermission(
+    dashboard.operator?.scopes ?? [],
+    "fleet:read",
+  );
+  const { operate } = remotePermissionsOf(dashboard.operator);
   /** Null when the job is gone; then the control plane decides. */
   const [owners, setOwners] = useState<ReadonlyMap<string, string | null>>(
     new Map(),
@@ -69,6 +91,7 @@ export function useTerminalOwners(sessions: readonly TerminalSessionRecord[]) {
   const { loadJob } = dashboard;
   const open = useMemo(() => openTerminals(sessions), [sessions]);
   useEffect(() => {
+    if (!canIdentify || !operate) return;
     for (const { job_id: jobId } of open) {
       if (asked.current.has(jobId)) continue;
       asked.current.add(jobId);
@@ -79,16 +102,21 @@ export function useTerminalOwners(sessions: readonly TerminalSessionRecord[]) {
         () => learn(null),
       );
     }
-  }, [loadJob, open]);
+  }, [canIdentify, operate, loadJob, open]);
   return useMemo(
     () => ({
       isMine: (session: TerminalSessionRecord) => {
+        if (!operate) return false;
+        if (!canIdentify) return true;
         const owner = owners.get(session.job_id);
         return owner === null || (owner !== undefined && owner === operatorId);
       },
-      known: open.every((session) => owners.has(session.job_id)),
+      known:
+        !canIdentify ||
+        !operate ||
+        open.every((session) => owners.has(session.job_id)),
     }),
-    [open, operatorId, owners],
+    [canIdentify, operate, open, operatorId, owners],
   );
 }
 

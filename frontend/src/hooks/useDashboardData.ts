@@ -443,9 +443,8 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     (activeView === "Home" && jobs.jobsLoading) ||
     jobs.jobSourcesLoading(activeJobProjectionSources);
   const backups = useBackupsData(apiToken, requireAuth, audit.loadAuditLogs);
-  const { readTemplates, readSchedules, readReleases } = permissionsOf(
-    access.operator,
-  );
+  const { readTemplates, readSchedules, readReleases, readJobDetails } =
+    permissionsOf(access.operator);
   const schedules = useSchedulesData(
     apiToken,
     requireAuth,
@@ -1146,6 +1145,20 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     jobs.loadAgentUpdateReleases,
   ]);
 
+  useEffect(() => {
+    if (!apiToken || !documentVisible || !readJobDetails) return;
+    if (activeView === "Remote Operations" && activeSubpage === "transfers") {
+      void jobs.loadFileTransfers();
+    }
+  }, [
+    activeView,
+    activeSubpage,
+    apiToken,
+    documentVisible,
+    readJobDetails,
+    jobs.loadFileTransfers,
+  ]);
+
   // A restored session can arrive before the account. The editor does not
   // depend on the command library, so wait only for this optional source.
   useEffect(() => {
@@ -1198,11 +1211,6 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
       } else if (activeSubpage === "bulk_patch") {
         void inventory.loadConfigurationPresets();
         void inventory.loadRuntimeConfigPatchGenerators();
-      }
-    } else if (activeView === "Remote Operations") {
-      if (activeSubpage === "transfers") {
-        void jobs.loadFileTransfers();
-        void jobs.loadFileTransferSources();
       }
     } else if (activeView === "Jobs") {
       if (activeSubpage !== "dispatch") void jobs.loadJobHistory();
@@ -1272,8 +1280,6 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     inventory.loadConfigurationSources,
     inventory.loadRuntimeConfigApplyStates,
     inventory.loadRuntimeConfigPatchGenerators,
-    jobs.loadFileTransfers,
-    jobs.loadFileTransferSources,
     jobs.loadJobHistory,
     jobs.loadProcessSupervisorInventory,
     jobs.loadTerminalSessions,

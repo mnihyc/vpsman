@@ -99,7 +99,8 @@ use crate::{
     routes_job_search::{
         approval_counts, backup_coverage, job_search_fields, job_search_values, linked_job_events,
         search_approvals, search_artifacts, search_backups, search_gateway_sessions, search_jobs,
-        search_operator_sessions, search_restores, search_terminals,
+        search_operator_sessions, search_restores, search_terminals, terminal_history,
+        transfer_history,
     },
     routes_jobs::{
         approve_job_approval, cancel_job, create_job, create_job_approval,
@@ -657,6 +658,8 @@ pub(crate) fn build_router(state: AppState) -> Router {
             get(get_backup_record),
         )
         .route("/api/v1/terminal-sessions/search", post(search_terminals))
+        .route("/api/v1/terminal-sessions/history", post(terminal_history))
+        .route("/api/v1/file-transfers/search", post(transfer_history))
         .route("/api/v1/job-approvals/search", post(search_approvals))
         .route("/api/v1/job-approvals/counts", post(approval_counts))
         .route("/api/v1/job-artifacts/search", post(search_artifacts))

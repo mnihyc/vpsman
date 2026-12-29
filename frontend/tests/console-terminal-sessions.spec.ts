@@ -546,14 +546,14 @@ test.describe("terminal", () => {
     });
     await openServer(page);
     await expect(
-      page.getByText("No terminal is open on edge-sfo-01 (fo01)"),
+      page.getByText("1 terminal is open on edge-sfo-01 (fo01)"),
     ).toBeVisible();
-    await page.getByRole("button", { name: "Past terminals" }).click();
-    await page
-      .getByRole("row", { name: /Opened by another operator/ })
-      .click();
     await expect(
-      status(page, /Another operator is using this terminal/),
+      page.getByRole("button", { name: "Open and past terminals" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "View read-only" }).click();
+    await expect(
+      status(page, /Read-only view of an open terminal/),
     ).toBeVisible();
     await expect(page.locator(".xterm-rows")).toContainText("ready");
     await page.locator(".xterm-screen").click();
