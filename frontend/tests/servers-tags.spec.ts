@@ -151,8 +151,47 @@ test.describe("tags of servers", () => {
     expectChange((await changes(page)).slice(2), "remove", "role:edge", [NYC]);
   });
 
-  test("taking a tag from several servers asks first", async ({ page }) => {
+  test("an ordinary tag removal across a selection has the same one-step Undo as an addition", async ({
+    page,
+  }) => {
     await openConsole(page, "#/servers");
+    await unlockPrivilegeFromTop(page);
+    await editTagsOf(page, [SFO, NYC]);
+    const dialog = page.getByRole("dialog", { name: "Tags of 2 servers" });
+    await dialog.getByRole("button", { name: "Remove country:US" }).click();
+    await expect(toast(page)).toContainText(
+      "country:US removed from 2 servers",
+    );
+    expectChange(await changes(page), "remove", "country:US", [NYC, SFO]);
+    await toast(page).getByRole("button", { name: "Undo" }).click();
+    await expect(toast(page)).toContainText("country:US added to 2 servers");
+    expectChange((await changes(page)).slice(2), "add", "country:US", [
+      NYC,
+      SFO,
+    ]);
+  });
+
+  test("removal shows any change to a schedule before submitting", async ({
+    page,
+  }) => {
+    await openConsole(page, "#/servers", {
+      bulkTagScheduleImpacts: [
+        {
+          schedule_id: "60000000-0000-4000-8000-000000000001",
+          name: "US maintenance",
+          selector_expression: "tag:country:US",
+          summary: "Two fewer servers",
+          command_type: "shell",
+          before_target_count: 2,
+          after_target_count: 0,
+          added_target_count: 0,
+          added_targets: [],
+          removed_target_count: 2,
+          removed_targets: [],
+          unchanged_target_count: 0,
+        },
+      ],
+    });
     await unlockPrivilegeFromTop(page);
     await editTagsOf(page, [SFO, NYC]);
     const remove = page
@@ -163,6 +202,7 @@ test.describe("tags of servers", () => {
     });
 
     await remove.click();
+    await expect(question).toContainText("US maintenance");
     await expect(question).toContainText("backup-nyc-03");
     await expect(question).toContainText("edge-sfo-01");
     await question.getByRole("button", { name: "Cancel" }).click();

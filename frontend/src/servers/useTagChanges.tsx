@@ -56,10 +56,9 @@ export function useTagChanges() {
           ? name(changed[0].id)
           : serverCount(changed.length);
       const impacts = preview.schedule_impacts;
-      if (
-        ask &&
-        (impacts.length > 0 || (action === "remove" && changed.length > 1))
-      ) {
+      // The editor already names the selection, and a tag can be undone.
+      // Show a review when the preview reveals a change to saved work.
+      if (ask && impacts.length > 0) {
         const confirmed = await confirm({
           children: (
             <>

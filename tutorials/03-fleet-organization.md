@@ -22,9 +22,10 @@ Team, deployment and other installation-wide settings remain global.
 
 ## Create Tags
 
-In the console, tick servers under **Servers** and choose **Edit tags…**: typing
-a new tag creates it and adds it to all of them. Every change can be undone from
-its message, and schedules that choose servers by the tag are named first.
+Tick servers under **Servers** and choose **Edit tags…**. Type a tag to
+create it and add it to all of them. **Remove** takes the tag off those that
+have it. Either action offers **Undo**. If the change affects which servers
+match a schedule, the console shows that impact before you apply it.
 **Servers > Tags** lists all tags with their servers and what uses them. There
 they are deleted, dragged into the order they are shown in everywhere, and
 switched on or off for the server list.
