@@ -5,6 +5,8 @@ import {
   ConsoleDataGrid,
   type ConsoleDataGridColumn,
 } from "../../components/ConsoleDataGrid";
+import { ScopeEmpty } from "../../console/ScopeEmpty";
+import { useScopedServers } from "../../console/useScopedServers";
 import { ServerChoiceText } from "../../components/ServerChoiceText";
 import { RouteLink, useServers } from "../../console/navigation";
 import { ServerNames } from "../../servers/ServerNames";
@@ -23,13 +25,24 @@ import {
 export function SavedServerLists({ views }: { views: ReactNode }) {
   const state = useSavedServerLists();
   const { name } = useServers();
-  const { lists, loaded, loading, reviewing } = state;
+  const { loaded, loading, reviewing } = state;
+  const selected = useScopedServers();
+  // Drift can add a selected server as well as remove one.
+  const lists = selected
+    ? state.lists.filter(
+        (list) =>
+          list.source.target_client_ids.some((id) => selected.has(id)) ||
+          list.difference?.added.some((id) => selected.has(id)),
+      )
+    : state.lists;
+  const outsideScope = lists.length === 0 && state.lists.length > 0;
   const ready = lists.filter((list) => list.blocked === null);
   return (
     <>
       <PageSummary>
         {loaded &&
           state.loadErrors.length === 0 &&
+          !outsideScope &&
           (lists.length === 0
             ? "All saved server lists are up to date"
             : `${listCount(lists.length)} out of date`)}
@@ -41,7 +54,8 @@ export function SavedServerLists({ views }: { views: ReactNode }) {
             onClick={() => state.openReview(ready)}
             variant="primary"
           >
-            Update all {ready.length > 1 && ready.length}
+            {selected ? "Update matching lists" : "Update all"}{" "}
+            {ready.length > 1 && ready.length}
           </Button>
         )}
       </PageActions>
@@ -58,7 +72,9 @@ export function SavedServerLists({ views }: { views: ReactNode }) {
         ]}
         columns={columns(name)}
         empty={
-          state.loadErrors.length > 0 && loaded ? (
+          outsideScope ? (
+            <ScopeEmpty title="No outdated lists for these servers" />
+          ) : state.loadErrors.length > 0 && loaded ? (
             <Empty title="Not everything could be checked">
               What could be checked is up to date.
             </Empty>

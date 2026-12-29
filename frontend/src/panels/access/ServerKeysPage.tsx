@@ -10,6 +10,8 @@ import {
   type ConsoleDataGridColumn,
 } from "../../components/ConsoleDataGrid";
 import { LoadProblem, NotLoaded } from "../../components/LoadProblem";
+import { ScopeEmpty } from "../../console/ScopeEmpty";
+import { useScopedServers } from "../../console/useScopedServers";
 import { useConsole } from "../../console/ConsoleContext";
 import {
   ServerLink,
@@ -151,7 +153,11 @@ function KeysTable({
   const { addServer, dashboard } = useConsole();
   const { href, openServer } = useNavigation();
   const { byId, name } = useServers();
-  const clients = dashboard.keyLifecycleReport?.clients ?? [];
+  const selected = useScopedServers();
+  const all = dashboard.keyLifecycleReport?.clients ?? [];
+  const clients = selected
+    ? all.filter((client) => selected.has(client.client_id))
+    : all;
   const revoked = clients.filter(accessRevoked).length;
 
   const columns = useMemo<ConsoleDataGridColumn<KeyLifecycleClientView>[]>(
@@ -248,6 +254,8 @@ function KeysTable({
         empty={
           dashboard.accessError ? (
             <NotLoaded />
+          ) : selected && all.length ? (
+            <ScopeEmpty title="No keys for these servers" />
           ) : (
             <Empty
               actions={
@@ -428,6 +436,8 @@ function ConnectionsTable({
         empty={
           remote.error ? (
             <NotLoaded />
+          ) : scope.active ? (
+            <ScopeEmpty title="No connections for these servers" />
           ) : (
             <Empty title="No connections yet">
               Servers appear here as soon as their agent reaches the gateway.
@@ -533,7 +543,12 @@ function RetiredKeysTable({
 }) {
   const { dashboard } = useConsole();
   const { name } = useServers();
-  const keys = dashboard.clientKeyRevocations;
+  const selected = useScopedServers();
+  const keys = selected
+    ? dashboard.clientKeyRevocations.filter((key) =>
+        selected.has(key.client_id),
+      )
+    : dashboard.clientKeyRevocations;
   const operatorNames = useMemo(
     () =>
       new Map(
@@ -606,6 +621,8 @@ function RetiredKeysTable({
       empty={
         dashboard.accessError ? (
           <NotLoaded />
+        ) : selected && dashboard.clientKeyRevocations.length ? (
+          <ScopeEmpty title="No retired keys for these servers" />
         ) : (
           <Empty title="No retired keys">
             A key is listed here once it was revoked or replaced. It can never

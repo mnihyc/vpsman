@@ -7,7 +7,7 @@ import {
   type PortForwardStatus,
 } from "../../../portForwardStatus";
 import type { PortForwardRuleRecord } from "../../../types";
-import { useScopedServers } from "../useScopedServers";
+import { useScopedServers } from "../../../console/useScopedServers";
 import { isDamaged, type DamagedRule } from "./forwardDraft";
 
 /** A rule with everything that is known about it right now. */

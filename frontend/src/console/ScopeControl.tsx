@@ -1,13 +1,7 @@
 import { Bookmark, Layers, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import { SearchExpressionInput } from "../components/SearchExpressionInput";
-import {
-  Button,
-  Field,
-  IconButton,
-  Popover,
-  TextInput,
-} from "../ui/controls";
+import { Button, Field, IconButton, Popover, TextInput } from "../ui/controls";
 import { toast } from "../ui/display";
 import { useConsole } from "./ConsoleContext";
 import { RailTip } from "./Sidebar";
@@ -86,7 +80,10 @@ function ScopeEditor({ onDone }: { onDone: () => void }) {
     <div className="scopeEditor">
       <div className="scopeEditorHead">
         <strong>Show only some servers</strong>
-        <p>Applies to every page until you clear it.</p>
+        <p>
+          Filters server lists and preselects new work. Saved items keep all
+          their servers.
+        </p>
       </div>
       <SearchExpressionInput
         agents={dashboard.fleetCoreEvidenceAvailable ? agents : undefined}

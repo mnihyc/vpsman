@@ -235,7 +235,7 @@ test("disabling a rule from its editor reviews the same open alerts", async ({
     enabled: false,
     id: RULE.traffic,
     name: "edge-resource-policy",
-    selector_expression: "tag:edge",
+    selector_expression: "tag:role:edge",
   });
 });
 
@@ -300,7 +300,7 @@ test("a changed rule is checked, says what it ends, and is saved once", async ({
           trigger_meta_condition: null,
         },
       ],
-      selector_expression: "tag:edge",
+      selector_expression: "tag:role:edge",
     },
   ]);
 });

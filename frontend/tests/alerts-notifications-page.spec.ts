@@ -331,7 +331,7 @@ test("a signing key is kept, or removed, but never touched by other changes", as
   await expect(toast(page)).toContainText("Webhook saved");
   expect((await sent(page, "webhookRules")).at(-1)).toMatchObject({
     clear_signing_secret: false,
-    expression: "interval.30sec && tag:edge",
+    expression: "interval.30sec && tag:role:edge",
     id: WEBHOOK.timer,
     name: "Capacity",
     signing_secret: null,
@@ -360,7 +360,7 @@ test("a condition can be written as text and turned back into choices", async ({
   await expect(often).toHaveValue("30sec");
   await button(editor, "Write as text").click();
   const text = editor.getByRole("textbox", { name: "Condition", exact: true });
-  await expect(text).toHaveText("interval.30sec && tag:edge");
+  await expect(text).toHaveText("interval.30sec && tag:role:edge");
   await text.fill("interval.5min && tag:edge");
   await button(editor, "Use choices").click();
   await expect(often).toHaveValue("5min");

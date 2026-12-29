@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import type { BackupScopeDraft } from "../../backups/backupScope";
 import { JobOutcome } from "../../components/JobOutcome";
+import { useInitialServers } from "../../console/useScopedServers";
 import { useConsole } from "../../console/ConsoleContext";
 import { serverCount } from "../../runTargets";
 import type { CreateJobResponse, JobTargetRecord } from "../../types";
@@ -24,6 +25,7 @@ export function useBackUpNow(): {
   outcome: ReactNode;
   sheet: ReactNode;
 } {
+  const servers = useInitialServers();
   const { refreshBackupHistory } = useConsole().dashboard;
   const [choice, setChoice] = useState<BackupChoice | null>(null);
   const [jobs, setJobs] = useState<CreateJobResponse[]>([]);
@@ -40,7 +42,7 @@ export function useBackUpNow(): {
   }
 
   return {
-    open: (next = {}) => setChoice(next),
+    open: (next = {}) => setChoice({ servers, ...next }),
     outcome: jobs.length > 0 && (
       <div className="autoOutcomes">
         {jobs.map((job) => (

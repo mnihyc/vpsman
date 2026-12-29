@@ -20,7 +20,7 @@ import type {
   TopologyGraphEdge,
   TunnelPlanRecord,
 } from "../../types";
-import { useScopedServers } from "./useScopedServers";
+import { useScopedServers } from "../../console/useScopedServers";
 import { useSettingsAnswers } from "./useSettingsAnswers";
 
 /** A tunnel with everything that is known about it right now. */

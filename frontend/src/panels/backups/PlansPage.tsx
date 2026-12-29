@@ -9,6 +9,11 @@ import {
   type ConsoleDataGridAction,
   type ConsoleDataGridColumn,
 } from "../../components/ConsoleDataGrid";
+import { ScopeEmpty } from "../../console/ScopeEmpty";
+import {
+  useInitialServers,
+  useScopedAssignments,
+} from "../../console/useScopedServers";
 import { useConsole } from "../../console/ConsoleContext";
 import { useNavigation } from "../../console/navigation";
 import { useSteadyRefresh } from "../../hooks/useSteadyRefresh";
@@ -60,18 +65,24 @@ export function PlansPage() {
   const actions = useScheduleActions("plan");
   const [, copy] = useCopy();
   const phone = useMediaQuery("(max-width: 720px)");
-  const { backupPolicies: plans, schedules } = dashboard;
+  const { backupPolicies: allPlans, schedules } = dashboard;
+  const initialServers = useInitialServers();
+  const {
+    rows: plans,
+    empty: outsideScope,
+    mixed,
+  } = useScopedAssignments(allPlans);
   const [cleaning, setCleaning] = useState<{ planId: string | null } | null>(
     null,
   );
   useSteadyRefresh(() => {
     void dashboard.loadBackupPolicies();
-    void dashboard.loadSchedules();
+    if (permissions.readSchedules) void dashboard.loadSchedules();
   }, REFRESH_MS);
 
-  const rows = useMemo<PlanRow[]>(() => {
+  const allRows = useMemo<PlanRow[]>(() => {
     const byId = new Map(schedules.map((schedule) => [schedule.id, schedule]));
-    const own = plans.map((plan) => {
+    const own = allPlans.map((plan) => {
       const current = byId.get(plan.schedule_id);
       // A newer plan can arrive before its separate job-status refresh.
       return {
@@ -91,7 +102,11 @@ export function PlansPage() {
       const fact = facts.get(row.schedule.id);
       return fact ? [{ ...row, facts: fact }] : [];
     });
-  }, [agents, plans, rules, schedules]);
+  }, [agents, allPlans, rules, schedules]);
+  const rows = useMemo(() => {
+    const visible = new Set(plans.map((plan) => plan.schedule_id));
+    return allRows.filter((row) => visible.has(row.plan.schedule_id));
+  }, [allRows, plans]);
   // Not everybody may read schedules. The plans alone say almost as much.
   const known =
     dashboard.backupPoliciesEvidenceAvailable &&
@@ -109,7 +124,7 @@ export function PlansPage() {
   const outdated = rows.filter((row) => row.facts.outdated);
 
   const creating = route.item === null && route.tab === "new";
-  const opened = rows.find((row) => row.plan.schedule_id === route.item);
+  const opened = allRows.find((row) => row.plan.schedule_id === route.item);
   const editing = route.tab === "edit" || route.tab === "copy";
   // Closing an editor returns to where it was opened from.
   const cameFromSheet = useRef(true);
@@ -199,6 +214,7 @@ export function PlansPage() {
                 : ", all paused"}
             {attention > 0 &&
               `, ${attention} ${attention === 1 ? "needs" : "need"} attention`}
+            {mixed && " · Includes servers outside the filter"}
           </>
         )}
       </PageSummary>
@@ -210,11 +226,13 @@ export function PlansPage() {
               {
                 description: "Removes what the plans no longer keep",
                 disabledReason: permissions.manageBackups
-                  ? plans.length > 0
+                  ? allPlans.length > 0
                     ? null
                     : "There are no plans yet"
                   : "Your account may not remove backups",
-                label: "Clean up old backups",
+                label: initialServers
+                  ? "Clean up old backups across all plans"
+                  : "Clean up old backups",
                 onSelect: () => setCleaning({ planId: null }),
               },
             ]}
@@ -285,7 +303,9 @@ export function PlansPage() {
           columns={columns(phone)}
           defaultSorting={[{ desc: false, id: "next" }]}
           empty={
-            filter === "all" ? (
+            outsideScope ? (
+              <ScopeEmpty title="No backup plans saved for these servers" />
+            ) : filter === "all" ? (
               <Empty actions={newPlan} title="No backup plans yet">
                 A plan backs up the configuration of your servers at set times.
               </Empty>
@@ -348,6 +368,7 @@ export function PlansPage() {
       </LoadProblem>
       {creating && (
         <PlanEditor
+          servers={initialServers}
           onClose={() =>
             go("Backups", "policies", { force: true, replace: true })
           }

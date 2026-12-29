@@ -185,7 +185,7 @@ export const SHARE_PERIODS: ReadonlyArray<{ label: string; secs: number }> = [
   { label: "30 days", secs: 30 * DAY },
 ];
 
-/** Without servers at first: what outsiders see is chosen on purpose. */
+/** Only an explicit selection or an active server filter seeds a new page. */
 export function newShareDraft(servers: string | null): ShareDraft {
   return {
     expiresInSecs: DAY,

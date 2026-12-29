@@ -4,12 +4,15 @@ import {
   ConsoleDataGrid,
   type ConsoleDataGridColumn,
 } from "../../components/ConsoleDataGrid";
+import { ScopeEmpty } from "../../console/ScopeEmpty";
+import { useVpsRuleSearchContext } from "../../vpsRuleSearchContext";
+import { matchingServerIds } from "../../schedules/serverLists";
 import { useConsole } from "../../console/ConsoleContext";
 import { useNavigation } from "../../console/navigation";
 import type { ConsoleRoute } from "../../console/routes";
 import type { FleetAlertPolicyRecord } from "../../types";
 import { Button, Segmented } from "../../ui/controls";
-import { Empty, Time } from "../../ui/display";
+import { Empty, Notice, Time } from "../../ui/display";
 import { PageActions, PageSummary } from "../../ui/page";
 import { severityCounts } from "./alertList";
 import { Nothing } from "./Nothing";
@@ -35,7 +38,7 @@ const HIDDEN_AT_FIRST = { notes: false, updated: false };
 
 /** What is watched on which servers, and who hears about it. */
 export function RulesPage() {
-  const { dashboard } = useConsole();
+  const { dashboard, scope } = useConsole();
   const { go, href, route } = useNavigation();
   const { alerts, complete } = useAlertCoverage();
   const mayReadWebhooks =
@@ -43,7 +46,20 @@ export function RulesPage() {
     dashboard.fleetListReads["webhook rules"]?.error === null;
   const actions = useRuleActions();
   const [view, setView] = useListState<RuleView>("alerts:rules", "all");
-  const { fleetAlertPolicies: rules, webhookRules } = dashboard;
+  const { fleetAlertPolicies: allRules, webhookRules } = dashboard;
+  const context = useVpsRuleSearchContext();
+  // Unlike a schedule, a rule follows its selector. Count all effects of
+  // a displayed rule, including those outside the sidebar filter.
+  const { rules, unknown } = useMemo(() => {
+    if (!scope.active) return { rules: allRules, unknown: 0 };
+    let missing = 0;
+    const relevant = allRules.filter((rule) => {
+      const matches = matchingServerIds(rule, scope.agents, context);
+      if (matches === null) missing++;
+      return !!matches?.length;
+    });
+    return { rules: relevant, unknown: missing };
+  }, [allRules, context, scope.active, scope.agents]);
   const open = useMemo(() => openAlertsByRule(alerts), [alerts]);
   const on = rules.filter((rule) => rule.enabled).length;
   const rows = useMemo(
@@ -178,13 +194,14 @@ export function RulesPage() {
   const back = () =>
     go("Observability", "alerts", {
       force: true,
-      item: rules.find(({ id }) => id === route.item)?.id,
+      item: allRules.find(({ id }) => id === route.item)?.id,
     });
   return (
     <>
       {rules.length > 0 && (
         <PageSummary>
           {on} of {rules.length} {rules.length === 1 ? "rule" : "rules"} on
+          {scope.active && " · Counts cover each entire rule"}
         </PageSummary>
       )}
       <PageActions>
@@ -198,6 +215,20 @@ export function RulesPage() {
           </Button>
         )}
       </PageActions>
+      {unknown > 0 && (
+        <div className="pageNotice">
+          <Notice
+            tone="warn"
+            action={
+              <Button onClick={scope.clearFleetView}>Show all servers</Button>
+            }
+          >
+            Could not check coverage for {unknown}{" "}
+            {unknown === 1 ? "rule" : "rules"}. These are hidden while
+            filtering.
+          </Notice>
+        </div>
+      )}
       {!route.item && actions.failure && (
         <div className="pageNotice alertNotices">{actions.failure}</div>
       )}
@@ -206,23 +237,29 @@ export function RulesPage() {
         columns={columns}
         defaultColumnVisibility={HIDDEN_AT_FIRST}
         empty={
-          <Empty
-            actions={
-              allowed &&
-              rules.length === 0 && (
-                <Button
-                  onClick={() => go("Observability", "alerts", { tab: "new" })}
-                  variant="primary"
-                >
-                  New rule
-                </Button>
-              )
-            }
-            title={rules.length === 0 ? "No rules yet" : `No rule is ${view}`}
-          >
-            {rules.length === 0 &&
-              "A rule says what to watch, on which servers, and when that is a problem."}
-          </Empty>
+          rules.length === 0 && allRules.length > 0 ? (
+            <ScopeEmpty title="No matching rules for these servers" />
+          ) : (
+            <Empty
+              actions={
+                allowed &&
+                rules.length === 0 && (
+                  <Button
+                    onClick={() =>
+                      go("Observability", "alerts", { tab: "new" })
+                    }
+                    variant="primary"
+                  >
+                    New rule
+                  </Button>
+                )
+              }
+              title={rules.length === 0 ? "No rules yet" : `No rule is ${view}`}
+            >
+              {rules.length === 0 &&
+                "A rule says what to watch, on which servers, and when that is a problem."}
+            </Empty>
+          )
         }
         fill
         getRowId={(rule) => rule.id}

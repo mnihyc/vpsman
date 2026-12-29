@@ -26,7 +26,7 @@ import {
   useResultColumns,
   type StoredResult,
 } from "./resultColumns";
-import { useScopedServers } from "./useScopedServers";
+import { useScopedServers } from "../../console/useScopedServers";
 
 /** New pings arrive about once a minute. */
 const LIVE_MS = 60_000;

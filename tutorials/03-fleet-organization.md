@@ -3,6 +3,23 @@
 Use tags for provider, location, ownership, and operational selection. This
 keeps bulk actions predictable when managing 20+ VPSs.
 
+## Work with a server filter
+
+The sidebar filter narrows server lists. New schedules, one-off backups,
+backup plans, monitoring shares, ping targets and server-based alert rules
+start with that filter. You can edit or remove it. A selection handed over
+from another page takes precedence.
+
+A saved schedule, backup plan, ping target or shared page appears if any
+of its assigned servers matches. Its saved server list stays intact, even
+when some members are outside the filter. Review the targets before running
+or editing. **Settings > Maintenance** also shows lists that would add a
+matching server. Direct links still open the record they name.
+
+Alert rules follow the servers that match now. A rule about the outcome of
+a whole job covers the fleet because the job itself has no single server.
+Team, deployment and other installation-wide settings remain global.
+
 ## Create Tags
 
 In the console, tick servers under **Servers** and choose **Edit tags…**: typing

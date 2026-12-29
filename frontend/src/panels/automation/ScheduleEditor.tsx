@@ -1,5 +1,6 @@
 import { useRef, useState, type FormEvent } from "react";
 import { ServerPicker } from "../../components/ServerPicker";
+import { useInitialServers } from "../../console/useScopedServers";
 import { useConsole } from "../../console/ConsoleContext";
 import { useDiscard } from "../../hooks/useDiscard";
 import { useSaveReview } from "../../hooks/useSaveReview";
@@ -46,11 +47,16 @@ export function ScheduleEditor({
   onClose: () => void;
 }) {
   const { dashboard, permissions } = useConsole();
+  const servers = useInitialServers();
   // The list keeps refreshing behind the sheet; the editor does not. A change
   // somebody else made meanwhile is refused by the control plane.
   const [opened] = useState(() => ({
     base,
-    draft: startDraft(base, copyOf, initial),
+    draft: startDraft(
+      base,
+      copyOf,
+      servers ? { servers, ...initial } : initial,
+    ),
     kept: (base ?? copyOf)?.operation ?? null,
   }));
   const [draft, setDraft] = useState<ScheduleDraft>(opened.draft);

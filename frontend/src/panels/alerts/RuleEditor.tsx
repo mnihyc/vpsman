@@ -1,5 +1,6 @@
 import { AlertDefinitions } from "./AlertDefinitions";
 import { useMemo, useRef, useState, type FormEvent } from "react";
+import { useInitialServers } from "../../console/useScopedServers";
 import { useConsole } from "../../console/ConsoleContext";
 import { useUnsavedGuard } from "../../console/navigation";
 import { ConfirmationPrompt } from "../../components/ConfirmationPrompt";
@@ -127,6 +128,7 @@ function RuleForm({
         ? duplicateDraft(copyOf, otherNames)
         : null,
   );
+  const initialServers = useInitialServers();
   const [draft, setDraft] = useState<RuleDraft>(
     () => start ?? newRuleDraft([newCheck("cpu")]),
   );
@@ -176,6 +178,9 @@ function RuleForm({
       [starter.check()],
       starter.id === "blank" ? "" : freeName(starter.label, otherNames),
     );
+    // A job result has no server, so its rule always covers the fleet.
+    if (initialServers && starter.id !== "job")
+      next.servers = ruleSelector(initialServers);
     setStart(next);
     setDraft(next);
   }

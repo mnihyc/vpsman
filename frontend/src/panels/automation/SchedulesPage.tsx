@@ -7,6 +7,8 @@ import {
   type ConsoleDataGridAction,
   type ConsoleDataGridColumn,
 } from "../../components/ConsoleDataGrid";
+import { ScopeEmpty } from "../../console/ScopeEmpty";
+import { useScopedAssignments } from "../../console/useScopedServers";
 import { useConsole } from "../../console/ConsoleContext";
 import { JobLink, useNavigation } from "../../console/navigation";
 import { useSteadyRefresh } from "../../hooks/useSteadyRefresh";
@@ -55,20 +57,27 @@ export function SchedulesPage() {
   const actions = useScheduleActions();
   const [, copy] = useCopy();
   const phone = useMediaQuery("(max-width: 720px)");
-  const { schedules, schedulesTruncated } = dashboard;
-  useSteadyRefresh(dashboard.loadSchedules, REFRESH_MS);
+  const { schedules: allSchedules, schedulesTruncated } = dashboard;
+  const {
+    rows: schedules,
+    empty: outsideScope,
+    mixed,
+  } = useScopedAssignments(allSchedules);
+  useSteadyRefresh(
+    () => permissions.readSchedules && dashboard.loadSchedules(),
+    REFRESH_MS,
+  );
 
   const facts = useMemo(
-    () => scheduleFacts(schedules, agents, rules),
-    [agents, rules, schedules],
+    () => scheduleFacts(allSchedules, agents, rules),
+    [agents, rules, allSchedules],
   );
   // An open schedule takes the filter's place in the address.
   const lastFilter = useRef<string | null>(null);
   if (route.item === null && route.tab !== "new") {
     lastFilter.current = route.tab;
   }
-  const filter =
-    FILTERS.find((value) => value === lastFilter.current) ?? "all";
+  const filter = FILTERS.find((value) => value === lastFilter.current) ?? "all";
   const inFilter = (schedule: ScheduleRecord, value: Filter) => {
     const state = facts.get(schedule.id)?.state;
     if (!state || value === "all") return true;
@@ -85,7 +94,7 @@ export function SchedulesPage() {
   );
 
   const creating = route.item === null && route.tab === "new";
-  const opened = schedules.find((schedule) => schedule.id === route.item);
+  const opened = allSchedules.find((schedule) => schedule.id === route.item);
   const editing =
     (route.tab === "edit" || route.tab === "copy") &&
     !actions.editDenied(opened);
@@ -164,7 +173,10 @@ export function SchedulesPage() {
     {
       label: "Copy fixed target IDs",
       disabled: (rows) => rows.every((row) => !row.target_client_ids.length),
-      onSelect: (rows) => void copy([...new Set(rows.flatMap((row) => row.target_client_ids))].join("\n")),
+      onSelect: (rows) =>
+        void copy(
+          [...new Set(rows.flatMap((row) => row.target_client_ids))].join("\n"),
+        ),
     },
     {
       label: "Copy server filters",
@@ -189,11 +201,15 @@ export function SchedulesPage() {
   if (dashboard.operator && !permissions.readSchedules) {
     return (
       <>
-        {permissions.manageSchedules && <PageActions>{newSchedule}</PageActions>}
+        {permissions.manageSchedules && (
+          <PageActions>{newSchedule}</PageActions>
+        )}
         <Empty title="Your account cannot read schedules">
           Viewing schedules requires schedules:read.
         </Empty>
-        {creating && permissions.manageSchedules && <ScheduleEditor onClose={closeSheet} />}
+        {creating && permissions.manageSchedules && (
+          <ScheduleEditor onClose={closeSheet} />
+        )}
       </>
     );
   }
@@ -205,6 +221,7 @@ export function SchedulesPage() {
           schedules={schedules}
           truncated={schedulesTruncated}
         />
+        {mixed && " · Includes servers outside the filter"}
       </PageSummary>
       <PageActions>{newSchedule}</PageActions>
       <LoadProblem
@@ -242,14 +259,18 @@ export function SchedulesPage() {
           defaultColumnVisibility={{ trigger: false, updated: false }}
           defaultSorting={[{ desc: false, id: "next" }]}
           empty={
-            filter === "all" ? (
+            outsideScope ? (
+              <ScopeEmpty title="No schedules saved for these servers" />
+            ) : filter === "all" ? (
               <Empty actions={newSchedule} title="No schedules yet">
                 Run a command at set times, or when an alert changes.
               </Empty>
             ) : (
               <Empty
                 actions={
-                  <Button onClick={() => setTab(null)}>Show all schedules</Button>
+                  <Button onClick={() => setTab(null)}>
+                    Show all schedules
+                  </Button>
                 }
                 title={
                   filter === "attention"

@@ -15,7 +15,7 @@ import { Button, IconButton, Segmented, Select } from "../../ui/controls";
 import { Empty, Notice } from "../../ui/display";
 import { PageActions, PageSummary } from "../../ui/page";
 import { LoadNotice, NOT_LOADED } from "./LoadNotice";
-import { ScopeEmpty } from "./ScopeEmpty";
+import { ScopeEmpty } from "../../console/ScopeEmpty";
 import { hasReplaceableKeys, plural } from "./networkText";
 import {
   ReportNotice,

@@ -1,6 +1,7 @@
 import { useId, useRef, useState, type FormEvent } from "react";
 import { ServerPicker } from "../../components/ServerPicker";
 import { useConfirm } from "../../console/confirm";
+import { useInitialServers } from "../../console/useScopedServers";
 import { useConsole } from "../../console/ConsoleContext";
 import { useUnsavedGuard } from "../../console/navigation";
 import { useReviewGenerationGuard } from "../../hooks/useReviewGenerationGuard";
@@ -64,12 +65,13 @@ export function SharedPageForm({
   const rules = useVpsRuleSearchContext();
   // Lists that are read again meanwhile must not move the ground under a form.
   const [original] = useState(edited);
+  const servers = useInitialServers();
   const [first] = useState<ShareDraft>(() =>
     edited
       ? shareDraftOf(edited)
       : template && typeof template === "object"
         ? shareDraftOf(template)
-        : newShareDraft(template),
+        : newShareDraft(template ?? servers ?? null),
   );
   const [draft, setDraft] = useState(first);
   const [problems, setProblems] = useState<ShareProblems>({});

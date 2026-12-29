@@ -1,6 +1,7 @@
 import { useId, useRef, useState, type FormEvent } from "react";
 import { ServerPicker } from "../../components/ServerPicker";
 import { useConfirm } from "../../console/confirm";
+import { useInitialServers } from "../../console/useScopedServers";
 import { useConsole } from "../../console/ConsoleContext";
 import { useServers, useUnsavedGuard } from "../../console/navigation";
 import { useReviewGenerationGuard } from "../../hooks/useReviewGenerationGuard";
@@ -93,7 +94,15 @@ function OpenForm({
   const rules = useVpsRuleSearchContext();
   // Lists that are read again meanwhile must not move the ground under a form.
   const [original] = useState(shown);
-  const saved = original ? pingDraftOf(original.target) : NEW_PING_DRAFT;
+  const servers = useInitialServers();
+  const [saved] = useState(() =>
+    original
+      ? pingDraftOf(original.target)
+      : {
+          ...NEW_PING_DRAFT,
+          servers: servers ?? NEW_PING_DRAFT.servers,
+        },
+  );
   const [draft, setDraft] = useState<PingDraft>(saved);
   const [nameTouched, setNameTouched] = useState(original !== null);
   const [problems, setProblems] = useState<PingProblems>({});

@@ -152,7 +152,8 @@ export function BackupServersPage() {
                 description: "Backs up at set times, by itself",
                 disabledReason: permissions.manageBackupPlans ? null : NO_PLAN,
                 label: "New plan",
-                onSelect: () => setPlanning(""),
+                onSelect: () =>
+                  setPlanning(scope.active ? scope.fleetQuery.trim() : ""),
               },
               {
                 label: "Restore a backup",

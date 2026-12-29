@@ -1,5 +1,7 @@
 import { Palette, Plus, RefreshCw } from "lucide-react";
 import { useMemo, useState } from "react";
+import { ScopeEmpty } from "../../console/ScopeEmpty";
+import { useScopedAssignments } from "../../console/useScopedServers";
 import { formatChartValue } from "../../components/charts/units";
 import {
   ConsoleDataGrid,
@@ -35,6 +37,11 @@ export function PingTargetsPage() {
   const list = useListRoute("ping_targets");
   const { pingReason } = useMonitoringAccess();
   const data = usePingTargets(list.openId);
+  const {
+    rows: targets,
+    empty: outsideScope,
+    mixed,
+  } = useScopedAssignments(data.targets);
   const [report, setReport] = useState<PingReport | null>(null);
   const [arranging, setArranging] = useState(false);
   const actions = usePingActions({
@@ -58,7 +65,7 @@ export function PingTargetsPage() {
     [cards, data.targets],
   );
   const columns = usePingColumns(data.outcomes, now);
-  const paused = data.targets.filter((target) => !target.enabled).length;
+  const paused = targets.filter((target) => !target.enabled).length;
   const shownId = list.editing ? null : list.openId;
   // An open sheet covers the page, so the message moves into it.
   const unreached = report && (
@@ -81,8 +88,9 @@ export function PingTargetsPage() {
   return (
     <>
       <PageSummary>
-        {data.targets.length > 0 &&
-          `${data.targets.length} ${data.targets.length === 1 ? "target" : "targets"}${paused > 0 ? `, ${paused} paused` : ""}`}
+        {targets.length > 0 &&
+          `${targets.length} ${targets.length === 1 ? "target" : "targets"}${paused > 0 ? `, ${paused} paused` : ""}`}
+        {mixed && " · Includes servers outside the filter"}
       </PageSummary>
       <PageActions>
         <IconButton
@@ -97,7 +105,9 @@ export function PingTargetsPage() {
             icon={Palette}
             onClick={() => setArranging(true)}
           >
-            Order and colors
+            {outsideScope || targets.length !== data.targets.length
+              ? "Order and colors for all targets"
+              : "Order and colors"}
           </Button>
         )}
         {create}
@@ -119,17 +129,21 @@ export function PingTargetsPage() {
         defaultColumnVisibility={HIDDEN_AT_FIRST}
         defaultPageSize={100}
         empty={
-          <Empty
-            actions={data.error ? undefined : create}
-            title={
-              data.error
-                ? "Ping targets are not available"
-                : "No ping targets yet"
-            }
-          >
-            {!data.error &&
-              "A ping target is an address that your servers check every minute. It shows latency and packet loss over time."}
-          </Empty>
+          outsideScope && !data.error ? (
+            <ScopeEmpty title="No ping targets on these servers" />
+          ) : (
+            <Empty
+              actions={data.error ? undefined : create}
+              title={
+                data.error
+                  ? "Ping targets are not available"
+                  : "No ping targets yet"
+              }
+            >
+              {!data.error &&
+                "A ping target is an address that your servers check every minute. It shows latency and packet loss over time."}
+            </Empty>
+          )
         }
         fill
         getRowId={(target) => target.id}
@@ -138,7 +152,7 @@ export function PingTargetsPage() {
         onOpenRow={(target) => list.open(target.id)}
         rowActions={actions.forOne}
         rowHref={(target) => list.href(target.id)}
-        rows={data.targets}
+        rows={targets}
         searchPlaceholder="Filter by name, address or server choice"
         storageKey="vpsman.observability.pingTargets"
         title="Ping targets"
@@ -257,7 +271,7 @@ function usePingColumns(
         header: "Servers",
         id: "assigned",
         searchValue: (target) =>
-          `${target.selector_expression} ${target.target_update_available ? "others match now" : ""}`,
+          `${target.selector_expression} ${target.target_client_ids.join(" ")} ${target.target_update_available ? "others match now" : ""}`,
         sortValue: (target) => target.assigned_count,
         tooltip: () => null,
         width: "fit",

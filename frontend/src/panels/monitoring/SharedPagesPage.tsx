@@ -4,6 +4,8 @@ import {
   ConsoleDataGrid,
   type ConsoleDataGridColumn,
 } from "../../components/ConsoleDataGrid";
+import { ScopeEmpty } from "../../console/ScopeEmpty";
+import { useScopedAssignments } from "../../console/useScopedServers";
 import { useNavigation } from "../../console/navigation";
 import { useHistoryEntryState } from "../../historyEntryState";
 import {
@@ -62,7 +64,12 @@ export function SharedPagesPage() {
     onShareAgain: shareAgain,
     reason,
   });
-  const grouped = sharesByStatus(data.shares);
+  const {
+    rows: shares,
+    empty: outsideScope,
+    mixed,
+  } = useScopedAssignments(data.shares);
+  const grouped = sharesByStatus(shares);
   const rows = grouped[status];
   const columns = useShareColumns(status, links, reason);
   const copying = list.openId !== null && route.tab === "copy";
@@ -89,6 +96,9 @@ export function SharedPagesPage() {
         {data.loadedAt !== null &&
           grouped.active.length > 0 &&
           `${grouped.active.length} active`}
+        {mixed &&
+          grouped.active.length > 0 &&
+          " · Includes servers outside the filter"}
       </PageSummary>
       <PageActions>
         <IconButton
@@ -128,30 +138,34 @@ export function SharedPagesPage() {
         defaultColumnVisibility={HIDDEN_AT_FIRST}
         defaultPageSize={100}
         empty={
-          <Empty
-            actions={
-              status === "active" && !data.error ? (
-                create
-              ) : status !== "active" && !data.error ? (
-                <Button onClick={() => setStatus("active")}>
-                  Show active pages
-                </Button>
-              ) : undefined
-            }
-            title={
-              data.error
-                ? "Shared pages are not available"
-                : status === "active"
-                  ? "No shared pages"
-                  : status === "expired"
-                    ? "No page has expired"
-                    : "No page was revoked"
-            }
-          >
-            {status === "active" &&
-              !data.error &&
-              "A shared page shows the state and metrics of some servers to people without an account. They only need the link."}
-          </Empty>
+          outsideScope && !data.error ? (
+            <ScopeEmpty title="No shared pages for these servers" />
+          ) : (
+            <Empty
+              actions={
+                status === "active" && !data.error ? (
+                  create
+                ) : status !== "active" && !data.error ? (
+                  <Button onClick={() => setStatus("active")}>
+                    Show active pages
+                  </Button>
+                ) : undefined
+              }
+              title={
+                data.error
+                  ? "Shared pages are not available"
+                  : status === "active"
+                    ? "No shared pages"
+                    : status === "expired"
+                      ? "No page has expired"
+                      : "No page was revoked"
+              }
+            >
+              {status === "active" &&
+                !data.error &&
+                "A shared page shows the state and metrics of some servers to people without an account. They only need the link."}
+            </Empty>
+          )
         }
         fill
         getRowId={(share) => share.id}
@@ -273,7 +287,7 @@ function useShareColumns(
         header: "Servers",
         id: "targets",
         searchValue: (share) =>
-          `${share.selector_expression} ${share.target_update_available ? "others match now" : ""}`,
+          `${share.selector_expression} ${share.target_client_ids.join(" ")} ${share.target_update_available ? "others match now" : ""}`,
         sortValue: (share) => share.target_count,
         tooltip: () => null,
         width: "fit",
