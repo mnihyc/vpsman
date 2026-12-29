@@ -303,18 +303,10 @@
   gap: var(--s2) var(--s3);
 }
 
-.textarea.runCommand,
-.textarea.runScript {
+.textarea.runCommand {
   max-height: 60vh;
   field-sizing: content;
-}
-
-.textarea.runCommand {
   min-height: 60px;
-}
-
-.textarea.runScript {
-  min-height: 240px;
 }
 
 .runChecks {
@@ -344,6 +336,31 @@
   padding: var(--s3) var(--gutter);
   border-top: 1px solid var(--line);
   background: var(--surface);
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.runBar > :first-child:empty {
+  display: none;
+}
+
+.runBar > .runSchedule {
+  margin-right: auto;
+}
+
+@media (max-width: 480px) {
+  /* Keep room for the exact target count beside the secondary action. */
+  .runBar {
+    gap: var(--s2);
+  }
+
+  .runBar > .btn {
+    padding-inline: var(--s2);
+  }
+
+  .runBar > .runSchedule > svg {
+    display: none;
+  }
 }
 
 .runBar > :first-child {

@@ -9,6 +9,7 @@ import {
   type SchedulePrivilegeIntentInput,
 } from "../privilege";
 import { reviewedJobTimeout } from "../jobMaxTimeout";
+import { scriptProblem } from "../shellScript";
 import { commandLine } from "../operationText";
 import { commandTypeOf } from "../runRequest";
 import type {
@@ -35,6 +36,8 @@ import { parseCommand } from "./whatRuns";
 /** What the schedule form holds, exactly as typed. */
 export type ScheduleDraft = {
   command: string;
+  script: string;
+  terminal: boolean;
   cron: string;
   enabled: boolean;
   eventExpression: string;
@@ -54,7 +57,7 @@ export type ScheduleDraft = {
   timeLimitSecs: number | null;
   trigger: ScheduleTriggerKind;
   /** "keep" leaves a saved operation that is not a plain command as it is. */
-  what: "command" | "keep" | "nothing" | "template";
+  what: "command" | "script" | "keep" | "nothing" | "template";
 };
 
 /** `max_failures` of a schedule that keeps running however often it fails. */
@@ -62,6 +65,8 @@ export const NEVER_PAUSE = -1;
 
 export const NEW_SCHEDULE: ScheduleDraft = {
   command: "",
+  script: "",
+  terminal: false,
   cron: "0 * * * *",
   // The review says when the first run is, before anything is saved.
   enabled: true,
@@ -83,18 +88,21 @@ export const NEW_SCHEDULE: ScheduleDraft = {
 export function draftFromSchedule(schedule: ScheduleRecord): ScheduleDraft {
   const event = schedule.trigger_kind === "event";
   const plainCommand =
-    !event &&
-    schedule.operation?.type === "shell" &&
-    !schedule.operation.pty
+    !event && schedule.operation?.type === "shell"
       ? schedule.operation.argv
       : null;
   const argv = event ? schedule.event_argv_template : plainCommand;
   return {
     command: argv ? commandLine(argv) : "",
+    script:
+      !event && schedule.operation?.type === "shell_script"
+        ? schedule.operation.script
+        : "",
+    terminal:
+      !event && schedule.operation?.type === "shell" && schedule.operation.pty,
     cron: schedule.cron_expr ?? NEW_SCHEDULE.cron,
     enabled: schedule.enabled,
-    eventExpression:
-      schedule.event_expression ?? NEW_SCHEDULE.eventExpression,
+    eventExpression: schedule.event_expression ?? NEW_SCHEDULE.eventExpression,
     maxFailures: schedule.max_failures,
     missedRuns: missedRunsOf(schedule.catch_up_policy),
     missedRunsLimit: schedule.catch_up_limit ?? 1,
@@ -110,9 +118,11 @@ export function draftFromSchedule(schedule: ScheduleRecord): ScheduleDraft {
       ? "command"
       : event
         ? "nothing"
-        : schedule.operation
-          ? "keep"
-          : "command",
+        : schedule.operation?.type === "shell_script"
+          ? "script"
+          : schedule.operation
+            ? "keep"
+            : "command",
   };
 }
 
@@ -134,7 +144,10 @@ type DraftWhat = {
 };
 
 export function draftWhat(
-  draft: Pick<ScheduleDraft, "command" | "templateId" | "trigger" | "what">,
+  draft: Pick<
+    ScheduleDraft,
+    "command" | "script" | "terminal" | "templateId" | "trigger" | "what"
+  >,
   templates: readonly CommandTemplateRecord[],
   /** What the edited or copied schedule runs, for "keep". */
   kept: JobOperation | null,
@@ -149,6 +162,17 @@ export function draftWhat(
     return event
       ? { eventArgv: null, operation: null, problem: null }
       : none("Choose what to run");
+  }
+  if (draft.what === "script") {
+    if (event) return none("An alert can only start a program with arguments");
+    const error = scriptProblem(draft.script);
+    return error
+      ? none(error)
+      : {
+          eventArgv: null,
+          operation: { type: "shell_script", script: draft.script },
+          problem: null,
+        };
   }
   if (draft.what === "keep") {
     if (event) return none("An alert can only start a command");
@@ -188,7 +212,7 @@ export function draftWhat(
       }
     : {
         eventArgv: null,
-        operation: { type: "shell", argv: parsed.argv, pty: false },
+        operation: { type: "shell", argv: parsed.argv, pty: draft.terminal },
         problem: null,
       };
 }
@@ -413,7 +437,9 @@ export async function freezeSchedule(
         : reviewedJobTimeout(draft.timeLimitSecs),
     name: draft.name.trim(),
     operation,
-    retryDelaySecs: event ? null : clampInteger(draft.retryDelaySecs, 1, 86_400),
+    retryDelaySecs: event
+      ? null
+      : clampInteger(draft.retryDelaySecs, 1, 86_400),
     runOn: event ? draft.runOn : "all_at_once",
     scheduleId: base?.id ?? null,
     selectorExpression,

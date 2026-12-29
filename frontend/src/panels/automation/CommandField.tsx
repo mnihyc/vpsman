@@ -1,4 +1,7 @@
 import { useMemo } from "react";
+import { ShellScriptField } from "../../components/ShellScriptField";
+import { shellSyntaxIn } from "../../shellScript";
+import { savedForExpression, savedSettings } from "../run/savedCommand";
 import { commandLine } from "../../operationText";
 import {
   ALERT_PLACEHOLDERS,
@@ -9,6 +12,7 @@ import { describeOperation, parseCommand } from "../../schedules/whatRuns";
 import type { CommandTemplateRecord, JobOperation } from "../../types";
 import {
   Button,
+  Checkbox,
   Field,
   Menu,
   Segmented,
@@ -21,10 +25,9 @@ import { Disclosure } from "../../ui/page";
 type What = ScheduleDraft["what"];
 
 /** Characters only a shell gives a meaning to. */
-const SHELL_SYNTAX = /[|&;<>$`*]/;
 const SHELL_PROGRAM = /(^|\/)(ba|da|z)?sh$/;
 
-/** What the schedule starts: a command, a saved command, or nothing. */
+/** Timers can run scripts or direct commands. Alerts use argument templates. */
 export function CommandField({
   draft,
   error,
@@ -42,10 +45,17 @@ export function CommandField({
   templatesTruncated: boolean;
 }) {
   const event = draft.trigger === "event";
-  const keepOffered = !event && kept !== null && !isPlainCommand(kept);
+  const keepOffered =
+    !event &&
+    kept !== null &&
+    kept.type !== "shell" &&
+    kept.type !== "shell_script";
   const choices: Array<{ label: string; value: What }> = [
-    ...(keepOffered ? [{ label: "Keep as it is", value: "keep" as const }] : []),
+    ...(keepOffered
+      ? [{ label: "Keep as it is", value: "keep" as const }]
+      : []),
     { label: "Command", value: "command" },
+    ...(!event ? [{ label: "Script", value: "script" as const }] : []),
     { label: "Saved command", value: "template" },
     ...(event ? [{ label: "Nothing (test)", value: "nothing" as const }] : []),
   ];
@@ -62,7 +72,22 @@ export function CommandField({
           alert={event}
           error={error}
           onChange={(command) => onChange({ command })}
+          onScript={() => onChange({ what: "script", script: draft.command })}
           value={draft.command}
+        />
+      )}
+      {draft.what === "command" && !event && (
+        <Checkbox
+          label="Use a pseudo-terminal"
+          checked={draft.terminal}
+          onChange={(terminal) => onChange({ terminal })}
+        />
+      )}
+      {draft.what === "script" && !event && (
+        <ShellScriptField
+          error={error}
+          value={draft.script}
+          onChange={(script) => onChange({ script })}
         />
       )}
       {draft.what === "template" && (
@@ -73,6 +98,14 @@ export function CommandField({
             onChange({
               name: draft.name.trim() ? draft.name : (template?.name ?? ""),
               templateId: template?.id ?? "",
+              ...(template &&
+                !draft.servers.trim() && {
+                  servers: savedForExpression(template),
+                }),
+              ...(template &&
+                draft.timeLimitSecs === null && {
+                  timeLimitSecs: savedSettings(template).maxTimeoutSecs,
+                }),
             })
           }
           templates={templates}
@@ -101,6 +134,7 @@ function isPlainCommand(operation: JobOperation): boolean {
 
 function CommandText({
   alert,
+  onScript,
   error,
   onChange,
   value,
@@ -108,13 +142,14 @@ function CommandText({
   alert: boolean;
   error?: string;
   onChange: (value: string) => void;
+  onScript: () => void;
   value: string;
 }) {
   const parsed = useMemo(() => parseCommand(value), [value]);
   const [program = "", ...rest] = parsed.argv;
   const usesShell = SHELL_PROGRAM.test(program);
   const needsShell =
-    !alert && !parsed.problem && !usesShell && SHELL_SYNTAX.test(value);
+    !alert && !parsed.problem && !usesShell && shellSyntaxIn(value);
   const alertTextInShell =
     alert && usesShell && rest.some((part) => part.includes("{"));
   return (
@@ -143,6 +178,9 @@ function CommandText({
       {needsShell && (
         <p className="autoHint">
           Pipes, variables and wildcards need a shell.{" "}
+          <Button onClick={onScript} size="sm" variant="link">
+            Run as a script
+          </Button>{" "}
           <Button
             onClick={() =>
               onChange(commandLine(["/bin/sh", "-c", value.trim()]))
@@ -196,9 +234,7 @@ function CommandText({
           <ol aria-label="Program and arguments" className="autoArguments">
             {parsed.argv.map((part, index) => (
               <li key={index}>
-                <span className="muted">
-                  {index === 0 ? "Program" : index}
-                </span>
+                <span className="muted">{index === 0 ? "Program" : index}</span>
                 <code>{part || <span className="muted">(empty)</span>}</code>
               </li>
             ))}

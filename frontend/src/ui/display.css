@@ -349,6 +349,14 @@ button.tag:hover {
   overflow-wrap: anywhere;
 }
 
+@media (max-width: 600px) {
+  /* A code preview needs the full line, especially when it includes Copy. */
+  .facts > dt:has(+ dd > .codeBlock),
+  .facts > dd:has(> .codeBlock) {
+    grid-column: 1 / -1;
+  }
+}
+
 .facts[data-layout="columns"] {
   grid-template-columns: repeat(auto-fill, minmax(min(170px, 100%), 1fr));
   gap: var(--s4);

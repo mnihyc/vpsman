@@ -29,6 +29,7 @@ import {
   forFromServers,
   saveCommandRequest,
   savedFor,
+  savedForExpression,
   savedSettings,
   scopeOf,
   type SavedFor,
@@ -287,6 +288,8 @@ export function SavedCommands({
           initial={{
             name: scheduling.name,
             templateId: scheduling.id,
+            servers: savedForExpression(scheduling),
+            timeLimitSecs: savedSettings(scheduling).maxTimeoutSecs,
             what: "template",
           }}
           onClose={() => setScheduling(null)}
@@ -415,7 +418,9 @@ function SavedRow({
         </span>
         <code>{operationTitle(command.operation)}</code>
         {!usable && (
-          <small>{page?.text ?? "This kind of job cannot be run from here"}</small>
+          <small>
+            {page?.text ?? "This kind of job cannot be run from here"}
+          </small>
         )}
       </button>
       <Menu

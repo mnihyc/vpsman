@@ -1,3 +1,10 @@
+.textarea.runScript {
+  /* Ten code lines with room to scroll a long script on a small screen. */
+  min-height: min(240px, 45svh);
+  max-height: 60svh;
+  field-sizing: content;
+}
+
 /* Buttons ---------------------------------------------------------------- */
 
 .btn {

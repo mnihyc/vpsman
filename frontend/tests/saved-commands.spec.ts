@@ -73,6 +73,7 @@ test("an unchanged scope keeps its stored spelling, or saving would add a copy",
   const stored = saved({ scope_kind: "provider", scope_value: "provider:hetzner" });
   expect(savedFor(stored)).toEqual({ kind: "provider", value: "hetzner" });
   expect(savedForExpression(stored)).toBe("provider:hetzner");
+  expect(savedForExpression({scope_kind:"client",scope_value:"id:Edge.1"})).toBe("vps.id in [/^Edge\\.1$/]");
   expect(scopeOf({ kind: "provider", value: "hetzner" }, stored)).toEqual({
     scope_kind: "provider",
     scope_value: "provider:hetzner",

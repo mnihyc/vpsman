@@ -5,16 +5,13 @@ import { useServers } from "../../console/navigation";
 import type { SaveReview } from "../../hooks/useSaveReview";
 import { commandLine } from "../../operationText";
 import { serverCount } from "../../runTargets";
-import {
-  describeCronInSentence,
-  nextCronRuns,
-} from "../../schedules/cadence";
+import { describeCronInSentence, nextCronRuns } from "../../schedules/cadence";
 import {
   snapshotOperation,
   type ScheduleSnapshot,
 } from "../../schedules/scheduleDraft";
 import { serverListDelta } from "../../schedules/serverLists";
-import { describeOperation } from "../../schedules/whatRuns";
+import { describeOperation, scheduleProgram } from "../../schedules/whatRuns";
 import type {
   EventScheduleTemplatePreviewResponse,
   ScheduleRecord,
@@ -36,7 +33,9 @@ export function ScheduleReview({
   if (review.snapshot) last.current = review.snapshot;
   const snapshot = last.current;
   if (!snapshot) return null;
-  const what = describeOperation(snapshotOperation(snapshot));
+  const operation = snapshotOperation(snapshot);
+  const what = describeOperation(operation);
+  const program = scheduleProgram(operation);
   const event = snapshot.triggerKind === "event";
   return (
     <ConfirmationPrompt
@@ -55,21 +54,21 @@ export function ScheduleReview({
       <Facts
         items={[
           {
-            label: "Runs",
+            label: operation.type === "shell_script" ? "Script" : "Runs",
             value:
               event && !snapshot.eventArgvTemplate ? (
                 "Nothing (test)"
-              ) : what.code ? (
-                <CodeBlock wrap>{what.text}</CodeBlock>
+              ) : program !== null ? (
+                <CodeBlock wrap>{program}</CodeBlock>
               ) : (
                 what.text
               ),
           },
+          operation.type === "shell" &&
+            operation.pty && { label: "Terminal", value: "Pseudo-terminal" },
           event && {
             label: "On",
-            value: (
-              <CodeBlock wrap>{snapshot.eventExpression ?? ""}</CodeBlock>
-            ),
+            value: <CodeBlock wrap>{snapshot.eventExpression ?? ""}</CodeBlock>,
           },
           event &&
             snapshot.eventArgvTemplate !== null &&

@@ -2,6 +2,8 @@ import { useConsole } from "../../console/ConsoleContext";
 import { useMemo } from "react";
 import { DEFAULT_UPDATE_VERSION_URL } from "../../jobDispatchPreset";
 import { useLoadedOnce } from "../../hooks/useLoadedOnce";
+import { ShellScriptField } from "../../components/ShellScriptField";
+import { shellSyntaxIn } from "../../shellScript";
 import { Arguments } from "../../components/Arguments";
 import { parseCommandArgv } from "../../privilege";
 import {
@@ -12,12 +14,7 @@ import {
   TextArea,
   TextInput,
 } from "../../ui/controls";
-import {
-  shellSyntaxIn,
-  type ProcessAction,
-  type RunForm,
-  type RunProblems,
-} from "./runForm";
+import { type ProcessAction, type RunForm, type RunProblems } from "./runForm";
 
 type FieldsProps = {
   form: RunForm;
@@ -32,7 +29,14 @@ export function WhatFields(props: FieldsProps) {
     case "command":
       return <CommandFields {...props} />;
     case "script":
-      return <ScriptField {...props} />;
+      return (
+        <ShellScriptField
+          autoFocus={!props.form.script}
+          error={props.problems.script}
+          onChange={(script) => props.onChange({ ...props.form, script })}
+          value={props.form.script}
+        />
+      );
     case "read-file":
       return <ReadFileFields {...props} />;
     case "backup":
@@ -118,29 +122,6 @@ function CommandFields({ form, onChange, problems }: FieldsProps) {
         </div>
       )}
     </>
-  );
-}
-
-function ScriptField({ form, onChange, problems }: FieldsProps) {
-  return (
-    <Field
-      error={problems.script}
-      hint="Runs with /bin/sh, unless a server is set to use another shell."
-      label="Script"
-    >
-      <TextArea
-        autoCapitalize="off"
-        autoComplete="off"
-        autoCorrect="off"
-        autoFocus={!form.script}
-        className="runScript"
-        code
-        onChange={(event) => onChange({ ...form, script: event.target.value })}
-        placeholder={"set -eu\ndf -h | grep /data"}
-        rows={10}
-        value={form.script}
-      />
-    </Field>
   );
 }
 

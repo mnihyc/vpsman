@@ -31,7 +31,8 @@ export function TriggerField({
             trigger,
             // Each trigger has a choice the other one does not know.
             what:
-              trigger === "event" && draft.what === "keep"
+              trigger === "event" &&
+              (draft.what === "keep" || draft.what === "script")
                 ? "command"
                 : trigger === "cron" && draft.what === "nothing"
                   ? "command"

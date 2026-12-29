@@ -180,6 +180,70 @@ test("creates a schedule from what was reviewed", async ({ page }) => {
   ]);
 });
 
+test("a script moves from Run into a timed job with its exact text, list and time limit", async ({
+  page,
+}) => {
+  await openAt(page, "#/run");
+  const run = page.getByRole("form", { name: "Run" });
+  await run.getByRole("button", { name: "Script", exact: true }).click();
+  const script = "  set -eu\nprintf '%s' 'preserve this text ' | wc -c\n";
+  await run.getByLabel("Script", { exact: true }).fill(script);
+  await chooseServers(page, "id:agent-sfo-01");
+  await run.getByText(/^Options/).click();
+  await run.getByLabel("Time limit", { exact: true }).fill("2");
+  await run.getByRole("button", { name: "Schedule", exact: true }).click();
+  const form = page.getByRole("dialog", { name: "New schedule" });
+  await expect(form.getByLabel("Script", { exact: true })).toHaveValue(script);
+  await form.getByLabel("Name", { exact: true }).fill("Daily quota");
+  await form.getByRole("button", { name: "Daily", exact: true }).click();
+  await form.getByRole("button", { name: "Review schedule" }).click();
+  await fillUnlockDialog(page);
+  const review = page.getByRole("dialog", { name: "Create Daily quota?" });
+  await expect(review).toContainText("preserve this text");
+  await expect(review).toContainText("edge-sfo-01");
+  expect(await sent(page, "schedules")).toHaveLength(0);
+  await review.getByRole("button", { name: "Create and turn on" }).click();
+  await expect(form).toBeHidden();
+  const [submitted] = await sent<Record<string, unknown>>(page, "schedules");
+  expect(submitted).toMatchObject({
+    operation: { type: "shell_script", script },
+    max_timeout_secs: 7200,
+    selector_expression: "id:agent-sfo-01",
+    target_client_ids: ["agent-sfo-01"],
+  });
+  expectSigned(submitted);
+  await expect(run.getByLabel("Script", { exact: true })).toHaveValue(script);
+});
+
+test("a timed script stays editable and an alert still takes only arguments", async ({
+  page,
+}) => {
+  const script = "# report\nset -eu\nuptime\n";
+  await openAt(page, `#/automation/schedule/${HOURLY}`, {
+    schedulesOverride: [
+      schedule({
+        command_type: "shell_script",
+        operation: { type: "shell_script", script },
+      }),
+    ],
+  });
+  const sheet = page.getByRole("dialog", { name: "edge-health-hourly" });
+  await expect(sheet).toContainText("# report");
+  await expect(
+    sheet.getByRole("button", { name: "Copy script" }),
+  ).toBeAttached();
+  await sheet.getByRole("button", { name: "Edit" }).click();
+  const form = page.getByRole("dialog", { name: "Edit edge-health-hourly" });
+  await expect(form.getByLabel("Script", { exact: true })).toHaveValue(script);
+  await form.getByRole("button", { name: "When an alert changes" }).click();
+  await expect(form.getByLabel("Script", { exact: true })).toHaveCount(0);
+  await expect(form.getByLabel("Command", { exact: true })).toHaveValue("");
+  await form.getByRole("button", { name: "At set times" }).click();
+  await form.getByRole("button", { name: "Script", exact: true }).click();
+  await expect(form.getByLabel("Script", { exact: true })).toHaveValue(script);
+  expect(await pageProblems(page)).toEqual([]);
+});
+
 test("runs a saved command, at times only cron can express", async ({
   page,
 }) => {

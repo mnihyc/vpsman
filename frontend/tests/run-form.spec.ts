@@ -5,10 +5,10 @@ import {
   formWithOperation,
   RUN_JOB_TYPES,
   runFormProblems,
-  shellSyntaxIn,
   usualTimeLimit,
   type RunForm,
 } from "../src/panels/run/runForm";
+import { shellSyntaxIn } from "../src/shellScript";
 import { commandTypeOf } from "../src/runRequest";
 import type { JobOperation } from "../src/types";
 
@@ -131,7 +131,7 @@ test("the manifest can use each server's address, an absolute file or local HTTP
 test("values are normalized the way the agent expects them", () => {
   expect(
     buildOperation(form({ kind: "script", script: "\n  uptime \n" })),
-  ).toEqual({ script: "uptime", type: "shell_script" });
+  ).toEqual({ script: "\n  uptime \n", type: "shell_script" });
   expect(buildOperation(form({ kind: "processes", processLimit: 9_000 }))).toEqual({
     limit: 512,
     type: "process_list",

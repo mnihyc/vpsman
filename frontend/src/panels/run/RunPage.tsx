@@ -1,4 +1,4 @@
-import { Bookmark, ChevronDown, Play, X } from "lucide-react";
+import { Bookmark, CalendarClock, ChevronDown, Play, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { OperationDetail } from "../../components/OperationDetail";
 import { RunReviewDialog } from "../../components/RunReviewDialog";
@@ -9,6 +9,9 @@ import { useHistoryEntryState } from "../../historyEntryState";
 import { useBrowserFlag } from "../../hooks/useBrowserFlag";
 import { useRunReview, type RunDraft } from "../../hooks/useRunReview";
 import { useServerResolution } from "../../hooks/useServerResolution";
+import { ScheduleEditor } from "../automation/ScheduleEditor";
+import type { ScheduleDraft } from "../../schedules/scheduleDraft";
+import { exactServerExpression } from "../../serverChoice";
 import { automaticJobTimeout } from "../../jobMaxTimeout";
 import type { FrozenRun } from "../../runRequest";
 import { fixedTargets, planRun, serverCount } from "../../runTargets";
@@ -92,6 +95,7 @@ export function RunPage() {
       ),
   );
   const [showProblems, setShowProblems] = useState(false);
+  const [scheduled, setScheduled] = useState<Partial<ScheduleDraft> | null>(null);
   const [presetProblem, setPresetProblem] = useState<string | null>(null);
   const pageRef = useRef<HTMLFormElement>(null);
 
@@ -374,6 +378,29 @@ export function RunPage() {
             <Notice tone="bad">{review.error}</Notice>
           )}
         </div>
+        {permissions.manageSchedules &&
+          (form.kind === "command" || form.kind === "script") && (
+            <Button
+              className="runSchedule"
+              icon={CalendarClock}
+              disabled={review.step !== "idle"}
+              onClick={() =>
+                setScheduled({
+                  what: form.kind === "script" ? "script" : "command",
+                  command: form.kind === "command" ? form.command.text : "",
+                  terminal: form.kind === "command" && form.command.terminal,
+                  script: form.kind === "script" ? form.script : "",
+                  servers: state.fixedClientIds
+                    ? exactServerExpression(state.fixedClientIds)
+                    : state.servers,
+                  name: saved?.name ?? "",
+                  timeLimitSecs: limit,
+                })
+              }
+            >
+              Schedule
+            </Button>
+          )}
         <span aria-hidden className="runKeys">
           <Kbd>{isMac ? "⌘" : "Ctrl"}</Kbd> <Kbd>Enter</Kbd>
         </span>
@@ -399,6 +426,13 @@ export function RunPage() {
       review={review}
       title={(run) => runWords(run.operation, run.servers.length).title}
     />
+    {scheduled && (
+      <ScheduleEditor
+        initial={scheduled}
+        oneOffOptions={state.staged || leaveOutOffline}
+        onClose={() => setScheduled(null)}
+      />
+    )}
     <SavedCommands
       onClose={() => setTab(null)}
       onUse={loadSaved}

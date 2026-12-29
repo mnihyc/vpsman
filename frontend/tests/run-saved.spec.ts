@@ -40,6 +40,31 @@ test("a saved command fills in the form and its servers", async ({ page }) => {
   await expect(runButton(page)).toHaveText("Review run on 1 server");
 });
 
+test("scheduling a saved command carries the server filter and time limit, both editable", async ({
+  page,
+}) => {
+  await openAt(page, "#/run/saved");
+  await choose(page, "Schedule");
+  const editor = page.getByRole("dialog", { name: "New schedule" });
+  await expect(editor.getByLabel("Name", { exact: true })).toHaveValue(
+    "edge-health-check",
+  );
+  await expect(
+    editor.getByRole("button", { name: "Servers", exact: true }),
+  ).toContainText("1 server");
+  await expect(editor.locator(".serverPickerChips")).toContainText(
+    "provider:alpha",
+  );
+  await expect(editor).toContainText("time limit 30 s");
+  await editor.getByText(/^More options/).click();
+  const limit = editor.getByRole("spinbutton", {
+    name: "Time limit (optional)",
+  });
+  await expect(limit).toHaveValue("30");
+  await limit.fill("45");
+  await expect(editor).toContainText("time limit 45 s");
+});
+
 test("looking at the saved commands keeps what was typed", async ({ page }) => {
   await openAt(page, "#/run");
   const command = page.getByLabel("Command", { exact: true });

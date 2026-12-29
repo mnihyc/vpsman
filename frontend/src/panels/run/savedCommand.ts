@@ -1,7 +1,7 @@
 import { JOB_COMMAND_DISPLAY_GROUP_BY_COMMAND_TYPE } from "../../generated/protocolContracts";
 import { commandTypeOf, needsConfirmation } from "../../runRequest";
 import { quoteSelectorValue } from "../../searchExpression";
-import { parseServerChoice } from "../../serverChoice";
+import { exactServerExpression, parseServerChoice } from "../../serverChoice";
 import type {
   CommandTemplateRecord,
   JobOperation,
@@ -40,8 +40,8 @@ export function savedFor(saved: SavedScope): SavedFor {
 export function savedForExpression(saved: SavedScope): string {
   const { kind, value } = savedFor(saved);
   if (kind === "global" || !value) return "";
-  const field = kind === "client" ? "id" : kind;
-  return `${field}:${quoteSelectorValue(value)}`;
+  if (kind === "client") return exactServerExpression([value]);
+  return `${kind}:${quoteSelectorValue(value)}`;
 }
 
 /** Suggests what a command is for from the servers chosen right now. */

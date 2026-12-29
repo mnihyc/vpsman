@@ -34,6 +34,7 @@ export function ScheduleEditor({
   base = null,
   copyOf,
   initial,
+  oneOffOptions = false,
   onClose,
 }: {
   /** The schedule being changed. */
@@ -41,6 +42,7 @@ export function ScheduleEditor({
   /** The schedule a new one starts from. */
   copyOf?: ScheduleRecord;
   initial?: Partial<ScheduleDraft>;
+  oneOffOptions?: boolean;
   onClose: () => void;
 }) {
   const { dashboard, permissions } = useConsole();
@@ -165,11 +167,7 @@ export function ScheduleEditor({
             />
           </Field>
           <FormPart title="When">
-            <TriggerField
-              draft={draft}
-              error={shown.when}
-              onChange={change}
-            />
+            <TriggerField draft={draft} error={shown.when} onChange={change} />
           </FormPart>
           <FormPart title="What to run">
             <CommandField
@@ -182,6 +180,12 @@ export function ScheduleEditor({
             />
           </FormPart>
           <FormPart title="Where">
+            {oneOffOptions && draft.trigger === "cron" && (
+              <Notice tone="info">
+                Timed runs use all the servers you save here together. Stages
+                and skipping offline servers apply only to the one-off run.
+              </Notice>
+            )}
             <ServerPicker
               error={shown.servers}
               onChange={(servers) => change({ servers })}

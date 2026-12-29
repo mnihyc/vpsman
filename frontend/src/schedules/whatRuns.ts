@@ -35,6 +35,13 @@ export function describeOperation(operation: JobOperation | null): WhatRuns {
   };
 }
 
+/** Details and reviews carry all the arguments or the complete script. */
+export function scheduleProgram(operation: JobOperation | null): string | null {
+  if (operation?.type === "shell_script") return operation.script;
+  if (operation?.type === "shell") return commandLine(operation.argv);
+  return null;
+}
+
 /** What a schedule starts. */
 export function describeSchedule(
   schedule: Pick<
@@ -49,4 +56,3 @@ export function describeSchedule(
     ? { code: true, text: commandLine(schedule.event_argv_template) }
     : { code: false, text: "Nothing (test)" };
 }
-

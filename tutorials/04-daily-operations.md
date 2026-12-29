@@ -523,6 +523,19 @@ Limit-bearing starts on unprivileged agents default to degraded status. Use
 
 ## Schedules And Job Observation
 
+In **Run**, choose **Schedule** beside the run button for a program or script.
+It opens the schedule editor with the text, server selection, terminal choice
+and time limit. Saving it leaves the one-off draft in place. Timed runs send
+to the saved servers together. One-off stage and offline-skip settings do
+not carry over. Check the server list in the review.
+
+**Automation > Schedules** also accepts a multiline **Script** directly.
+The script runs with the configured shell and keeps line breaks and surrounding
+whitespace. A command runs as a program and argument list. To use a pipe
+or expansion choose **Run as a script**. Alert triggers use argument
+templates. Switching the trigger keeps the draft script in the editor for
+when you return to timed runs.
+
 Create a schedule. The selector is resolved once during preview/confirmation,
 and that fixed VPS target snapshot is saved with the schedule. Privilege is
 verified when the schedule intent or fixed target list is created or changed;

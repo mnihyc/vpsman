@@ -4,6 +4,7 @@ import { LazyDetails, RequestDetails } from "../../components/RequestDetails";
 import { useConsole } from "../../console/ConsoleContext";
 import { useServers } from "../../console/navigation";
 import { serverCount } from "../../runTargets";
+import { scheduleProgram } from "../../schedules/whatRuns";
 import { describeCron } from "../../schedules/cadence";
 import { missedRunsOf } from "../../schedules/scheduleDraft";
 import {
@@ -129,17 +130,25 @@ function scheduleFactItems(
   actions: ScheduleActions,
 ): Array<Fact | false> {
   const event = schedule.trigger_kind === "event";
+  const script = schedule.operation?.type === "shell_script";
+  const program = event ? what.text : scheduleProgram(schedule.operation);
   return [
     {
-      label: "Runs",
-      value: what.code ? (
-        <CodeBlock copyLabel="Copy command" wrap>
-          {what.text}
-        </CodeBlock>
-      ) : (
-        what.text
-      ),
+      label: script ? "Script" : "Runs",
+      value:
+        what.code && program !== null ? (
+          <CodeBlock copyLabel={script ? "Copy script" : "Copy command"} wrap>
+            {program}
+          </CodeBlock>
+        ) : (
+          what.text
+        ),
     },
+    schedule.operation?.type === "shell" &&
+      schedule.operation.pty && {
+        label: "Terminal",
+        value: "Pseudo-terminal",
+      },
     {
       label: "When",
       value: event ? (
@@ -150,10 +159,7 @@ function scheduleFactItems(
           </CodeBlock>
         </>
       ) : (
-        <WhenItRuns
-          cron={schedule.cron_expr ?? ""}
-          runs={schedule.next_runs}
-        />
+        <WhenItRuns cron={schedule.cron_expr ?? ""} runs={schedule.next_runs} />
       ),
     },
     event && {
@@ -207,9 +213,7 @@ export function WhenItRuns({
       <span>{words}</span>
       {words === "Custom time" && <code>{cron}</code>}
       {upcoming.length > 0 && (
-        <span className="muted">
-          {formatMoments(upcoming)} your time
-        </span>
+        <span className="muted">{formatMoments(upcoming)} your time</span>
       )}
     </>
   );
@@ -353,7 +357,11 @@ function ScheduleDetails({ schedule }: { schedule: ScheduleRecord }) {
     },
     schedule.target_client_ids.length > 0 && {
       label: "Fixed target IDs",
-      value: <CodeBlock copyLabel="Copy fixed target IDs" wrap>{schedule.target_client_ids.join("\n")}</CodeBlock>,
+      value: (
+        <CodeBlock copyLabel="Copy fixed target IDs" wrap>
+          {schedule.target_client_ids.join("\n")}
+        </CodeBlock>
+      ),
     },
     schedule.cron_expr !== null && {
       label: "Cron, UTC",

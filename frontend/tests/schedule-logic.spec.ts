@@ -620,9 +620,36 @@ test.describe("schedule form", () => {
     ).rejects.toThrow("could not fill in");
   });
 
-  test("a saved command that is not plain text can be kept as it is", () => {
+  test("opening a script or terminal command for editing retains its exact operation", async () => {
+    for (const operation of [
+      { argv: ["top"], pty: true, type: "shell" as const },
+      {
+        script: "\n  set -eu\n  printf '%s' 'literal space ' \n",
+        type: "shell_script" as const,
+      },
+    ]) {
+      const base = schedule({ operation });
+      const opened = draftFromSchedule(base);
+      expect(opened.what).toBe(
+        operation.type === "shell" ? "command" : "script",
+      );
+      expect((await freezeSchedule(opened, context(base))).operation).toEqual(
+        operation,
+      );
+    }
+    const script = draft({ what: "script", script: "date" });
+    expect(
+      draftWhat({ ...script, trigger: "event" }, [], null).problem,
+    ).toContain("alert");
+    expect(
+      draftWhat({ ...script, script: "x".repeat(16384) + " " }, [], null)
+        .problem,
+    ).toContain("16 KiB");
+  });
+
+  test("a saved operation without an editor can be kept as it is", () => {
     const base = schedule({
-      operation: { argv: ["top"], pty: true, type: "shell" },
+      operation: { type: "process_list", limit: 30 },
     });
     const opened = draftFromSchedule(base);
     expect(opened.what).toBe("keep");
