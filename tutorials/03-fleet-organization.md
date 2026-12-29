@@ -337,6 +337,20 @@ cycles. A shell command's indirect effect on later agent or telemetry state
 cannot currently carry that causation token, so make such commands idempotent
 and filter them to a specific policy or rule.
 
+To investigate a missed notification, open the alert's timeline for the
+messages about that episode. A webhook or destination shows its recent
+messages, the failure reason and when another attempt is due. **Failed** asks
+for failures at that destination even when newer successes filled the log.
+**Show older messages** goes back further. A missing record cannot establish
+whether a notification was attempted before history was cleaned up.
+
+**Retry message** prepares one delivery. Under **Notifications > Log** select
+individual rows or search and use **Retry matching**. A selection is bound to
+its recorded IDs, state and attempt counts. The worker can claim one in the
+meantime. A message that has exhausted its attempts is left out. A queued
+message can be sent now. With no filters, **Retry failed** reviews up to 50
+failures from each source.
+
 Webhooks send by themselves. Destinations for manual sends get the current
 alerts only when someone chooses **Send now** under **Alerts > Notifications >
 Manual sends**, or from the CLI:

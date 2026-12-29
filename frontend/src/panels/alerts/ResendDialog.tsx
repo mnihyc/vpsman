@@ -5,14 +5,16 @@ import type {
   FleetAlertNotificationDeliveryRecord,
   WebhookRuleDeliveryRecord,
 } from "../../types";
+import { Button } from "../../ui/controls";
 import { LoadingRows, toast } from "../../ui/display";
 import { alertErrorText } from "./alertErrors";
 import { MessageNames } from "./MessageNames";
-import { messageLog } from "./messages";
+import { messageLog, type Message } from "./messages";
 import {
   processedResult,
   processPreview,
   processRequest,
+  reviewHash,
   SEND_LIMIT,
 } from "./sendReview";
 import { useMayReadWebhooks } from "./useMayReadWebhooks";
@@ -32,13 +34,29 @@ type Reviewed = {
 export function ResendDialog({
   onClose,
   onProblem,
+  selected,
   status,
 }: {
+  selected?: readonly Message[];
   onClose: () => void;
   /** Something is still not delivered; the page keeps saying so. */
   onProblem: (sentence: string) => void;
   status: "failed" | "queued";
 }) {
+  // Freeze the IDs at the moment this review opens. No empty result or
+  // missing source may turn the review into a global retry.
+  const [picked] = useState(selected);
+  function requestFor(kind: Message["kind"]) {
+    const request = processPreview(status);
+    if (!picked) return request;
+    const ids = picked
+      .filter((row) => row.kind === kind)
+      .map((row) => row.id.slice(kind.length + 1))
+      .sort();
+    return ids.length
+      ? { ...request, limit: ids.length, delivery_ids: ids }
+      : null;
+  }
   const { dashboard } = useConsole();
   const mayReadWebhooks = useMayReadWebhooks();
   const [reviewed, setReviewed] = useState<Reviewed | null>(null);
@@ -53,14 +71,29 @@ export function ResendDialog({
     setReviewed(null);
     setError(null);
     try {
-      const request = processPreview(status);
+      const hooks = requestFor("webhook");
+      const destinations = requestFor("manual");
       const [webhooks, manual] = await Promise.all([
-        mayReadWebhooks
-          ? processWebhookRuleDeliveries(request)
-          : Promise.resolve<WebhookRuleDeliveryRecord[]>([]),
-        processFleetAlertNotifications(request),
+        mayReadWebhooks && hooks ? processWebhookRuleDeliveries(hooks) : [],
+        destinations ? processFleetAlertNotifications(destinations) : [],
       ]);
-      if (mine === generation.current) setReviewed({ manual, webhooks });
+      if (mine !== generation.current) return;
+      // Validate both sources before enabling a send for either one.
+      if (webhooks.length) reviewHash(webhooks);
+      if (manual.length) reviewHash(manual);
+      if (picked) {
+        const ids = new Set(picked.map((row) => row.id));
+        const returned = messageLog(webhooks, manual);
+        if (
+          returned.some((row) => !ids.has(row.id)) ||
+          new Set(returned.map((row) => row.id)).size !== returned.length
+        ) {
+          throw new Error(
+            "The control plane returned messages outside this selection. Nothing was sent.",
+          );
+        }
+      }
+      setReviewed({ manual, webhooks });
     } catch (failure) {
       if (mine === generation.current) setError(alertErrorText(failure));
     }
@@ -78,14 +111,17 @@ export function ResendDialog({
   async function send({ manual, webhooks }: Reviewed) {
     setSending(true);
     setError(null);
-    const request = processPreview(status);
+    const hooks = requestFor("webhook");
+    const destinations = requestFor("manual");
     // Each kind is sent on its own, so one failure does not hide the other.
     const sends: Array<Promise<Processed[]>> = [];
-    if (webhooks.length > 0) {
-      sends.push(processWebhookRuleDeliveries(processRequest(request, webhooks)));
+    if (webhooks.length > 0 && hooks) {
+      sends.push(processWebhookRuleDeliveries(processRequest(hooks, webhooks)));
     }
-    if (manual.length > 0) {
-      sends.push(processFleetAlertNotifications(processRequest(request, manual)));
+    if (manual.length > 0 && destinations) {
+      sends.push(
+        processFleetAlertNotifications(processRequest(destinations, manual)),
+      );
     }
     const results = await Promise.allSettled(sends);
     setSending(false);
@@ -96,6 +132,7 @@ export function ResendDialog({
       result.status === "rejected" ? [alertErrorText(result.reason)] : [],
     );
     if (refused.length > 0 && done.length === 0) {
+      setReviewed(null);
       setError([...new Set(refused)].join(" "));
       return;
     }
@@ -108,7 +145,9 @@ export function ResendDialog({
     onClose();
   }
 
-  const messages = reviewed ? messageLog(reviewed.webhooks, reviewed.manual) : [];
+  const messages = reviewed
+    ? messageLog(reviewed.webhooks, reviewed.manual)
+    : [];
   const count = messages.length;
   const verb = status === "failed" ? "Retry" : "Send";
   return (
@@ -128,21 +167,33 @@ export function ResendDialog({
                 ? "No message is waiting for another attempt."
                 : "No message is waiting."
               : status === "failed"
-                ? "They would be tried again by themselves, but later."
-                : "They would go out by themselves in a moment."}
-            {count >= SEND_LIMIT && ` This covers the newest ${SEND_LIMIT}.`}
+                ? "Request the next attempt now. The normal retry limit still applies."
+                : "Send now, before the next automatic run."}
+            {picked &&
+              count < picked.length &&
+              ` ${picked.length - count} ${picked.length - count === 1 ? "message is" : "messages are"} no longer in this state.`}
+            {!picked &&
+              count > 0 &&
+              ` This review spans all destinations, up to ${SEND_LIMIT} of each kind.`}
           </p>
         )
       }
       error={error ?? undefined}
       onCancel={onClose}
-      onConfirm={() => reviewed && void send(reviewed)}
+      onConfirm={() => reviewed && send(reviewed)}
       open
       pending={sending}
       title={
-        status === "failed" ? "Retry failed messages?" : "Send waiting messages?"
+        status === "failed"
+          ? "Retry failed messages?"
+          : "Send waiting messages?"
       }
     >
+      {error && !reviewed && (
+        <Button size="sm" onClick={() => void review()}>
+          Check again
+        </Button>
+      )}
       {!reviewed && !error ? (
         <LoadingRows label="Loading the messages" rows={3} />
       ) : (

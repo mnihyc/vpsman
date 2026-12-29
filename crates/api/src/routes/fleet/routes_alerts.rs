@@ -84,6 +84,42 @@ pub(crate) async fn list_fleet_alerts(
     )?))
 }
 
+/// A retained message can refer to an episode outside both recent lists.
+/// Apply the same permissions and triage state as the history view.
+pub(crate) async fn get_fleet_alert(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<FleetAlertView>, ApiError> {
+    let auth = state
+        .require_operator_scope(&headers, SCOPE_FLEET_READ)
+        .await?;
+    if !operator_has_scope(&auth.operator.scopes, SCOPE_BACKUPS_READ) {
+        return Err(ApiError::forbidden("operator_scope_insufficient"));
+    }
+    validate_alert_id(&id)?;
+    let episode = state
+        .repo
+        .operational_alert_by_id(&id)
+        .await
+        .map_err(ApiError::internal_mapper(
+            "fleet_alert_unavailable",
+            "The alert could not be loaded.",
+        ))?
+        .ok_or_else(|| ApiError::not_found("fleet_alert_not_found"))?;
+    let states = state
+        .repo
+        .list_fleet_alert_states_for_alert_ids(&[id])
+        .await
+        .map_err(ApiError::internal_mapper(
+            "fleet_alert_unavailable",
+            "The alert status could not be loaded.",
+        ))?;
+    let mut result = operational_episode_to_fleet_alert(&episode);
+    apply_alert_states(std::slice::from_mut(&mut result), &states);
+    Ok(Json(result))
+}
+
 pub(crate) async fn list_fleet_alert_history(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1045,12 +1081,7 @@ pub(crate) async fn list_fleet_alert_notifications(
     Ok(Json(
         state
             .repo
-            .list_fleet_alert_notification_deliveries(
-                limit_or_default(query.limit),
-                query.channel_id,
-                query.alert_id.as_deref(),
-                query.status.as_deref(),
-            )
+            .query_fleet_alert_notification_deliveries(&query, None)
             .await
             .map_err(ApiError::internal_mapper(
                 "alert_notification_deliveries_unavailable",
@@ -1405,6 +1436,9 @@ fn validate_alert_notification_channel_request(
 fn validate_alert_notification_delivery_query(
     query: &FleetAlertNotificationDeliveryQuery,
 ) -> Result<(), ApiError> {
+    if query.offset.is_some_and(|offset| offset < 0) {
+        return Err(ApiError::bad_request("delivery_offset_invalid"));
+    }
     if let Some(limit) = query.limit {
         if !(1..=1000).contains(&limit) {
             return Err(ApiError::bad_request(
@@ -1459,6 +1493,7 @@ fn validate_alert_notification_dispatch_request(
 fn validate_alert_notification_process_request(
     request: &FleetAlertNotificationProcessRequest,
 ) -> Result<(), ApiError> {
+    crate::util::validate_delivery_selection(request.delivery_ids.as_deref(), request.limit)?;
     if !request.dry_run.unwrap_or(false) && !request.confirmed {
         return Err(ApiError::bad_request(
             "fleet_alert_notification_process_confirmation_required",

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiGet } from "../../api";
 import { useConsole } from "../../console/ConsoleContext";
 import type {
@@ -7,112 +7,144 @@ import type {
 } from "../../types";
 import { alertErrorText } from "./alertErrors";
 import {
+  manualMessage,
   messageLog,
   messagesInView,
   storedStates,
+  webhookMessage,
   type Message,
   type MessageView,
 } from "./messages";
 import { useMayReadWebhooks } from "./useMayReadWebhooks";
 
-const ROWS_PER_STATE = 200;
-
-type Extra = {
-  manual: FleetAlertNotificationDeliveryRecord[];
-  webhooks: WebhookRuleDeliveryRecord[];
+// Match the live fleet projection. Each delivery source and status has an
+// independent offset so a quiet destination can still reach older results.
+const PAGE = 200;
+type Part = { source: Message["kind"]; status: string | null; offset: number };
+type Results = {
+  next: Part[];
+  failed: Part[];
+  extra: Message[];
+  error: string | null;
 };
-const NONE: Extra = { manual: [], webhooks: [] };
+const EMPTY: Results = { next: [], failed: [], extra: [], error: null };
 
-/**
- * The messages of one view. The newest ones come with the fleet data and stay
- * live. When that part of the log is full, a view such as "Failed" asks for
- * its own messages, because the newest ones may not contain a single one.
- */
 export function useMessageLog(view: MessageView) {
   const { dashboard } = useConsole();
-  const mayReadWebhooks = useMayReadWebhooks();
+  const webhooks = useMayReadWebhooks();
   const {
     apiToken,
     fleetAlertNotifications,
-    fleetAlertNotificationsTruncated,
     webhookRuleDeliveries,
+    fleetAlertNotificationsTruncated,
     webhookRuleDeliveriesTruncated,
   } = dashboard;
-  const askWebhooks =
-    view !== "all" && mayReadWebhooks && webhookRuleDeliveriesTruncated;
-  const askManual = view !== "all" && fleetAlertNotificationsTruncated;
-  const [extra, setExtra] = useState<Extra>(NONE);
+  const withWebhooks = webhooks && webhookRuleDeliveriesTruncated;
+  const withManual = fleetAlertNotificationsTruncated;
+  const [result, setResult] = useState(EMPTY);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  const generation = useRef(0);
+  const version = useRef(0);
+
+  const request = useCallback(
+    async (wanted: Part[], replace = false) => {
+      const current = ++version.current;
+      setLoading(true);
+      const answers = await Promise.allSettled(
+        wanted.map(async ({ source, status, offset }) => {
+          const query = new URLSearchParams();
+          if (status) query.set("status", status);
+          query.set("limit", String(PAGE));
+          if (offset) query.set("offset", String(offset));
+          return source === "webhook"
+            ? (
+                await apiGet<WebhookRuleDeliveryRecord[]>(
+                  "/api/v1/webhook-deliveries?" + query,
+                  apiToken,
+                )
+              ).map(webhookMessage)
+            : (
+                await apiGet<FleetAlertNotificationDeliveryRecord[]>(
+                  "/api/v1/fleet-alert-notifications?" + query,
+                  apiToken,
+                )
+              ).map(manualMessage);
+        }),
+      );
+      if (version.current !== current) return;
+      setResult((previous) => {
+        const extra = replace ? [] : [...previous.extra];
+        const next = replace
+          ? []
+          : previous.next.filter((part) => !wanted.includes(part));
+        const failed: Part[] = [];
+        const errors = new Set<string>();
+        answers.forEach((answer, i) => {
+          const part = wanted[i];
+          if (answer.status === "rejected") {
+            failed.push(part);
+            errors.add(alertErrorText(answer.reason));
+            return;
+          }
+          extra.push(...answer.value);
+          if (answer.value.length === PAGE)
+            next.push({ ...part, offset: part.offset + PAGE });
+        });
+        return { extra, next, failed, error: [...errors].join(" ") || null };
+      });
+      setLoading(false);
+    },
+    [apiToken],
+  );
 
   useEffect(() => {
-    const mine = ++generation.current;
-    setExtra(NONE);
-    setError(null);
-    if (view === "all" || (!askWebhooks && !askManual)) {
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    const states = storedStates(view);
-    const read = async <T>(path: string, ask: boolean): Promise<T[]> =>
-      ask
-        ? (
-            await Promise.all(
-              states.map((status) =>
-                apiGet<T[]>(
-                  `${path}?status=${status}&limit=${ROWS_PER_STATE}`,
-                  apiToken,
-                ),
-              ),
-            )
-          ).flat()
-        : [];
-    Promise.all([
-      read<WebhookRuleDeliveryRecord>("/api/v1/webhook-deliveries", askWebhooks),
-      read<FleetAlertNotificationDeliveryRecord>(
-        "/api/v1/fleet-alert-notifications",
-        askManual,
-      ),
-    ])
-      .then(([webhooks, manual]) => {
-        if (mine === generation.current) setExtra({ manual, webhooks });
-      })
-      .catch((failure) => {
-        if (mine === generation.current) setError(alertErrorText(failure));
-      })
-      .finally(() => {
-        if (mine === generation.current) setLoading(false);
+    ++version.current;
+    setLoading(false);
+    const sources: Part["source"][] = [];
+    if (withManual) sources.push("manual");
+    if (withWebhooks) sources.push("webhook");
+    if (view === "all") {
+      setResult({
+        ...EMPTY,
+        next: sources.map((source) => ({ source, status: null, offset: PAGE })),
       });
+    } else {
+      setResult(EMPTY);
+      if (sources.length)
+        void request(
+          sources.flatMap((source) =>
+            storedStates(view).map((status) => ({ source, status, offset: 0 })),
+          ),
+          true,
+        );
+    }
     return () => {
-      generation.current += 1;
+      ++version.current;
     };
-  }, [apiToken, askManual, askWebhooks, attempt, view]);
-
-  const messages = useMemo<Message[]>(
-    () =>
-      messageLog(
-        // The live row is the newer one when both lists have it.
-        unique([...webhookRuleDeliveries, ...extra.webhooks]),
-        unique([...fleetAlertNotifications, ...extra.manual]),
-      ),
-    [extra, fleetAlertNotifications, webhookRuleDeliveries],
-  );
+  }, [view, request, withManual, withWebhooks]);
+  const messages = useMemo(() => {
+    const recent = messageLog(
+      webhooks ? webhookRuleDeliveries : [],
+      fleetAlertNotifications,
+    );
+    // A concurrent arrival can shift offset boundaries. Keep one current
+    // version of a message wherever its ID was seen.
+    const byId = new Map<string, Message>();
+    for (const row of [...result.extra, ...recent]) {
+      if (webhooks || row.kind === "manual") byId.set(row.id, row);
+    }
+    return [...byId.values()].sort(
+      (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt),
+    );
+  }, [webhooks, webhookRuleDeliveries, fleetAlertNotifications, result.extra]);
   return {
-    /** Older messages exist that are not loaded. */
-    capped: webhookRuleDeliveriesTruncated || fleetAlertNotificationsTruncated,
-    error,
-    loading,
     messages,
-    retry: () => setAttempt((count) => count + 1),
+    loading,
+    error: result.error,
     shown: useMemo(() => messagesInView(messages, view), [messages, view]),
+    capped: result.next.length > 0 || result.failed.length > 0,
+    additions: result.extra.length,
+    more: result.next.length > 0 && !result.failed.length,
+    retry: () => void request(result.failed),
+    next: () => void request(result.next),
   };
-}
-
-function unique<T extends { id: string }>(rows: readonly T[]): T[] {
-  const byId = new Map<string, T>();
-  for (const row of rows) if (!byId.has(row.id)) byId.set(row.id, row);
-  return [...byId.values()];
 }

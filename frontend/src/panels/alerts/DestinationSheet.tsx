@@ -10,13 +10,10 @@ import { formatTime } from "../../utils";
 import { timeWords } from "./checkWords";
 import { destinationWords } from "./destinationWords";
 import { MessageRows } from "./MessageRows";
-import { messageLog } from "./messages";
 import { useOpenNotification } from "./notificationPart";
 import { SheetPart } from "./SheetPart";
 import type { DestinationActions } from "./useDestinationActions";
 import { WhatIsSent } from "./WhatIsSent";
-
-const MESSAGES_SHOWN = 5;
 
 /** One destination for manual sends. */
 export function DestinationSheet({
@@ -112,14 +109,7 @@ function DestinationDetail({
 }: {
   destination: FleetAlertNotificationChannelRecord;
 }) {
-  const { dashboard } = useConsole();
   const { name } = useServers();
-  const messages = messageLog(
-    [],
-    dashboard.fleetAlertNotifications.filter(
-      (delivery) => delivery.channel_id === destination.id,
-    ),
-  ).slice(0, MESSAGES_SHOWN);
   return (
     <div className="alertDetail">
       {destination.configuration_error && (
@@ -152,15 +142,7 @@ function DestinationDetail({
         ]}
       />
       <SheetPart title="Latest messages">
-        {messages.length > 0 ? (
-          <MessageRows messages={messages} />
-        ) : (
-          <p className="muted">
-            {dashboard.fleetAlertNotificationsTruncated
-              ? "None in the newest part of the log."
-              : "Nothing was sent yet."}
-          </p>
-        )}
+        <MessageRows key={destination.id} id={destination.id} kind="manual" />
       </SheetPart>
       <WhatIsSent />
       <Disclosure label="Technical details">
@@ -168,7 +150,9 @@ function DestinationDetail({
           items={[
             {
               label: "Destination ID",
-              value: <CopyValue label="destination ID" value={destination.id} />,
+              value: (
+                <CopyValue label="destination ID" value={destination.id} />
+              ),
             },
             { label: "Created", value: formatTime(destination.created_at) },
             { label: "Changed", value: formatTime(destination.updated_at) },

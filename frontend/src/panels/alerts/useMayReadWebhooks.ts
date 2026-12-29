@@ -7,5 +7,8 @@ import { useConsole } from "../../console/ConsoleContext";
  */
 export function useMayReadWebhooks(): boolean {
   const scopes = useConsole().dashboard.operator?.scopes ?? [];
-  return scopes.includes("*") || scopes.includes("jobs:read");
+  return (
+    scopes.includes("*") ||
+    (scopes.includes("integrations:read") && scopes.includes("jobs:read"))
+  );
 }

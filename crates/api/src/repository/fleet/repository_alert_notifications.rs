@@ -4,7 +4,8 @@ use crate::{
         CreateFleetAlertNotificationChannelRequest, FleetAlertNotificationCandidate,
         FleetAlertNotificationChannelBulkAction, FleetAlertNotificationChannelBulkOutcome,
         FleetAlertNotificationChannelBulkRequest, FleetAlertNotificationChannelBulkResponse,
-        FleetAlertNotificationChannelView, FleetAlertNotificationDeliveryView,
+        FleetAlertNotificationChannelView, FleetAlertNotificationDeliveryQuery,
+        FleetAlertNotificationDeliveryView,
     },
     repository::Repository,
     repository_webhook_rules::validate_webhook_rule_target,
@@ -583,6 +584,29 @@ impl Repository {
         alert_id: Option<&str>,
         status: Option<&str>,
     ) -> Result<Vec<FleetAlertNotificationDeliveryView>> {
+        self.query_fleet_alert_notification_deliveries(
+            &FleetAlertNotificationDeliveryQuery {
+                limit: Some(limit),
+                channel_id,
+                alert_id: alert_id.map(str::to_owned),
+                status: status.map(str::to_owned),
+                ..Default::default()
+            },
+            None,
+        )
+        .await
+    }
+
+    pub(crate) async fn query_fleet_alert_notification_deliveries(
+        &self,
+        query: &FleetAlertNotificationDeliveryQuery,
+        selected: Option<&[Uuid]>,
+    ) -> Result<Vec<FleetAlertNotificationDeliveryView>> {
+        let ids = selected.or_else(|| query.delivery_id.as_ref().map(std::slice::from_ref));
+        let limit = crate::util::limit_or_default(query.limit);
+        let channel_id = query.channel_id;
+        let alert_id = query.alert_id.as_deref();
+        let status = query.status.as_deref();
         let alert_id = normalize_optional_alert_id(alert_id)?;
         let status = normalize_optional_status(status)?;
         match self {
@@ -613,14 +637,17 @@ impl Repository {
                     WHERE ($2::uuid IS NULL OR channel_id = $2)
                       AND ($3::text IS NULL OR alert_id = $3)
                       AND ($4::text IS NULL OR status = $4)
-                    ORDER BY created_at DESC, alert_id ASC
-                    LIMIT $1
+                      AND ($5::uuid[] IS NULL OR id = ANY($5))
+                    ORDER BY created_at DESC, alert_id ASC, id DESC
+                    LIMIT $1 OFFSET $6
                     "#,
                 )
                 .bind(limit.clamp(1, 1000))
                 .bind(channel_id)
                 .bind(alert_id.as_deref())
                 .bind(status.as_deref())
+                .bind(ids)
+                .bind(query.offset.unwrap_or_default().max(0))
                 .fetch_all(pool)
                 .await?;
                 rows.into_iter().map(delivery_from_row).collect()
@@ -802,7 +829,7 @@ impl Repository {
 
     pub(crate) async fn claim_fleet_alert_notification_delivery_for_process(
         &self,
-        delivery_id: Uuid,
+        reviewed: &FleetAlertNotificationDeliveryView,
         lease_id: Uuid,
         lease_secs: i64,
     ) -> Result<Option<FleetAlertNotificationDeliveryView>> {
@@ -818,6 +845,7 @@ impl Repository {
                          AND channel.enabled = TRUE
                         WHERE delivery.id = $1
                           AND delivery.status IN ('queued', 'failed')
+                          AND delivery.status=$4 AND delivery.attempt_count=$5
                           AND delivery.delivery_kind = 'webhook'
                         FOR UPDATE OF delivery SKIP LOCKED
                     )
@@ -852,9 +880,11 @@ impl Repository {
                         delivery.delivered_at::text AS delivered_at
                     "#,
                 )
-                .bind(delivery_id)
+                .bind(reviewed.id)
                 .bind(lease_id)
                 .bind(lease_secs.max(1))
+                .bind(&reviewed.status)
+                .bind(reviewed.attempt_count)
                 .fetch_optional(pool)
                 .await?;
                 row.map(delivery_from_row).transpose()

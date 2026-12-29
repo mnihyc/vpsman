@@ -420,3 +420,116 @@ async fn postgres_retention_export_applies_client_filters_to_every_selected_reco
     assert_eq!(refused["error"], "history_export_filter_unsupported");
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn postgres_delivery_lookup_and_review_never_widen_the_message_selection() {
+    use crate::{
+        model_alert_notifications::FleetAlertNotificationDeliveryQuery,
+        model_webhook_rules::WebhookRuleDeliveryQuery,
+    };
+    let Some(db) = PgReliabilityTestDb::maybe_new().await else {
+        return;
+    };
+    let (_, headers) = postgres_operator_session(&db.repo, "message-review").await;
+    let via = Uuid::new_v4();
+    let first = Uuid::new_v4();
+    let second = Uuid::new_v4();
+    let episode = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO webhook_rules(id,name,expression,target)
+        VALUES ($1,'review','alert.triggered','https://fixture.invalid/')",
+    )
+    .bind(via)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO fleet_alert_notification_channels(id,name,scope_kind,min_severity,delivery_kind,target)
+        VALUES($1,'review','global','warning','webhook','https://fixture.invalid/')").bind(via).execute(&db.pool).await.unwrap();
+    for (id, event, age) in [(first, episode, 1), (second, Uuid::new_v4(), 0)] {
+        sqlx::query("INSERT INTO webhook_rule_deliveries
+           (id,rule_id,rule_name,event_kind,event_id,status,target,dedupe_key,payload,matched_vps,message,cooldown_until_unix,attempt_count,created_at)
+           VALUES ($1,$2,'review','alert.triggered',$3,'failed','https://fixture.invalid/',$4,'{}','[]','example',0,1,now()-$5*interval '1 minute')")
+           .bind(id).bind(via).bind(format!("fleet-alert:{event}:triggered")).bind(id.to_string()).bind(age as f64).execute(&db.pool).await.unwrap();
+        sqlx::query("INSERT INTO fleet_alert_notification_deliveries
+           (id,channel_id,channel_name,alert_id,alert_severity,alert_category,status,delivery_kind,target,dedupe_key,payload,cooldown_until_unix,attempt_count,created_at)
+           VALUES ($1,$2,'review',$3,'warning','resource','failed','webhook','https://fixture.invalid/',$4,'{}',0,1,now()-$5*interval '1 minute')")
+           .bind(id).bind(via).bind(format!("policy-alert:{event}")).bind(id.to_string()).bind(age as f64).execute(&db.pool).await.unwrap();
+    }
+    for (path, filter) in [
+        ("/api/v1/webhook-deliveries", "rule_id"),
+        ("/api/v1/fleet-alert-notifications", "channel_id"),
+    ] {
+        for criteria in [
+            format!("{filter}={via}&limit=1&offset=1"),
+            format!("delivery_id={first}"),
+            format!("alert_id=policy-alert:{episode}"),
+        ] {
+            let result = request(
+                &db,
+                &headers,
+                &format!("{path}?{criteria}"),
+                None,
+                StatusCode::OK,
+            )
+            .await;
+            assert_eq!(result.as_array().unwrap().len(), 1);
+            assert_eq!(result[0]["id"], json!(first));
+        }
+        let preview=request(&db,&headers,&format!("{path}/process"),Some(json!({"status":"failed","limit":1,"delivery_ids":[first],"dry_run":true,"confirmed":false})),StatusCode::OK).await;
+        assert_eq!(preview.as_array().unwrap().len(), 1);
+        assert_eq!(preview[0]["id"], json!(first));
+        assert!(preview[0]["review_preview_hash"].is_string());
+        for selection in [json!([]), json!([first, second]), json!([first, first])] {
+            request(&db,&headers,&format!("{path}/process"),Some(json!({"status":"failed","limit":1,"delivery_ids":selection,"dry_run":true,"confirmed":false})),StatusCode::BAD_REQUEST).await;
+        }
+    }
+    let webhook = db
+        .repo
+        .query_webhook_rule_deliveries(
+            &WebhookRuleDeliveryQuery {
+                delivery_id: Some(first),
+                ..Default::default()
+            },
+            None,
+        )
+        .await
+        .unwrap()
+        .remove(0);
+    let manual = db
+        .repo
+        .query_fleet_alert_notification_deliveries(
+            &FleetAlertNotificationDeliveryQuery {
+                delivery_id: Some(first),
+                ..Default::default()
+            },
+            None,
+        )
+        .await
+        .unwrap()
+        .remove(0);
+    // Model a worker attempt between the confirmation and the claim. No
+    // outbound request is made in this test.
+    sqlx::query("UPDATE webhook_rule_deliveries SET attempt_count=2 WHERE id=$1")
+        .bind(first)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE fleet_alert_notification_deliveries SET status='queued' WHERE id=$1")
+        .bind(first)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    assert!(db
+        .repo
+        .claim_webhook_rule_delivery_for_process(&webhook, Uuid::new_v4(), 30)
+        .await
+        .unwrap()
+        .is_none());
+    assert!(db
+        .repo
+        .claim_fleet_alert_notification_delivery_for_process(&manual, Uuid::new_v4(), 30)
+        .await
+        .unwrap()
+        .is_none());
+    db.cleanup().await;
+}

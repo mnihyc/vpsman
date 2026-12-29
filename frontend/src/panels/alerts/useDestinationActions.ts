@@ -10,7 +10,7 @@ import { useLatestCallback } from "./useLatestCallback";
  * when something is lost.
  */
 export function useDestinationActions() {
-  const { dashboard } = useConsole();
+  const { dashboard,permissions } = useConsole();
   const canceled = (
     destinations: readonly FleetAlertNotificationChannelRecord[],
   ) =>
@@ -19,6 +19,7 @@ export function useDestinationActions() {
       destinations,
     );
   const actions = useConfigurationActions<FleetAlertNotificationChannelRecord>({
+    canManage: permissions.manageNotifications,
     deleteDetail: (destinations) =>
       [
         canceled(destinations),

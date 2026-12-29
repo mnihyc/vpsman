@@ -43,6 +43,7 @@ export type MessageState =
   | "preview"
   | "retrying"
   | "sending"
+  | "unknown"
   | "waiting";
 
 const STATES: Record<string, MessageState> = {
@@ -66,11 +67,12 @@ const LOOKS: Record<MessageState, MessageLook> = {
   retrying: { label: "Failed, will retry", tone: "warn" },
   sending: { active: true, label: "Sending", tone: "info" },
   waiting: { active: true, label: "Waiting", tone: "info" },
+  unknown: { label: "Unknown", tone: "off" },
 };
 
-/** A stored state this console does not know yet counts as "waiting". */
+/** Never offer to send a message merely because the state is unfamiliar. */
 export function messageState(stored: string): MessageState {
-  return STATES[stored] ?? "waiting";
+  return STATES[stored] ?? "unknown";
 }
 
 export function messageLook(state: MessageState): MessageLook {
@@ -78,8 +80,12 @@ export function messageLook(state: MessageState): MessageLook {
 }
 
 export function webhookMessage(row: WebhookRuleDeliveryRecord): Message {
+  const alert = row.event_kind.startsWith("alert.")
+    ? record(record(row.payload)?.alert)
+    : null;
   return {
-    alertId: alertIdOfEvent(row.event_id),
+    alertId:
+      text(alert?.public_id) || text(alert?.id) || alertIdOfEvent(row.event_id),
     attempts: row.attempt_count,
     createdAt: row.created_at,
     deliveredAt: row.delivered_at,
@@ -98,7 +104,7 @@ export function webhookMessage(row: WebhookRuleDeliveryRecord): Message {
   };
 }
 
-function manualMessage(
+export function manualMessage(
   row: FleetAlertNotificationDeliveryRecord,
 ): Message {
   const alert = record(record(row.payload)?.alert);
@@ -130,10 +136,7 @@ export function messageLog(
   webhooks: readonly WebhookRuleDeliveryRecord[],
   manual: readonly FleetAlertNotificationDeliveryRecord[],
 ): Message[] {
-  return [
-    ...webhooks.map(webhookMessage),
-    ...manual.map(manualMessage),
-  ].sort(
+  return [...webhooks.map(webhookMessage), ...manual.map(manualMessage)].sort(
     (left, right) =>
       timestampMillis(right.createdAt) - timestampMillis(left.createdAt),
   );
@@ -159,7 +162,10 @@ export type MessageView =
   | "failed"
   | "waiting";
 
-const VIEW_STATES: Record<Exclude<MessageView, "all">, readonly MessageState[]> = {
+const VIEW_STATES: Record<
+  Exclude<MessageView, "all">,
+  readonly MessageState[]
+> = {
   canceled: ["canceled"],
   delivered: ["delivered"],
   failed: ["gave_up", "retrying"],
@@ -307,7 +313,10 @@ const FAILURES: ReadonlyArray<[RegExp, string]> = [
     /^webhook request failed: error sending request for url \(.*?\): (?:client error \(\w+\): )?(?:tcp connect error: )?(.+)$/s,
     "The receiver could not be reached: $1",
   ],
-  [/^webhook target .*(?:non-public|not public).*$/s, "The address is not public"],
+  [
+    /^webhook target .*(?:non-public|not public).*$/s,
+    "The address is not public",
+  ],
 ];
 
 /** The stored error in words; what is not known stays as it is. */

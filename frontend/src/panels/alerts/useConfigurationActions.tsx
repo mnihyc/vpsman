@@ -23,11 +23,13 @@ type Configured = {
  */
 export function useConfigurationActions<T extends Configured>({
   deleteDetail,
+  canManage,
   items,
   mutate,
   noun,
   switchDetail,
 }: {
+  canManage?: boolean;
   deleteDetail: (chosen: readonly T[]) => ReactNode;
   /** The live list, so that a retry carries the current versions. */
   items: readonly T[];
@@ -43,7 +45,7 @@ export function useConfigurationActions<T extends Configured>({
   const running = useRef(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<Failure | null>(null);
-  const allowed = permissions.manageAlerts;
+  const allowed = canManage ?? permissions.manageAlerts;
   // Each page and sheet shows only what went wrong while it was open.
   useEffect(() => setFailed(null), [route.item, route.tab]);
   const named = (chosen: readonly T[]) =>

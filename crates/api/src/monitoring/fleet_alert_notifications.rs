@@ -19,8 +19,9 @@ use crate::{
     model::{AuthContext, FleetAlertQuery, FleetAlertView},
     model_alert_notifications::{
         FleetAlertNotificationCandidate, FleetAlertNotificationChannelView,
-        FleetAlertNotificationDeliveryView, FleetAlertNotificationDispatchRequest,
-        FleetAlertNotificationMatchRule, FleetAlertNotificationProcessRequest,
+        FleetAlertNotificationDeliveryQuery, FleetAlertNotificationDeliveryView,
+        FleetAlertNotificationDispatchRequest, FleetAlertNotificationMatchRule,
+        FleetAlertNotificationProcessRequest,
     },
     repository_alert_notifications::{
         fleet_alert_notification_channel_revision_hash, notification_status_for_kind,
@@ -118,10 +119,24 @@ impl AppState {
                 "fleet alert notification delivery kind is invalid"
             );
         }
-        let limit = request.limit.unwrap_or(50).clamp(1, 200);
+        let limit = request
+            .limit
+            .unwrap_or(if request.delivery_ids.is_some() {
+                200
+            } else {
+                50
+            })
+            .clamp(1, 200);
         let deliveries = self
             .repo
-            .list_fleet_alert_notification_deliveries(limit, None, None, Some(status))
+            .query_fleet_alert_notification_deliveries(
+                &FleetAlertNotificationDeliveryQuery {
+                    limit: Some(limit),
+                    status: Some(status.to_string()),
+                    ..Default::default()
+                },
+                request.delivery_ids.as_deref(),
+            )
             .await?;
         let filtered_deliveries = deliveries
             .into_iter()
@@ -154,7 +169,7 @@ impl AppState {
             let Some(delivery) = self
                 .repo
                 .claim_fleet_alert_notification_delivery_for_process(
-                    delivery_id,
+                    &requested_delivery,
                     lease_id,
                     lease_secs,
                 )
@@ -587,6 +602,7 @@ fn notification_process_preview_hash(
         "version": 1,
         "kind": "fleet_alert_notification_process",
         "request": {
+            "delivery_ids": request.delivery_ids,
             "limit": request.limit,
             "status": request.status,
             "delivery_kind": request.delivery_kind,

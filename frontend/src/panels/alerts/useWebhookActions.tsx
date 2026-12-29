@@ -9,7 +9,7 @@ import { webhookWords } from "./webhookWords";
 
 /** Turning webhooks on or off and deleting them, with what it sets off. */
 export function useWebhookActions() {
-  const { dashboard } = useConsole();
+  const { dashboard,permissions } = useConsole();
   const names = useWebhookNames();
   const { webhookRuleDeliveries, webhookRules } = dashboard;
 
@@ -17,6 +17,7 @@ export function useWebhookActions() {
     cancelWords(messageLog(webhookRuleDeliveries, []), webhooks);
 
   return useConfigurationActions<WebhookRuleRecord>({
+    canManage: permissions.manageNotifications,
     deleteDetail: (webhooks) => (
       <>
         {canceled(webhooks)} What was already sent stays in the log. This cannot

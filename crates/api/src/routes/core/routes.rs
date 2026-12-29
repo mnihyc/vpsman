@@ -12,7 +12,7 @@ use crate::{
         bulk_resolve_fleet_alerts, bulk_unset_vps_rules, bulk_update_fleet_alert_states,
         bulk_upsert_vps_rules, delete_fleet_alert_notification_channel, delete_fleet_alert_policy,
         dispatch_fleet_alert_notifications, dry_run_fleet_alert_policy, dry_run_vps_rules,
-        export_fleet_alerts, get_effective_vps_rules, get_fleet_alert_policy,
+        export_fleet_alerts, get_effective_vps_rules, get_fleet_alert, get_fleet_alert_policy,
         get_traffic_accounting, list_fleet_alert_events, list_fleet_alert_history,
         list_fleet_alert_notification_channels, list_fleet_alert_notifications,
         list_fleet_alert_policies, list_fleet_alert_states, list_fleet_alerts, list_policy_alerts,
@@ -267,6 +267,7 @@ pub(crate) fn build_router(state: AppState) -> Router {
         .route("/api/v1/fleet/summary", get(fleet_summary))
         .route("/api/v1/fleet/snapshot", get(fleet_snapshot))
         .route("/api/v1/fleet-alerts", get(list_fleet_alerts))
+        .route("/api/v1/fleet-alerts/{alert_id}", get(get_fleet_alert))
         .route(
             "/api/v1/fleet-alerts/resolve",
             post(bulk_resolve_fleet_alerts),

@@ -98,6 +98,19 @@ pub(crate) struct OperationalAlertEventSync {
 }
 
 impl Repository {
+    pub(crate) async fn operational_alert_by_id(
+        &self,
+        id: &str,
+    ) -> Result<Option<OperationalAlertEpisodeRecord>> {
+        let Self::Postgres(pool) = self;
+        sqlx::query(&operational_episode_select_sql("WHERE e.public_id=$1"))
+            .bind(id)
+            .fetch_optional(pool)
+            .await?
+            .map(operational_episode_from_row)
+            .transpose()
+    }
+
     pub(crate) async fn list_operational_alert_episodes(
         &self,
         query: &FleetAlertQuery,

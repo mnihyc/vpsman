@@ -137,9 +137,11 @@ pub(crate) struct FleetAlertNotificationDeliveryView {
     pub(crate) process_outcome: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub(crate) struct FleetAlertNotificationDeliveryQuery {
     pub(crate) limit: Option<i64>,
+    pub(crate) offset: Option<i64>,
+    pub(crate) delivery_id: Option<Uuid>,
     pub(crate) channel_id: Option<Uuid>,
     pub(crate) alert_id: Option<String>,
     pub(crate) status: Option<String>,
@@ -163,6 +165,7 @@ pub(crate) struct FleetAlertNotificationDispatchRequest {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct FleetAlertNotificationProcessRequest {
+    pub(crate) delivery_ids: Option<Vec<Uuid>>,
     pub(crate) limit: Option<i64>,
     pub(crate) status: Option<String>,
     pub(crate) delivery_kind: Option<String>,

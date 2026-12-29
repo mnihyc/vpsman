@@ -18,7 +18,7 @@ use crate::{
         CreateWebhookRuleRequest, WebhookDeliveryRotationRequest, WebhookDeliveryRotationResponse,
         WebhookEventCandidate, WebhookEventRow, WebhookRuleBulkAction, WebhookRuleBulkOutcome,
         WebhookRuleBulkRequest, WebhookRuleBulkResponse, WebhookRuleDeliveryCandidate,
-        WebhookRuleDeliveryView, WebhookRuleView,
+        WebhookRuleDeliveryQuery, WebhookRuleDeliveryView, WebhookRuleView,
     },
     repository::Repository,
     selector_expression::parse_selector_expression,
@@ -521,6 +521,40 @@ impl Repository {
         event_kind: Option<&str>,
         status: Option<&str>,
     ) -> Result<Vec<WebhookRuleDeliveryView>> {
+        self.query_webhook_rule_deliveries(
+            &WebhookRuleDeliveryQuery {
+                limit: Some(limit),
+                rule_id,
+                event_kind: event_kind.map(str::to_owned),
+                status: status.map(str::to_owned),
+                ..Default::default()
+            },
+            None,
+        )
+        .await
+    }
+
+    pub(crate) async fn query_webhook_rule_deliveries(
+        &self,
+        query: &WebhookRuleDeliveryQuery,
+        selected: Option<&[Uuid]>,
+    ) -> Result<Vec<WebhookRuleDeliveryView>> {
+        let event_ids = query
+            .alert_id
+            .as_deref()
+            .and_then(|id| id.trim().strip_prefix("policy-alert:"))
+            .map(|id| {
+                vec![
+                    format!("fleet-alert:{id}:triggered"),
+                    format!("fleet-alert:{id}:resolved"),
+                ]
+            })
+            .unwrap_or_default();
+        let ids = selected.or_else(|| query.delivery_id.as_ref().map(std::slice::from_ref));
+        let limit = crate::util::limit_or_default(query.limit);
+        let rule_id = query.rule_id;
+        let event_kind = query.event_kind.as_deref();
+        let status = query.status.as_deref();
         let event_kind = normalize_optional_filter(event_kind);
         let status = normalize_optional_status(status)?;
         match self {
@@ -551,14 +585,22 @@ impl Repository {
                     WHERE ($2::uuid IS NULL OR rule_id = $2)
                       AND ($3::text IS NULL OR event_kind = $3)
                       AND ($4::text IS NULL OR status = $4)
+                      AND ($5::uuid[] IS NULL OR id = ANY($5))
+                      AND ($7::text IS NULL OR (event_kind IN ('alert.triggered','alert.resolved')
+                           AND (payload #>> '{alert,id}'=$7 OR payload #>> '{alert,public_id}'=$7
+                             OR event_id=ANY($8::text[]))))
                     ORDER BY created_at DESC, id DESC
-                    LIMIT $1
+                    LIMIT $1 OFFSET $6
                     "#,
                 )
                 .bind(limit.clamp(1, 1000))
                 .bind(rule_id)
                 .bind(event_kind.as_deref())
                 .bind(status.as_deref())
+                .bind(ids)
+                .bind(query.offset.unwrap_or_default().max(0))
+                .bind(query.alert_id.as_deref().map(str::trim))
+                .bind(event_ids)
                 .fetch_all(pool)
                 .await?;
                 rows.into_iter().map(webhook_delivery_from_row).collect()
@@ -746,7 +788,7 @@ impl Repository {
 
     pub(crate) async fn claim_webhook_rule_delivery_for_process(
         &self,
-        delivery_id: Uuid,
+        reviewed: &WebhookRuleDeliveryView,
         lease_id: Uuid,
         lease_secs: i64,
     ) -> Result<Option<WebhookRuleDeliveryView>> {
@@ -762,6 +804,7 @@ impl Repository {
                          AND rule.enabled = TRUE
                         WHERE delivery.id = $1
                           AND delivery.status IN ('queued', 'failed')
+                          AND delivery.status=$4 AND delivery.attempt_count=$5
                           AND NOT (
                               delivery.event_kind='alert.triggered'
                               AND EXISTS (
@@ -805,9 +848,11 @@ impl Repository {
                         delivery.delivered_at::text AS delivered_at
                     "#,
                 )
-                .bind(delivery_id)
+                .bind(reviewed.id)
                 .bind(lease_id)
                 .bind(lease_secs.max(1))
+                .bind(&reviewed.status)
+                .bind(reviewed.attempt_count)
                 .fetch_optional(pool)
                 .await?;
                 row.map(webhook_delivery_from_row).transpose()

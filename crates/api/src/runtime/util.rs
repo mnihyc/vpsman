@@ -20,6 +20,28 @@ pub(crate) fn exact_client_ids(mut ids: Vec<String>) -> Result<Vec<String>, Stri
     Ok(ids)
 }
 
+/// Process endpoints already cap a review at 200 messages. Never narrow
+/// an explicit selection to a prefix or treat an empty selection as "all".
+pub(crate) fn validate_delivery_selection(
+    ids: Option<&[uuid::Uuid]>,
+    limit: Option<i64>,
+) -> Result<(), crate::ApiError> {
+    if let Some(ids) = ids {
+        if ids.is_empty()
+            || ids.len() as i64 > limit.unwrap_or(200).min(200)
+            || ids.iter().any(uuid::Uuid::is_nil)
+            || ids.iter().collect::<std::collections::HashSet<_>>().len() != ids.len()
+        {
+            return Err(crate::ApiError::bad_request_with_message(
+                "invalid_delivery_selection",
+                "Select distinct messages within the requested processing limit (up to 200)."
+                    .to_owned(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn limit_or_default(limit: Option<i64>) -> i64 {
     limit.unwrap_or(100).clamp(1, 1000)
 }

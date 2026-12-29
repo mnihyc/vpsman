@@ -1,7 +1,8 @@
+import { timestampMillis } from "../../utils";
 import { Status, Time } from "../../ui/display";
 import { messageLook, type Message } from "./messages";
 
-const NEVER_SENT = "Never sent";
+const NEVER_SENT = "No recent message";
 
 /** What a search finds in the column of the last message. */
 export function latestWords(message: Message | undefined): string {
@@ -27,5 +28,24 @@ export function MessageStatus({ message }: { message: Message }) {
     <Status pulse={active} tone={tone}>
       {label}
     </Status>
+  );
+}
+
+export function RetryTime({
+  at,
+  label = true,
+}: {
+  at: string;
+  label?: boolean;
+}) {
+  return timestampMillis(at) > Date.now() ? (
+    <>
+      {label ? "Next attempt " : ""}
+      <Time value={at} />
+    </>
+  ) : (
+    <>
+      Retry due <Time value={at} />. Waiting for the worker.
+    </>
   );
 }

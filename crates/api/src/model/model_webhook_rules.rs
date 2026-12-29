@@ -134,9 +134,12 @@ pub(crate) struct WebhookRuleDryRunView {
     pub(crate) delivery: Option<WebhookRuleDeliveryView>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub(crate) struct WebhookRuleDeliveryQuery {
     pub(crate) limit: Option<i64>,
+    pub(crate) offset: Option<i64>,
+    pub(crate) delivery_id: Option<Uuid>,
+    pub(crate) alert_id: Option<String>,
     pub(crate) rule_id: Option<Uuid>,
     pub(crate) event_kind: Option<String>,
     pub(crate) status: Option<String>,
@@ -175,6 +178,7 @@ pub(crate) struct WebhookRuleDispatchRequest {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct WebhookRuleProcessRequest {
+    pub(crate) delivery_ids: Option<Vec<Uuid>>,
     pub(crate) limit: Option<i64>,
     pub(crate) status: Option<String>,
     pub(crate) dry_run: Option<bool>,

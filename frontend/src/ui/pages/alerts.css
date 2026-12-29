@@ -405,3 +405,21 @@
   border-radius: var(--r);
   overflow-y: auto;
 }
+
+.deliveryRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  padding-block: var(--s1);
+}
+
+.deliveryRow > a {
+  flex: 1 1 20rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.deliveryRow .listRowMain > span {
+  white-space: normal;
+}

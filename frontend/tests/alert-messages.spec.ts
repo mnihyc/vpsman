@@ -381,6 +381,8 @@ test("only what was reviewed is sent", () => {
 
 test("a preview with missing or different hashes cannot be confirmed", () => {
   expect(() => reviewHash([])).toThrow();
+  expect(() => reviewHash([{review_preview_hash:"a"},{}])).toThrow();
+  expect(() => reviewEventId([{event_id:"alert.triggered:17"},{}])).toThrow();
   expect(() => reviewHash([{ review_preview_hash: null }])).toThrow();
   expect(() =>
     reviewHash([{ review_preview_hash: "a" }, { review_preview_hash: "b" }]),
@@ -422,7 +424,7 @@ test("a send that put nothing on its way is not a success", () => {
     ]),
   ).toEqual({
     attention: true,
-    sentence: "1 message delivered, 2 failed again, 1 already being sent.",
+    sentence: "1 message delivered, 2 failed again, 1 changed or already being sent.",
   });
   expect(
     processedResult([{ status: "failed" }, { status: "failed" }]).sentence,

@@ -21,7 +21,7 @@ type Reviewed = { review_preview_hash?: string | null };
 /** Every row of one preview carries the same hash; anything else is refused. */
 export function reviewHash(rows: readonly Reviewed[]): string {
   const hashes = new Set(
-    rows.map((row) => row.review_preview_hash?.trim()).filter(Boolean),
+    rows.map((row) => row.review_preview_hash?.trim()),
   );
   const [hash] = hashes;
   if (hashes.size !== 1 || !hash) {
@@ -34,7 +34,7 @@ export function reviewHash(rows: readonly Reviewed[]): string {
 export function reviewEventId(
   rows: ReadonlyArray<{ event_id?: string | null }>,
 ): string {
-  const ids = new Set(rows.map((row) => row.event_id?.trim()).filter(Boolean));
+  const ids = new Set(rows.map((row) => row.event_id?.trim()));
   const [id] = ids;
   if (ids.size !== 1 || !id) {
     throw new Error("The preview is incomplete. Check again.");
@@ -172,7 +172,7 @@ export function processedResult(
       [of("delivered"), "delivered"],
       [failed, "failed again"],
       [canceled, "canceled"],
-      [busy, "already being sent"],
+      [busy, "changed or already being sent"],
     ] as const
   )
     .filter(([number]) => number > 0)

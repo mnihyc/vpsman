@@ -50,13 +50,36 @@ export function LogPart({ parts, sheet }: NotificationPartProps) {
   const words = useMessageWords();
   const [view, setView] = useListState<MessageView>("alerts:log", "all");
   const log = useMessageLog(view);
-  const [resending, setResending] = useState<"failed" | "queued" | null>(null);
+  const [search, setSearch] = useListState("alerts:search", "");
+  const [resending, setResending] = useState<{
+    status: "failed" | "queued";
+    selected?: Message[];
+  } | null>(null);
   const [cleaning, setCleaning] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const allowed = permissions.manageAlerts;
+  const allowed = permissions.manageNotifications;
+  const actions = allowed
+    ? (["failed", "queued"] as const).map((status) => {
+        const candidates = (rows: Message[]) =>
+          rows.filter(
+            (message) =>
+              message.state === (status === "failed" ? "retrying" : "waiting"),
+          );
+        return {
+          label: status === "failed" ? "Retry selected…" : "Send selected now…",
+          hidden: (rows: Message[]) => !candidates(rows).length,
+          disabled: (rows: Message[]) => candidates(rows).length > 200,
+          description: (rows: Message[]) =>
+            candidates(rows).length > 200
+              ? "Select up to 200 messages per review."
+              : `Review ${candidates(rows).length} eligible messages`,
+          onSelect: (rows: Message[]) =>
+            setResending({ status, selected: candidates(rows) }),
+        };
+      })
+    : [];
   const failed = messagesInView(log.messages, "failed").length;
   // A message that was given up is not tried again, whoever asks for it.
-  const retryable = log.messages.some(({ state }) => state === "retrying");
 
   const columns = useMemo<ConsoleDataGridColumn<Message>[]>(
     () => [
@@ -160,40 +183,81 @@ export function LogPart({ parts, sheet }: NotificationPartProps) {
     ],
     [name, words],
   );
-  const known = dashboard.fleetAlertsEvidenceAvailable || log.messages.length > 0;
+  const narrowed = search.trim() !== "" || view !== "all";
+  function renderActions(matches: Message[], selection: Message[]) {
+    const selecting = selection.length > 0;
+    const retryable = matches.filter((row) => row.state === "retrying");
+    const waiting = matches.filter((row) => row.state === "waiting");
+    return (
+      <PageActions>
+        {allowed && !selecting && retryable.length > 0 && (
+          <Button
+            disabledReason={
+              narrowed &&
+              retryable.length > 200 &&
+              "Choose up to 200 rows for a single review."
+            }
+            onClick={() =>
+              setResending({
+                status: "failed",
+                selected: narrowed ? retryable : undefined,
+              })
+            }
+          >
+            {narrowed
+              ? `Retry matching (${retryable.length})…`
+              : "Retry failed…"}
+          </Button>
+        )}
+        {allowed &&
+          (mayReadWebhooks ||
+            (!selecting && (!narrowed || waiting.length > 0))) && (
+            <Menu
+              items={[
+                !selecting &&
+                  (!narrowed || waiting.length > 0) && {
+                    description: "Send before the next automatic attempt",
+                    disabledReason:
+                      narrowed && waiting.length > 200
+                        ? "Choose up to 200 rows for a single review."
+                        : null,
+                    label: narrowed
+                      ? `Send matching (${waiting.length})…`
+                      : "Send waiting messages now…",
+                    onSelect: () =>
+                      setResending({
+                        status: "queued",
+                        selected: narrowed ? waiting : undefined,
+                      }),
+                  },
+                mayReadWebhooks && {
+                  description: "Deletes old webhook messages",
+                  label: "Clean up…",
+                  onSelect: () => setCleaning(true),
+                },
+              ]}
+              label="More actions"
+              trigger={<IconButton icon={Ellipsis} label="More actions" />}
+            />
+          )}
+      </PageActions>
+    );
+  }
+  const known =
+    dashboard.fleetAlertsEvidenceAvailable || log.messages.length > 0;
 
   return (
     <>
       {log.messages.length > 0 && (
         <PageSummary>
           {failed === 0
-            ? "No message failed"
+            ? log.capped
+              ? "No failures in recent messages"
+              : "No message failed"
             : `${failed}${log.capped ? "+" : ""} ${failed === 1 ? "message" : "messages"} not delivered`}
         </PageSummary>
       )}
-      <PageActions>
-        {allowed && retryable && (
-          <Button onClick={() => setResending("failed")}>Retry failed…</Button>
-        )}
-        {allowed && (
-          <Menu
-            items={[
-              {
-                description: "Instead of at their next turn",
-                label: "Send waiting messages now…",
-                onSelect: () => setResending("queued"),
-              },
-              mayReadWebhooks && {
-                description: "Deletes old webhook messages",
-                label: "Clean up…",
-                onSelect: () => setCleaning(true),
-              },
-            ]}
-            label="More actions"
-            trigger={<IconButton icon={Ellipsis} label="More actions" />}
-          />
-        )}
-      </PageActions>
+
       {(problem || log.error || !mayReadWebhooks) && (
         <div className="pageNotice alertNotices">
           {problem && (
@@ -216,22 +280,23 @@ export function LogPart({ parts, sheet }: NotificationPartProps) {
           )}
           {!mayReadWebhooks && (
             <Notice tone="info">
-              Messages of webhooks are not listed. They can contain job output, so
-              they need the permission jobs:read.
+              Messages of webhooks are not listed. They can contain job output,
+              so they need the permission jobs:read.
             </Notice>
           )}
         </div>
       )}
       <ConsoleDataGrid
+        actions={actions}
+        search={search}
+        onSearchChange={setSearch}
+        selectable={allowed}
+        renderMatchingActions={renderActions}
         columns={columns}
         defaultColumnVisibility={HIDDEN_AT_FIRST}
         empty={
           <Empty
-            title={
-              view === "all"
-                ? "Nothing was sent yet"
-                : EMPTY_TITLES[view]
-            }
+            title={view === "all" ? "Nothing was sent yet" : EMPTY_TITLES[view]}
           >
             {view === "all" &&
               "Messages appear here as soon as a webhook sends one, or when you send alerts by hand."}
@@ -240,17 +305,25 @@ export function LogPart({ parts, sheet }: NotificationPartProps) {
         fill
         getRowId={(message) => message.id}
         itemLabel="messages"
-        loading={(!known && !dashboard.apiError) || (log.loading && log.shown.length === 0)}
+        loading={
+          (!known && !dashboard.apiError) ||
+          (log.loading && log.shown.length === 0)
+        }
         onOpenRow={(message) => open({ id: message.id, kind: "message" })}
         pageResetKey={view}
         rowHref={(message) => link({ id: message.id, kind: "message" })}
         rows={log.shown}
-        rowsTruncated={log.capped && view === "all"}
+        rowsTruncated={log.capped}
         storageKey="vpsman.grid.alerts.log"
         title="Messages"
         toolbarActions={
           <>
             {parts}
+            {log.more && (
+              <Button busy={log.loading} onClick={log.next}>
+                Load older
+              </Button>
+            )}
             <Segmented
               label="Show"
               onChange={setView}
@@ -266,7 +339,11 @@ export function LogPart({ parts, sheet }: NotificationPartProps) {
             />
           </>
         }
-        truncatedStatus="The newest 200 of each kind"
+        truncatedStatus={
+          view === "all" && !log.additions
+            ? "The newest 200 of each kind"
+            : "More messages may be available"
+        }
       />
       <MessageSheet
         id={sheet?.kind === "message" ? sheet.id : null}
@@ -275,10 +352,11 @@ export function LogPart({ parts, sheet }: NotificationPartProps) {
       />
       {resending && (
         <ResendDialog
-          key={resending}
+          key={resending.status}
+          selected={resending.selected}
           onClose={() => setResending(null)}
           onProblem={setProblem}
-          status={resending}
+          status={resending.status}
         />
       )}
       {cleaning && <CleanUpDialog onClose={() => setCleaning(false)} />}

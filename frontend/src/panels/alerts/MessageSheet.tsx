@@ -1,3 +1,5 @@
+import { DeliveryAction } from "./MessageRows";
+import { useDeliveryHistory } from "./useDeliveryHistory";
 import { useConsole } from "../../console/ConsoleContext";
 import { RouteLink, ServerLink } from "../../console/navigation";
 import { Button } from "../../ui/controls";
@@ -12,8 +14,8 @@ import {
 } from "../../ui/display";
 import { Sheet } from "../../ui/overlays";
 import { Disclosure } from "../../ui/page";
-import { timestampMillis } from "../../utils";
-import { MessageStatus } from "./MessageState";
+
+import { MessageStatus, RetryTime } from "./MessageState";
 import { messageError, type Message } from "./messages";
 import { notificationTab } from "./notificationRoute";
 import { useMessageWords } from "./useMessageWords";
@@ -35,7 +37,12 @@ export function MessageSheet({
 }) {
   const { dashboard } = useConsole();
   const words = useMessageWords();
-  const message = messages.find((candidate) => candidate.id === id) ?? null;
+  const listed = messages.find((candidate) => candidate.id === id);
+  const history = useDeliveryHistory(
+    id && !listed ? { kind: "message", id } : null,
+  );
+  const message =
+    listed ?? history.messages.find((candidate) => candidate.id === id) ?? null;
   const loaded =
     messages.length > 0 ||
     dashboard.fleetAlertsEvidenceAvailable ||
@@ -48,13 +55,31 @@ export function MessageSheet({
       title={message ? words(message) : "Message"}
     >
       {message ? (
-        <MessageDetail message={message} />
-      ) : loaded ? (
+        <div className="alertDetail">
+          <div className="btnRow">
+            <DeliveryAction
+              key={message.id}
+              message={message}
+              refresh={history.refresh}
+            />
+          </div>
+          <MessageDetail message={message} />
+        </div>
+      ) : history.error ? (
+        <Notice
+          tone="bad"
+          action={<Button onClick={history.refresh}>Retry</Button>}
+        >
+          {history.error}
+        </Notice>
+      ) : loaded && !history.loading ? (
         <Empty
           actions={<Button onClick={onClose}>Show the log</Button>}
-          title="This message is not in the loaded part of the log"
+          title="This message is no longer available"
         >
-          It may be older, or it was deleted.
+          {id?.startsWith("webhook:") && !history.hooks
+            ? "Your account cannot read webhook deliveries."
+            : "The link may be incorrect or the message was removed."}
         </Empty>
       ) : (
         <LoadingRows label="Loading the message" rows={4} />
@@ -101,7 +126,8 @@ function MessageDetail({ message }: { message: Message }) {
                 tab={
                   notificationTab({
                     id: message.via.id,
-                    kind: message.kind === "webhook" ? "webhook" : "destination",
+                    kind:
+                      message.kind === "webhook" ? "webhook" : "destination",
                   }) ?? undefined
                 }
                 view="Observability"
@@ -139,7 +165,10 @@ function MessageDetail({ message }: { message: Message }) {
           },
           { label: "Created", value: <Time value={message.createdAt} /> },
           message.state === "delivered"
-            ? { label: "Delivered", value: <Time value={message.deliveredAt} /> }
+            ? {
+                label: "Delivered",
+                value: <Time value={message.deliveredAt} />,
+              }
             : message.lastAttemptAt !== null && {
                 label: "Last attempt",
                 value: <Time value={message.lastAttemptAt} />,
@@ -151,13 +180,7 @@ function MessageDetail({ message }: { message: Message }) {
           message.state === "retrying" &&
             message.nextAttemptAt !== null && {
               label: "Next attempt",
-              // Once it is due it waits for the next turn of the worker.
-              value:
-                timestampMillis(message.nextAttemptAt) > Date.now() ? (
-                  <Time value={message.nextAttemptAt} />
-                ) : (
-                  "in a moment"
-                ),
+              value: <RetryTime at={message.nextAttemptAt} label={false} />,
             },
         ]}
       />

@@ -36,7 +36,7 @@ export function alertTimeline(
           at: message.createdAt,
           key: message.id,
           message,
-          note: messageError(message.error),
+          note: message.state==="delivered"?null:messageError(message.error),
           state: { label, tone },
           text:
             message.kind === "manual"

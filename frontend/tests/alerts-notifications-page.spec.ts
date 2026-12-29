@@ -113,7 +113,7 @@ test("a message shows what was sent and why it did not arrive", async ({
 
   await goTo(page, "#/alerts/notifications/message-webhook:missing");
   await expect(dialog(page, "Message")).toContainText(
-    "This message is not in the loaded part of the log",
+    "This message is no longer available",
   );
 });
 
@@ -234,7 +234,9 @@ test("cleaning up counts first and deletes exactly what was counted", async ({
   ]);
   // The log is read again, because the answer does not name the messages.
   await expect
-    .poll(async () => (await readsOf(page, "/api/v1/webhook-deliveries")).length)
+    .poll(
+      async () => (await readsOf(page, "/api/v1/webhook-deliveries")).length,
+    )
     .toBe(1);
 });
 
@@ -280,7 +282,9 @@ test("a new webhook sends the standard message, and its key is not kept", async 
   await key.fill(secret);
   await button(editor, "Add webhook").click();
   const question = dialog(page, "Send messages to hooks.example.net?");
-  await expect(question).toContainText("From now on messages leave this console");
+  await expect(question).toContainText(
+    "From now on messages leave this console",
+  );
   await clickTwice(button(question, "Add webhook"));
   await expect(toast(page)).toContainText("Webhook added");
   expect(await sent(page, "webhookRules")).toEqual([
@@ -386,9 +390,9 @@ test("messages to another address are asked about first", async ({ page }) => {
   await expect(question).toBeVisible();
   expect(await sent(page, "webhookRules")).toEqual([]);
   await button(question, "Back").click();
-  await expect(
-    editor.getByLabel("Address", { exact: true }),
-  ).toHaveValue("https://other.example.net/in");
+  await expect(editor.getByLabel("Address", { exact: true })).toHaveValue(
+    "https://other.example.net/in",
+  );
 });
 
 test("a test shows the message, then sends exactly that event once", async ({
@@ -447,9 +451,7 @@ test("the result of a test stays, although its event counts as sent now", async 
     rule_id: WEBHOOK.alerts,
   });
   await button(sheet, "Open in the log").click();
-  await expect(page).toHaveURL(
-    /#\/alerts\/notifications\/message-webhook%3A/,
-  );
+  await expect(page).toHaveURL(/#\/alerts\/notifications\/message-webhook%3A/);
 });
 
 test("a deleted webhook leaves its messages, and the waiting ones are canceled", async ({
@@ -461,7 +463,9 @@ test("a deleted webhook leaves its messages, and the waiting ones are canceled",
   await expect(question).toContainText(
     "Cancels 2 messages that have not been delivered yet.",
   );
-  await expect(question).toContainText("What was already sent stays in the log.");
+  await expect(question).toContainText(
+    "What was already sent stays in the log.",
+  );
   await button(question, "Delete webhook").click();
   await expect(toast(page)).toContainText('"edge-interval-webhook" deleted');
   await expect(row(page, "Webhooks", WEBHOOK.timer)).toHaveCount(0);
@@ -543,15 +547,15 @@ test("sending by hand lists every message and sends exactly those", async ({
   await expect(toast(page)).toContainText("2 messages are on the way");
   await expect(page).toHaveURL(/#\/alerts\/notifications\/log$/);
   expect(await sent(page, "fleetAlertNotificationDispatches")).toHaveLength(3);
-  expect(
-    (await sent(page, "fleetAlertNotificationDispatches")).at(-1),
-  ).toEqual({
-    confirmed: true,
-    dry_run: false,
-    limit: 50,
-    preview_hash: "1".repeat(64),
-    severity: "critical",
-  });
+  expect((await sent(page, "fleetAlertNotificationDispatches")).at(-1)).toEqual(
+    {
+      confirmed: true,
+      dry_run: false,
+      limit: 50,
+      preview_hash: "1".repeat(64),
+      severity: "critical",
+    },
+  );
 });
 
 test("a destination is saved as it was entered", async ({ page }) => {
@@ -639,7 +643,12 @@ test("without access to jobs, webhooks and their messages stay closed", async ({
 }) => {
   await openConsole(page, "#/alerts/notifications", {
     operatorRoleOverride: "operator",
-    operatorScopesOverride: ["fleet:read", "backups:read", "integrations:write"],
+    operatorScopesOverride: [
+      "fleet:read",
+      "backups:read",
+      "integrations:read",
+      "integrations:write",
+    ],
   });
   await expect(page.locator(".main")).toContainText(
     "Your account cannot see webhooks",
@@ -662,7 +671,12 @@ test("who may only look gets no form, whatever the address says", async ({
     `#/alerts/notifications/webhook-edit-${WEBHOOK.alerts}`,
     {
       operatorRoleOverride: "operator",
-      operatorScopesOverride: ["fleet:read", "backups:read", "jobs:read"],
+      operatorScopesOverride: [
+        "fleet:read",
+        "backups:read",
+        "integrations:read",
+        "jobs:read",
+      ],
     },
   );
   const sheet = dialog(page, "alert-lifecycle-webhook");
@@ -673,4 +687,138 @@ test("who may only look gets no form, whatever the address says", async ({
   await expect(row(page, "Destinations", DESTINATION)).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(await sent(page, "fleetAlertNotificationDispatches")).toEqual([]);
+});
+
+test("retrying from a destination binds only the selected message through confirmation", async ({
+  page,
+}) => {
+  await openConsole(page, `#/alerts/notifications/webhook-${WEBHOOK.timer}`);
+  const details = dialog(page, "edge-interval-webhook");
+  await details.getByRole("button", { name: /^Failed \(/ }).click();
+  await expect(details).toContainText("fixture receiver returned 503");
+  await expect
+    .poll(async () =>
+      (await readsOf(page, "/api/v1/webhook-deliveries"))
+        .map((path) => new URLSearchParams(path))
+        .some(
+          (query) =>
+            query.get("rule_id") === WEBHOOK.timer &&
+            query.get("status") === "failed",
+        ),
+    )
+    .toBe(true);
+  await details.getByRole("button", { name: "Retry message…" }).click();
+  const confirm = dialog(page, "Retry failed messages?");
+  await expect(
+    confirm.getByRole("button", { name: "Retry 1 message", exact: true }),
+  ).toBeEnabled();
+  const preview = {
+    status: "failed",
+    delivery_ids: [MESSAGE.timerFailed.slice(8)],
+    confirmed: false,
+    dry_run: true,
+    limit: 1,
+  };
+  expect(await sent(page, "webhookRuleProcesses")).toEqual([preview]);
+  expect(await sent(page, "fleetAlertNotificationProcesses")).toEqual([]);
+  expect(await pageProblems(page)).toEqual([]);
+  await confirm
+    .getByRole("button", { name: "Retry 1 message", exact: true })
+    .click();
+  await expect(confirm).toBeHidden();
+  expect(await sent(page, "webhookRuleProcesses")).toEqual([
+    preview,
+    {
+      ...preview,
+      dry_run: false,
+      confirmed: true,
+      preview_hash: "4".repeat(64),
+    },
+  ]);
+  expect(await sent(page, "fleetAlertNotificationProcesses")).toEqual([]);
+});
+
+test("filtered retry and explicit manual selection never use the entire log", async ({
+  page,
+}) => {
+  await openConsole(page, "#/alerts/notifications/log");
+  await searchFor(page, LOG, "q2-edge-failed");
+  await button(page, "Retry matching (1)…").click();
+  const confirmation = dialog(page, "Retry failed messages?");
+  await expect(confirmation).toContainText("edge-interval-webhook");
+  expect(await sent(page, "webhookRuleProcesses")).toMatchObject([
+    { delivery_ids: [MESSAGE.timerFailed.slice(8)] },
+  ]);
+  expect(await sent(page, "fleetAlertNotificationProcesses")).toEqual([]);
+  await confirmation.getByRole("button", { name: "Cancel" }).click();
+  await searchFor(page, LOG, "");
+  await row(page, LOG, MESSAGE.manualFailed).getByRole("checkbox").check();
+  await page
+    .getByRole("toolbar", { name: "Selection" })
+    .getByRole("button", { name: "Retry selected…" })
+    .click();
+  await expect(confirmation).toContainText("edge-webhook-channel");
+  expect(await sent(page, "webhookRuleProcesses")).toHaveLength(1);
+  expect(await sent(page, "fleetAlertNotificationProcesses")).toMatchObject([
+    { delivery_ids: [MESSAGE.manualFailed.slice(7)] },
+  ]);
+});
+
+test("an older message is retrieved by its own id, with no change to the live list", async ({
+  page,
+}) => {
+  await openConsole(page, "#/alerts/notifications/log");
+  const old = "12121212-fefe-4101-8101-121212121212";
+  await page.evaluate((id) => {
+    const mock = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const url = new URL(
+        input instanceof Request ? input.url : String(input),
+        location.href,
+      );
+      if (
+        url.pathname === "/api/v1/webhook-deliveries" &&
+        url.searchParams.get("delivery_id") === id
+      ) {
+        const records = await (await mock("/api/v1/webhook-deliveries")).json();
+        return new Response(
+          JSON.stringify([
+            {
+              ...records.find((r: { status: string }) => r.status === "failed"),
+              id,
+              error: "Older delivery is waiting for the receiver.",
+            },
+          ]),
+          { headers: { "content-type": "application/json" } },
+        );
+      }
+      return mock(input, init);
+    };
+  }, old);
+  await goTo(page, "#/alerts/notifications/message-webhook:" + old);
+  const sheet = page.getByRole("dialog");
+  await expect(sheet).toContainText(
+    "Older delivery is waiting for the receiver.",
+  );
+  await page.keyboard.press("Escape");
+  await expect(row(page, LOG, MESSAGE.timerFailed)).toBeVisible();
+  expect(await shownRows(page, LOG)).not.toContain("webhook:" + old);
+});
+
+test("no integration read access never opens a delivery from an old link", async ({
+  page,
+}) => {
+  await openConsole(
+    page,
+    `#/alerts/notifications/message-${MESSAGE.timerFailed}`,
+    {
+      operatorRoleOverride: "viewer",
+      operatorScopesOverride: ["fleet:read", "jobs:read"],
+    },
+  );
+  await expect(
+    page.getByText("Your account cannot see notifications"),
+  ).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(await readsOf(page, "/api/v1/webhook-deliveries")).toEqual([]);
 });

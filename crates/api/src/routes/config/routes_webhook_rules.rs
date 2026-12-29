@@ -249,12 +249,7 @@ pub(crate) async fn list_webhook_rule_deliveries(
     Ok(Json(
         state
             .repo
-            .list_webhook_rule_deliveries(
-                limit_or_default(query.limit),
-                query.rule_id,
-                query.event_kind.as_deref(),
-                query.status.as_deref(),
-            )
+            .query_webhook_rule_deliveries(&query, None)
             .await
             .map_err(ApiError::internal_mapper(
                 "webhook_rule_deliveries_unavailable",
@@ -500,6 +495,12 @@ fn validate_webhook_rule_dispatch_request(
 }
 
 fn validate_webhook_rule_delivery_query(query: &WebhookRuleDeliveryQuery) -> Result<(), ApiError> {
+    if query.offset.is_some_and(|offset| offset < 0) {
+        return Err(ApiError::bad_request("delivery_offset_invalid"));
+    }
+    if let Some(id) = &query.alert_id {
+        validate_required_text(id, 192, "fleet_alert_id_invalid")?;
+    }
     if let Some(limit) = query.limit {
         if !(1..=1000).contains(&limit) {
             return Err(ApiError::bad_request("webhook_rule_delivery_limit_invalid"));
@@ -572,6 +573,7 @@ fn validate_webhook_delivery_rotation_request(
 fn validate_webhook_rule_process_request(
     request: &WebhookRuleProcessRequest,
 ) -> Result<(), ApiError> {
+    crate::util::validate_delivery_selection(request.delivery_ids.as_deref(), request.limit)?;
     if !request.dry_run.unwrap_or(false) && !request.confirmed {
         return Err(ApiError::bad_request(
             "webhook_rule_delivery_process_confirmation_required",

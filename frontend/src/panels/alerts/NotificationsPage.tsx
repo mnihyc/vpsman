@@ -27,7 +27,7 @@ export function NotificationsPage() {
   const mayReadWebhooks = useMayReadWebhooks();
   const asked = notificationRoute(route.tab);
   const { part } = asked;
-  const sheet = permissions.manageAlerts
+  const sheet = permissions.manageNotifications
     ? asked.sheet
     : readOnlySheet(asked.sheet);
   const parts = (
@@ -38,6 +38,12 @@ export function NotificationsPage() {
       value={part}
     />
   );
+  if (!permissions.readNotifications)
+    return (
+      <Empty title="Your account cannot see notifications">
+        This page needs permission to read integrations.
+      </Empty>
+    );
   if (part === "webhooks") {
     return mayReadWebhooks ? (
       <WebhooksPart parts={parts} sheet={sheet} />

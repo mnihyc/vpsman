@@ -16,9 +16,9 @@ use vpsman_server_core::{enrich_webhook_job_output_context, operator_is_active_a
 use crate::{
     model::{AgentView, AuthContext},
     model_webhook_rules::{
-        WebhookRuleDeliveryCandidate, WebhookRuleDeliveryView, WebhookRuleDispatchRequest,
-        WebhookRuleDryRunRequest, WebhookRuleDryRunView, WebhookRuleProcessRequest,
-        WebhookRuleView,
+        WebhookRuleDeliveryCandidate, WebhookRuleDeliveryQuery, WebhookRuleDeliveryView,
+        WebhookRuleDispatchRequest, WebhookRuleDryRunRequest, WebhookRuleDryRunView,
+        WebhookRuleProcessRequest, WebhookRuleView,
     },
     repository::Repository,
     repository_webhook_rules::{dry_run_webhook_delivery, webhook_rule_revision_hash},
@@ -353,13 +353,23 @@ impl AppState {
             is_webhook_rule_delivery_process_status(status),
             "webhook rule delivery process status must be queued or failed"
         );
+        let limit = request
+            .limit
+            .unwrap_or(if request.delivery_ids.is_some() {
+                200
+            } else {
+                50
+            })
+            .clamp(1, 200);
         let deliveries = self
             .repo
-            .list_webhook_rule_deliveries(
-                request.limit.unwrap_or(50).clamp(1, 200),
-                None,
-                None,
-                Some(status),
+            .query_webhook_rule_deliveries(
+                &WebhookRuleDeliveryQuery {
+                    limit: Some(limit),
+                    status: Some(status.to_string()),
+                    ..Default::default()
+                },
+                request.delivery_ids.as_deref(),
             )
             .await?;
         let preview_hash = webhook_process_preview_hash(request, &deliveries)?;
@@ -386,7 +396,7 @@ impl AppState {
             let lease_id = Uuid::new_v4();
             let Some(delivery) = self
                 .repo
-                .claim_webhook_rule_delivery_for_process(delivery_id, lease_id, lease_secs)
+                .claim_webhook_rule_delivery_for_process(&requested_delivery, lease_id, lease_secs)
                 .await?
             else {
                 // The automatic oldest-first consumer owns this exact row (or
@@ -599,6 +609,7 @@ fn webhook_process_preview_hash(
         "version": 1,
         "kind": "webhook_rule_process",
         "request": {
+            "delivery_ids": request.delivery_ids,
             "limit": request.limit,
             "status": request.status,
         },

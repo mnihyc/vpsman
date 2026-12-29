@@ -705,6 +705,7 @@ export type FleetAlertNotificationDispatchRequest = {
 };
 
 export type FleetAlertNotificationProcessRequest = {
+  delivery_ids?: string[];
   limit?: number;
   status?: FleetAlertNotificationDeliveryProcessStatus | null;
   delivery_kind?: string | null;
@@ -797,6 +798,7 @@ export type WebhookRuleDispatchRequest = {
 };
 
 export type WebhookRuleProcessRequest = {
+  delivery_ids?: string[];
   limit?: number;
   status?: WebhookRuleDeliveryProcessStatus | null;
   dry_run?: boolean;

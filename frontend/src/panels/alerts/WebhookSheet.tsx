@@ -15,14 +15,11 @@ import { DEFAULT_WEBHOOK_BODY_TEMPLATE } from "../../webhookTemplate";
 import { formatTime } from "../../utils";
 import { timeWords } from "./checkWords";
 import { MessageRows } from "./MessageRows";
-import { messageLog } from "./messages";
 import { useOpenNotification } from "./notificationPart";
 import { SheetPart } from "./SheetPart";
 import type { WebhookActions } from "./useWebhookActions";
 import { readWebhookFilter } from "./webhookFilter";
 import { WebhookWhen } from "./WebhookWhen";
-
-const MESSAGES_SHOWN = 5;
 
 /** One webhook: when it sends, where to, and what became of it lately. */
 export function WebhookSheet({
@@ -117,13 +114,6 @@ export function WebhookSheet({
 }
 
 function WebhookDetail({ webhook }: { webhook: WebhookRuleRecord }) {
-  const { dashboard } = useConsole();
-  const messages = messageLog(
-    dashboard.webhookRuleDeliveries.filter(
-      (delivery) => delivery.rule_id === webhook.id,
-    ),
-    [],
-  ).slice(0, MESSAGES_SHOWN);
   const { topic } = readWebhookFilter(webhook.expression);
   return (
     <div className="alertDetail">
@@ -162,15 +152,7 @@ function WebhookDetail({ webhook }: { webhook: WebhookRuleRecord }) {
         ]}
       />
       <SheetPart title="Latest messages">
-        {messages.length > 0 ? (
-          <MessageRows messages={messages} />
-        ) : (
-          <p className="muted">
-            {dashboard.webhookRuleDeliveriesTruncated
-              ? "None in the newest part of the log."
-              : "Nothing was sent yet."}
-          </p>
-        )}
+        <MessageRows key={webhook.id} id={webhook.id} kind="webhook" />
       </SheetPart>
       <Disclosure label="Technical details">
         <div className="alertTechnical">

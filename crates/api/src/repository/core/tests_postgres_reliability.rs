@@ -29212,6 +29212,19 @@ async fn postgres_prepared_dashboard_overview_preserves_scoped_history_semantics
     let (_, headers) = postgres_operator_session(&db.repo, "snapshot-operator").await;
     let router = crate::routes::build_router(state.clone());
     let path=format!("/api/v1/dashboard/overview?scope_kind=clients&group_by=providers&start_unix={RANGE_START}&end_unix={RANGE_END}&all_groups=true");
+    let mut read_alert = Request::builder()
+        .method("GET")
+        .uri("/api/v1/fleet-alerts/dashboard-semantic-online");
+    *read_alert.headers_mut().unwrap() = headers.clone();
+    let result = router
+        .clone()
+        .oneshot(read_alert.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(result.status(), StatusCode::OK);
+    let alert: Value =
+        serde_json::from_slice(&to_bytes(result.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(alert["client_id"], "dashboard-semantic-online");
     let requested = vec![scoped[0].0, scoped[2].0, scoped[3].0, "retired"];
     let mut request = Request::builder().method("POST").uri(&path);
     *request.headers_mut().unwrap() = headers.clone();

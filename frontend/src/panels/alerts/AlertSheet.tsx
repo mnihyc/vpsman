@@ -43,9 +43,14 @@ import {
 import { alertTimeline } from "./alertTimeline";
 import { upperFirst } from "./checkWords";
 import { JobServers } from "./JobServers";
-import { messageLog } from "./messages";
+import { useDeliveryHistory } from "./useDeliveryHistory";
+import { useRecordById } from "../../hooks/useRecordById";
 import { SheetPart } from "./SheetPart";
-import { useAlert, useCurrentAlerts, useOperatorName } from "./useCurrentAlerts";
+import {
+  useAlert,
+  useCurrentAlerts,
+  useOperatorName,
+} from "./useCurrentAlerts";
 import { useAlertActions, type AlertActions } from "./useAlertActions";
 import "../../ui/pages/alerts.css";
 
@@ -65,7 +70,12 @@ export function AlertSheet({
   onClose: () => void;
 }) {
   const { dashboard } = useConsole();
-  const alert = useAlert(id, known);
+  const local = useAlert(id, known);
+  const remote = useRecordById<FleetAlertRecord>(
+    "/api/v1/fleet-alerts",
+    local ? null : id,
+  );
+  const alert = local ?? (remote.value?.id === id ? remote.value : null);
   const current = useCurrentAlerts();
   const choices = useMemo(
     () => (alert ? [...current, alert] : current),
@@ -98,7 +108,7 @@ export function AlertSheet({
             {actions.failure}
             <AlertDetail alert={alert} />
           </div>
-        ) : loading ? (
+        ) : loading || remote.loading ? (
           <LoadingRows label="Loading the alert" rows={4} />
         ) : (
           <Empty
@@ -109,7 +119,9 @@ export function AlertSheet({
             }
             title="This alert is not in the loaded lists"
           >
-            It may have ended a while ago. Look for it in the history.
+            {remote.error ??
+              "It may have ended a while ago. Look for it in the history."}
+            {remote.error && <Button onClick={remote.retry}>Retry</Button>}
           </Empty>
         )}
       </Sheet>
@@ -217,7 +229,8 @@ function MoreActions({
         },
         {
           label: "Copy link",
-          onSelect: () => void copyLink(href("Fleet", "alerts", { item: alert.id })),
+          onSelect: () =>
+            void copyLink(href("Fleet", "alerts", { item: alert.id })),
         },
       ]}
       label="More actions"
@@ -368,7 +381,11 @@ function Why({ alert }: { alert: FleetAlertRecord }) {
 const CAUSES = {
   backup: { label: "Open the backup", subpage: "requests", view: "Backups" },
   job: { label: "Open the job", subpage: "history", view: "Jobs" },
-  tunnel: { label: "Open the tunnel", subpage: "tunnel_plans", view: "Network" },
+  tunnel: {
+    label: "Open the tunnel",
+    subpage: "tunnel_plans",
+    view: "Network",
+  },
 } as const;
 
 /** What to look at next. The server itself is already linked in the header. */
@@ -386,23 +403,9 @@ function CauseLink({ alert }: { alert: FleetAlertRecord }) {
 }
 
 function Happened({ alert }: { alert: FleetAlertRecord }) {
-  const { dashboard } = useConsole();
   const operatorName = useOperatorName();
-  const {
-    fleetAlertNotifications,
-    fleetAlertNotificationsTruncated,
-    webhookRuleDeliveries,
-    webhookRuleDeliveriesTruncated,
-  } = dashboard;
-  const events = useMemo(
-    () =>
-      alertTimeline(
-        alert,
-        messageLog(webhookRuleDeliveries, fleetAlertNotifications),
-        operatorName,
-      ),
-    [alert, fleetAlertNotifications, operatorName, webhookRuleDeliveries],
-  );
+  const history = useDeliveryHistory({ kind: "alert", id: alert.id });
+  const events = alertTimeline(alert, history.messages, operatorName);
   if (events.length === 0) return null;
   const told = events.some((event) => event.message);
   return (
@@ -435,12 +438,37 @@ function Happened({ alert }: { alert: FleetAlertRecord }) {
           </li>
         ))}
       </ol>
-      {!told && (
+      {history.error && (
+        <Notice
+          tone="warn"
+          action={<Button onClick={history.refresh}>Retry</Button>}
+        >
+          {history.error}
+        </Notice>
+      )}
+      {history.loading && !told && (
+        <LoadingRows label="Loading deliveries" rows={1} />
+      )}
+      {history.more && (
+        <Button size="sm" disabled={history.loading} onClick={history.next}>
+          Show older messages
+        </Button>
+      )}
+      {!history.permitted ? (
         <p className="muted">
-          {webhookRuleDeliveriesTruncated || fleetAlertNotificationsTruncated
-            ? "No message about it among the newest 200."
-            : "No message about it in the log."}
+          Delivery history needs permission to read integrations.
         </p>
+      ) : !history.hooks ? (
+        <p className="muted">
+          Only manual sends are visible. Webhook history needs permission to
+          read jobs.
+        </p>
+      ) : (
+        !told &&
+        !history.loading &&
+        !history.error && (
+          <p className="muted">No retained message about this alert.</p>
+        )
       )}
     </SheetPart>
   );
@@ -470,7 +498,10 @@ function TechnicalDetails({ alert }: { alert: FleetAlertRecord }) {
               ),
             },
             { label: "Text", value: alert.detail },
-            { label: "State", value: <span className="code">{alert.status}</span> },
+            {
+              label: "State",
+              value: <span className="code">{alert.status}</span>,
+            },
             {
               label: "Repeat",
               value: alert.lifecycle?.trigger_generation ?? "–",

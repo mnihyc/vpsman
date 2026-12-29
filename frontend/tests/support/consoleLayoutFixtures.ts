@@ -8655,11 +8655,30 @@ export async function installConsoleApiMock(
           requests.fleetAlertNotificationChannels.push({ delete: channelId });
           return jsonResponse({ deleted: true, id: channelId });
         }
+        const deliveryHistory=(list:Record<string,unknown>[])=>{
+          const params=new URL(url,window.location.href).searchParams;
+          const rows=list.filter(item=>{
+            for(const column of ["rule_id","channel_id","status","delivery_id","alert_id"]){
+              const value=params.get(column);
+              if(value===null)continue;
+              const observed=column==="alert_id"&&item.rule_id?(item.payload as {alert?:{id?:string}})?.alert?.id:item[column==="delivery_id"?"id":column];
+              if(observed!==value)return false;
+            }
+            return true;
+          });
+          const start=Number(params.get("offset")??0);
+          return rows.slice(start,start+Number(params.get("limit")??100));
+        };
+        const singleAlert=pathname.match(/^\/api\/v1\/fleet-alerts\/([^/]+)$/);
+        if(singleAlert&&method==="GET"&&singleAlert[1]!=="export"){
+          const record=[...fleetAlertsFixture,...fleetAlertHistoryFixture].find(alert=>alert.id===decodeURIComponent(singleAlert[1]));
+          return record?jsonResponse(record):jsonResponse({error:"fleet_alert_not_found"},404);
+        }
         if (
           pathname === "/api/v1/fleet-alert-notifications" &&
           method === "GET"
         ) {
-          return jsonResponse(fleetAlertNotificationsFixture);
+          return jsonResponse(deliveryHistory(fleetAlertNotificationsFixture));
         }
         if (
           pathname === "/api/v1/fleet-alert-notifications/dispatch" &&
@@ -8685,13 +8704,14 @@ export async function installConsoleApiMock(
         ) {
           const body = (await readJsonBody(input, init)) as {
             dry_run?: boolean;
+            delivery_ids?:string[];
             status?: string | null;
           } | null;
           requests.fleetAlertNotificationProcesses.push(body);
           return jsonResponse(
             (fleetAlertNotificationsFixture as Array<Record<string, unknown>>)
               .filter(
-                (delivery) => delivery.status === (body?.status ?? "queued"),
+                (delivery) => delivery.status === (body?.status ?? "queued") && (!body?.delivery_ids||body.delivery_ids.includes(String(delivery.id))),
               )
               .map((delivery) => ({
                 ...delivery,
@@ -8856,7 +8876,7 @@ export async function installConsoleApiMock(
           return jsonResponse({ deleted: true, id: ruleId });
         }
         if (pathname === "/api/v1/webhook-deliveries" && method === "GET") {
-          return jsonResponse(webhookDeliveriesFixture);
+          return jsonResponse(deliveryHistory(webhookDeliveriesFixture));
         }
         if (
           pathname === "/api/v1/webhook-deliveries/process" &&
@@ -8864,13 +8884,14 @@ export async function installConsoleApiMock(
         ) {
           const body = (await readJsonBody(input, init)) as {
             dry_run?: boolean;
+            delivery_ids?:string[];
             status?: string | null;
           } | null;
           requests.webhookRuleProcesses.push(body);
           return jsonResponse(
             (webhookDeliveriesFixture as Array<Record<string, unknown>>)
               .filter(
-                (delivery) => delivery.status === (body?.status ?? "queued"),
+                (delivery) => delivery.status === (body?.status ?? "queued") && (!body?.delivery_ids||body.delivery_ids.includes(String(delivery.id))),
               )
               .map((delivery) => ({
                 ...delivery,
