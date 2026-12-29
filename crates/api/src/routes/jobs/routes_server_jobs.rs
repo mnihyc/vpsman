@@ -34,7 +34,7 @@ pub(crate) async fn preview_artifact_cleanup(
     Ok(Json(
         state
             .repo
-            .preview_artifact_cleanup(&request.expression, &domains)
+            .preview_artifact_cleanup(&request.expression, &domains, request.include_all)
             .await
             .map_err(artifact_cleanup_error)?,
     ))

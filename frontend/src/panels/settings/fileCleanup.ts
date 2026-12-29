@@ -115,7 +115,7 @@ function quoted(value: string): string {
 }
 
 export type CleanupCount = {
-  /** Files that will really be deleted. */
+  /** Files eligible for deletion at the time of this review. */
   deleted: number;
   /** Matching files that stay, because something still uses them. */
   kept: number;
@@ -131,8 +131,21 @@ export function cleanupCount(
   if (preview.matched_count === 0) return { deleted: 0, kept: 0 };
   const known =
     Boolean(preview.oldest_created_at && preview.newest_created_at) &&
+    (preview.deletable_bytes === undefined ||
+      (Number.isFinite(preview.deletable_bytes) &&
+        preview.deletable_bytes >= 0 &&
+        preview.deletable_bytes <= preview.matched_bytes)) &&
     typeof preview.retained_count === "number" &&
     typeof preview.reference_protected_count === "number" &&
+    [
+      preview.retained_count,
+      preview.reference_protected_count,
+      preview.in_progress_count ?? 0,
+    ].every((count) => Number.isSafeInteger(count) && count >= 0) &&
+    preview.retained_count +
+      preview.reference_protected_count +
+      (preview.in_progress_count ?? 0) ===
+      preview.matched_count &&
     ((preview.representative_objects?.length ?? 0) > 0 ||
       Boolean(preview.full_list_download_url));
   return known
@@ -214,10 +227,20 @@ export function cleanupResult(job: ServerJobRecord): string {
       return `${job.deleted_count.toLocaleString("en-US")} of ${matched} deleted so far`;
     case "canceled":
       return "Nothing deleted";
-    default:
-      return job.deleted_count === job.matched_count
-        ? `${fileCount(job.deleted_count)} deleted`
-        : `${job.deleted_count.toLocaleString("en-US")} of ${matched} deleted`;
+    default: {
+      if (job.deleted_count === job.matched_count)
+        return `${fileCount(job.deleted_count)} deleted`;
+      const meta = job.metadata;
+      const skipped =
+        meta && typeof meta === "object" && !Array.isArray(meta)
+          ? meta.skipped_count
+          : null;
+      const extra =
+        typeof skipped === "number" && skipped > 0
+          ? `, ${skipped.toLocaleString("en-US")} skipped`
+          : "";
+      return `${job.deleted_count.toLocaleString("en-US")} of ${matched} deleted${extra}`;
+    }
   }
 }
 

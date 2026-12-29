@@ -7,6 +7,9 @@ source "$ROOT_DIR/scripts/lib-smoke.sh"
 smoke_enter_root
 smoke_require_tools base64 curl docker grep jq python3 sha256sum shuf timeout
 smoke_build_binaries
+if [[ "${VPSMAN_SMOKE_SKIP_BUILD:-0}" != "1" ]]; then
+  cargo build -p vpsman-worker
+fi
 smoke_init_tmpdir "vpsman-live-backup"
 
 api_port="$(smoke_free_port)"
@@ -284,7 +287,36 @@ cmp -s "$selected_file" "$stored_selected_file"
 jq -e '[.[].action] | index("backup.requested_metadata_only") and index("backup.artifact_metadata_recorded")' \
   <<<"$audits_json" >/dev/null
 
-restore_archive="$artifact_file"
+# One approved cleanup may match unrelated files and linked archives.
+# Exercise the real worker, then restore from a fresh authenticated download.
+discard_file="$SMOKE_TMPDIR/discard.txt"
+printf 'obsolete transfer source\n' >"$discard_file"
+source_json="$(target/debug/vpsctl --api-url "$api_url" file-transfer-source-upload \
+  --source "$discard_file" --name discard.txt --confirmed)"
+source_key="$(jq -er '.object_key' <<<"$source_json")"
+test -f "$object_store_dir/$source_key"
+review_args=(--domains file_transfer,backup_artifact --expression 'artifact.status = "active"')
+review="$(target/debug/vpsctl --api-url "$api_url" artifact-cleanup-preview "${review_args[@]}" --include-all)"
+jq -e --arg key "$object_key" --argjson bytes "$(wc -c <"$discard_file")" '
+  .matched_count == 2 and .retained_count == 1 and .reference_protected_count == 1 and
+  .deletable_bytes == $bytes and
+  any(.representative_objects[]; .object_key == $key and .reference_protected)
+' <<<"$review" >/dev/null
+cleanup_job="$(target/debug/vpsctl --api-url "$api_url" artifact-cleanup-create "${review_args[@]}" \
+  --preview-hash "$(jq -er '.preview_hash' <<<"$review")" --confirmed)"
+VPSMAN_POSTGRES_URL="$postgres_url" VPSMAN_MIGRATIONS_DIR="$ROOT_DIR/migrations" \
+  VPSMAN_BACKUP_OBJECT_STORE_DIR="$object_store_dir" \
+  timeout 120s target/debug/vpsman-worker --once >"$SMOKE_TMPDIR/worker.log" 2>&1
+api_auth_get "/api/v1/server-jobs" | jq -e --arg job "$(jq -er '.id' <<<"$cleanup_job")" '
+  any(.[]; .id == $job and .status == "completed" and .deleted_count == 1 and .metadata.skipped_count == 1)
+' >/dev/null
+test ! -e "$object_store_dir/$source_key"
+api_auth_get "/api/v1/backup-artifacts" | jq -e --arg id "$artifact_id" '
+  any(.[]; .id == $id and .status == "active" and .content_available)
+' >/dev/null
+restore_archive="$SMOKE_TMPDIR/downloaded-archive.tar"
+api_auth_get "/api/v1/backups/$backup_request_id/artifact" >"$restore_archive"
+cmp -s "$artifact_file" "$restore_archive"
 restore_archive_remote="$SMOKE_TMPDIR/vpsman-restore-${backup_request_id}.tar"
 restore_upload_json="$(VPSMAN_SUPER_PASSWORD="$super_password" \
   target/debug/vpsctl --api-url "$api_url" file-transfer-upload \
@@ -492,5 +524,5 @@ jq -n \
     migration_restored_selected_file: $migration_restored_selected,
     staged_restore_archive: $restore_archive,
     selected_sha256_hex: $selected_sha,
-    checks: ["agent_plain_backup", "plain_tar_artifact_content", "auto_object_store_link", "artifact_metadata_link", "restore_run", "restore_rollback", "vty_restore_run", "migration_run_restore", "destination_receipt", "restore_history", "job_output_status", "audit"]
+    checks: ["agent_plain_backup", "plain_tar_artifact_content", "auto_object_store_link", "artifact_metadata_link", "mixed_cleanup_keeps_linked_archive", "restore_run", "restore_rollback", "vty_restore_run", "migration_run_restore", "destination_receipt", "restore_history", "job_output_status", "audit"]
   }'

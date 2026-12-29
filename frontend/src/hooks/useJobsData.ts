@@ -1606,7 +1606,7 @@ export function useJobsData(
   );
 
   const previewArtifactCleanup = useCallback(
-    async (expression: string, domains: string[]) => {
+    async (expression: string, domains: string[], includeAll = false) => {
       try {
         return await apiPostPreview<ArtifactCleanupPreviewRecord>(
           "/api/v1/server-jobs/artifact-cleanup/preview",
@@ -1614,6 +1614,7 @@ export function useJobsData(
           {
             expression,
             domains,
+            ...(includeAll && { include_all: true }),
           },
         );
       } catch (error) {

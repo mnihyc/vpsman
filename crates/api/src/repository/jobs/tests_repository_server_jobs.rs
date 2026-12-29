@@ -33,6 +33,7 @@ fn cleanup_preview_rejects_invalid_or_overflowing_size_totals() {
             "artifact.status = \"active\"".to_string(),
             &["job_output".to_string()],
             matched,
+            20,
         )
     };
 
@@ -83,6 +84,7 @@ fn cleanup_preview_includes_age_protection_and_representative_objects() {
         "artifact.status = \"active\"".to_string(),
         &["file_transfer".to_string(), "backup_artifact".to_string()],
         &matched,
+        20,
     )
     .unwrap();
 
@@ -97,6 +99,22 @@ fn cleanup_preview_includes_age_protection_and_representative_objects() {
         Some("2026-06-02T10:00:00Z")
     );
     assert_eq!(preview.retained_count, 1);
+    assert_eq!(preview.in_progress_count, 0);
+    assert_eq!(preview.deletable_bytes, 10);
+    let mut busy = matched.clone();
+    busy[1].status = "creating".into();
+    let changed =
+        cleanup_preview_from_matches(preview.expression.clone(), &preview.domains, &busy, 20)
+            .unwrap();
+    assert_eq!(
+        (
+            changed.retained_count,
+            changed.in_progress_count,
+            changed.deletable_bytes
+        ),
+        (0, 1, 0)
+    );
+    assert_ne!(preview.preview_hash, changed.preview_hash);
     assert_eq!(preview.reference_protected_count, 1);
     assert_eq!(preview.representative_objects.len(), 2);
     assert_eq!(

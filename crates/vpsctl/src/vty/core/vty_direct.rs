@@ -796,14 +796,14 @@ fn submit_server_jobs(api_url: &str, token: Option<&str>, command: &str) -> Resu
     while index < parts.len() {
         match parts[index] {
             "--limit" if index + 1 < parts.len() => {
-                limit = parts[index + 1].parse::<u16>()?.clamp(1, 200);
+                limit = parts[index + 1].parse::<u16>()?.clamp(1, 1000);
                 index += 2;
             }
             value if value.starts_with("--limit=") => {
                 limit = value
                     .trim_start_matches("--limit=")
                     .parse::<u16>()?
-                    .clamp(1, 200);
+                    .clamp(1, 1000);
                 index += 1;
             }
             _ => return Ok(server_jobs_usage()),
@@ -832,7 +832,7 @@ fn submit_artifact_cleanup_preview(
         api_url,
         "/api/v1/server-jobs/artifact-cleanup/preview",
         token,
-        &serde_json::json!({ "expression": expression, "domains": split_csv(&domains) }),
+        &serde_json::json!({ "expression": expression, "domains": split_csv(&domains), "include_all":has_flag(&parts, "--include-all") }),
     )
 }
 
@@ -1041,11 +1041,11 @@ fn history_retention_prune_usage() -> String {
 }
 
 fn server_jobs_usage() -> String {
-    "usage: server-jobs [--limit <1-200>]".to_string()
+    "usage: server-jobs [--limit <1-1000>]".to_string()
 }
 
 fn artifact_cleanup_preview_usage() -> String {
-    "usage: artifact-cleanup-preview --expression <expr> --domains <job_output,file_transfer,backup_artifact>".to_string()
+    "usage: artifact-cleanup-preview --expression <expr> --domains <job_output,file_transfer,backup_artifact> [--include-all]".to_string()
 }
 
 fn artifact_cleanup_create_usage() -> String {

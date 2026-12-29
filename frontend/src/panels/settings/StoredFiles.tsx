@@ -255,18 +255,26 @@ function CleanupAnswer({
       </h3>
       <Facts
         items={[
-          ...(count.kept > 0
-            ? [
-                {
-                  label: "Match",
-                  value: `${fileCount(preview.matched_count)}, ${formatBytes(preview.matched_bytes)}`,
-                },
-                {
-                  label: "Kept",
-                  value: `${fileCount(count.kept)}, still used by the backup history`,
-                },
-              ]
-            : [{ label: "Size", value: formatBytes(preview.matched_bytes) }]),
+          (count.kept > 0 || !!preview.in_progress_count) && {
+            label: "Matched",
+            value: `${fileCount(preview.matched_count)}, ${formatBytes(preview.matched_bytes)}`,
+          },
+          count.deleted > 0 &&
+            (preview.deletable_bytes != null ||
+              count.deleted === preview.matched_count) && {
+              label: "To free",
+              value: formatBytes(
+                preview.deletable_bytes ?? preview.matched_bytes,
+              ),
+            },
+          count.kept > 0 && {
+            label: "Kept",
+            value: `${fileCount(count.kept)}, still used by the backup history`,
+          },
+          !!preview.in_progress_count && {
+            label: "In progress",
+            value: `${fileCount(preview.in_progress_count)} in another operation, skipped`,
+          },
           { label: "Stored", value: storedBetween(preview) },
         ]}
       />
@@ -295,8 +303,12 @@ function CleanupAnswer({
                 <tr key={`${file.domain}:${file.object_key}`}>
                   <td>
                     <code>{file.object_key}</code>
-                    {file.reference_protected && (
+                    {file.reference_protected ? (
                       <span className="muted"> stays, still used</span>
+                    ) : (
+                      file.reason && (
+                        <span className="muted"> · {file.reason}</span>
+                      )
                     )}
                   </td>
                   <td>{fileTypeLabel(file.domain)}</td>
@@ -323,13 +335,16 @@ function CleanupAnswer({
           ]}
         />
       </LazyDetails>
-      {count.deleted > 0 && (
-        <div>
+      <div className="btnRow">
+        {count.deleted > 0 && (
           <Button onClick={cleanup.remove} variant="danger">
             Delete {fileCount(count.deleted)}
           </Button>
-        </div>
-      )}
+        )}
+        <Button busy={cleanup.exporting} onClick={cleanup.exportReview}>
+          Download full list
+        </Button>
+      </div>
     </div>
   );
 }

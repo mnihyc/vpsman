@@ -262,8 +262,15 @@ pub(crate) fn dispatch(ctx: &CommandContext, command: Command) -> Result<Option<
         Command::ArtifactCleanupPreview {
             expression,
             domains,
+            include_all,
         } => {
-            commands_jobs::artifact_cleanup_preview(api_url, token, expression, domains)?;
+            commands_jobs::artifact_cleanup_preview(
+                api_url,
+                token,
+                expression,
+                domains,
+                include_all,
+            )?;
             Ok(None)
         }
         Command::ArtifactCleanupCreate {

@@ -144,6 +144,10 @@ test("does not offer to delete by an incomplete answer", () => {
     { oldest_created_at: null },
     { newest_created_at: undefined },
     { retained_count: null },
+    { retained_count: 4 },
+    { retained_count: -1 },
+    { deletable_bytes: 4200 },
+    { in_progress_count: 1 },
     { reference_protected_count: undefined },
     { representative_objects: [] },
   ]) {

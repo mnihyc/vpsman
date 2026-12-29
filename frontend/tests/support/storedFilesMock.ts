@@ -151,6 +151,8 @@ export async function installStoredFilesMock(page: Page) {
       expression: question.expression.trim(),
       full_list_download_url: null,
       matched_bytes: bytes(matched),
+      deletable_bytes: bytes(matched) - bytes(kept),
+      in_progress_count: 0,
       matched_count: matched.length,
       newest_created_at: matched.at(-1)?.created_at ?? null,
       oldest_created_at: matched[0]?.created_at ?? null,

@@ -140,6 +140,16 @@ Manual artifact jobs and history cleanup use the general store. For a
 preview or one-off cleanup, use **Clean up old backups** in the console
 or the explicit API, CLI or VTY prune action.
 
+**Settings > Maintenance > Stored files** lists protected archives alongside
+other matches. **To free** counts bytes eligible for deletion. **Download
+full list** saves the complete review, including exclusions. In the CLI or
+VTY, use `artifact-cleanup-preview --include-all` with the same expression
+and domains. If eligibility,
+size or identity changes before submission, check the selection again.
+An archive linked to a backup request stays available to Restore, even when
+the same job removes unrelated files. The worker checks for new references
+as well. The history shows skipped files and actual bytes freed.
+
 ## Request And Run A Backup
 
 Create a metadata request:

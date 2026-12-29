@@ -779,6 +779,9 @@ pub(crate) enum Command {
         limit: u16,
     },
     ArtifactCleanupPreview {
+        /// List every match, including protected files, instead of the oldest 20.
+        #[arg(long)]
+        include_all: bool,
         #[arg(long)]
         expression: String,
         #[arg(long, value_delimiter = ',', required = true)]

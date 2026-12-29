@@ -2069,6 +2069,8 @@ export type ArtifactCleanupPreviewRecord = {
   newest_created_at?: string | null;
   retained_count?: number | null;
   reference_protected_count?: number | null;
+  deletable_bytes?: number;
+  in_progress_count?: number;
   representative_objects?: Array<{
     id?: string | null;
     domain: string;

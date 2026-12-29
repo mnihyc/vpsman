@@ -591,7 +591,7 @@ pub(crate) fn server_jobs(api_url: &str, token: Option<&str>, limit: u16) -> Res
         "{}",
         http_get(
             api_url,
-            &format!("/api/v1/server-jobs?limit={}", limit.clamp(1, 200)),
+            &format!("/api/v1/server-jobs?limit={}", limit.clamp(1, 1000)),
             token,
         )?
     );
@@ -603,6 +603,7 @@ pub(crate) fn artifact_cleanup_preview(
     token: Option<&str>,
     expression: String,
     domains: Vec<String>,
+    include_all: bool,
 ) -> Result<()> {
     println!(
         "{}",
@@ -611,6 +612,7 @@ pub(crate) fn artifact_cleanup_preview(
             "/api/v1/server-jobs/artifact-cleanup/preview",
             token,
             &serde_json::json!({
+                "include_all":include_all,
                 "expression": expression,
                 "domains": domains,
             }),

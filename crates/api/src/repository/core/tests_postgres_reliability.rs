@@ -44314,6 +44314,7 @@ async fn postgres_artifact_cleanup_job_persists_reviewed_artifact_identity() {
         .preview_artifact_cleanup(
             r#"artifact.created_at >= "2026-11-29T00:00:00Z""#,
             &["job_output".to_string()],
+            false,
         )
         .await
         .unwrap();
@@ -44323,6 +44324,7 @@ async fn postgres_artifact_cleanup_job_persists_reviewed_artifact_identity() {
         .preview_artifact_cleanup(
             r#"artifact.domain = "job_output" && artifact.created_at < "2026-11-29T00:00:00Z""#,
             &["job_output".to_string()],
+            false,
         )
         .await
         .unwrap();

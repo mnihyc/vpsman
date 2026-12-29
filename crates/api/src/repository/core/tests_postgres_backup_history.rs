@@ -656,3 +656,138 @@ async fn postgres_backup_history_restores_page_targets_and_only_disclose_authori
     );
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn postgres_backup_history_freezes_protection_and_repairs_only_exact_manual_receipts() {
+    let Some(db) = PgReliabilityTestDb::maybe_new().await else {
+        return;
+    };
+    let client = "protected-archives";
+    insert_client(&db.pool, client, None).await;
+    let operator = postgres_network_operator(&db.repo).await;
+    let mut files = Vec::new();
+    for suffix in ["original", "other", "different-content", "changed-receipt"] {
+        let request_id = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO backup_requests(id,client_id,status,payload_hash,command_scope)
+          VALUES ($1,$2,'requested_metadata_only','payload','backup')",
+        )
+        .bind(request_id)
+        .bind(client)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+        let request = db
+            .repo
+            .find_backup_request(request_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let upload = RecordBackupArtifactMetadataRequest {
+            object_key: format!("backups/{client}/{suffix}.tar"),
+            sha256_hex: "ac".repeat(32),
+            size_bytes: 4096,
+            confirmed: true,
+        };
+        files.push(
+            db.repo
+                .record_backup_artifact_metadata(
+                    &request,
+                    Uuid::new_v4(),
+                    &upload,
+                    None,
+                    None,
+                    &operator,
+                )
+                .await
+                .unwrap(),
+        );
+    }
+    let kinds = vec!["backup_artifact".to_string()];
+    let review = db
+        .repo
+        .preview_artifact_cleanup("artifact.status = active", &kinds, false)
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            review.matched_count,
+            review.reference_protected_count,
+            review.retained_count,
+            review.deletable_bytes
+        ),
+        (4, 4, 0, 0)
+    );
+    // Unlink only the last file. The same names, hashes and byte counts no
+    // longer describe the same set of deletions.
+    sqlx::query("UPDATE backup_requests SET artifact_id=NULL,status='requested_metadata_only' WHERE artifact_id=$1")
+        .bind(files[3].id).execute(&db.pool).await.unwrap();
+    let changed = db
+        .repo
+        .create_artifact_cleanup_job(&review.expression, &kinds, &review.preview_hash, &operator)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        changed.to_string(),
+        "artifact_cleanup_preview_hash_mismatch"
+    );
+    let mixed = db
+        .repo
+        .preview_artifact_cleanup(&review.expression, &kinds, true)
+        .await
+        .unwrap();
+    assert_eq!((mixed.retained_count, mixed.deletable_bytes), (1, 4096));
+    let job = db
+        .repo
+        .create_artifact_cleanup_job(&mixed.expression, &kinds, &mixed.preview_hash, &operator)
+        .await
+        .unwrap();
+    let outcomes:(i64,i64)=sqlx::query_as(
+        "SELECT count(*) FILTER(WHERE outcome='skipped' AND outcome_reason='backup_reference_protected'),
+            count(*) FILTER(WHERE outcome='pending' AND object_key=$2)
+         FROM server_job_artifact_cleanup_targets WHERE server_job_id=$1"
+    ).bind(job.id).bind(&files[3].object_key).fetch_one(&db.pool).await.unwrap();
+    assert_eq!(outcomes, (3, 1));
+
+    // Reproduce records made by the legacy tombstoning transaction. Reject a
+    // different reason, a replaced file and a lost reference.
+    sqlx::query("WITH hidden AS (
+        UPDATE server_artifacts SET status='tombstoned',tombstoned_at=now()
+        WHERE domain='backup_artifact' RETURNING id,object_key)
+        UPDATE server_job_artifact_cleanup_targets t SET outcome='tombstoned',processed_at=now(),
+            outcome_reason=CASE WHEN h.object_key=$1 THEN 'unrelated' ELSE 'backup_reference_protected' END
+        FROM hidden h WHERE t.artifact_id=h.id")
+        .bind(&files[1].object_key).execute(&db.pool).await.unwrap();
+    sqlx::query("UPDATE backup_artifacts SET sha256_hex=repeat('ab',32) WHERE id=$1")
+        .bind(files[2].id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let repair = include_str!("../../../../../migrations/0036_protected_archive_cleanup.sql");
+    assert_eq!(
+        sqlx::query(repair)
+            .execute(&db.pool)
+            .await
+            .unwrap()
+            .rows_affected(),
+        1
+    );
+    assert_eq!(
+        sqlx::query(repair)
+            .execute(&db.pool)
+            .await
+            .unwrap()
+            .rows_affected(),
+        0
+    );
+    for (i, file) in files.iter().enumerate() {
+        let after = db
+            .repo
+            .find_backup_artifact(file.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(after.content_available, i == 0);
+    }
+    db.cleanup().await;
+}

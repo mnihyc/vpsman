@@ -72,3 +72,37 @@ async fn postgres_inventory_pages_keep_older_rollbacks_and_cancelable_cleanup_jo
     assert!(jobs(page).await.is_err());
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn postgres_cleanup_full_list_covers_all_matches_using_the_same_review() {
+    let Some(db) = PgReliabilityTestDb::maybe_new().await else {
+        return;
+    };
+    let (_, headers) = postgres_operator_session(&db.repo, "review-reader").await;
+    sqlx::query(
+        "INSERT INTO server_artifacts(id,domain,object_key,sha256_hex,size_bytes)
+        SELECT md5('outputs-'||n)::uuid,'job_output','job-outputs/'||n,repeat('ad',32),42
+        FROM generate_series(1,205) n",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let preview = |include_all| {
+        crate::routes_server_jobs::preview_artifact_cleanup(
+            State(postgres_app_state(&db)),
+            headers.clone(),
+            Json(crate::model::ArtifactCleanupPreviewRequest {
+                domains: vec!["job_output".into()],
+                expression: "artifact.status = active".into(),
+                include_all,
+            }),
+        )
+    };
+    let Json(short) = preview(false).await.unwrap();
+    let Json(full) = preview(true).await.unwrap();
+    assert_eq!(full.preview_hash, short.preview_hash);
+    assert_eq!(short.representative_objects.len(), 20);
+    assert_eq!(full.representative_objects.len(), 205);
+    assert_eq!(full.deletable_bytes, 205 * 42);
+    db.cleanup().await;
+}

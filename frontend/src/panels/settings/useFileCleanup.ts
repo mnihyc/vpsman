@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useConfirm } from "../../console/confirm";
 import { useConsole } from "../../console/ConsoleContext";
 import type { ArtifactCleanupPreviewRecord } from "../../types";
+import { saveBlob } from "../../saveBlob";
 import { toast } from "../../ui/display";
 import {
   answersQuestion,
@@ -24,6 +25,7 @@ export function useFileCleanup() {
     null,
   );
   const [checking, setChecking] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const run = useRef(0);
   useEffect(
@@ -37,6 +39,7 @@ export function useFileCleanup() {
   function forget() {
     run.current += 1;
     setChecking(false);
+    setExporting(false);
     setPreview(null);
     setError(null);
   }
@@ -69,6 +72,45 @@ export function useFileCleanup() {
     }
   }
 
+  async function exportReview() {
+    if (!preview || exporting) return;
+    const current = run.current;
+    setExporting(true);
+    setError(null);
+    try {
+      const review =
+        preview.representative_objects?.length === preview.matched_count
+          ? preview
+          : await dashboard.previewArtifactCleanup(
+              preview.expression,
+              preview.domains,
+              true,
+            );
+      if (current !== run.current) return;
+      if (
+        review.preview_hash !== preview.preview_hash ||
+        !answersQuestion(review, preview.expression, preview.domains)
+      ) {
+        setPreview(null);
+        throw new Error(
+          "The matching files changed. Check again before downloading the list.",
+        );
+      }
+      if (review.representative_objects?.length !== preview.matched_count)
+        throw new Error("The control plane did not return the full file list.");
+      saveBlob(
+        new Blob([JSON.stringify(review, null, 2)], {
+          type: "application/json",
+        }),
+        `cleanup-${preview.preview_hash.slice(0, 12)}.json`,
+      );
+    } catch (failure) {
+      if (current === run.current) setError(cleanupRefusal(failure));
+    } finally {
+      if (current === run.current) setExporting(false);
+    }
+  }
+
   async function remove() {
     const count = preview && cleanupCount(preview);
     if (!preview || !count || count.deleted === 0) return;
@@ -96,7 +138,10 @@ export function useFileCleanup() {
     });
     if (!deleted) return;
     forget();
-    toast({ detail: "You can follow it below.", title: `Deleting ${what}` });
+    toast({
+      detail: "Follow progress below.",
+      title: `Clean-up queued for ${what}`,
+    });
   }
 
   return {
@@ -105,6 +150,8 @@ export function useFileCleanup() {
     checking,
     choice,
     error,
+    exporting,
+    exportReview: () => void exportReview(),
     preview,
     remove: () => void remove(),
   };

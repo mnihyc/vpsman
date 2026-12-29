@@ -4125,7 +4125,20 @@ async fn apply_artifact_cleanup_candidate(
         && backup_artifact_is_referenced(pool, candidate.backup_artifact_id, &candidate.object_key)
             .await?
     {
-        return tombstone_server_artifact(pool, job, candidate, "backup_reference_protected").await;
+        // The archive must stay usable in Restore. A tombstone would hide
+        // it from both the reader and the backup plan's retention worker.
+        ensure!(
+            mark_artifact_cleanup_target_outcome(
+                pool,
+                job,
+                candidate.id,
+                "skipped",
+                "backup_reference_protected"
+            )
+            .await?,
+            "artifact cleanup ownership lost while keeping a referenced archive"
+        );
+        return Ok(());
     }
     if !matches!(
         candidate.domain.as_str(),

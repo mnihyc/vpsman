@@ -322,10 +322,26 @@ test("old files are shown first and deleted exactly as shown", async ({
   await expect(
     page.getByRole("heading", { name: "5 files would be deleted" }),
   ).toBeVisible();
-  await expect(page.getByText("1 file, still used by the backup history")).toBeVisible();
-  await expect(page.getByRole("row", { name: /backups\/762d35\/8\.tar/ })).toContainText(
-    "stays, still used",
-  );
+  await expect(
+    page.getByText("1 file, still used by the backup history"),
+  ).toBeVisible();
+  await expect(page.getByText("To free", { exact: true })).toBeVisible();
+  const transfer = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download full list" }).click();
+  const download = await transfer;
+  expect(download.suggestedFilename()).toMatch(/^cleanup-.*\.json$/);
+  let snapshot = "";
+  for await (const bytes of await download.createReadStream())
+    snapshot += bytes.toString();
+  expect(JSON.parse(snapshot)).toMatchObject({
+    preview_hash: preview.preview_hash,
+    reference_protected_count: 1,
+    matched_count: 6,
+  });
+  expect(JSON.parse(snapshot).representative_objects).toHaveLength(6);
+  await expect(
+    page.getByRole("row", { name: /backups\/762d35\/8\.tar/ }),
+  ).toContainText("stays, still used");
 
   await deletion(page).click();
   const dialog = page.getByRole("dialog", { name: "Delete 5 files?" });
@@ -350,7 +366,9 @@ test("old files are shown first and deleted exactly as shown", async ({
   await expect(deletion(page)).toHaveCount(0);
   const [job] = [page.getByRole("row", { name: /Transferred files/ })];
   await expect(job).toContainText("6 files to check");
-  await expect(job).toContainText("5 of 6 files deleted", { timeout: 20_000 });
+  await expect(job).toContainText("5 of 6 files deleted, 1 skipped", {
+    timeout: 20_000,
+  });
   await job.click();
   await expect(page.getByRole("dialog", { name: "Clean-up" })).toContainText(
     "Finished",
@@ -409,7 +427,57 @@ test("an answer to an older question is never used", async ({ page }) => {
   await expect(deletion(page)).toHaveCount(0);
 });
 
-test("files that changed since the answer are not deleted", async ({ page }) => {
+test("a full export rechecks the reviewed exclusions and rejects a changed answer", async ({
+  page,
+}) => {
+  await openConsoleAt(page, FILES);
+  const items = Array.from({ length: 25 }, (_, i) => ({
+    domain: "job_output",
+    id: String(i),
+    object_key: `archive/${i}.txt`,
+    status: "active",
+    created_at: "2026-03-01T10:00:00Z",
+    size_bytes: 10,
+    reference_protected: false,
+  }));
+  let changed = false;
+  await page.route(/artifact-cleanup\/preview$/, async (route) => {
+    const { expression, domains, include_all } = route.request().postDataJSON();
+    await route.fulfill({
+      json: {
+        expression,
+        domains,
+        matched_bytes: 250,
+        matched_count: 25,
+        retained_count: 25,
+        reference_protected_count: 0,
+        oldest_created_at: items[0].created_at,
+        newest_created_at: items[0].created_at,
+        preview_hash: changed ? "b".repeat(64) : "a".repeat(64),
+        representative_objects: include_all ? items : items.slice(0, 20),
+      },
+    });
+  });
+  await ask(page).click();
+  const button = page.getByRole("button", { name: "Download full list" });
+  const transfer = page.waitForEvent("download");
+  await button.click();
+  const download = await transfer;
+  let text = "";
+  for await (const chunk of await download.createReadStream())
+    text += chunk.toString();
+  expect(JSON.parse(text).representative_objects).toEqual(items);
+  changed = true;
+  await button.click();
+  await expect(
+    page.getByText("The matching files changed.", { exact: false }),
+  ).toBeVisible();
+  await expect(deletion(page)).toHaveCount(0);
+});
+
+test("files that changed since the answer are not deleted", async ({
+  page,
+}) => {
   await openConsoleAt(page, FILES);
   await ask(page).click();
   await deletion(page).click();

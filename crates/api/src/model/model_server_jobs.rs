@@ -4,6 +4,9 @@ use uuid::Uuid;
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct ArtifactCleanupPreviewRequest {
     pub(crate) expression: String,
+    /// Full file list on demand, still bounded by the manual review limit.
+    #[serde(default)]
+    pub(crate) include_all: bool,
     #[serde(default)]
     pub(crate) domains: Vec<String>,
 }
@@ -19,6 +22,8 @@ pub(crate) struct ArtifactCleanupPreviewView {
     pub(crate) newest_created_at: Option<String>,
     pub(crate) retained_count: i64,
     pub(crate) reference_protected_count: i64,
+    pub(crate) in_progress_count: i64,
+    pub(crate) deletable_bytes: i64,
     pub(crate) representative_objects: Vec<ArtifactCleanupPreviewObjectView>,
     pub(crate) full_list_download_url: Option<String>,
 }

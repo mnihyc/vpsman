@@ -586,3 +586,61 @@ async fn one_shot_cleanup_finishes_new_and_recovered_jobs_without_another_worker
     pool.close().await;
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn manual_cleanup_keeps_referenced_backups_downloadable_in_legacy_queues() {
+    use crate::{test_support::PgWorkerTestDb, CleanupConsumer};
+    use vpsman_object_store::BackupObjectStore;
+    let Some(db) = PgWorkerTestDb::maybe_new().await else {
+        return;
+    };
+    // This job was queued before a worker could tell whether the review
+    // already protected the file. The reference is authoritative at execution.
+    sqlx::raw_sql(r#"
+        INSERT INTO operators(id,username,password_hash,status,role,scopes)
+        VALUES(md5('owner')::uuid,'backup-owner','fixture','active','operator','["backups:write"]');
+        INSERT INTO clients(id,display_name,public_key,status)
+        VALUES ('protected','protected',decode('','hex'),'online');
+        INSERT INTO backup_artifacts(id,client_id,object_key,sha256_hex,size_bytes)
+        VALUES (md5('backup')::uuid,'protected','backups/protected/archive.tar',repeat('cd',32),10);
+        INSERT INTO backup_requests(id,client_id,status,payload_hash,command_scope,artifact_id)
+        VALUES (md5('request')::uuid,'protected','artifact_metadata_recorded','payload','backup',md5('backup')::uuid);
+        INSERT INTO server_artifacts(id,domain,object_key,sha256_hex,size_bytes,backup_artifact_id,backup_request_id)
+        SELECT md5('registry')::uuid,'backup_artifact',object_key,sha256_hex,size_bytes,id,md5('request')::uuid FROM backup_artifacts;
+        INSERT INTO server_jobs(id,job_type,status,created_by,metadata,matched_count,matched_bytes)
+        VALUES(md5('job')::uuid,'artifact_cleanup','queued',md5('owner')::uuid,'{"domains":["backup_artifact"]}',1,10);
+        INSERT INTO server_job_artifact_cleanup_targets(server_job_id,artifact_id,domain,object_key,sha256_hex,size_bytes,status_at_review)
+        SELECT md5('job')::uuid,id,domain,object_key,sha256_hex,size_bytes,status FROM server_artifacts;
+    "#).execute(&db.pool).await.unwrap();
+    let store =
+        BackupObjectStore::filesystem(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()))
+            .unwrap();
+    let result = crate::process_artifact_cleanup_jobs(&db.pool, CleanupConsumer::Inline(&store))
+        .await
+        .unwrap();
+    assert_eq!(result.jobs, 1);
+    let status: (String, String, String) = sqlx::query_as(
+        "SELECT a.status,t.outcome,t.outcome_reason FROM server_artifacts a
+          JOIN server_job_artifact_cleanup_targets t ON t.artifact_id=a.id",
+    )
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        status,
+        (
+            "active".into(),
+            "skipped".into(),
+            "backup_reference_protected".into()
+        )
+    );
+    assert_eq!(
+        (
+            result.deleted_rows,
+            result.tombstoned_rows,
+            result.skipped_rows
+        ),
+        (0, 0, 1)
+    );
+    db.cleanup().await;
+}

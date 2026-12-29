@@ -225,9 +225,15 @@ impl Repository {
         &self,
         expression: &str,
         domains: &[String],
+        include_all: bool,
     ) -> Result<ArtifactCleanupPreviewView> {
+        let limit = if include_all {
+            MAX_ARTIFACT_CLEANUP_REVIEWED_TARGETS
+        } else {
+            20
+        };
         let (preview, _) = self
-            .artifact_cleanup_preview_matches(expression, domains)
+            .artifact_cleanup_preview_matches(expression, domains, limit)
             .await?;
         Ok(preview)
     }
@@ -236,6 +242,7 @@ impl Repository {
         &self,
         expression: &str,
         domains: &[String],
+        examples: usize,
     ) -> Result<(
         ArtifactCleanupPreviewView,
         Vec<ServerArtifactCleanupCandidate>,
@@ -245,7 +252,7 @@ impl Repository {
         let matched = self
             .artifact_cleanup_matches(domains, parsed.as_ref())
             .await?;
-        let preview = cleanup_preview_from_matches(expression, domains, &matched)?;
+        let preview = cleanup_preview_from_matches(expression, domains, &matched, examples)?;
         Ok((preview, matched))
     }
 
@@ -257,7 +264,7 @@ impl Repository {
         operator: &AuthContext,
     ) -> Result<ServerJobView> {
         let (preview, matched_artifacts) = self
-            .artifact_cleanup_preview_matches(expression, domains)
+            .artifact_cleanup_preview_matches(expression, domains, 0)
             .await?;
         ensure!(
             preview.preview_hash == preview_hash,
@@ -308,7 +315,11 @@ impl Repository {
                 .bind(preview.matched_count)
                 .bind(preview.matched_bytes)
                 .bind(operator.operator.id)
-                .bind(json!({ "domains": preview.domains }))
+                .bind(json!({
+                    "domains": preview.domains,
+                    "reference_protected_count": preview.reference_protected_count,
+                    "in_progress_count": preview.in_progress_count,
+                }))
                 .fetch_one(&mut *tx)
                 .await?;
                 let artifact_ids = matched_artifacts
@@ -331,6 +342,12 @@ impl Repository {
                     .iter()
                     .map(|artifact| artifact.size_bytes)
                     .collect::<Vec<_>>();
+                // Record the exclusions in the same commit as the review.
+                // Losing a reference later cannot enlarge the approved set.
+                let exclusions = matched_artifacts
+                    .iter()
+                    .map(cleanup_exclusion)
+                    .collect::<Vec<_>>();
                 let artifact_statuses = matched_artifacts
                     .iter()
                     .map(|artifact| artifact.status.clone())
@@ -344,7 +361,10 @@ impl Repository {
                         object_key,
                         sha256_hex,
                         size_bytes,
-                        status_at_review
+                        status_at_review,
+                        outcome,
+                        outcome_reason,
+                        processed_at
                     )
                     SELECT
                         $1,
@@ -353,14 +373,18 @@ impl Repository {
                         target.object_key,
                         target.sha256_hex,
                         target.size_bytes,
-                        target.status_at_review
+                        target.status_at_review,
+                        CASE WHEN target.exclusion IS NULL THEN 'pending' ELSE 'skipped' END,
+                        target.exclusion,
+                        CASE WHEN target.exclusion IS NOT NULL THEN now() END
                     FROM unnest(
                         $2::uuid[],
                         $3::text[],
                         $4::text[],
                         $5::text[],
                         $6::bigint[],
-                        $7::text[]
+                        $7::text[],
+                        $8::text[]
                     ) WITH ORDINALITY AS target(
                         artifact_id,
                         domain,
@@ -368,6 +392,7 @@ impl Repository {
                         sha256_hex,
                         size_bytes,
                         status_at_review,
+                        exclusion,
                         input_order
                     )
                     ORDER BY target.input_order
@@ -380,6 +405,7 @@ impl Repository {
                 .bind(&artifact_sha256)
                 .bind(&artifact_sizes)
                 .bind(&artifact_statuses)
+                .bind(&exclusions)
                 .execute(&mut *tx)
                 .await?;
                 tx.commit().await?;
@@ -765,10 +791,21 @@ fn ensure_artifact_cleanup_match_capacity(current: usize) -> Result<()> {
     Ok(())
 }
 
+fn cleanup_exclusion(artifact: &ServerArtifactCleanupCandidate) -> Option<&'static str> {
+    if artifact.reference_protected {
+        Some("backup_reference_protected")
+    } else if !matches!(artifact.status.as_str(), "active" | "delete_failed") {
+        Some("artifact_operation_in_progress")
+    } else {
+        None
+    }
+}
+
 fn cleanup_preview_from_matches(
     expression: String,
     domains: &[String],
     matched: &[ServerArtifactCleanupCandidate],
+    examples: usize,
 ) -> Result<ArtifactCleanupPreviewView> {
     let matched_count = i64::try_from(matched.len())
         .context("artifact_cleanup_review_numeric_invalid: matched count overflow")?;
@@ -789,8 +826,18 @@ fn cleanup_preview_from_matches(
         .iter()
         .filter(|candidate| candidate.reference_protected)
         .count() as i64;
-    let retained_count = matched_count - reference_protected_count;
-    let mut chronological = matched.to_vec();
+    let retained_count = matched
+        .iter()
+        .filter(|item| cleanup_exclusion(item).is_none())
+        .count() as i64;
+    let in_progress_count = matched_count - reference_protected_count - retained_count;
+    // The full nonnegative byte sum above has already been checked.
+    let deletable_bytes = matched
+        .iter()
+        .filter(|item| cleanup_exclusion(item).is_none())
+        .map(|item| item.size_bytes)
+        .sum();
+    let mut chronological = matched.iter().collect::<Vec<_>>();
     chronological.sort_by(|left, right| {
         left.created_at
             .cmp(&right.created_at)
@@ -805,7 +852,7 @@ fn cleanup_preview_from_matches(
         .map(|candidate| candidate.created_at.clone());
     let representative_objects = chronological
         .iter()
-        .take(20)
+        .take(examples)
         .map(|candidate| ArtifactCleanupPreviewObjectView {
             id: candidate.id,
             domain: candidate.domain.clone(),
@@ -814,23 +861,33 @@ fn cleanup_preview_from_matches(
             status: candidate.status.clone(),
             created_at: candidate.created_at.clone(),
             reference_protected: candidate.reference_protected,
-            reason: candidate
-                .reference_protected
-                .then(|| "Reference protected by backup request".to_string()),
+            reason: cleanup_exclusion(candidate).map(|_| {
+                if candidate.reference_protected {
+                    "Reference protected by backup request".to_string()
+                } else {
+                    "Another operation is in progress".to_string()
+                }
+            }),
         })
         .collect();
+    // A changed status, size or protection decision changes the request
+    // even if every object name and digest remained the same.
     let mut identity = matched
         .iter()
         .map(|candidate| {
-            format!(
-                "{}:{}:{}:{}",
-                candidate.id, candidate.domain, candidate.object_key, candidate.sha256_hex
+            (
+                candidate.id,
+                &candidate.domain,
+                &candidate.object_key,
+                &candidate.sha256_hex,
+                candidate.size_bytes,
+                &candidate.status,
+                candidate.reference_protected,
             )
         })
         .collect::<Vec<_>>();
-    identity.sort();
-    identity.insert(0, format!("domains:{}", domains.join(",")));
-    let preview_hash = payload_hash(identity.join("\n").as_bytes());
+    identity.sort_unstable_by_key(|item| item.0);
+    let preview_hash = payload_hash(&serde_json::to_vec(&(&expression, domains, identity))?);
     Ok(ArtifactCleanupPreviewView {
         expression,
         domains: domains.to_vec(),
@@ -841,6 +898,8 @@ fn cleanup_preview_from_matches(
         newest_created_at,
         retained_count,
         reference_protected_count,
+        in_progress_count,
+        deletable_bytes,
         representative_objects,
         full_list_download_url: None,
     })
