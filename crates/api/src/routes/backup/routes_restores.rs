@@ -9,9 +9,7 @@ use vpsman_common::{encode_json, payload_hash, JobCommand, DEFAULT_MAX_JOB_TIMEO
 use crate::{
     error::ApiError,
     job_request::validate_file_path,
-    model::{
-        BulkResolveRequest, CreateRestorePlanRequest, ListQuery, RestorePlanStatus, RestorePlanView,
-    },
+    model::{CreateRestorePlanRequest, ListQuery, RestorePlanStatus, RestorePlanView},
     privilege::{verify_privilege_intent, JobPrivilegeIntent, JobPrivilegeIntentInput},
     security::SCOPE_BACKUPS_READ,
     selector_expression::id_selector_expression,
@@ -177,15 +175,13 @@ async fn ensure_single_restore_target(
 ) -> Result<(), ApiError> {
     let resolved = state
         .repo
-        .resolve_bulk_targets(&BulkResolveRequest {
-            selector_expression: id_selector_expression(&request.target_client_id),
-        })
+        .all_clients_visible(std::slice::from_ref(&request.target_client_id))
         .await
         .map_err(ApiError::internal_mapper(
             "restore_target_unavailable",
             "The restore target could not be resolved.",
         ))?;
-    if resolved.target_count == 1 && resolved.targets[0].id == request.target_client_id {
+    if resolved {
         Ok(())
     } else {
         Err(ApiError::bad_request("restore_target_client_not_found"))

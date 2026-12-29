@@ -24,7 +24,6 @@ use crate::{
         selector_expression_from_targets,
     },
     http::{http_get, http_post_json, http_put_json},
-    jobs::resolve_target_ids,
     privilege::{
         build_privilege_for_job_command, build_privilege_for_schedule, load_super_password,
         load_super_salt_hex, SchedulePrivilegePayload, SchedulePrivilegeRequest,
@@ -727,8 +726,8 @@ pub(crate) fn backup_run(
     anyhow::ensure!(options.confirmed, "backup-run requires --confirmed");
     let password = load_super_password(&options.password_env)?;
     let salt_hex = load_super_salt_hex(options.super_salt_hex.as_deref())?;
-    let selector_expression = selector_expression_from_targets(&options.clients, &options.tags);
-    let target_ids = resolve_target_ids(api_url, token, &options.clients, &options.tags)?;
+    let (selector_expression, target_ids) =
+        crate::jobs::resolve_job_targets(api_url, token, &options.clients, &options.tags)?;
     let operation = JobCommand::Backup {
         paths: options.paths.clone(),
         include_config: options.include_config,
@@ -795,7 +794,7 @@ pub(crate) fn backup_request(
         missing_path_policy: backup_missing_path_policy(skip_missing_paths),
     };
     let target_ids = vec![client_id.clone()];
-    let selector_expression = selector_expression_from_targets(&target_ids, &[]);
+    let selector_expression = vpsman_common::id_selector_expression(&target_ids[0]);
     let privilege_assertion = build_backup_metadata_privilege(
         &target_ids,
         &operation,
@@ -1006,7 +1005,7 @@ pub(crate) fn restore_plan(
         post_restore_argv: Vec::new(),
     };
     let target_ids = vec![target_client_id.clone()];
-    let selector_expression = selector_expression_from_targets(&target_ids, &[]);
+    let selector_expression = vpsman_common::id_selector_expression(&target_ids[0]);
     let privilege_assertion = build_restore_plan_privilege(
         &target_ids,
         &operation,

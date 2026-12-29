@@ -418,16 +418,14 @@ async fn prepare_job_approval(
     })?;
     let command_hash = payload_hash(&command_payload);
     let fixed_target_ids = job.fixed_target_ids()?;
-    let target_selection = job.target_selection()?;
     let resolved_agents = state
         .repo
-        .resolve_bulk_targets(&target_selection)
+        .list_agents_for_client_ids(&fixed_target_ids)
         .await
         .map_err(ApiError::internal_mapper(
             "job_targets_resolution_failed",
             "Job targets could not be resolved.",
-        ))?
-        .targets;
+        ))?;
     let missing_fixed_targets = fixed_target_ids
         .iter()
         .filter(|client_id| {
@@ -541,16 +539,14 @@ async fn create_job_inner(
     })?;
     let command_hash = payload_hash(&command_payload);
     let fixed_target_ids = request.fixed_target_ids()?;
-    let target_selection = request.target_selection()?;
     let resolved_agents = state
         .repo
-        .resolve_bulk_targets(&target_selection)
+        .list_agents_for_client_ids(&fixed_target_ids)
         .await
         .map_err(ApiError::internal_mapper(
             "job_targets_resolution_failed",
             "Job targets could not be resolved.",
-        ))?
-        .targets;
+        ))?;
     let resolved_targets = fixed_target_ids;
     validate_job_rollout(request.rollout.as_ref(), &job_command, &resolved_targets)?;
     let missing_fixed_targets = resolved_targets

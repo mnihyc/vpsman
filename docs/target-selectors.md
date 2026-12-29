@@ -19,11 +19,15 @@ to concrete VPS IDs. The confirmation and mutation use that fixed
 audit text; job creation validates only transport safety, while any record that
 supports a later **Update servers** action keeps valid selector syntax.
 
-The server picker writes literal row choices as anchored, case-sensitive
+The server picker, CLI `--clients` and VTY `--client=ID` write literal
+selections as anchored, case-sensitive
 membership expressions. For example, selecting `edge.a` generates
 `vps.id in [/^edge\.a$/]`. The regular expression anchors and escaped
 period preserve that single identity even if `EDGE.A` or `edge-a` is added
 later. A typed `id:edge.a` still uses case-insensitive search semantics.
+A VTY token such as `client:edge` is an existing tag name. Fixed IDs are
+looked up directly in the database on submission, including the source
+and destination of backup and restore requests.
 
 Schedules follow the same rule. A schedule stores both the audit selector and a
 fixed target snapshot. Due runs use the saved snapshot. If a saved target is

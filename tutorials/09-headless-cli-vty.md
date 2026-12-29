@@ -242,7 +242,7 @@ is supported only for Agent builtin WireGuard and OpenVPN plans.
 ## Headless Operating Pattern
 
 1. Inspect: `summary`, `agents`, `fleet-alerts`, `gateway-sessions`.
-2. Resolve targets: `bulk-resolve`, inner `id:<client_id>` or
+2. Resolve targets with `bulk-resolve`, exact `--client=<client_id>` in VTY, an `id:<client_id>` search or
    `name:<display_name>` selectors, explicit `tag:<name>`, or bare tag names.
    Job and schedule submissions send the resolved VPS IDs as the fixed target
    set; the selector remains audit context.

@@ -2,6 +2,8 @@
 mod directional_ospf;
 #[path = "tests_postgres_evidence.rs"]
 mod evidence;
+#[path = "tests_postgres_fixed_identities.rs"]
+mod fixed_identities;
 #[path = "tests_postgres_gateway_delivery.rs"]
 mod gateway_delivery;
 #[path = "tests_postgres_job_downloads.rs"]

@@ -17,7 +17,7 @@ use vpsman_common::{
 use crate::{
     job_files::validate_file_command,
     job_terminal::{validate_terminal_open, TerminalOpenValidation},
-    model::{BulkResolveRequest, CreateJobRequest},
+    model::CreateJobRequest,
     ApiError,
 };
 
@@ -29,10 +29,6 @@ const MAX_RESTORE_PATHS: usize = 64;
 impl CreateJobRequest {
     pub(crate) fn fixed_target_ids(&self) -> Result<Vec<String>, ApiError> {
         normalized_target_client_ids(&self.target_client_ids)
-    }
-
-    pub(crate) fn target_selection(&self) -> Result<BulkResolveRequest, ApiError> {
-        fixed_target_selection(&self.target_client_ids)
     }
 
     pub(crate) fn job_command(&self) -> Result<JobCommand, ApiError> {
@@ -131,17 +127,6 @@ pub(crate) fn normalized_target_client_ids_allow_empty(
         return Err(ApiError::bad_request("too_many_fixed_targets"));
     }
     Ok(ids)
-}
-
-pub(crate) fn fixed_target_selection(raw: &[String]) -> Result<BulkResolveRequest, ApiError> {
-    let ids = normalized_target_client_ids(raw)?;
-    Ok(BulkResolveRequest {
-        selector_expression: ids
-            .iter()
-            .map(|id| vpsman_common::id_selector_expression(id))
-            .collect::<Vec<_>>()
-            .join(" || "),
-    })
 }
 
 pub(crate) fn job_command_type_label(command: &JobCommand) -> &'static str {

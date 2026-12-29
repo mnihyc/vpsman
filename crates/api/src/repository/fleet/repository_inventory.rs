@@ -170,6 +170,19 @@ impl Repository {
         self.list_agents_by_ids(None).await
     }
 
+    /// Fixed IDs are identities. Searching for them as patterns folds case
+    /// and can also make punctuation act like a wildcard or a comment.
+    pub(crate) async fn all_clients_visible(&self, client_ids: &[String]) -> Result<bool> {
+        let Self::Postgres(pool) = self;
+        Ok(sqlx::query_scalar(
+            "SELECT NOT EXISTS(SELECT 1 FROM unnest($1::text[]) requested(id)
+              LEFT JOIN visible_clients c ON c.id=requested.id WHERE c.id IS NULL)",
+        )
+        .bind(client_ids)
+        .fetch_one(pool)
+        .await?)
+    }
+
     pub(crate) async fn list_agents_for_client_ids(
         &self,
         client_ids: &[String],

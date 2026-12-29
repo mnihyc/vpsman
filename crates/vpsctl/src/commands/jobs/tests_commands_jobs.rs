@@ -78,3 +78,59 @@ fn rollout_modifiers_without_canary_are_rejected() {
             .is_none()
     );
 }
+
+#[test]
+fn job_history_note_preserves_whole_fixed_ids_for_multiline_and_large_selections() {
+    let note = crate::jobs::job_selector_note;
+    assert_eq!(note("status:online", &[]), "status:online");
+    assert_eq!(
+        note("tag:a # choice\n|| tag:b", &["Edge".into(), "edge".into()]),
+        "vps.id in [/^Edge$/, /^edge$/]"
+    );
+    let ids = (0..1000)
+        .map(|id| format!("server-{id}"))
+        .collect::<Vec<_>>();
+    let text = note(&vpsman_common::exact_client_selector(&ids), &ids);
+    assert_eq!(text, "1000 fixed servers (see job targets)");
+}
+
+#[test]
+fn job_follow_reads_committed_output_even_when_the_job_finishes_during_a_poll() {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let api_url = format!("http://{}", listener.local_addr().unwrap());
+    let id = Uuid::new_v4();
+    let server = std::thread::spawn(move || {
+        let mut committed = false;
+        for _ in 0..2 {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut input = BufReader::new(&socket);
+            let mut request = String::new();
+            input.read_line(&mut request).unwrap();
+            for line in input.lines() {
+                if line.unwrap().is_empty() {
+                    break;
+                }
+            }
+            let reply=if request.contains("/outputs?"){
+          let mut items=Vec::new();
+          if committed{items.push(serde_json::json!({"client_id":"a","seq":1,"stream":"stdout","data_base64":BASE64.encode("final output"),"done":true}));}
+          serde_json::json!({"items":items,"next_cursor":null,"has_more":false})
+       }else{
+          committed=true;
+          serde_json::json!({"id":id,"status":"completed"})
+       }.to_string();
+            write!(
+                socket,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                reply.len(),
+                reply
+            )
+            .unwrap();
+        }
+    });
+    let follow = job_follow_output(&api_url, None, id.to_string(), 100, 1, false).unwrap();
+    server.join().unwrap();
+    assert!(follow.contains("final output"));
+    assert!(follow.contains("status=completed outputs=1"));
+}

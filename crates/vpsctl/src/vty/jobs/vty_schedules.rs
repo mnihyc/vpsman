@@ -410,7 +410,7 @@ pub(crate) fn parse_vty_event_schedule_create_options(
                 options.confirmed = true;
                 index += 1;
             }
-            value if value.starts_with("--") => {
+            value if value.starts_with("--") && !value.starts_with("--client=") => {
                 anyhow::bail!("unsupported schedule-event-create option {value}")
             }
             value => {

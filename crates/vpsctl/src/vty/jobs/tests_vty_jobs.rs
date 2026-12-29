@@ -40,3 +40,17 @@ fn treats_namespaced_values_as_tags_and_rejects_empty_selectors() {
     assert!(VtyJobSelection::parse(&["tag:"]).is_err());
     assert!(VtyJobSelection::parse(&["--destructive"]).is_err());
 }
+
+#[test]
+fn vty_client_tokens_preserve_exact_host_identity() {
+    let requested = VtyJobSelection::parse(&[
+        "--client=Edge",
+        "--client=edge",
+        "--client=Edge",
+        "tag:team",
+    ])
+    .unwrap();
+    assert_eq!(requested.clients, ["Edge", "edge"]);
+    assert_eq!(requested.tags, ["team"]);
+    assert!(VtyJobSelection::parse(&["--client="]).is_err());
+}

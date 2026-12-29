@@ -13,7 +13,7 @@ use crate::{
     error::ApiError,
     gateway_client::GatewayControlResponseError,
     job_request::{
-        fixed_target_selection, job_command_type_label, normalized_target_client_ids,
+        job_command_type_label, normalized_target_client_ids,
         normalized_target_client_ids_allow_empty, validate_job_command,
     },
     model::{
@@ -1419,22 +1419,13 @@ async fn resolved_schedule_targets(
     }
     let resolved = state
         .repo
-        .resolve_bulk_targets(&fixed_target_selection(&target_client_ids)?)
+        .all_clients_visible(&target_client_ids)
         .await
         .map_err(ApiError::internal_mapper(
             "schedule_targets_resolution_failed",
             "Schedule targets could not be resolved.",
-        ))?
-        .targets
-        .into_iter()
-        .map(|agent| agent.id)
-        .collect::<Vec<_>>();
-    let missing = target_client_ids
-        .iter()
-        .filter(|client_id| !resolved.iter().any(|resolved_id| resolved_id == *client_id))
-        .cloned()
-        .collect::<Vec<_>>();
-    if !missing.is_empty() {
+        ))?;
+    if !resolved {
         return Err(ApiError::conflict("schedule_fixed_targets_not_found"));
     }
     Ok(target_client_ids)

@@ -295,3 +295,33 @@ fn backup_policy_updates_remain_cron_only() {
     assert!(validate_backup_schedule_trigger(ScheduleTriggerKindArg::Cron).is_ok());
     assert!(validate_backup_schedule_trigger(ScheduleTriggerKindArg::Event).is_err());
 }
+
+#[test]
+fn explicit_clients_are_exact_even_when_combined_with_authored_filters() {
+    let targets = selector_expression_from_targets(
+        &["Edge".into(), "client.4+5?*".into()],
+        &["tag:team".into()],
+    );
+    let matches = |id: &str, tag: &str| {
+        let context = ExpressionContext::for_vps(VpsMetadata {
+            id: id.into(),
+            tags: vec![tag.into()],
+            ..Default::default()
+        });
+        parse_and_match_expression(&targets, &context).unwrap()
+    };
+    assert!(matches("Edge", "off"));
+    assert!(!matches("edge", "off"));
+    assert!(matches("client.4+5?*", "off"));
+    assert!(!matches("client.4+50", "off"));
+    assert!(matches("edge", "team"));
+    let authored = selector_expression_from_targets(&[], &["id:Edge".into()]);
+    assert!(parse_and_match_expression(
+        &authored,
+        &ExpressionContext::for_vps(VpsMetadata {
+            id: "edge".into(),
+            ..Default::default()
+        })
+    )
+    .unwrap());
+}

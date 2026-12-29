@@ -1,10 +1,8 @@
-use anyhow::{Context, Result};
-use serde::Deserialize;
+use anyhow::Result;
 use uuid::Uuid;
 use vpsman_common::{JobCommand, DEFAULT_MAX_JOB_TIMEOUT_SECS};
 
 use crate::{
-    commands_schedules::selector_expression_from_targets,
     http::http_post_json,
     privilege::{build_privilege_for_job_command, load_super_password, load_super_salt_hex},
 };
@@ -14,16 +12,6 @@ pub(crate) struct VtyPrivilegeContext {
     pub(crate) enabled: bool,
     pub(crate) password: String,
     pub(crate) salt_hex: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct VtyBulkResolveResponse {
-    targets: Vec<VtyTarget>,
-}
-
-#[derive(Debug, Deserialize)]
-struct VtyTarget {
-    id: String,
 }
 
 #[derive(Debug, Default, Eq, PartialEq)]
@@ -55,7 +43,10 @@ impl VtyJobSelection {
                 "--confirmed" => selection.confirmed = true,
                 "" => {}
                 value => {
-                    if let Some(target) = value.strip_prefix("tag:") {
+                    if let Some(client) = value.strip_prefix("--client=") {
+                        anyhow::ensure!(!client.is_empty(), "empty client ID");
+                        selection.clients.push(client.to_string());
+                    } else if let Some(target) = value.strip_prefix("tag:") {
                         anyhow::ensure!(!target.is_empty(), "empty target in {value}");
                         selection.tags.push(target.to_string());
                     } else {
@@ -154,26 +145,8 @@ pub(crate) fn vty_submit_read_only_operation(
         !selection.destructive && !selection.confirmed,
         "{command_label} is read-only; omit destructive and confirmation flags"
     );
-    let resolved = http_post_json(
-        api_url,
-        "/api/v1/bulk/resolve",
-        token,
-        &serde_json::json!({
-            "selector_expression": selector_expression_from_targets(&selection.clients, &selection.tags),
-        }),
-    )?;
-    let resolved: VtyBulkResolveResponse =
-        serde_json::from_str(&resolved).context("failed to parse bulk target response")?;
-    let client_ids = resolved
-        .targets
-        .into_iter()
-        .map(|target| target.id)
-        .collect::<Vec<_>>();
-    anyhow::ensure!(
-        !client_ids.is_empty(),
-        "{command_label} resolved no targets; provide at least one matching target"
-    );
-    let selector_expression = selector_expression_from_targets(&selection.clients, &selection.tags);
+    let (selector_expression, client_ids) =
+        crate::jobs::resolve_job_targets(api_url, token, &selection.clients, &selection.tags)?;
     http_post_json(
         api_url,
         "/api/v1/jobs",
@@ -204,26 +177,8 @@ pub(crate) fn vty_submit_operation_with_force(
     max_timeout_secs: u64,
     force_unprivileged: bool,
 ) -> Result<String> {
-    let resolved = http_post_json(
-        api_url,
-        "/api/v1/bulk/resolve",
-        token,
-        &serde_json::json!({
-            "selector_expression": selector_expression_from_targets(&selection.clients, &selection.tags),
-        }),
-    )?;
-    let resolved: VtyBulkResolveResponse =
-        serde_json::from_str(&resolved).context("failed to parse bulk target response")?;
-    let client_ids = resolved
-        .targets
-        .into_iter()
-        .map(|target| target.id)
-        .collect::<Vec<_>>();
-    anyhow::ensure!(
-        !client_ids.is_empty(),
-        "{command_label} resolved no targets; provide at least one matching target"
-    );
-    let selector_expression = selector_expression_from_targets(&selection.clients, &selection.tags);
+    let (selector_expression, client_ids) =
+        crate::jobs::resolve_job_targets(api_url, token, &selection.clients, &selection.tags)?;
     let privilege = build_privilege_for_job_command(
         &client_ids,
         operation,

@@ -7,7 +7,7 @@ use axum::{
 };
 
 use crate::{
-    job_request::{fixed_target_selection, normalized_target_client_ids},
+    job_request::normalized_target_client_ids,
     model::{
         BulkResolveRequest, RuntimeConfigBulkApplyRequest, RuntimeConfigBulkApplyResponse,
         RuntimeConfigBulkPreviewRequest, RuntimeConfigBulkPreviewView, RuntimeConfigDispatchView,
@@ -442,20 +442,13 @@ async fn verified_fixed_target_ids(
     let target_client_ids = normalized_target_client_ids(target_client_ids)?;
     let resolved = state
         .repo
-        .resolve_bulk_targets(&fixed_target_selection(&target_client_ids)?)
+        .all_clients_visible(&target_client_ids)
         .await
         .map_err(ApiError::internal_mapper(
             "runtime_config_bulk_targets_unavailable",
             "Runtime configuration targets could not be loaded.",
-        ))?
-        .targets
-        .into_iter()
-        .map(|agent| agent.id)
-        .collect::<Vec<_>>();
-    if target_client_ids
-        .iter()
-        .any(|client_id| !resolved.contains(client_id))
-    {
+        ))?;
+    if !resolved {
         return Err(ApiError::conflict(
             "runtime_config_bulk_target_no_longer_available",
         ));

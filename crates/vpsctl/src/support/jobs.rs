@@ -25,12 +25,32 @@ pub(crate) fn resolve_target_ids(
     clients: &[String],
     tags: &[String],
 ) -> Result<Vec<String>> {
+    let expression = selector_expression_from_targets(clients, tags);
+    let targets = resolve_expression(api_url, token, &expression)?;
+    for id in clients {
+        anyhow::ensure!(
+            targets.iter().any(|target| target == id.trim()),
+            "server ID {id:?} was not found in the selected inventory"
+        );
+    }
+    Ok(targets)
+}
+
+pub(crate) fn resolve_expression(
+    api_url: &str,
+    token: Option<&str>,
+    expression: &str,
+) -> Result<Vec<String>> {
+    anyhow::ensure!(
+        !expression.trim().is_empty(),
+        "choose at least one client or tag"
+    );
     let body = http_post_json(
         api_url,
         "/api/v1/bulk/resolve",
         token,
         &serde_json::json!({
-            "selector_expression": selector_expression_from_targets(clients, tags),
+            "selector_expression": expression,
         }),
     )?;
     let response: BulkResolveResponse =
@@ -42,9 +62,36 @@ pub(crate) fn resolve_target_ids(
         .collect::<Vec<_>>();
     anyhow::ensure!(
         !target_ids.is_empty(),
-        "job-create resolved no targets; provide explicit clients or tags with online agents"
+        "no server matches the requested client IDs or selector"
     );
     Ok(target_ids)
+}
+
+/// Job audit text is a single line of at most 2,048 bytes. Resolve the
+/// original selector (including authored comments), then sign the exact same
+/// note that is sent with the immutable target IDs.
+pub(crate) fn job_selector_note(expression: &str, ids: &[String]) -> String {
+    let fits = |value: &str| value.len() <= 2048 && !value.chars().any(char::is_control);
+    let value = expression.trim();
+    if fits(value) {
+        return value.to_string();
+    }
+    let exact = vpsman_common::exact_client_selector(ids);
+    if fits(&exact) {
+        return exact;
+    }
+    format!("{} fixed servers (see job targets)", ids.len())
+}
+
+pub(crate) fn resolve_job_targets(
+    api_url: &str,
+    token: Option<&str>,
+    clients: &[String],
+    tags: &[String],
+) -> Result<(String, Vec<String>)> {
+    let ids = resolve_target_ids(api_url, token, clients, tags)?;
+    let note = job_selector_note(&selector_expression_from_targets(clients, tags), &ids);
+    Ok((note, ids))
 }
 
 pub(crate) struct PrivilegedOperationRequest<'a> {
@@ -67,8 +114,7 @@ pub(crate) fn submit_privileged_operation(
 ) -> Result<String> {
     let password = load_super_password(request.password_env)?;
     let salt_hex = load_super_salt_hex(request.super_salt_hex)?;
-    let selector_expression = selector_expression_from_targets(request.clients, request.tags);
-    let target_ids = resolve_target_ids(
+    let (selector_expression, target_ids) = resolve_job_targets(
         request.api_url,
         request.token,
         request.clients,
@@ -116,8 +162,7 @@ pub(crate) fn submit_unprivileged_operation(
     tags: &[String],
     max_timeout_secs: u64,
 ) -> Result<String> {
-    let selector_expression = selector_expression_from_targets(clients, tags);
-    let target_ids = resolve_target_ids(api_url, token, clients, tags)?;
+    let (selector_expression, target_ids) = resolve_job_targets(api_url, token, clients, tags)?;
     http_post_json(
         api_url,
         "/api/v1/jobs",

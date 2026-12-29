@@ -7,9 +7,8 @@ use uuid::Uuid;
 use vpsman_common::{encode_json, payload_hash, JobCommand, JobRolloutPolicy, JobStatus};
 
 use crate::{
-    commands_schedules::selector_expression_from_targets,
     http::{http_get, http_get_to_file, http_post_json},
-    jobs::{resolve_target_ids, submit_privileged_operation, PrivilegedOperationRequest},
+    jobs::{submit_privileged_operation, PrivilegedOperationRequest},
     privilege::{
         build_privilege_for_job_command_with_rollout_hash, load_super_password, load_super_salt_hex,
     },
@@ -140,8 +139,8 @@ pub(crate) fn job_create(
         argv: effective_argv.clone(),
         pty: true,
     });
-    let selector_expression = selector_expression_from_targets(&options.clients, &options.tags);
-    let target_ids = resolve_target_ids(api_url, token, &options.clients, &options.tags)?;
+    let (selector_expression, target_ids) =
+        crate::jobs::resolve_job_targets(api_url, token, &options.clients, &options.tags)?;
     let rollout = build_job_rollout_policy(
         &options.rollout_canary_clients,
         options.rollout_batch_size,
@@ -419,6 +418,11 @@ pub(crate) fn job_follow_output(
 
     let mut poll = 0_u32;
     loop {
+        // A terminal status means all final output has committed. Read that
+        // status first so the last output cannot slip between a read and exit.
+        let job_json = http_get(api_url, &format!("/api/v1/jobs/{job_id}"), token)?;
+        let job =
+            serde_json::from_str::<JobHistoryRecord>(&job_json).context("failed to parse job")?;
         loop {
             let page =
                 fetch_job_output_page(api_url, token, job_id, cursor.as_deref(), None, None)?;
@@ -426,6 +430,12 @@ pub(crate) fn job_follow_output(
                 if seen.insert((output.client_id.clone(), output.seq)) {
                     rendered.push_str(&render_job_output(output, json)?);
                 }
+            }
+            if page.has_more {
+                anyhow::ensure!(
+                    page.next_cursor.is_some() && page.next_cursor != cursor,
+                    "job output page did not advance"
+                );
             }
             if let Some(next_cursor) = page.next_cursor {
                 cursor = Some(next_cursor);
@@ -435,9 +445,6 @@ pub(crate) fn job_follow_output(
             }
         }
 
-        let job_json = http_get(api_url, &format!("/api/v1/jobs/{job_id}"), token)?;
-        let job =
-            serde_json::from_str::<JobHistoryRecord>(&job_json).context("failed to parse job")?;
         if JobStatus::parse(&job.status).is_some_and(JobStatus::is_terminal) {
             if json {
                 rendered.push_str(

@@ -734,7 +734,7 @@ pub(crate) fn submit_vty_backup_request(
         missing_path_policy: backup_missing_path_policy(request.skip_missing_paths),
     };
     let target_ids = vec![request.client_id.clone()];
-    let selector_expression = selector_expression_from_targets(&target_ids, &[]);
+    let selector_expression = vpsman_common::id_selector_expression(&target_ids[0]);
     let privilege_assertion = build_backup_metadata_privilege(
         &target_ids,
         &operation,
@@ -916,7 +916,7 @@ pub(crate) fn submit_vty_restore_plan(
         post_restore_argv: Vec::new(),
     };
     let target_ids = vec![request.target_client_id.clone()];
-    let selector_expression = selector_expression_from_targets(&target_ids, &[]);
+    let selector_expression = vpsman_common::id_selector_expression(&target_ids[0]);
     let privilege_assertion = build_restore_plan_privilege(
         &target_ids,
         &operation,

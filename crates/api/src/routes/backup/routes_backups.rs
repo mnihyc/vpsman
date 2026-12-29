@@ -23,7 +23,7 @@ use crate::{
     backup_upload_sessions::backup_upload_sessions,
     error::ApiError,
     job_request::{
-        fixed_target_selection, job_command_type_label, normalized_target_client_ids,
+        job_command_type_label, normalized_target_client_ids,
         normalized_target_client_ids_allow_empty, validate_file_path,
     },
     model::{
@@ -31,9 +31,9 @@ use crate::{
         BackupArtifactUploadCommitRequest, BackupArtifactUploadSessionCreateRequest,
         BackupArtifactUploadSessionView, BackupArtifactView, BackupPolicyPruneRequest,
         BackupPolicyPruneResponse, BackupPolicyView, BackupRequestStatus, BackupRequestView,
-        BulkResolveRequest, CreateBackupPolicyRequest, CreateBackupRequest, CreateScheduleRequest,
-        ListQuery, RecordBackupArtifactMetadataRequest, ServerArtifactReservation,
-        UpdateBackupPolicyRequest, UpdateScheduleRequest, UploadBackupArtifactRequest, WsEvent,
+        CreateBackupPolicyRequest, CreateBackupRequest, CreateScheduleRequest, ListQuery,
+        RecordBackupArtifactMetadataRequest, ServerArtifactReservation, UpdateBackupPolicyRequest,
+        UpdateScheduleRequest, UploadBackupArtifactRequest, WsEvent,
     },
     privilege::{
         verify_privilege_intent, JobPrivilegeIntent, JobPrivilegeIntentInput,
@@ -379,21 +379,13 @@ async fn resolved_backup_policy_targets(
     }
     let resolved = state
         .repo
-        .resolve_bulk_targets(&fixed_target_selection(&target_client_ids)?)
+        .all_clients_visible(&target_client_ids)
         .await
         .map_err(ApiError::internal_mapper(
             "backup_policy_targets_unavailable",
             "The backup policy targets could not be resolved.",
-        ))?
-        .targets
-        .into_iter()
-        .map(|agent| agent.id)
-        .collect::<Vec<_>>();
-    let missing = target_client_ids
-        .iter()
-        .filter(|client_id| !resolved.iter().any(|resolved_id| resolved_id == *client_id))
-        .collect::<Vec<_>>();
-    if !missing.is_empty() {
+        ))?;
+    if !resolved {
         return Err(ApiError::conflict("backup_policy_fixed_targets_not_found"));
     }
     Ok(target_client_ids)
@@ -1696,15 +1688,13 @@ async fn ensure_single_backup_client(
 ) -> Result<(), ApiError> {
     let resolved = state
         .repo
-        .resolve_bulk_targets(&BulkResolveRequest {
-            selector_expression: id_selector_expression(&request.client_id),
-        })
+        .all_clients_visible(std::slice::from_ref(&request.client_id))
         .await
         .map_err(ApiError::internal_mapper(
             "backup_target_unavailable",
             "The backup target could not be resolved.",
         ))?;
-    if resolved.target_count == 1 && resolved.targets[0].id == request.client_id {
+    if resolved {
         Ok(())
     } else {
         Err(ApiError::bad_request("backup_client_not_found"))

@@ -11,7 +11,7 @@ use axum::{
 
 use crate::{
     error::ApiError,
-    job_request::{fixed_target_selection, normalized_target_client_ids},
+    job_request::normalized_target_client_ids,
     lifecycle_outcome::{gateway_disconnect_outcome, terminal_reconciliation_outcome},
     model::{
         AgentSuspensionAction, AgentSuspensionMutationResponse, AgentView, AssignTagRequest,
@@ -1802,21 +1802,13 @@ async fn verified_fixed_target_ids(
     let target_client_ids = normalized_target_client_ids(target_client_ids)?;
     let resolved = state
         .repo
-        .resolve_bulk_targets(&fixed_target_selection(&target_client_ids)?)
+        .all_clients_visible(&target_client_ids)
         .await
         .map_err(ApiError::internal_mapper(
             "fixed_targets_unavailable",
             "The selected VPS targets could not be loaded.",
-        ))?
-        .targets
-        .into_iter()
-        .map(|agent| agent.id)
-        .collect::<Vec<_>>();
-    let missing = target_client_ids
-        .iter()
-        .filter(|client_id| !resolved.iter().any(|resolved_id| resolved_id == *client_id))
-        .collect::<Vec<_>>();
-    if !missing.is_empty() {
+        ))?;
+    if !resolved {
         return Err(ApiError::conflict(error_code));
     }
     Ok(target_client_ids)

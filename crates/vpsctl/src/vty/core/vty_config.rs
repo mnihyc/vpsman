@@ -1,5 +1,4 @@
 use anyhow::{Context, Result};
-use serde::Deserialize;
 use uuid::Uuid;
 use vpsman_common::{JobCommand, MAX_CONFIGURABLE_JOB_TIMEOUT_SECS};
 
@@ -46,16 +45,6 @@ pub(crate) struct VtyAgentUpdateRollbackRequest {
     max_timeout_secs: u64,
     privilege_ttl_secs: u64,
     force_unprivileged: bool,
-}
-
-#[derive(Debug, Deserialize)]
-struct VtyBulkResolveResponse {
-    targets: Vec<VtyTarget>,
-}
-
-#[derive(Debug, Deserialize)]
-struct VtyTarget {
-    id: String,
 }
 
 pub(crate) fn parse_vty_agent_update(tokens: &[&str]) -> Result<VtyAgentUpdateRequest> {
@@ -106,7 +95,11 @@ pub(crate) fn parse_vty_agent_update(tokens: &[&str]) -> Result<VtyAgentUpdateRe
                 force_unprivileged = true;
                 index += 1;
             }
-            value if value.starts_with("--") && value != "--confirmed" => {
+            value
+                if value.starts_with("--")
+                    && value != "--confirmed"
+                    && !value.starts_with("--client=") =>
+            {
                 anyhow::bail!("unknown agent-update flag {value}");
             }
             value => {
@@ -189,7 +182,11 @@ pub(crate) fn parse_vty_agent_update_check(tokens: &[&str]) -> Result<VtyAgentUp
                 force_unprivileged = true;
                 index += 1;
             }
-            value if value.starts_with("--") && value != "--confirmed" => {
+            value
+                if value.starts_with("--")
+                    && value != "--confirmed"
+                    && !value.starts_with("--client=") =>
+            {
                 anyhow::bail!("unknown agent-update-check flag {value}");
             }
             value => {
@@ -267,7 +264,11 @@ pub(crate) fn parse_vty_agent_update_activate(
                 force_unprivileged = true;
                 index += 1;
             }
-            value if value.starts_with("--") && value != "--confirmed" => {
+            value
+                if value.starts_with("--")
+                    && value != "--confirmed"
+                    && !value.starts_with("--client=") =>
+            {
                 anyhow::bail!("unknown agent-update-activate flag {value}");
             }
             value => {
@@ -339,7 +340,11 @@ pub(crate) fn parse_vty_agent_update_rollback(
                 force_unprivileged = true;
                 index += 1;
             }
-            value if value.starts_with("--") && value != "--confirmed" => {
+            value
+                if value.starts_with("--")
+                    && value != "--confirmed"
+                    && !value.starts_with("--client=") =>
+            {
                 anyhow::bail!("unknown agent-update-rollback flag {value}");
             }
             value => {
@@ -516,26 +521,8 @@ fn submit_vty_config_operation(
     privilege_ttl_secs: u64,
     force_unprivileged: bool,
 ) -> Result<String> {
-    let resolved = http_post_json(
-        api_url,
-        "/api/v1/bulk/resolve",
-        token,
-        &serde_json::json!({
-            "selector_expression": selector_expression_from_targets(&selection.clients, &selection.tags),
-        }),
-    )?;
-    let resolved: VtyBulkResolveResponse =
-        serde_json::from_str(&resolved).context("failed to parse bulk target response")?;
-    let client_ids = resolved
-        .targets
-        .into_iter()
-        .map(|target| target.id)
-        .collect::<Vec<_>>();
-    anyhow::ensure!(
-        !client_ids.is_empty(),
-        "{command_label} resolved no targets; provide at least one matching target"
-    );
-    let selector_expression = selector_expression_from_targets(&selection.clients, &selection.tags);
+    let (selector_expression, client_ids) =
+        crate::jobs::resolve_job_targets(api_url, token, &selection.clients, &selection.tags)?;
     let privilege = build_privilege_for_job_command(
         &client_ids,
         &operation,

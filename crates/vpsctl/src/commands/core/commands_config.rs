@@ -9,7 +9,7 @@ use crate::commands_inventory::{
 };
 use crate::commands_schedules::selector_expression_from_targets;
 use crate::http::{http_get, http_post_json};
-use crate::jobs::{resolve_target_ids, submit_privileged_operation, PrivilegedOperationRequest};
+use crate::jobs::{submit_privileged_operation, PrivilegedOperationRequest};
 use crate::privilege::{
     build_privilege_for_db, build_privilege_for_job_command, load_super_password,
     load_super_salt_hex, DbPrivilegeRequest,
@@ -155,8 +155,8 @@ pub(crate) fn agent_update(
     };
     let password = load_super_password(&options.password_env)?;
     let salt_hex = load_super_salt_hex(options.super_salt_hex.as_deref())?;
-    let selector_expression = selector_expression_from_targets(&options.clients, &options.tags);
-    let target_ids = resolve_target_ids(api_url, token, &options.clients, &options.tags)?;
+    let (selector_expression, target_ids) =
+        crate::jobs::resolve_job_targets(api_url, token, &options.clients, &options.tags)?;
     let privilege = build_privilege_for_job_command(
         &target_ids,
         &operation,
@@ -223,8 +223,8 @@ pub(crate) fn agent_update_check(
     };
     let password = load_super_password(&options.password_env)?;
     let salt_hex = load_super_salt_hex(options.super_salt_hex.as_deref())?;
-    let selector_expression = selector_expression_from_targets(&options.clients, &options.tags);
-    let target_ids = resolve_target_ids(api_url, token, &options.clients, &options.tags)?;
+    let (selector_expression, target_ids) =
+        crate::jobs::resolve_job_targets(api_url, token, &options.clients, &options.tags)?;
     let privilege = build_privilege_for_job_command(
         &target_ids,
         &operation,

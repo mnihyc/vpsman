@@ -734,9 +734,9 @@ fn schedule_privilege_assertion(
 }
 
 pub(crate) fn selector_expression_from_targets(clients: &[String], tags: &[String]) -> String {
-    clients
-        .iter()
-        .map(|client_id| format!("id:{}", quote_selector_value(client_id)))
+    (!clients.is_empty())
+        .then(|| vpsman_common::exact_client_selector(clients))
+        .into_iter()
         .chain(tags.iter().map(|tag| selector_token_from_tag_argument(tag)))
         .collect::<Vec<_>>()
         .join("\n|| ")

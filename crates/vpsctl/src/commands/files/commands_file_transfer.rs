@@ -540,7 +540,10 @@ pub(crate) fn submit_transfer_step(
     command_label: &str,
     operation: &JobCommand,
 ) -> Result<CreateJobResponse> {
-    let selector_expression = selector_expression_from_targets(ctx.target_ids, &[]);
+    let selector_expression = crate::jobs::job_selector_note(
+        &selector_expression_from_targets(ctx.target_ids, &[]),
+        ctx.target_ids,
+    );
     let privilege = build_privilege_for_job_command(
         ctx.target_ids,
         operation,

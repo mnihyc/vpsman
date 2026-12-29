@@ -205,17 +205,15 @@ async fn preflight_migration_restore_job(
     let effective_max_timeout_secs =
         effective_job_max_timeout_secs(request.job.max_timeout_secs, state.max_job_timeout_secs())?;
     request.job.max_timeout_secs = Some(effective_max_timeout_secs);
-    let selection = request.job.target_selection()?;
+    let targets = request.job.fixed_target_ids()?;
     let resolved_agents = state
         .repo
-        .resolve_bulk_targets(&selection)
+        .list_agents_for_client_ids(&targets)
         .await
         .map_err(ApiError::internal_mapper(
             "migration_targets_resolve_failed",
             "Migration targets could not be resolved.",
-        ))?
-        .targets;
-    let targets = request.job.fixed_target_ids()?;
+        ))?;
     if targets
         .iter()
         .any(|target| !resolved_agents.iter().any(|agent| agent.id == *target))

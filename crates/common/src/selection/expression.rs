@@ -260,8 +260,35 @@ pub fn parse_and_match_expression(
         .is_none_or(|expression| expression_matches(context, expression)))
 }
 
+/// Legacy single-server audit text for signed backup and restore metadata.
+/// This is not the way to resolve a fixed identity against inventory.
 pub fn id_selector_expression(client_id: &str) -> String {
     format!("id:{}", client_id.trim())
+}
+
+/// The same literal selection the console picker writes. Authored id: terms
+/// are case-insensitive patterns. An anchored membership list preserves the
+/// exact server names through preview, signing, and later schedule refreshes.
+pub fn exact_client_selector(client_ids: &[String]) -> String {
+    if client_ids.is_empty() {
+        return String::new();
+    }
+    let mut result = String::from("vps.id in [");
+    for (index, id) in client_ids.iter().enumerate() {
+        if index > 0 {
+            result.push_str(", ");
+        }
+        result.push_str("/^");
+        for ch in id.trim().chars() {
+            if r".*+?^${}()|[]\/".contains(ch) {
+                result.push('\\');
+            }
+            result.push(ch);
+        }
+        result.push_str("$/");
+    }
+    result.push(']');
+    result
 }
 
 pub fn expression_referenced_roots(expression: &Expression) -> BTreeSet<String> {
