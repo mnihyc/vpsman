@@ -157,6 +157,26 @@ vpsctl_auth() {
     "$bin" "$@"
 }
 
+# Changes are accepted atomically for both ends. The reconciler supplies
+# job IDs asynchronously, after it has claimed a specific desired revision.
+wait_for_tunnel_jobs() {
+  local deadline=$((SECONDS + 30))
+  local states
+  while (( SECONDS < deadline )); do
+    states="$(curl -fsS -H "Authorization: Bearer $access_token" "$api_url/api/v1/runtime-config/apply-state")"
+    if jq -e '
+      [.[] | select(.client_id=="cli-agent-a" or .client_id=="cli-agent-b")] as $ends |
+      ($ends | length) == 2 and
+      all($ends[]; .source_revision != null and .source_revision == .reconciled_revision and
+        (.pending_job_id | type == "string"))
+    ' <<<"$states" >/dev/null; then
+      return 0
+    fi
+    sleep 0.25
+  done
+  fail "the tunnel revisions did not receive jobs on both servers"
+}
+
 require_no_secret() {
   local text="$1"
   local secret="$2"
@@ -199,6 +219,7 @@ seed_agent() {
       \"hello\": {
         \"client_id\": \"$client_id\",
         \"process_incarnation_id\": \"$process_incarnation_id\",
+        \"internal_build_number\": 1,
         \"agent_version\": \"vpsctl-live-api-smoke\",
         \"os_release\": \"Debian smoke\",
         \"arch\": \"x86_64\"$optional_hello_fields
@@ -212,7 +233,16 @@ seed_tunnel_telemetry() {
   local endpoint_side="$2"
   local peer_client_id="$3"
   local gateway_session_id
-  local observed_unix
+  local observed_unix topology_hash runtime_hash
+  # The worker attributes counters only to the exact deployed plan. Read
+  # the two public identifiers the smoke agent would report with telemetry.
+  read -r topology_hash runtime_hash < <(docker exec "$container_name" psql -U vpsman -d vpsman -tA -F ' ' -c "
+    SELECT plan->>'topology_identity_hash',plan->>'runtime_evidence_identity_hash'
+    FROM client_runtime_config_apply_state,
+         LATERAL jsonb_array_elements(pending_config->'network'->'runtime_status_telemetry_plans') AS plan
+    WHERE client_id='$client_id' AND plan->>'plan_id'='$plan_id'
+  ")
+  [[ -n "$topology_hash" && -n "$runtime_hash" ]] || fail "No tunnel configuration for $client_id"
   case "$client_id" in
     cli-agent-a) gateway_session_id="11111111-1111-4111-8111-11111111111a" ;;
     cli-agent-b) gateway_session_id="11111111-1111-4111-8111-11111111111b" ;;
@@ -250,6 +280,8 @@ seed_tunnel_telemetry() {
             \"traffic_reason\": \"grecli_not_found\",
             \"traffic_checked_unix\": $observed_unix,
             \"plan_id\": \"$plan_id\",
+            \"topology_identity_hash\": \"$topology_hash\",
+            \"runtime_evidence_identity_hash\": \"$runtime_hash\",
             \"plan_name\": \"cli-gre-a-b\",
             \"plan_runtime_manager\": \"agent_builtin\",
             \"endpoint_side\": \"$endpoint_side\",
@@ -506,9 +538,15 @@ jq -e '
   .plan.enabled == true and
   .plan.revision == 2 and
   ([.sync[].client_id] | sort == ["cli-agent-a", "cli-agent-b"]) and
-  all(.sync[]; .status == "queued" and .job_id != null and .error == null)
+  all(.sync[]; .status == "queued" and .error == null)
 ' <<<"$enabled_plan_json" >/dev/null
+wait_for_tunnel_jobs
 plan_revision="$(jq -r '.plan.revision' <<<"$enabled_plan_json")"
+# The default traffic rule requires two minutes of evidence. A single
+# measurement tests the immediate rule below, keeping the default intact.
+vpsctl_auth alert-policy upsert --name network-missing-counters --selector '*' \
+  --rule-json '{"name":"Missing interface counters","enabled":true,"rule_kind":"state","evidence_source":"tunnel.traffic","correlation_mode":"natural_key","trigger_condition_expression":"evidence.traffic.status != ok","severity":"warning","category":"network","title_template":"Interface counters unavailable","detail_template":"{evidence.reason}"}' \
+  --confirmed >/dev/null
 seed_tunnel_telemetry cli-agent-a left cli-agent-b
 seed_tunnel_telemetry cli-agent-b right cli-agent-a
 network_status_seed_job_json="$(vpsctl_auth tunnel-status \
@@ -557,11 +595,19 @@ curl -fsS \
     }
   }" \
   "$api_url/internal/v1/gateway/command-output" >/dev/null
-fleet_alerts_json="$(vpsctl_auth fleet-alerts --limit 20)"
-jq -e '
-  any(.[]; .category == "network" and .severity == "warning" and .status == "tunnel_traffic_degraded" and .client_id == "cli-agent-a") and
-  any(.[]; .category == "network" and .severity == "warning" and .status == "tunnel_traffic_degraded" and .client_id == "cli-agent-b")
-' <<<"$fleet_alerts_json" >/dev/null
+# Evaluation consumes policy evidence asynchronously after telemetry commit.
+deadline=$((SECONDS + 30))
+until fleet_alerts_json="$(vpsctl_auth fleet-alerts --limit 20)" && jq -e '
+  [.[] | select(.category == "network" and .severity == "warning" and
+    .status == "tunnel_traffic_degraded" and
+    (.lifecycle.state == "triggered" or .lifecycle.state == "persisting")) | .client_id]
+  | unique == ["cli-agent-a", "cli-agent-b"]
+' <<<"$fleet_alerts_json" >/dev/null; do
+  if (( SECONDS >= deadline )); then
+    fail "the traffic rule did not open an incident on each end"
+  fi
+  sleep 0.25
+done
 fleet_alerts_filtered_json="$(vpsctl_auth fleet-alerts --client-id cli-agent-a --severity warning --limit 10)"
 jq -e '
   length >= 1 and all(.[]; .client_id == "cli-agent-a" and .severity == "warning")
@@ -643,7 +689,14 @@ jq -e '
   .rules[0].trigger_condition_expression == "cpu.utilization_ratio >= 0.75"
 ' <<<"$alert_policy_json" >/dev/null
 alert_policies_json="$(vpsctl_auth alert-policies list --selector 'tag:edge' --enabled true --limit 20)"
-jq -e 'length == 1 and .[0].name == "edge-resource-alerts"' <<<"$alert_policies_json" >/dev/null
+# The selector asks which rules cover the tagged machines, including
+# matching system and fleet-wide rules. The two online agents and the
+# registered cli-direct-agent all have the edge tag.
+jq -e '
+  all(.[]; .enabled and .matched_vps_count > 0) and
+  any(.[]; .name == "edge-resource-alerts" and .matched_vps_count == 3) and
+  any(.[]; .name == "network-missing-counters" and .selector_expression == "*")
+' <<<"$alert_policies_json" >/dev/null
 scoped_alert_policies_response="$(curl -sS -w '\n%{http_code}' \
   -H "Authorization: Bearer $scoped_access_token" \
   "$api_url/api/v1/fleet-alert-policies?limit=5")"
@@ -835,7 +888,7 @@ jq -e '
   .plan.enabled == true and
   .plan.plan.bandwidth_mbps == 250 and
   ([.sync[].client_id] | sort == ["cli-agent-a", "cli-agent-b"]) and
-  all(.sync[]; .status == "queued" and .job_id != null and .error == null)
+  all(.sync[]; .status == "queued" and .error == null)
 ' <<<"$updated_plan_json" >/dev/null
 if stale_plan_output="$(vpsctl_auth tunnel-plan \
   --name cli-gre-a-b \
@@ -866,7 +919,7 @@ jq -e '
   .plan.enabled == false and
   .plan.revision == 4 and
   ([.sync[].client_id] | sort == ["cli-agent-a", "cli-agent-b"]) and
-  all(.sync[]; .status == "queued" and .job_id != null and .error == null)
+  all(.sync[]; .status == "queued" and .error == null)
 ' <<<"$disabled_plan_json" >/dev/null
 plan_revision="$(jq -r '.plan.revision' <<<"$disabled_plan_json")"
 reenabled_plan_json="$(vpsctl_auth tunnel-plan-enable \
@@ -877,7 +930,7 @@ jq -e '
   .plan.enabled == true and
   .plan.revision == 5 and
   ([.sync[].client_id] | sort == ["cli-agent-a", "cli-agent-b"]) and
-  all(.sync[]; .status == "queued" and .job_id != null and .error == null)
+  all(.sync[]; .status == "queued" and .error == null)
 ' <<<"$reenabled_plan_json" >/dev/null
 plan_revision="$(jq -r '.plan.revision' <<<"$reenabled_plan_json")"
 deleted_plan_json="$(vpsctl_auth tunnel-plan-delete \
@@ -894,7 +947,7 @@ jq -e '
   .plan.left_runtime_config.status == "queued" and
   .plan.right_runtime_config.status == "queued" and
   ([.sync[].client_id] | sort == ["cli-agent-a", "cli-agent-b"]) and
-  all(.sync[]; .status == "queued" and .job_id != null and .error == null)
+  all(.sync[]; .status == "queued" and .error == null)
 ' \
   <<<"$deleted_plan_json" >/dev/null
 jq -e 'length == 0' <<<"$(vpsctl_auth tunnel-plans)" >/dev/null
