@@ -3,8 +3,8 @@ import { Status } from "../ui/display";
 import type { ServerRow } from "./serverRow";
 
 /**
- * A server's state in one phrase: what is wrong with it, or else the state
- * itself. More reasons are counted beside it and listed on hover.
+ * Lead with the problem. A fresh connection deserves a receipt even
+ * before the first metrics arrive. Other reasons follow in the tooltip.
  */
 export function ServerStatus({ row }: { row: ServerRow }) {
   const [first, ...others] = row.reasons;
@@ -30,7 +30,10 @@ export function ServerStatus({ row }: { row: ServerRow }) {
   return (
     <Tooltip content={hint}>
       <span className="srvStatus">
-        <Status tone={first.tone}>{first.text}</Status>
+        <Status tone={first.tone}>
+          {first.code === "no_metrics" && row.state.key === "online" && "Online · "}
+          {first.text}
+        </Status>
         {others.length > 0 && (
           <span aria-label={`and ${others.length} more`} className="muted num">
             +{others.length}

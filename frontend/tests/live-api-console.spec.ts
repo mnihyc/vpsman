@@ -25,7 +25,10 @@ test("servers, a new tunnel and the activity log work against the real API", asy
   await page.goto("/#/servers");
   const servers = page.getByRole("group", { name: "Servers data grid" });
   for (const name of [FIRST, SECOND]) {
-    await expect(servers.getByRole("row", { name })).toContainText("Online");
+    // These agents have connected but have not submitted any telemetry.
+    const server = servers.getByRole("row", { name });
+    await expect(server).toContainText("Online");
+    await expect(server).toContainText("No metrics yet");
   }
 
   await page.goto("/#/network/tunnels/new");
@@ -39,7 +42,16 @@ test("servers, a new tunnel and the activity log work against the real API", asy
   }
   await page.getByLabel("Type", { exact: true }).selectOption("gre");
   await page.getByRole("textbox", { name: "Interface" }).fill("gre42");
-  await page.getByRole("textbox", { exact: true, name: "Name" }).fill("live-gre");
+  await page
+    .getByRole("textbox", { exact: true, name: "Name" })
+    .fill("live-gre");
+  // Neither greeting supplies a peer address. The required path fields
+  // should already be open, without trying to save the plan first.
+  const peers = page.getByRole("textbox", { name: /finds .+ at$/ });
+  await expect(peers).toHaveCount(2);
+  await expect(peers.first()).toBeVisible();
+  await peers.nth(0).fill("203.0.113.202");
+  await peers.nth(1).fill("203.0.113.201");
   // No network is set aside for tunnels yet, so the form asks for one.
   const network = page.getByRole("textbox", { name: "IPv4 network" });
   await expect(network).toBeVisible();
@@ -52,10 +64,9 @@ test("servers, a new tunnel and the activity log work against the real API", asy
     page.getByRole("textbox", { name: `IPv4 of ${SECOND}` }),
   ).toHaveValue("10.252.0.1");
   await page.getByRole("button", { name: "Save turned off" }).click();
-  await page
-    .getByRole("dialog")
-    .getByRole("button", { name: "Save turned off" })
-    .click();
+  const review = page.getByRole("dialog", { name: /Create live-gre/ });
+  await expect(review).toBeVisible();
+  await review.getByRole("button", { name: "Save turned off" }).click();
   await expect(page).toHaveURL(/#\/network\/tunnel\//);
   await expect(page.getByRole("heading", { level: 1 })).toContainText(
     "live-gre",

@@ -95,6 +95,7 @@ seed_agent() {
       \"hello\": {
         \"client_id\": \"$client_id\",
         \"process_incarnation_id\": \"$process_incarnation_id\",
+        \"internal_build_number\": 1,
         \"agent_version\": \"frontend-live-smoke\",
         \"os_release\": \"Debian smoke\",
         \"arch\": \"x86_64\"
@@ -142,16 +143,15 @@ jq -e '.total == 2 and .online == 2' \
 if ! env \
   VPSMAN_API_PROXY="$api_url" \
   VPSMAN_FRONTEND_SMOKE_ROOT="$ROOT_DIR" \
+  VPSMAN_FRONTEND_SMOKE_OUTPUT="$SMOKE_TMPDIR/playwright" \
   VPSMAN_FRONTEND_TEST_PORT="$frontend_port" \
   VPSMAN_LIVE_API_SMOKE=1 \
   VPSMAN_LIVE_API_USERNAME="$operator_username" \
   VPSMAN_LIVE_API_PASSWORD="$operator_password" \
-  bash -ic 'cd "$VPSMAN_FRONTEND_SMOKE_ROOT/frontend" && npm run test:ui -- tests/live-api-console.spec.ts --project desktop-chrome'; then
+  bash -c 'cd "$VPSMAN_FRONTEND_SMOKE_ROOT/frontend" && npm run test:ui -- tests/live-api-console.spec.ts --project desktop-chrome --output="$VPSMAN_FRONTEND_SMOKE_OUTPUT"'; then
   smoke_dump_logs "frontend live API smoke failed" "$api_log"
   exit 1
 fi
-
-rm -rf frontend/test-results frontend/playwright-report
 
 jq -n \
   --arg api_url "$api_url" \

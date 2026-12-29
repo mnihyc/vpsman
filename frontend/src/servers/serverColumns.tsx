@@ -309,6 +309,15 @@ export function serverColumns({
       width: "fit",
     },
     {
+      cell: (row) => <Status tone={row.state.tone}>{row.state.label}</Status>,
+      header: "Connection state",
+      id: "connection_state",
+      searchValue: notSearched,
+      sortValue: word("connection_state", (row) => row.state.label),
+      tooltip: (row) => row.state.detail,
+      width: "fit",
+    },
+    {
       cell: (row) => <Time value={lastContactAt(row.server)} />,
       header: "Last contact",
       id: "contact",

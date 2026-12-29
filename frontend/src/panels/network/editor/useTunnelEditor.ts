@@ -236,6 +236,16 @@ export function useTunnelEditor({
       shown.find((problem) => problem.field === field)?.message,
     [shown],
   );
+  // Normally the last connection supplies both addresses. If either is
+  // missing, expose the required fields as soon as the pair is chosen.
+  // Leave them open while typing and respect a manual collapse.
+  const pathRequired =
+    !!(form.leftClientId && form.rightClientId) &&
+    inForm.some((problem) => problem.section === "path");
+  useEffect(() => {
+    if (pathRequired) openSection("path", true);
+  }, [pathRequired, form.leftClientId, form.rightClientId, form.kind, openSection]);
+
   const unsupportedKind = inForm.some(
     (problem) => problem.field === "runtimeManager",
   );
