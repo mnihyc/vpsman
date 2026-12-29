@@ -490,10 +490,14 @@ after their individual current-state window expires; stale newest evidence
 never authorizes an update. Reviewed OSPF and manual probes continue to use the
 same retained evidence model.
 
-OSPF uses configured tunnel bandwidth by default. Enabling **Dynamic** beside
-the bandwidth input uses matching speed-test results from the last ten minutes,
-capped at configured bandwidth; without valid results it uses configured
-bandwidth again. This does not schedule speed tests or change latency/loss probes.
+OSPF uses configured tunnel bandwidth by default. Selecting **Follow recent
+speed tests** under **Speed and limits** uses matching results from the last
+ten minutes, capped at the configured bandwidth. Without valid results it
+uses configured bandwidth again. This does not schedule speed tests or
+change latency or loss probes. The sender paces payload from the first
+write. A deliberate rate limit on a diagnostic test can reduce the bandwidth
+used for routing during that window. **How it is worked out** shows the
+observed average separately from the value used to calculate the cost.
 
 Only observations bound to a saved tunnel plan appear under Monitoring > Tunnels.
 Status records that do not contain the selected measurement remain evidence but

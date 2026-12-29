@@ -22,6 +22,20 @@ test.beforeEach(({ isMobile }) => {
   test.skip(isMobile, "the same card and request on every width");
 });
 
+test("a measured test can be present without changing the configured routing bandwidth", async ({ page }) => {
+  await openConsole(page, `#/network/tunnel/${GRE.id}`, {
+    ospfUpdatePlansOverride: [{
+      ...update,
+      confidence: "latency_only",
+      evidence: { ...update.evidence, effective_bandwidth_mbps: 100 },
+    }],
+  });
+  const card = page.locator(".netRouting");
+  await card.getByText("How it is worked out").click();
+  await expect(card).toContainText("Pings and the configured bandwidth");
+  await expect(card).toContainText(/10.1.*average, excluded from this cost/);
+});
+
 test("the suggestion that is shown is approved, whatever arrives meanwhile", async ({
   page,
 }) => {

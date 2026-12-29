@@ -209,7 +209,7 @@ export function useTunnelColumns(): ConsoleDataGridColumn<TunnelRow>[] {
       {
         align: "end",
         cell: (row) =>
-          `${row.plan.plan.bandwidth_mbps} Mbps${row.plan.input.dynamic_bandwidth ? ", measured" : ""}`,
+          `${row.plan.plan.bandwidth_mbps} Mbps${row.plan.input.dynamic_bandwidth ? ", follows speed tests" : ""}`,
         header: "Bandwidth",
         id: "bandwidth",
         minSize: 90,

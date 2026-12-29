@@ -47,7 +47,7 @@ jq -e '
   and (has("recommended_ospf_cost") | not)
 ' <<<"$plain_plan_json" >/dev/null
 
-ospf_plan_json="$("$bin" --output pretty-json tunnel-plan \
+ospf_args=(tunnel-plan \
   --name edge-structured-ospf \
   --interface-name tunospf \
   --kind gre \
@@ -64,7 +64,12 @@ ospf_plan_json="$("$bin" --output pretty-json tunnel-plan \
   --ospf-packet-loss-ratio 0.01 \
   --ospf-preference 1.2 \
   --left-routing-adapter-definition-id 00000000-0000-0000-0000-000000000101 \
-  --right-routing-adapter-definition-id 00000000-0000-0000-0000-000000000102)"
+  --right-routing-adapter-definition-id 00000000-0000-0000-0000-000000000102)
+automatic_plan_json="$("$bin" --output json "${ospf_args[@]}")"
+jq -e '.ospf.mode == "automatic" and (.recommended_ospf_cost | type == "number")' \
+  <<<"$automatic_plan_json" >/dev/null
+
+ospf_plan_json="$("$bin" --output pretty-json "${ospf_args[@]}" --ospf-mode reviewed)"
 jq -e '
   .name == "edge-structured-ospf"
   and .ospf.mode == "reviewed"
@@ -94,5 +99,5 @@ help_text="$("$bin" --help)"
 
 printf '{\n'
 printf '  "vpsctl_structured_output_smoke": "ok",\n'
-printf '  "checks": ["global_output_help", "compact_json", "plain_tunnel_json", "explicit_ospf_json", "interactive_vty_rejection"]\n'
+printf '  "checks": ["global_output_help", "compact_json", "plain_tunnel_json", "default_automatic_ospf_json", "explicit_reviewed_ospf_json", "interactive_vty_rejection"]\n'
 printf '}\n'

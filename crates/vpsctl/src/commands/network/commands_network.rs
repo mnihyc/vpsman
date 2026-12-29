@@ -115,6 +115,11 @@ pub(crate) struct TunnelPlanCommand {
     pub(crate) bandwidth_mbps: BandwidthMbps,
     #[arg(
         long,
+        help = "Use recent speed tests for OSPF costs, capped at --bandwidth-mbps"
+    )]
+    pub(crate) dynamic_bandwidth: bool,
+    #[arg(
+        long,
         value_name = "BYTES",
         help = "Agent builtin left endpoint MTU; defaults by tunnel kind for a 1500-byte underlay"
     )]
@@ -1317,7 +1322,7 @@ pub(crate) fn tunnel_plan(
         manage_link_local: request.manage_link_local,
         latency_primary_family: request.latency_primary_family.into(),
         bandwidth_mbps: request.bandwidth_mbps,
-        dynamic_bandwidth: false,
+        dynamic_bandwidth: request.dynamic_bandwidth,
         left_mtu: request.left_mtu.or(default_mtu),
         right_mtu: request.right_mtu.or(default_mtu),
         ospf,

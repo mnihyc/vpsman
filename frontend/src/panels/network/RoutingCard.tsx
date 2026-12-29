@@ -284,7 +284,7 @@ function RoutingTitle() {
 
 const CONFIDENCE: Record<string, string> = {
   incomplete_probe: "Pings without a complete answer",
-  latency_only: "Pings only, no recent speed test",
+  latency_only: "Pings and the configured bandwidth",
   measured: "Recent pings and speed tests",
   no_recent_observations: "No recent tests, only the planned values",
   throughput_only: "Speed tests only, no recent pings",
@@ -299,6 +299,12 @@ function RoutingDetails({
 }) {
   const { name } = useServers();
   const { evidence } = update;
+  const speed = megabits(evidence.throughput_avg_mbps);
+  const recentSpeed = !speed
+    ? "No speed measurement in the last 10 minutes"
+    : update.confidence === "measured"
+      ? `${speed} average, capped at the configured bandwidth for routing`
+      : `${speed} average, excluded from this cost`;
   return (
     <Disclosure label="How it is worked out">
       <Facts
@@ -318,6 +324,10 @@ function RoutingDetails({
           {
             label: "Bandwidth",
             value: `${megabits(evidence.effective_bandwidth_mbps)}${evidence.effective_bandwidth_mbps === evidence.configured_bandwidth_mbps ? "" : `, set to ${megabits(evidence.configured_bandwidth_mbps)}`}`,
+          },
+          {
+            label: "Recent speed tests",
+            value: recentSpeed,
           },
           {
             label: "Good tests in a row",

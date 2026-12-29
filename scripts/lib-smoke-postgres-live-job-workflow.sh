@@ -41,6 +41,8 @@ RUST_LOG="vpsman_agent=warn" \
 agent_pid="$!"
 smoke_track_pid "$agent_pid"
 VPSMAN_AGENT_CONFIG="$peer_agent_config" \
+VPSMAN_AGENT_STATE_DIR="$SMOKE_TMPDIR/peer-state" \
+VPSMAN_SUPERVISOR_DIR="$SMOKE_TMPDIR/peer-supervisor" \
 VPSMAN_SMOKE_ROUTING_STATE_DIR="$routing_adapter_state_dir" \
 RUST_LOG="vpsman_agent=warn" \
   bash -c 'cd "$1" && exec "$2" run' _ "$SMOKE_TMPDIR" "$ROOT_DIR/target/debug/vpsman-agent" >"$peer_agent_log" 2>&1 &
@@ -85,8 +87,8 @@ target/debug/vpsctl --api-url "$api_url" tunnel-plan \
   --reserved-addresses 127.0.0.0,127.0.0.1 \
   --left-tunnel-ipv4-cidr 127.0.0.2/31 \
   --right-tunnel-ipv4-cidr 127.0.0.3/31 \
-  --bandwidth-mbps 100 \
-  --ospf \
+  --bandwidth-mbps 100 --dynamic-bandwidth \
+  --ospf --ospf-mode reviewed \
   --ospf-latency-ms 5 \
   --left-routing-adapter-definition-id "$routing_adapter_definition_id" \
   --right-routing-adapter-definition-id "$routing_adapter_definition_id" >/dev/null
@@ -103,8 +105,8 @@ target/debug/vpsctl --api-url "$api_url" tunnel-plan \
   --reserved-addresses 127.0.0.0,127.0.0.1 \
   --left-tunnel-ipv4-cidr 127.0.0.2/31 \
   --right-tunnel-ipv4-cidr 127.0.0.3/31 \
-  --bandwidth-mbps 100 \
-  --ospf \
+  --bandwidth-mbps 100 --dynamic-bandwidth \
+  --ospf --ospf-mode reviewed \
   --ospf-latency-ms 5 \
   --left-routing-adapter-definition-id "$routing_adapter_definition_id" \
   --right-routing-adapter-definition-id "$routing_adapter_definition_id" \
@@ -155,6 +157,32 @@ smoke_assert_job_create_queued "$shell_script_json" 1
 smoke_wait_api_job_status "$api_url" "$shell_script_job_id" completed 45 >/dev/null
 assert_shell_script_job_output
 assert_job_follow_output
+
+# Real route checks catch outdated command paths that a local parser test cannot.
+target/debug/vpsctl --api-url "$api_url" os-update-plans |
+  jq -e --arg id "$client_id" 'any(.[]; .client_id == $id)' >/dev/null
+target/debug/vpsctl --api-url "$api_url" os-update-plan --client-id "$client_id" |
+  jq -e --arg id "$client_id" '.client_id == $id' >/dev/null
+target/debug/vpsctl --api-url "$api_url" update-agents "$client_id" "$peer_client_id" |
+  jq -e '.status == "preview" and .job.rollout == null and .job.operation.activate and .job.operation.restart_agent' >/dev/null
+quick_run="$(VPSMAN_SUPER_PASSWORD="$super_password" VPSMAN_SUPER_SALT_HEX="$super_salt_hex" \
+  target/debug/vpsctl --api-url "$api_url" --output json run -yw "$client_id" "$peer_client_id" \
+  --timeout 10 -- /bin/echo "commas, and spaces")"
+jq -e '
+  .items[0].target_count == 2 and .items[-1].status == "completed" and
+  ([.items[] | select(.stream=="stdout") | .data_base64 | @base64d] | join("") == "commas, and spaces\ncommas, and spaces\n")
+' <<<"$quick_run" >/dev/null
+
+# Scripts using --wait need both the nonzero exit and the receipt on a failure.
+if failed_run="$(VPSMAN_SUPER_PASSWORD="$super_password" VPSMAN_SUPER_SALT_HEX="$super_salt_hex" \
+  target/debug/vpsctl --api-url "$api_url" --output json run -yw "$client_id" \
+  --timeout 10 -- /bin/false 2>"$SMOKE_TMPDIR/failed-run.err")"; then
+  echo "vpsctl run --wait reported success for a failed program" >&2
+  exit 1
+fi
+jq -e '.items[0].target_count == 1 and .items[-1].status == "failed" and
+  .items[-1].job_id == .items[0].job_id and .items[-1].event == "job_follow_complete"
+' <<<"$failed_run" >/dev/null
 
 live_stream_output="$SMOKE_TMPDIR/live-stream-job.json"
 VPSMAN_SUPER_PASSWORD="$super_password" \
@@ -554,16 +582,21 @@ for ospf_status_job_id in "${ospf_status_job_ids[@]}"; do
 done
 assert_ospf_adapter_status_verified
 assert_ospf_update_plans
+# The gateway was restarted during the scheduled run. An earlier session may
+# already be ended, so follow the active connection through this disconnect.
+peer_session_id="$(api_get "/api/v1/gateway-sessions?limit=20" | jq -er --arg client "$peer_client_id" '
+  [.[] | select(.client_id == $client and .status == "active")] |
+  if length == 1 then .[0].id else error("expected a single active peer") end')"
 kill "$peer_agent_pid" >/dev/null 2>&1 || true
 wait "$peer_agent_pid" >/dev/null 2>&1 || true
-assert_gateway_session_ended "$peer_client_id"
+assert_gateway_session_ended "$peer_client_id" "$peer_session_id"
 
 stop_api
 start_api "restart"
 
 api_get "/api/v1/auth/me" | jq -e '.username == "postgres-live-job"' >/dev/null
 assert_gateway_session_active "$client_id"
-assert_gateway_session_ended "$peer_client_id"
+assert_gateway_session_ended "$peer_client_id" "$peer_session_id"
 assert_shell_job_output 0
 assert_shell_pty_job_output
 assert_shell_script_job_output 0
@@ -655,5 +688,5 @@ jq -n \
     network_speed_job_id: $network_speed_job_id,
     destination: $destination,
     sha256_hex: $sha256_hex,
-    checks: ["auth_session", "enrollment", "agent_noise_connect", "gateway_session_lifecycle", "scheduled_job_resume_payload_hash", "privilege_unlocked_shell_job", "privilege_unlocked_shell_pty_job", "privilege_unlocked_shell_script_job", "job_output_follow_cli", "job_output_follow_vty", "live_shell_output_streaming", "large_job_output_artifact_retention", "agent_timeout_shell_job", "privilege_unlocked_file_pull", "job_target_status_archive_download", "terminal_session_lifecycle", "terminal_session_poll_output", "terminal_session_inventory", "resumable_file_transfer_upload", "resumable_file_transfer_download", "file_transfer_session_inventory", "no_privilege_unlock_user_sessions_rejected", "privilege_unlocked_user_sessions", "privilege_unlocked_process_start", "privilege_unlocked_process_status", "privilege_unlocked_process_logs", "privilege_unlocked_process_restart", "privilege_unlocked_process_stop", "process_supervisor_inventory", "privilege_unlocked_file_push", "job_target_output_audit", "network_status_observation", "network_probe_observation", "network_speed_observations", "network_observation_trends", "network_ospf_recommendations", "network_ospf_update_plans", "routing_adapter_status", "api_restart"]
+    checks: ["auth_session", "direct_job_wait_success_and_failure", "agent_update_preview", "package_plans", "enrollment", "agent_noise_connect", "gateway_session_lifecycle", "scheduled_job_resume_payload_hash", "privilege_unlocked_shell_job", "privilege_unlocked_shell_pty_job", "privilege_unlocked_shell_script_job", "job_output_follow_cli", "job_output_follow_vty", "live_shell_output_streaming", "large_job_output_artifact_retention", "agent_timeout_shell_job", "privilege_unlocked_file_pull", "job_target_status_archive_download", "terminal_session_lifecycle", "terminal_session_poll_output", "terminal_session_inventory", "resumable_file_transfer_upload", "resumable_file_transfer_download", "file_transfer_session_inventory", "no_privilege_unlock_user_sessions_rejected", "privilege_unlocked_user_sessions", "privilege_unlocked_process_start", "privilege_unlocked_process_status", "privilege_unlocked_process_logs", "privilege_unlocked_process_restart", "privilege_unlocked_process_stop", "process_supervisor_inventory", "privilege_unlocked_file_push", "job_target_output_audit", "network_status_observation", "network_probe_observation", "network_speed_observations", "network_observation_trends", "network_ospf_recommendations", "network_ospf_update_plans", "routing_adapter_status", "api_restart"]
   }'

@@ -34,6 +34,7 @@ export type SpeedResult = {
   measuredBy: "receiver" | "sender";
   messages: string[];
   minimumMbps: number | null;
+  rateLimitKbps: number | null;
   receiverId: string | null;
   /** The servers that sent a report about it. */
   reporters: string[];
@@ -153,6 +154,7 @@ function speedResults(reports: Report[]): SpeedResult[] {
           ),
         ],
         minimumMbps: number(main.report.throughput_min_mbps),
+        rateLimitKbps: number(main.report.rate_limit_kbps),
         receiverId:
           text(main.report.receiver_client_id) ??
           (receiver

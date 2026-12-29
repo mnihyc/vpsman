@@ -13655,6 +13655,7 @@ export async function installConsoleApiMock(
                         : receiverClientId,
                     plan: plan?.name ?? "selected plan",
                     port: operation?.port ?? 5201,
+                    rate_limit_kbps: operation?.rate_limit_kbps ?? 0,
                     receiver_client_id: receiverClientId,
                     role: index === 0 ? "server" : "client",
                     sender_client_id: senderClientId,

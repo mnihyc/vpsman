@@ -109,7 +109,7 @@ export function describeTunnel(
         ...line(
           "bandwidth",
           "Bandwidth",
-          `${input.bandwidth_mbps} Mbps${input.dynamic_bandwidth ? ", lowered by recent speed tests" : ""}`,
+          `${input.bandwidth_mbps} Mbps${input.dynamic_bandwidth ? ", follows recent speed tests up to this limit" : ""}`,
         ),
         ...(builtin
           ? perServer(

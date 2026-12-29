@@ -354,13 +354,14 @@ async fn send_speed_test(input: NetworkSpeedRoleInput<'_>) -> Result<CommandOutp
     let mut bytes_sent = 0_u64;
     let mut intervals = SpeedIntervalCollector::default();
     while Instant::now() < deadline {
-        wait_for_rate_budget(started, deadline, bytes_sent, input.rate_limit_kbps).await;
-        let write_timeout = deadline.saturating_duration_since(Instant::now());
-        if write_timeout.is_zero() {
+        let limit = speed_chunk_limit(input.max_bytes, bytes_sent);
+        if limit == 0 {
             break;
         }
-        let write_limit = speed_chunk_limit(input.max_bytes, bytes_sent);
-        if write_limit == 0 {
+        let write_limit =
+            paced_write_limit(started, deadline, bytes_sent, limit, input.rate_limit_kbps).await;
+        let write_timeout = deadline.saturating_duration_since(Instant::now());
+        if write_timeout.is_zero() || write_limit == 0 {
             break;
         }
         match time::timeout(write_timeout, stream.write(&payload[..write_limit])).await {
@@ -470,39 +471,34 @@ fn speed_test_nonce_hex(job_id: uuid::Uuid, command_payload_hash: &str) -> Strin
     )
 }
 
-async fn wait_for_rate_budget(
+/// Budget before writing, including the first and last bytes. A one-chunk
+/// transfer can finish at the receiver before the sender gets another turn.
+async fn paced_write_limit(
     started: Instant,
     deadline: Instant,
     bytes_sent: u64,
+    limit: usize,
     rate_limit_kbps: u32,
-) {
+) -> usize {
     if rate_limit_kbps == NETWORK_SPEED_TEST_UNLIMITED_RATE_LIMIT_KBPS {
-        return;
+        return limit;
     }
-    loop {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return;
-        }
-        let Some(delay) = rate_budget_delay(started.elapsed(), bytes_sent, rate_limit_kbps) else {
-            return;
-        };
-        time::sleep(delay.min(remaining)).await;
+    let bytes_per_sec = u64::from(rate_limit_kbps) * 1_000 / 8;
+    // At low rates waiting for a full 16 KiB would exceed a short test.
+    // Aim for at most 1% of the shortest (one second) test per wait. At high
+    // rates use all accrued credit to avoid capping throughput at timer speed.
+    let next = (bytes_per_sec / 100).min(limit as u64);
+    let due = Duration::from_secs_f64((bytes_sent + next) as f64 / bytes_per_sec as f64);
+    if let Some(wait) = due.checked_sub(started.elapsed()) {
+        time::sleep(wait.min(deadline.saturating_duration_since(Instant::now()))).await;
     }
+    rate_allowance(started.elapsed(), bytes_sent, bytes_per_sec).min(limit as u64) as usize
 }
 
-fn rate_budget_delay(elapsed: Duration, bytes_sent: u64, rate_limit_kbps: u32) -> Option<Duration> {
-    if rate_limit_kbps == NETWORK_SPEED_TEST_UNLIMITED_RATE_LIMIT_KBPS {
-        return None;
-    }
-    let bytes_per_sec = (u64::from(rate_limit_kbps).saturating_mul(1000) / 8).max(1);
-    let allowed = elapsed.as_secs_f64() * bytes_per_sec as f64;
-    if bytes_sent as f64 <= allowed {
-        return None;
-    }
-    let excess_bytes = bytes_sent as f64 - allowed;
-    let wait_secs = excess_bytes / bytes_per_sec as f64;
-    Some(Duration::from_secs_f64(wait_secs.min(0.1)))
+fn rate_allowance(elapsed: Duration, bytes_sent: u64, bytes_per_sec: u64) -> u64 {
+    // Limit the cumulative payload to whole bytes earned since the handshake.
+    let allowed = elapsed.as_nanos() * u128::from(bytes_per_sec) / 1_000_000_000;
+    (allowed as u64).saturating_sub(bytes_sent)
 }
 
 fn speed_chunk_limit(max_bytes: u64, transferred: u64) -> usize {

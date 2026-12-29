@@ -159,13 +159,14 @@ async fn byte_cap_boundary_waits_for_eof_and_discards_extra_payload() {
 
 #[tokio::test]
 async fn real_sender_and_receiver_complete_byte_capped_and_rate_limited_transfers() {
-    for rate_limit_kbps in [0, 1_024] {
+    for (rate_limit_kbps, chunks) in [(0, 2), (1_024, 1), (1_024, 2)] {
         let plan = loopback_plan();
         let port = unused_loopback_port();
         let mut receiver = role_input(&plan, port, "server");
         let mut sender = role_input(&plan, port, "client");
-        // Two chunks exercise pacing between writes without a long-running test.
-        let cap = SPEED_CHUNK_BYTES as u64 * 2;
+        // A cap of exactly one chunk used to send the entire payload before
+        // pacing began. Both clocks must see the time to transfer those bytes.
+        let cap = SPEED_CHUNK_BYTES as u64 * chunks;
         receiver.max_bytes = cap;
         sender.max_bytes = cap;
         receiver.rate_limit_kbps = rate_limit_kbps;
@@ -173,8 +174,14 @@ async fn real_sender_and_receiver_complete_byte_capped_and_rate_limited_transfer
         let (received, sent) =
             bounded(async { tokio::join!(receive_speed_test(receiver), send_speed_test(sender)) })
                 .await;
-        measured_status(received.unwrap(), cap, true);
-        measured_status(sent.unwrap(), cap, true);
+        for output in [received, sent] {
+            let status = measured_status(output.unwrap(), cap, true);
+            if rate_limit_kbps != 0 {
+                let ceiling = f64::from(rate_limit_kbps) / 1000.0;
+                let measured = status["throughput_mbps"].as_f64().unwrap();
+                assert!(measured <= ceiling, "{measured} exceeded {ceiling} Mbps");
+            }
+        }
     }
 }
 

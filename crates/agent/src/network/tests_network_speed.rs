@@ -83,13 +83,14 @@ fn zero_byte_limit_produces_unlimited_full_chunks() {
 }
 
 #[test]
-fn finite_rate_budget_waits_until_the_accumulated_bytes_are_allowed() {
-    assert_eq!(rate_budget_delay(Duration::ZERO, 16_384, 0), None);
-    assert_eq!(
-        rate_budget_delay(Duration::from_millis(100), 16_384, 64),
-        Some(Duration::from_millis(100))
-    );
-    assert_eq!(rate_budget_delay(Duration::from_secs(3), 16_384, 64), None);
+fn finite_rate_budget_paces_the_first_write_and_keeps_credit_after_a_delay() {
+    // The slowest allowed test is 64 kbps, or 8,000 bytes per second.
+    assert_eq!(rate_allowance(Duration::ZERO, 0, 8000), 0);
+    assert_eq!(rate_allowance(Duration::from_micros(124), 0, 8000), 0);
+    assert_eq!(rate_allowance(Duration::from_millis(10), 0, 8000), 80);
+    assert_eq!(rate_allowance(Duration::from_millis(100), 80, 8000), 720);
+    assert_eq!(rate_allowance(Duration::from_millis(100), 800, 8000), 0);
+    assert_eq!(rate_allowance(Duration::from_millis(100), 801, 8000), 0);
 }
 
 #[test]

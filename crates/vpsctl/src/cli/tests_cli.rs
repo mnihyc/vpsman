@@ -392,6 +392,7 @@ fn tunnel_plan_defaults_do_not_enable_or_require_ospf() {
                 panic!("expected tunnel-plan command");
             };
             assert!(request.manage_link_local);
+            assert!(!request.dynamic_bandwidth);
             assert!(request.additional_left_ipv4.is_empty());
             assert!(request.additional_left_ipv6.is_empty());
             assert!(request.additional_right_ipv4.is_empty());
@@ -405,6 +406,7 @@ fn tunnel_plan_defaults_do_not_enable_or_require_ospf() {
                 "--additional-right-ipv6",
                 "fd00::2/128,fe80::2/64",
                 "--manage-link-local=false",
+                "--dynamic-bandwidth",
             ]))
             .unwrap();
             let Command::TunnelPlan(request) = parsed.command else {
@@ -418,6 +420,7 @@ fn tunnel_plan_defaults_do_not_enable_or_require_ospf() {
             assert_eq!(request.additional_left_ipv6, ["fe80::1/64"]);
             assert_eq!(request.additional_right_ipv6, ["fd00::2/128", "fe80::2/64"]);
             assert!(!request.manage_link_local);
+            assert!(request.dynamic_bandwidth);
         })
         .expect("spawn CLI parser test")
         .join()

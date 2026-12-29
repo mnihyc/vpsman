@@ -5,6 +5,7 @@ import { JobLink, useServers } from "../../console/navigation";
 import { targetReason } from "../../jobLabels";
 import { useByteCountFormatter } from "../../panelDisplay";
 import { serverReach } from "../../runTargets";
+import { formatShare } from "../../servers/serverWords";
 import { otherSide } from "../../tunnelEnds";
 import { cannotPingText, pingProblem } from "../../tunnelReasons";
 import type { TunnelEndpointSide, TunnelPlanRecord } from "../../types";
@@ -252,9 +253,18 @@ function SpeedTestReview({
             </p>
           )}
           <p>
-            It fills the tunnel with data as fast as it can. Other traffic on
-            both servers may slow down meanwhile.
+            {limits.speedRateKbps > 0
+              ? `It sends up to ${limits.speedRateKbps / 1_000} Mbps.`
+              : "It sends data as fast as the tunnel allows."}{" "}
+            Other traffic on both servers may slow down.
           </p>
+          {plan.input.ospf && plan.input.dynamic_bandwidth && (
+            <p>
+              Speed tests here affect routing costs for 10 minutes.
+              {limits.speedRateKbps > 0 &&
+                " A speed limit on the test can lower the bandwidth used for routing."}
+            </p>
+          )}
         </>
       }
       error={controls.error?.text}
@@ -533,7 +543,7 @@ function SpeedLine({
   const average = megabits(result.averageMbps);
   const share =
     result.averageMbps !== null && expected > 0
-      ? Math.round((result.averageMbps / expected) * 100)
+      ? formatShare((result.averageMbps / expected) * 100)
       : null;
   return (
     <>
@@ -551,7 +561,9 @@ function SpeedLine({
       </span>
       <small className="muted num">
         {[
-          share !== null && `${share}% of the ${expected} Mbps set here`,
+          result.rateLimitKbps !== null && result.rateLimitKbps > 0 &&
+            `test capped at ${result.rateLimitKbps / 1_000} Mbps`,
+          share !== null && `${share} of the ${expected} Mbps set here`,
           result.minimumMbps !== null &&
             result.maximumMbps !== null &&
             `${megabits(result.minimumMbps)} to ${megabits(result.maximumMbps)}`,

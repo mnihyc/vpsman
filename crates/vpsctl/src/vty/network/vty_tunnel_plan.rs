@@ -45,6 +45,7 @@ pub(crate) fn parse_vty_tunnel_plan(tokens: &[&str]) -> Result<VtyTunnelPlanRequ
     let mut manage_link_local = true;
     let mut latency_primary_family = TunnelAddressFamily::Ipv4;
     let mut bandwidth = None::<BandwidthMbps>;
+    let mut dynamic_bandwidth = false;
     let mut left_mtu = None::<u16>;
     let mut right_mtu = None::<u16>;
     let mut ospf_enabled = false;
@@ -140,6 +141,10 @@ pub(crate) fn parse_vty_tunnel_plan(tokens: &[&str]) -> Result<VtyTunnelPlanRequ
             }
             "--confirmed" => {
                 confirmed = true;
+                index += 1;
+            }
+            "--dynamic-bandwidth" => {
+                dynamic_bandwidth = true;
                 index += 1;
             }
             "--ospf" => {
@@ -1045,7 +1050,7 @@ pub(crate) fn parse_vty_tunnel_plan(tokens: &[&str]) -> Result<VtyTunnelPlanRequ
         manage_link_local,
         latency_primary_family,
         bandwidth_mbps: required(bandwidth, "--bandwidth-mbps")?,
-        dynamic_bandwidth: false,
+        dynamic_bandwidth,
         left_mtu: left_mtu.or(default_mtu),
         right_mtu: right_mtu.or(default_mtu),
         ospf,

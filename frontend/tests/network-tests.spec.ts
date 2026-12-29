@@ -173,13 +173,15 @@ test("a speed test says what it will do, runs one way after the other, and compa
   );
   await expect(review).toContainText("5 s each way");
   await expect(review).toContainText("8.4 MB");
-  await expect(review).toContainText("1.234 Mbps");
+  await expect(review).toContainText("It sends up to 1.234 Mbps");
+  await expect(review).not.toContainText("as fast as");
   await expect(review).toContainText("TCP 55201");
   await button(review, "Run speed test").click();
   await expect(review).toHaveCount(0);
   const results = card(page).locator(".netResult");
   await expect(results).toHaveCount(2);
   await expect(results.nth(1)).toContainText("% of the 100 Mbps set here");
+  await expect(results.nth(1)).toContainText("test capped at 1.234 Mbps");
 
   const jobs = await sentJobs(page);
   expect(jobs).toHaveLength(2);
@@ -210,6 +212,18 @@ test("a speed test says what it will do, runs one way after the other, and compa
     expectSigned(job);
     expectNoSecrets(job);
   }
+});
+
+test("the speed review explains the cost impact of a capped test", async ({ page }) => {
+  const plan = { ...GRE, input: { ...GRE.input, dynamic_bandwidth: true } };
+  await openTunnel(page, { adapterTunnelPlans: [plan] });
+  await unlockPrivilegeFromTop(page);
+  await openOptions(page);
+  await field(page, "Not faster than").fill("5");
+  await button(card(page), "Speed test").click();
+  const review = dialog(page, REVIEW);
+  await expect(review).toContainText("routing costs for 10 minutes");
+  await expect(review).toContainText("lower the bandwidth used for routing");
 });
 
 test("changing an option while the review is being prepared throws that review away", async ({

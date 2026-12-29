@@ -509,6 +509,13 @@ read establishes the baseline instead of inventing one. A changed current cost,
 adapter-definition hash, recommendation, or endpoint snapshot rejects stale
 confirmation.
 
+In **Speed and limits**, **Follow recent speed tests** lets recent measurements
+lower the bandwidth used to calculate costs. The configured bandwidth remains
+the upper bound. This setting does not shape traffic. In both CLI and VTY use
+`tunnel-plan --dynamic-bandwidth` with the other plan fields. Each plan save
+is a full declaration. Omit the flag to use the configured speed even when
+recent measurements are available.
+
 New OSPF plans default to Automatic control. Existing saved plans retain their
 explicit mode during migration; Reviewed (**Ask me first** in the console)
 remains available when cost changes should require manual approval. The

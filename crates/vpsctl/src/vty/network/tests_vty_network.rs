@@ -143,12 +143,13 @@ fn vty_plan_update_preserves_lifecycle_without_explicit_enabled_flag() {
         "--left-tunnel-ipv4-cidr=10.255.0.0/31",
         "--right-tunnel-ipv4-cidr=10.255.0.1/31",
         "--bandwidth-mbps=100",
+        "--dynamic-bandwidth",
     ])
     .unwrap();
     let body = vty_tunnel_plan_mutation_body(&request).unwrap();
 
     assert_eq!(body["expected_revision"], 7);
     assert_eq!(body["confirmed"], true);
-    assert_eq!(body["dynamic_bandwidth"], false);
+    assert_eq!(body["dynamic_bandwidth"], true);
     assert!(body.get("enabled").is_none());
 }

@@ -99,7 +99,6 @@ cleanup_postgres_live_job_smoke() {
     done < <(ps -eo pid=,args= | awk -v needle="$supervisor_payload" 'index($0, needle) {print $1}')
   fi
   smoke_cleanup
-  docker rm -f "$container_name" >/dev/null 2>&1 || true
 }
 trap cleanup_postgres_live_job_smoke EXIT
 
@@ -110,6 +109,7 @@ docker run --rm -d \
   -e POSTGRES_USER=vpsman \
   -p "127.0.0.1:$pg_port:5432" \
   postgres:16-alpine >/dev/null
+smoke_track_container "$container_name"
 
 deadline=$((SECONDS + 45))
 until docker exec "$container_name" pg_isready -U vpsman -d vpsman >/dev/null 2>&1; do
@@ -375,12 +375,13 @@ run_scheduled_resume_gateway_restart_check() {
 }
 
 assert_gateway_session_ended() {
-  local expected_client="$1"
+  local expected_client="$1" expected_session="$2"
   local sessions_json agents_json
   local deadline=$((SECONDS + 15))
   until sessions_json="$(api_get "/api/v1/gateway-sessions?limit=20")" \
-    && jq -e --arg client "$expected_client" '
-      any(.[]; .client_id == $client and .status == "ended" and (.end_reason | type == "string"))
+    && jq -e --arg client "$expected_client" --arg session "$expected_session" '
+      any(.[]; .client_id == $client and .id == $session and .status == "ended" and (.end_reason | type == "string"))
+      and all(.[]; .client_id != $client or .status != "active")
     ' <<<"$sessions_json" >/dev/null; do
     if (( SECONDS >= deadline )); then
       smoke_dump_logs "gateway session did not end for postgres live job smoke" \
@@ -481,8 +482,8 @@ assert_speed_observations() {
       and .role == "server"
       and .target == ("127.0.0.2:" + $port)
       and .healthy == true
-      and .bytes > 0
-      and .throughput_mbps > 0)
+      and .bytes == 16384
+      and .throughput_mbps > 0 and .throughput_mbps <= 0.512)
     and any(.[]; .job_id == $job_id
       and .client_id == $right
       and .peer_client_id == $left
@@ -490,8 +491,8 @@ assert_speed_observations() {
       and .role == "client"
       and .target == ("127.0.0.2:" + $port)
       and .healthy == true
-      and .bytes > 0
-      and .throughput_mbps > 0)
+      and .bytes == 16384
+      and .throughput_mbps > 0 and .throughput_mbps <= 0.512)
   ' <<<"$observations_json" >/dev/null
 }
 
@@ -743,7 +744,6 @@ assert_large_output_artifact() {
   object_hash="$(sha256sum "$object_path" | awk '{print $1}')"
   [[ "$object_hash" == "$expected_hash" ]]
 
-  rm -f "$large_output_file"
   local download_status
   download_status="$(
     curl -sS \
@@ -805,8 +805,7 @@ assert_file_pull_output() {
     .type == "file_pull" and .path == $path and .size_bytes == $size
   ' <<<"$status_json" >/dev/null
 
-  status_archive="$SMOKE_TMPDIR/job-target-status.tar"
-  rm -f "$status_archive"
+  status_archive="$(mktemp -d "$SMOKE_TMPDIR/job-target-status.XXXXXX")/targets.tar"
   VPSMAN_API_TOKEN="$access_token" \
     target/debug/vpsctl --api-url "$api_url" job-target-status-download \
       --job-id "$file_pull_job_id" \
