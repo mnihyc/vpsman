@@ -45,6 +45,18 @@ async fn postgres_schedule_timeout_survives_backup_policy_edits() {
     sqlx::query("UPDATE schedules SET max_timeout_secs=7200, definition_revision=definition_revision+1 WHERE id=$1")
         .bind(policy.schedule_id).execute(&db.pool).await.unwrap();
     let saved = db.repo.schedule_by_id(policy.schedule_id).await.unwrap();
+    assert!(saved.is_backup_policy);
+    // A scheduled backup created from a saved command has no retention
+    // policy. Its editor and history links must stay under Schedules.
+    let mut plain = postgres_shell_schedule_request("command-only", "backup-timeout");
+    plain.operation = saved.operation.clone();
+    let command = db.repo.create_schedule(plain, &operator).await.unwrap();
+    assert!(!command.is_backup_policy);
+    let list = db.repo.list_schedules().await.unwrap();
+    assert_eq!(list.len(), 2);
+    assert!(list
+        .iter()
+        .all(|row| row.is_backup_policy == (row.id == policy.schedule_id)));
     let mut edited = request();
     edited.retention_days = Some(14);
     let updated = db
@@ -63,6 +75,36 @@ async fn postgres_schedule_timeout_survives_backup_policy_edits() {
         .unwrap()
         .unwrap();
     assert_eq!(updated.retention_days, 14);
+    assert_eq!(updated.max_timeout_secs, Some(7200));
+    // A backup reader can tell that an enabled plan is temporarily paused.
+    sqlx::query(
+        "UPDATE schedules SET enabled=true, deferred_until=now()+interval '1 day' WHERE id=$1",
+    )
+    .bind(policy.schedule_id)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let visible = db
+        .repo
+        .list_backup_policies(&ListQuery {
+            sort: Some("id".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(visible.len(), 1);
+    assert!(visible[0].enabled && visible[0].deferred_until.is_some());
+    assert_eq!(visible[0].max_timeout_secs, Some(7200));
+    assert!(db
+        .repo
+        .list_backup_policies(&ListQuery {
+            sort: Some("id".into()),
+            after_id: Some(policy.schedule_id),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .is_empty());
     assert_eq!(
         db.repo
             .schedule_by_id(policy.schedule_id)

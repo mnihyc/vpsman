@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isBackupPlan } from "../../backups/planSchedule";
 import { apiGet, apiPost, buildListPath } from "../../api";
+import { readSchedules } from "../../schedules/readSchedules";
 import type { AuthSession } from "../../authSession";
 import { useConsole } from "../../console/ConsoleContext";
 import { useServers } from "../../console/navigation";
@@ -7,13 +9,12 @@ import { errorText } from "../../errorText";
 import { pingRefusal, syncOutcome } from "../../monitoring/pingTargets";
 import { shareRefusal } from "../../monitoring/shares";
 import {
-  assertOrderedOutcomes,
-  rejectionText,
+  serverListBatches,
+  updateServerLists,
   resolveServerLists,
   serverListDelta,
   type ServerListUpdate,
 } from "../../schedules/serverLists";
-import { buildScheduleTargetUpdatePrivilegeAssertion } from "../../scheduleTargetMaintenance";
 import type {
   BulkUpdateMonitoringShareTargetsResponse,
   BulkUpdatePingTargetsResponse,
@@ -27,7 +28,6 @@ import {
   changesServers,
   listCount,
   outdatedLists,
-  tooManyLists,
   type SavedList,
   type SavedListKind,
 } from "./savedServerLists";
@@ -47,9 +47,9 @@ type Batch = { hash: string; ids: string[] };
 /** Frozen with the answers of the control plane; exactly this is confirmed. */
 export type ListReview = {
   changes: ListChange[];
-  ping: Batch | null;
+  ping: Batch[];
   schedules: ServerListUpdate[];
-  share: Batch | null;
+  share: Batch[];
 };
 
 export type ListOutcome = { problems: string[]; updated: number };
@@ -84,14 +84,7 @@ export function useSavedServerLists() {
     const run = ++loadRun.current;
     setLoading(true);
     const [schedules, pingTargets, shares] = await Promise.allSettled([
-      everyPage<ScheduleRecord>(apiToken, "schedules", (offset) =>
-        buildListPath("/api/v1/schedules", {
-          dir: "asc",
-          limit: PAGE_SIZE,
-          offset,
-          sort: "name",
-        }),
-      ),
+      readSchedules(apiToken, () => run === loadRun.current),
       apiGet<PingTargetView[]>("/api/v1/ping-targets", apiToken),
       everyPage<MonitoringShareView>(
         apiToken,
@@ -132,9 +125,7 @@ export function useSavedServerLists() {
     const selected = chosen.filter((list) => list.blocked === null);
     if (reviewing || selected.length === 0) return;
     setOutcome(null);
-    const problem = tooManyLists(selected);
-    setError(problem);
-    if (problem) return;
+    setError(null);
     setReviewing(true);
     try {
       const next = await reviewOf(selected);
@@ -158,7 +149,9 @@ export function useSavedServerLists() {
 
   async function reviewOf(selected: readonly SavedList[]): Promise<ListReview> {
     const idsOf = (kind: SavedListKind) =>
-      selected.filter((list) => list.kind === kind).map((list) => list.resourceId);
+      selected
+        .filter((list) => list.kind === kind)
+        .map((list) => list.resourceId);
     const records = selected.flatMap((list) =>
       list.kind === "schedule" ? [list.source] : [],
     );
@@ -166,45 +159,59 @@ export function useSavedServerLists() {
       records.length > 0
         ? await resolveServerLists(records, resolveManyJobTargets)
         : [];
-    const pingIds = idsOf("ping");
-    const ping =
-      pingIds.length > 0
-        ? await apiPost<BulkUpdatePingTargetsResponse>(PING_PATH, apiToken, {
-            confirmed: false,
-            target_ids: pingIds,
-          })
-        : null;
-    const shareIds = idsOf("share");
-    const share =
-      shareIds.length > 0
-        ? await apiPost<BulkUpdateMonitoringShareTargetsResponse>(
-            SHARE_PATH,
-            apiToken,
-            { confirmed: false, share_ids: shareIds },
-          )
-        : null;
-    const pingChanges = (ping?.changes ?? [])
-      .map((change) => ({
-        added: change.added_client_ids,
-        id: change.target_id,
-        leavesNone:
-          change.added_client_ids.length + change.unchanged_count === 0,
-        name: change.target_name,
-        removed: change.removed_client_ids,
-        what: "Ping target",
-      }))
-      .filter(changesServers);
-    const shareChanges = (share?.changes ?? [])
-      .map((change) => ({
-        added: change.added_client_ids,
-        id: change.share_id,
-        leavesNone:
-          change.added_client_ids.length + change.unchanged_count === 0,
-        name: change.share_name,
-        removed: change.removed_client_ids,
-        what: "Shared page",
-      }))
-      .filter(changesServers);
+    const changes: ListChange[] = [];
+    const ping: Batch[] = [];
+    const share: Batch[] = [];
+    for (const ids of serverListBatches(idsOf("ping"))) {
+      const preview = await apiPost<BulkUpdatePingTargetsResponse>(
+        PING_PATH,
+        apiToken,
+        {
+          confirmed: false,
+          target_ids: ids,
+        },
+      );
+      const changed = preview.changes
+        .map((change) => ({
+          added: change.added_client_ids,
+          id: change.target_id,
+          leavesNone:
+            change.added_client_ids.length + change.unchanged_count === 0,
+          name: change.target_name,
+          removed: change.removed_client_ids,
+          what: "Ping target",
+        }))
+        .filter(changesServers);
+      if (changed.length) {
+        changes.push(...changed);
+        ping.push({ hash: preview.preview_hash, ids });
+      }
+    }
+    for (const ids of serverListBatches(idsOf("share"))) {
+      const preview = await apiPost<BulkUpdateMonitoringShareTargetsResponse>(
+        SHARE_PATH,
+        apiToken,
+        {
+          confirmed: false,
+          share_ids: ids,
+        },
+      );
+      const changed = preview.changes
+        .map((change) => ({
+          added: change.added_client_ids,
+          id: change.share_id,
+          leavesNone:
+            change.added_client_ids.length + change.unchanged_count === 0,
+          name: change.share_name,
+          removed: change.removed_client_ids,
+          what: "Shared page",
+        }))
+        .filter(changesServers);
+      if (changed.length) {
+        changes.push(...changed);
+        share.push({ hash: preview.preview_hash, ids });
+      }
+    }
     return {
       changes: [
         ...schedules.map(({ schedule, targetClientIds }) => ({
@@ -212,20 +219,13 @@ export function useSavedServerLists() {
           id: schedule.id,
           leavesNone: targetClientIds.length === 0,
           name: schedule.name,
-          what: schedule.command_type === "backup" ? "Backup plan" : "Schedule",
+          what: isBackupPlan(schedule) ? "Backup plan" : "Schedule",
         })),
-        ...pingChanges,
-        ...shareChanges,
+        ...changes,
       ],
-      ping:
-        ping && pingChanges.length > 0
-          ? { hash: ping.preview_hash, ids: pingIds }
-          : null,
+      ping,
       schedules,
-      share:
-        share && shareChanges.length > 0
-          ? { hash: share.preview_hash, ids: shareIds }
-          : null,
+      share,
     };
   }
 
@@ -236,8 +236,8 @@ export function useSavedServerLists() {
     const done: ListOutcome = { problems: [], updated: 0 };
     try {
       if (!(await updateSchedules(review.schedules, done))) return;
-      if (review.ping) await updatePingTargets(review.ping, done);
-      if (review.share) await updateShares(review.share, done);
+      for (const batch of review.ping) await updatePingTargets(batch, done);
+      for (const batch of review.share) await updateShares(batch, done);
     } catch (failure) {
       // Nothing has been sent yet, so the same review can be confirmed again.
       setSaveError(errorText(failure));
@@ -263,36 +263,13 @@ export function useSavedServerLists() {
         : `to update the servers of ${updates.length} schedules`,
     );
     if (!material) return false;
-    const items = await Promise.all(
-      updates.map(async ({ schedule, selectorExpression, targetClientIds }) => ({
-        expected_definition_revision: schedule.definition_revision,
-        privilege_assertion: await buildScheduleTargetUpdatePrivilegeAssertion({
-          privilegeMaterial: material,
-          schedule,
-          selectorExpression,
-          targetClientIds,
-        }),
-        schedule_id: schedule.id,
-      })),
+    const result = await updateServerLists(
+      updates,
+      material,
+      dashboard.bulkUpdateScheduleTargets,
     );
-    try {
-      const response = await dashboard.bulkUpdateScheduleTargets({
-        confirmed: true,
-        items,
-      });
-      assertOrderedOutcomes(updates, response);
-      updates.forEach(({ schedule }, index) => {
-        const { error_code: code, status } = response.outcomes[index];
-        if (status === "updated") done.updated += 1;
-        else {
-          done.problems.push(
-            `${schedule.name} was not updated: ${rejectionText(code)}.`,
-          );
-        }
-      });
-    } catch (failure) {
-      done.problems.push(`Schedules: ${errorText(failure)}`);
-    }
+    done.updated += result.updated;
+    done.problems.push(...result.problems);
     return true;
   }
 

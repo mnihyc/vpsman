@@ -9,8 +9,10 @@ import {
   isApiUnauthorized,
   LatestReadConsumer,
 } from "../api";
+import { applyPlanSchedule } from "../backups/planSchedule";
 import { uploadBackupFileInParts } from "../backups/uploadBackupFile";
-import { FLEET_DETAIL_LIMIT, HISTORY_DETAIL_LIMIT } from "../constants";
+import { readBackupPlans } from "../schedules/readSchedules";
+import { HISTORY_DETAIL_LIMIT } from "../constants";
 import { errorText } from "../errorText";
 import {
   snapshotSourceAvailable,
@@ -32,6 +34,7 @@ import type {
   CreateRestorePlanRequest,
   MigrationLinkRecord,
   RestorePlanRecord,
+  ScheduleRecord,
   UpdateBackupPolicyRequest,
   UploadBackupArtifactRequest,
 } from "../types";
@@ -65,7 +68,8 @@ type Source = {
   key: "id" | "schedule_id";
   /** Names the list in the message of a combined read that lacks it. */
   label: string;
-  limit: number;
+  /** Only retained histories are capped. */
+  limit?: number;
   path: string;
 };
 
@@ -79,8 +83,7 @@ const SOURCES: Record<BackupProjection, Source> = {
   policies: {
     key: "schedule_id",
     label: "Backup plans",
-    limit: FLEET_DETAIL_LIMIT,
-    path: `/api/v1/backup-policies?limit=${FLEET_DETAIL_LIMIT}`,
+    path: "/api/v1/backup-policies",
   },
   artifacts: {
     key: "id",
@@ -153,7 +156,7 @@ export function useBackupsData(
       setKnown((current) => ({ ...current, [source]: true }));
       setTruncated((current) => ({
         ...current,
-        [source]: records.length >= SOURCES[source].limit,
+        [source]: records.length >= (SOURCES[source].limit ?? Infinity),
       }));
     },
     [],
@@ -205,9 +208,13 @@ export function useBackupsData(
       const own = sources.map((source) => ++generations.current[source]);
       setSignedOut(false);
       const results = await Promise.allSettled(
-        sources.map((source) =>
+        sources.map((source, index) =>
           consumers.current[source].enqueue(() =>
-            apiGet<BackupLists[typeof source]>(SOURCES[source].path, apiToken),
+            source === "policies"
+              ? readBackupPlans(apiToken, () =>
+                  epoch.current === ownEpoch && generations.current[source] === own[index],
+                )
+              : apiGet<BackupLists[typeof source]>(SOURCES[source].path, apiToken),
           ),
         ),
       );
@@ -329,10 +336,33 @@ export function useBackupsData(
       setLists(listsRef.current);
       setTruncated((flags) => ({
         ...flags,
-        [source]: flags[source] || next.length >= limit,
+        [source]: flags[source] || next.length >= (limit ?? Infinity),
       }));
     },
     [apiToken, setFailure],
+  );
+
+  const reconcilePlanSchedules = useCallback(
+    (changed: ReadonlyMap<string, ScheduleRecord>, removed?: string) => {
+      if (apiTokenRef.current !== apiToken) return;
+      const { policies } = listsRef.current;
+      if (
+        !policies.some(
+          ({ schedule_id }) =>
+            schedule_id === removed || changed.has(schedule_id),
+        )
+      )
+        return;
+      generations.current.policies += 1;
+      const next = policies.flatMap((plan) => {
+        if (plan.schedule_id === removed) return [];
+        const record = changed.get(plan.schedule_id);
+        return record ? [applyPlanSchedule(plan, record)] : [plan];
+      });
+      listsRef.current = { ...listsRef.current, policies: next };
+      setLists(listsRef.current);
+    },
+    [apiToken],
   );
 
   const createBackupPolicy = useCallback(
@@ -491,7 +521,6 @@ export function useBackupsData(
     backupArtifactsTruncated: truncated.artifacts,
     backupPolicies: lists.policies,
     backupPoliciesEvidenceAvailable: known.policies,
-    backupPoliciesTruncated: truncated.policies,
     backups: lists.requests,
     backupSourcesError,
     backupsEvidenceAvailable: known.requests && known.artifacts,
@@ -513,6 +542,7 @@ export function useBackupsData(
     loadRestorePlans,
     migrationLinks: lists.migrationLinks,
     pruneBackupPolicies,
+    reconcilePlanSchedules,
     restorePlans: lists.restorePlans,
     updateBackupPolicy,
     uploadBackupArtifact,

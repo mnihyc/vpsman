@@ -7,6 +7,7 @@ import {
   answerWith,
   chooseServers,
   holdRequests,
+  goTo,
   openAt,
   requestCount,
 } from "./support/runHelpers";
@@ -874,17 +875,88 @@ test("shows how the last run ended, also without a set time", async ({
   );
 });
 
-test("says when there are more schedules than were read", async ({ page }) => {
-  await openAt(page, "#/automation/schedules", {
-    schedulesOverride: Array.from({ length: 1_000 }, (_, index) =>
-      schedule({
-        enabled: false,
-        id: `schedule-${String(index).padStart(4, "0")}`,
-        name: `bounded ${index}`,
-      }),
-    ),
+const manySchedules = () =>
+  Array.from({ length: 1_001 }, (_, index) =>
+    schedule({
+      enabled: false,
+      id: `51515151-6161-4717-8abc-${String(index).padStart(12, "0")}`,
+      name: `bounded ${index}`,
+    }),
+  );
+
+test("a link to a paused schedule beyond the first thousand opens it", async ({
+  page,
+}) => {
+  const schedulesOverride = manySchedules();
+  await openAt(page, `#/automation/schedule/${schedulesOverride[1000].id}`, {
+    schedulesOverride,
   });
-  await expect(page.getByText(/^1000\+ schedules/).first()).toBeVisible();
+  const sheet = page.getByRole("dialog", { name: "bounded 1000" });
+  await expect(sheet).toBeVisible();
+  expect(
+    (await readsOf(page, "/api/v1/schedules")).map((q) =>
+      new URLSearchParams(q).get("after_id"),
+    ),
+  ).toEqual([null, schedulesOverride[999].id]);
+  await page.keyboard.press("Escape");
+  await expect(sheet).toBeHidden();
+  await expect(page.getByText(/^1001 schedules/).first()).toBeVisible();
+});
+
+test("a full last page counts exactly and an unavailable link offers recovery", async ({
+  page,
+}) => {
+  await openAt(page, `#/automation/schedule/${HOURLY}`, {
+    schedulesOverride: manySchedules().slice(0, 1000),
+  });
+  await expect(page.getByText("Schedule not found")).toBeVisible();
+  await answerWith(
+    page,
+    { method: "GET", path: /\/schedules$/ },
+    { status: 200, body: [schedule()] },
+  );
+  await page.getByRole("button", { name: "Refresh schedules" }).click();
+  await expect(
+    page.getByRole("dialog", { name: "edge-health-hourly" }),
+  ).toBeVisible();
+});
+
+test("a failed continuation never replaces the complete list with only the first page", async ({
+  page,
+}) => {
+  const schedulesOverride = manySchedules();
+  await openAt(page, "#/settings/account", { schedulesOverride });
+  const get = { method: "GET", path: /\/schedules$/ };
+  await answerWith(page, get, {
+    status: 503,
+    body: { error: "unavailable", message: "Busy" },
+  });
+  await answerWith(page, get, {
+    status: 200,
+    body: schedulesOverride.slice(0, 1000),
+  });
+  await goTo(page, "#/automation/schedules");
+  await expect(page.getByText("Cannot load the schedules")).toBeVisible();
+  await expect(grid(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByText(/^1001 schedules/).first()).toBeVisible();
+});
+
+test("a write-only scheduler can create without reading other schedules", async ({
+  page,
+}) => {
+  await openAt(page, "#/automation/schedules", {
+    operatorRoleOverride: "operator",
+    operatorScopesOverride: ["fleet:read", "schedules:write"],
+  });
+  await expect(
+    page.getByText("Your account cannot read schedules"),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "New schedule" }).click();
+  await expect(
+    page.getByRole("dialog", { name: "New schedule" }),
+  ).toBeVisible();
+  expect(await readsOf(page, "/api/v1/schedules")).toEqual([]);
 });
 
 /* Helpers ------------------------------------------------------------------- */

@@ -3,8 +3,8 @@ import { backupOperation, scopeFromRecord } from "./backupScope";
 
 /**
  * The schedule behind a plan, as far as the plan itself tells. Used when the
- * schedules cannot be read, which is a permission of its own. Unknown are then
- * the last job and a pause until a date.
+ * schedules cannot be read, which is a permission of its own. Linked job
+ * details are then unknown. The plan itself carries its timing.
  */
 export function scheduleFromPlan(plan: BackupPolicyRecord): ScheduleRecord {
   return {
@@ -14,7 +14,8 @@ export function scheduleFromPlan(plan: BackupPolicyRecord): ScheduleRecord {
     command_type: "backup",
     created_at: plan.created_at,
     cron_expr: plan.cron_expr,
-    deferred_until: null,
+    deferred_until: plan.deferred_until ?? null,
+    max_timeout_secs: plan.max_timeout_secs ?? null,
     definition_revision: plan.definition_revision,
     deleted_at: null,
     enabled: plan.enabled,
@@ -23,6 +24,7 @@ export function scheduleFromPlan(plan: BackupPolicyRecord): ScheduleRecord {
     event_expression: null,
     failure_count: plan.failure_count,
     id: plan.schedule_id,
+    is_backup_policy: true,
     last_error: plan.last_error,
     last_run_at: plan.last_run_at,
     max_failures: plan.max_failures,
@@ -38,4 +40,33 @@ export function scheduleFromPlan(plan: BackupPolicyRecord): ScheduleRecord {
     trigger_kind: "cron",
     updated_at: plan.updated_at,
   };
+}
+
+/** Pausing or changing targets returns the updated schedule. Retain the
+ * associated backup and retention settings while applying that receipt. */
+export function applyPlanSchedule(
+  plan: BackupPolicyRecord,
+  record: ScheduleRecord,
+): BackupPolicyRecord {
+  if (record.definition_revision < plan.definition_revision) return plan;
+  return {
+    ...plan,
+    definition_revision: record.definition_revision,
+    enabled: record.enabled,
+    target_client_ids: record.target_client_ids,
+    selector_expression: record.selector_expression,
+    next_run_at: record.next_run_at ?? plan.next_run_at,
+    next_runs: record.next_runs,
+    deferred_until: record.deferred_until,
+    max_timeout_secs: record.max_timeout_secs,
+    failure_count: record.failure_count,
+    last_error: record.last_error,
+    last_run_at: record.last_run_at,
+    updated_at: record.updated_at,
+  };
+}
+
+/** Older APIs only exposed command_type. Preserve their plan links. */
+export function isBackupPlan(schedule: ScheduleRecord) {
+  return schedule.is_backup_policy ?? schedule.command_type === "backup";
 }

@@ -23,7 +23,10 @@ import "../../ui/pages/automation.css";
 import { CadenceField } from "../automation/CadenceField";
 import { FormPart } from "../automation/FormPart";
 import { RunOptionsField } from "../automation/RunOptions";
-import { SavedServersNote, serversProblem } from "../automation/SavedServersNote";
+import {
+  SavedServersNote,
+  serversProblem,
+} from "../automation/SavedServersNote";
 import { PlanReview } from "./PlanReview";
 import { ScopeField } from "./ScopeField";
 
@@ -31,6 +34,7 @@ import { ScopeField } from "./ScopeField";
 export function PlanEditor({
   base = null,
   copyOf,
+  initial,
   onClose,
   servers = "",
 }: {
@@ -38,6 +42,8 @@ export function PlanEditor({
   base?: BackupPolicyRecord | null;
   /** The plan a new one starts from. */
   copyOf?: BackupPolicyRecord;
+  /** A backup command can seed a plan without inventing a retention policy for the command. */
+  initial?: Pick<PlanDraft, "name" | "scope">;
   onClose: () => void;
   /** A selector expression a new plan starts with. */
   servers?: string;
@@ -47,7 +53,7 @@ export function PlanEditor({
   // somebody else made meanwhile is refused by the control plane.
   const [opened] = useState(() => ({
     base,
-    draft: startDraft(base, copyOf, servers),
+    draft: { ...startDraft(base, copyOf, servers), ...initial },
   }));
   const [draft, setDraft] = useState<PlanDraft>(opened.draft);
   const [attempted, setAttempted] = useState(false);
@@ -169,6 +175,13 @@ export function PlanEditor({
           onSubmit={submit}
           ref={formRef}
         >
+          {initial && (
+            <p className="muted">
+              Files and servers come from your command. Scheduled backups use
+              the default time limit. All selected servers receive the job
+              together. Offline servers can pick it up when they reconnect.
+            </p>
+          )}
           <Field error={shown.name} label="Name">
             <TextInput
               autoComplete="off"

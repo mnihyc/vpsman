@@ -5,6 +5,8 @@ fn backup_policy_prune_preview_hash_ignores_moving_cutoff() {
     let schedule_id = uuid::Uuid::new_v4();
     let plan = vec![BackupPolicyPrunePlan {
         policy: BackupPolicyView {
+            deferred_until: None,
+            max_timeout_secs: None,
             schedule_id,
             definition_revision: 1,
             name: "nightly".to_string(),

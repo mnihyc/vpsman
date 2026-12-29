@@ -425,10 +425,18 @@ export function SchedulesBlock() {
       }
       title="Next scheduled runs"
     >
+      {dashboard.schedulesTruncated && (
+        <p className="muted">
+          Preview of the first {dashboard.schedules.length.toLocaleString()}{" "}
+          schedules. Open All schedules for the full list.
+        </p>
+      )}
       {next.length === 0 ? (
         <HomeCalm>
           {dashboard.schedulesEvidenceAvailable
-            ? empty
+            ? dashboard.schedulesTruncated
+              ? "No timed runs in this preview"
+              : empty
             : dashboard.schedulesLoading
               ? "Loading…"
               : "Schedules could not be loaded"}

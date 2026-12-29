@@ -3,7 +3,9 @@ import type {
   BackupArtifactRecord,
   BackupPolicyRecord,
   BackupRequestRecord,
+  ScheduleRecord,
 } from "../types";
+import { scheduleFromPlan, isBackupPlan } from "./planSchedule";
 import { nextCronRuns } from "../schedules/cadence";
 import type { Tone } from "../ui/display";
 import { timestampMillis } from "../utils";
@@ -32,8 +34,8 @@ export type ServerProtection = {
   lastAttempt: BackupRequestRecord | null;
   /** Newest backup whose file is stored and can be restored. */
   lastGood: BackupRequestRecord | null;
-  /** Active plans that include the server. */
-  plans: BackupPolicyRecord[];
+  /** Active backup timers, with or without a retention policy. */
+  plans: ScheduleRecord[];
   tone: Tone;
 };
 
@@ -67,6 +69,7 @@ type BackupRecords = {
   artifacts: readonly BackupArtifactRecord[];
   backups: readonly BackupRequestRecord[];
   plans: readonly BackupPolicyRecord[];
+  schedules?: readonly ScheduleRecord[];
   /** There are more backups than the ones given here. */
   truncated: boolean;
 };
@@ -74,16 +77,37 @@ type BackupRecords = {
 /** The protection state of every given server, in the same order. */
 export function serverProtections(
   servers: ReadonlyArray<Pick<AgentView, "id">>,
-  { artifacts, backups, plans, truncated }: BackupRecords,
+  { artifacts, backups, plans, schedules = [], truncated }: BackupRecords,
   now = Date.now(),
 ): ServerProtection[] {
   const files = new Map(artifacts.map((file) => [file.id, file]));
   const backupsByServer = groupBy(backups, (backup) => backup.client_id);
-  const active = plans.filter((plan) => plan.enabled && !plan.cadence_error);
+  // A plain timer makes the same backup as a retention plan. Count it
+  // once and link each record to the editor that owns it.
+  const active = plans.map(scheduleFromPlan);
+  const known = new Set(active.map((plan) => plan.id));
+  for (const timer of schedules) {
+    if (
+      timer.operation?.type === "backup" &&
+      !isBackupPlan(timer) &&
+      !known.has(timer.id)
+    ) {
+      active.push(timer);
+    }
+  }
+  const byServer = new Map<string, ScheduleRecord[]>();
+  for (const timer of active) {
+    if (!timer.enabled || timer.cadence_error) continue;
+    for (const id of timer.target_client_ids) {
+      const current = byServer.get(id);
+      if (current) current.push(timer);
+      else byServer.set(id, [timer]);
+    }
+  }
   return servers.map((server) =>
     protectionOf(
       server.id,
-      active.filter((plan) => plan.target_client_ids.includes(server.id)),
+      byServer.get(server.id) ?? [],
       backupsByServer.get(server.id) ?? [],
       files,
       truncated,
@@ -94,7 +118,7 @@ export function serverProtections(
 
 function protectionOf(
   clientId: string,
-  plans: BackupPolicyRecord[],
+  plans: ScheduleRecord[],
   backups: readonly BackupRequestRecord[],
   files: ReadonlyMap<string, BackupArtifactRecord>,
   truncated: boolean,
@@ -136,10 +160,7 @@ function protectionOf(
 }
 
 /** The moment by which a newer backup than this one should exist. */
-function expectedBy(
-  madeAt: number,
-  plans: readonly BackupPolicyRecord[],
-): number {
+function expectedBy(madeAt: number, plans: readonly ScheduleRecord[]): number {
   return plans.length === 0
     ? madeAt + RECENT_WITHOUT_PLAN_MS
     : Math.min(...plans.map((plan) => secondRunAfter(madeAt, plan))) +
@@ -147,9 +168,11 @@ function expectedBy(
 }
 
 /** The second run of the plan after a backup, or after the plan was made. */
-function secondRunAfter(madeAt: number, plan: BackupPolicyRecord): number {
+function secondRunAfter(madeAt: number, plan: ScheduleRecord): number {
+  // A temporary pause affects the next attempt, never the age of an
+  // existing recovery point. Show the pause separately from freshness.
   const since = Math.max(madeAt, timestampMillis(plan.created_at) || 0);
-  const runs = nextCronRuns(plan.cron_expr, 2, new Date(since));
+  const runs = nextCronRuns(plan.cron_expr ?? "", 2, new Date(since));
   if (runs) return runs[1]?.getTime() ?? Number.POSITIVE_INFINITY;
   // A time that only the control plane can read: its next runs tell how often.
   const gap = shortestGap(plan.next_runs.map(timestampMillis));
@@ -185,9 +208,7 @@ function backupIsRestorable(
   return !backupFailed(backup) && fileIsUsable(file);
 }
 
-function backupFailed(
-  backup: Pick<BackupRequestRecord, "status">,
-): boolean {
+function backupFailed(backup: Pick<BackupRequestRecord, "status">): boolean {
   return (
     backup.status === "execution_failed" ||
     backup.status === "execution_canceled"

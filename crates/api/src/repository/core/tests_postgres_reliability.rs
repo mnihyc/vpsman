@@ -9455,6 +9455,42 @@ async fn postgres_schedule_query_without_limit_returns_all_rows() {
             .len(),
         1_000
     );
+    // A rename, a run or a deletion during a roster read must not shift a
+    // different schedule out of the next page. Even the cursor can disappear.
+    let mut query = ListQuery {
+        sort: Some("id".into()),
+        limit: Some(1_000),
+        ..Default::default()
+    };
+    let first = db.repo.query_schedules(&query).await.unwrap();
+    let boundary = first.last().unwrap().id;
+    let last: Uuid = sqlx::query_scalar("SELECT id FROM schedules ORDER BY id DESC LIMIT 1")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert!(boundary < last);
+    sqlx::query("UPDATE schedules SET deleted_at=now() WHERE id=$1")
+        .bind(boundary)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE schedules SET name='first', next_run_at=now() WHERE id=$1")
+        .bind(last)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    query.after_id = Some(boundary);
+    crate::routes_schedules::validate_schedule_page(&query).unwrap();
+    let rest = db.repo.query_schedules(&query).await.unwrap();
+    assert_eq!(rest.len(), 1);
+    assert_eq!(rest[0].id, last);
+    query.after_id = Some(last);
+    assert!(db.repo.query_schedules(&query).await.unwrap().is_empty());
+    query.sort = Some("next_run_at".into());
+    assert!(crate::routes_schedules::validate_schedule_page(&query).is_err());
+    query.sort = Some("id".into());
+    query.offset = Some(1);
+    assert!(crate::routes_schedules::validate_schedule_page(&query).is_err());
     db.cleanup().await;
 }
 

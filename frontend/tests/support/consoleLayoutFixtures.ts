@@ -33,6 +33,7 @@ import type {
   AuditLogRecord,
   BackupPolicyRecord,
   BackupRequestRecord,
+  CommandTemplateRecord,
   ConfigurationBehavior,
   ConfigurationPresetRecord,
   FleetAlertNotificationChannelRecord,
@@ -3455,7 +3456,7 @@ const jobApprovals = [
   },
 ];
 
-const commandTemplates = [
+const commandTemplates: CommandTemplateRecord[] = [
   {
     actor_id: null,
     built_in: true,
@@ -4218,7 +4219,7 @@ export async function installConsoleApiMock(
     /** Output, stored request and servers of single jobs, by job id. */
     jobOutputsOverride?: Record<string, FixtureJobOutput[]>;
     jobRequestsOverride?: Record<string, { operation: unknown }>;
-    commandTemplatesOverride?: typeof commandTemplates;
+    commandTemplatesOverride?: CommandTemplateRecord[];
     jobTargetsOverride?: Record<string, JobTargetRecord[]>;
     jobRolloutsOverride?: JobRolloutRecord[];
     jobsOverride?: JobHistoryRecord[];
@@ -5633,6 +5634,7 @@ export async function installConsoleApiMock(
           schedule.trigger_kind === "event" ? "event" : "cron";
         return {
           trigger_kind: triggerKind,
+          is_backup_policy: schedule.is_backup_policy ?? backupPoliciesFixture.some(plan => plan.schedule_id === schedule.id),
           run_on:
             schedule.run_on ??
             (triggerKind === "event" ? "triggered_only" : "all_at_once"),
@@ -7651,7 +7653,7 @@ export async function installConsoleApiMock(
             backup_artifacts: availableSnapshotSource(artifactsFixture),
             audit: availableSnapshotSource(auditLogsFixture),
             schedules: availableSnapshotSource(
-              currentSchedules.filter((schedule) => !schedule.deleted_at),
+              currentSchedules.filter((schedule) => !schedule.deleted_at).slice(0,1000),
             ),
             system_dashboard: homeSystemDashboard,
             dashboard_overview: availableSnapshotSource(
@@ -11524,10 +11526,21 @@ export async function installConsoleApiMock(
         if (pathname === "/api/v1/backups" && method === "GET") {
           return jsonResponse(backupsFixture);
         }
+        function definitionPage<T>(records: T[], id: (item:T) => string) {
+          const params = new URL(url,window.location.href).searchParams;
+          const after = params.get("after_id");
+          const offset = Number(params.get("offset") ?? 0);
+          const limit = Number(params.get("limit") ?? 100);
+          const ordered = params.get("sort") === "id"
+            ? records.filter((row) => !after || id(row) > after).sort((a,b) => id(a).localeCompare(id(b)))
+            : records;
+          return ordered.slice(offset, offset+limit);
+        }
         if (pathname === "/api/v1/schedules" && method === "GET") {
-          return jsonResponse(
+          return jsonResponse(definitionPage(
             currentSchedules.filter((schedule) => !schedule.deleted_at),
-          );
+            (schedule) => String(schedule.id),
+          ));
         }
         if (
           pathname === "/api/v1/schedules/preview-event-template" &&
@@ -11940,7 +11953,7 @@ export async function installConsoleApiMock(
           }
         }
         if (pathname === "/api/v1/backup-policies" && method === "GET") {
-          return jsonResponse(backupPoliciesFixture);
+          return jsonResponse(definitionPage(backupPoliciesFixture, (plan) => plan.schedule_id));
         }
         const backupPolicyUpdateMatch = pathname.match(
           /^\/api\/v1\/backup-policies\/([^/]+)$/,

@@ -6,14 +6,11 @@ import { errorText } from "../../errorText";
 import { useReviewGenerationGuard } from "../../hooks/useReviewGenerationGuard";
 import { serverCount } from "../../runTargets";
 import {
-  assertOrderedOutcomes,
-  rejectionText,
   resolveServerLists,
-  SERVER_LIST_BATCH_LIMIT,
+  updateServerLists,
   serverListDelta,
   type ServerListUpdate,
 } from "../../schedules/serverLists";
-import { buildScheduleTargetUpdatePrivilegeAssertion } from "../../scheduleTargetMaintenance";
 import type { ScheduleRecord } from "../../types";
 import { toast } from "../../ui/display";
 import { nameList } from "./ScheduleReview";
@@ -58,10 +55,7 @@ export function ServerListReview({
     if (!schedules) return undefined;
     const generation = captureReviewGeneration();
     setReview(null);
-    resolveServerLists(
-      schedules.slice(0, SERVER_LIST_BATCH_LIMIT),
-      resolveManyJobTargets,
-    ).then(
+    resolveServerLists(schedules, resolveManyJobTargets).then(
       (updates) => {
         if (!isReviewGenerationCurrent(generation)) return;
         if (updates.length > 0) {
@@ -108,41 +102,19 @@ export function ServerListReview({
     try {
       const material = await privilege.ensure(`to update ${things}`);
       if (!material) return;
-      const response = await dashboard.bulkUpdateScheduleTargets({
-        confirmed: true,
-        items: await Promise.all(
-          updates.map(async (update) => ({
-            schedule_id: update.schedule.id,
-            expected_definition_revision: update.schedule.definition_revision,
-            privilege_assertion:
-              await buildScheduleTargetUpdatePrivilegeAssertion({
-                privilegeMaterial: material,
-                schedule: update.schedule,
-                selectorExpression: update.selectorExpression,
-                targetClientIds: update.targetClientIds,
-              }),
-          })),
-        ),
-      });
-      assertOrderedOutcomes(updates, response);
-      const refused = updates.filter(
-        (_, index) => response.outcomes[index].status === "rejected",
+      const { remaining, problems, updated } = await updateServerLists(
+        updates,
+        material,
+        dashboard.bulkUpdateScheduleTargets,
       );
-      const updated = updates.length - refused.length;
-      if (refused.length === 0) {
+      if (!remaining.length) {
         toast({ title: `Servers of ${things} updated` });
         onClose();
         return;
       }
       setReview({
-        problem: `${updated} of ${updates.length} updated. ${updates
-          .flatMap((update, index) =>
-            response.outcomes[index].status === "rejected"
-              ? `${update.schedule.name}: ${rejectionText(response.outcomes[index].error_code)}.`
-              : [],
-          )
-          .join(" ")}`,
-        updates: refused,
+        problem: `${updated} of ${updates.length} updated. ${problems.join(" ")}`,
+        updates: remaining,
       });
     } catch (error) {
       setReview({ problem: errorText(error), updates });
@@ -186,7 +158,8 @@ export function ServerListReview({
               )}
               {targetClientIds.length === 0 && (
                 <p className="fieldError">
-                  Its filter matches no server any more, so it would run nowhere.
+                  Its filter matches no server any more, so it would run
+                  nowhere.
                 </p>
               )}
             </li>

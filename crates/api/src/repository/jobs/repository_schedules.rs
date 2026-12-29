@@ -73,6 +73,8 @@ fn ensure_schedule_operation_valid(schedule: &ScheduleView) -> Result<()> {
 fn schedule_order_by(sort: Option<&str>, descending: bool) -> &'static str {
     match (sort, descending) {
         (None, _) => "enabled DESC, next_run_at ASC, name ASC, id ASC",
+        (Some("id"), true) => "id DESC",
+        (Some("id"), false) => "id ASC",
         (Some("created_at"), true) => "created_at DESC, id DESC",
         (Some("created_at"), false) => "created_at ASC, id ASC",
         (Some("enabled" | "state"), true) => "enabled DESC, next_run_at ASC, id DESC",
@@ -123,43 +125,10 @@ impl Repository {
                     query.sort.as_deref(),
                     sort_descending(query.dir.as_deref(), false),
                 );
-                let rows = sqlx::query(&format!(
+                let sql = schedule_select_sql(&format!(
                     r#"
-                    SELECT
-                        id,
-                        name,
-                        enabled,
-                        trigger_kind,
-                        run_on,
-                        definition_revision,
-                        operation,
-                        event_argv_template,
-                        selector_expression,
-                        target_client_ids,
-                        cron_expr,
-                        event_expression,
-                        event_armed_at::text AS event_armed_at,
-                        timezone,
-                        catch_up_policy,
-                        catch_up_limit,
-                        retry_delay_secs,
-                        max_failures,
-                        max_timeout_secs,
-                        failure_count,
-                        last_error,
-                        next_run_at::text AS next_run_at,
-                        last_run_at::text AS last_run_at,
-                        last_job_id,
-                        COALESCE((SELECT status FROM jobs WHERE id=schedules.last_job_id), last_job_status) AS last_job_status,
-                        (SELECT created_at::text FROM jobs WHERE id=schedules.last_job_id) AS last_job_created_at,
-                        COALESCE((SELECT completed_at FROM jobs WHERE id=schedules.last_job_id), last_job_completed_at)::text AS last_job_completed_at,
-                        last_job_error,
-                        deferred_until::text AS deferred_until,
-                        deleted_at::text AS deleted_at,
-                        created_at::text AS created_at,
-                        updated_at::text AS updated_at
-                    FROM schedules
                     WHERE deleted_at IS NULL
+                      AND ($5::uuid IS NULL OR id > $5)
                       AND (
                         $3::text IS NULL
                         OR id::text ILIKE $3 ESCAPE '\'
@@ -188,13 +157,15 @@ impl Repository {
                     LIMIT $1
                     OFFSET $2
                     "#,
-                ))
-                .bind(limit)
-                .bind(offset)
-                .bind(search_pattern(&query.q))
-                .bind(require_backup_policy_metadata)
-                .fetch_all(pool)
-                .await?;
+                ));
+                let rows = sqlx::query(&sql)
+                    .bind(limit)
+                    .bind(offset)
+                    .bind(search_pattern(&query.q))
+                    .bind(require_backup_policy_metadata)
+                    .bind(query.after_id)
+                    .fetch_all(pool)
+                    .await?;
                 rows.into_iter().map(schedule_from_postgres_row).collect()
             }
         }
@@ -804,6 +775,7 @@ pub(crate) enum ScheduleTargetBatchUpdateResult {
 }
 
 struct ScheduleRowParts {
+    is_backup_policy: bool,
     last_job_id: Option<Uuid>,
     last_job_status: Option<String>,
     last_job_created_at: Option<String>,
@@ -860,6 +832,7 @@ fn schedule_view_from_row(parts: ScheduleRowParts) -> Result<ScheduleView> {
         (ScheduleTriggerKind::Event, _) => (Vec::new(), None),
     };
     Ok(ScheduleView {
+        is_backup_policy: parts.is_backup_policy,
         last_job_id: parts.last_job_id,
         last_job_status: parts.last_job_status,
         last_job_created_at: parts.last_job_created_at,
@@ -904,6 +877,9 @@ fn schedule_select_sql(where_clause: &str) -> String {
     format!(
         r#"
         SELECT
+            CASE WHEN operation->>'type' = 'backup'
+                THEN EXISTS (SELECT 1 FROM backup_policies WHERE schedule_id=schedules.id)
+                ELSE false END AS is_backup_policy,
             id,
             name,
             enabled,
@@ -962,6 +938,7 @@ fn schedule_from_postgres_row(row: sqlx::postgres::PgRow) -> Result<ScheduleView
     let (operation, operation_error, operation_payload_hash) =
         decode_stored_schedule_operation(operation, trigger_kind, event_argv_template.as_deref());
     schedule_view_from_row(ScheduleRowParts {
+        is_backup_policy: row.try_get("is_backup_policy")?,
         last_job_id: row.try_get("last_job_id")?,
         last_job_status: row.try_get("last_job_status")?,
         last_job_created_at: row.try_get("last_job_created_at")?,
@@ -1064,6 +1041,7 @@ pub(crate) async fn create_schedule_record_postgres_in_tx(
             $18, $19
         )
         RETURNING
+            false AS is_backup_policy,
             id,
             name,
             enabled,

@@ -1,5 +1,6 @@
 import { Bookmark, CalendarClock, ChevronDown, Play, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { scopeFromRecord, type BackupScopeDraft } from "../../backups/backupScope";
 import { OperationDetail } from "../../components/OperationDetail";
 import { RunReviewDialog } from "../../components/RunReviewDialog";
 import { ServerPicker, TargetSummary } from "../../components/ServerPicker";
@@ -9,6 +10,7 @@ import { useHistoryEntryState } from "../../historyEntryState";
 import { useBrowserFlag } from "../../hooks/useBrowserFlag";
 import { useRunReview, type RunDraft } from "../../hooks/useRunReview";
 import { useServerResolution } from "../../hooks/useServerResolution";
+import { PlanEditor } from "../backups/PlanEditor";
 import { ScheduleEditor } from "../automation/ScheduleEditor";
 import type { ScheduleDraft } from "../../schedules/scheduleDraft";
 import { exactServerExpression } from "../../serverChoice";
@@ -95,6 +97,7 @@ export function RunPage() {
       ),
   );
   const [showProblems, setShowProblems] = useState(false);
+  const [planning, setPlanning] = useState<BackupScopeDraft | null>(null);
   const [scheduled, setScheduled] = useState<Partial<ScheduleDraft> | null>(null);
   const [presetProblem, setPresetProblem] = useState<string | null>(null);
   const pageRef = useRef<HTMLFormElement>(null);
@@ -202,6 +205,12 @@ export function RunPage() {
       unlockReason: `to run this on ${serverCount(plan.submitted.length)}`,
     };
     prepare(draft);
+  }
+
+  function recurringServers() {
+    return state.fixedClientIds
+      ? exactServerExpression(state.fixedClientIds)
+      : state.servers;
   }
 
   function loadSaved(command: CommandTemplateRecord) {
@@ -391,9 +400,7 @@ export function RunPage() {
                   command: form.kind === "command" ? form.command.text : "",
                   terminal: form.kind === "command" && form.command.terminal,
                   script: form.kind === "script" ? form.script : "",
-                  servers: state.fixedClientIds
-                    ? exactServerExpression(state.fixedClientIds)
-                    : state.servers,
+                  servers: recurringServers(),
                   name: saved?.name ?? "",
                   timeLimitSecs: limit,
                 })
@@ -402,6 +409,19 @@ export function RunPage() {
               Schedule
             </Button>
           )}
+        {permissions.manageBackupPlans && form.kind === "backup" && (
+          <Button
+            className="runSchedule"
+            icon={CalendarClock}
+            disabled={review.step !== "idle"}
+            onClick={() => {
+              const operation = buildOperation(form);
+              if (operation.type === "backup") setPlanning(scopeFromRecord(operation));
+            }}
+          >
+            Create backup plan
+          </Button>
+        )}
         <span aria-hidden className="runKeys">
           <Kbd>{isMac ? "⌘" : "Ctrl"}</Kbd> <Kbd>Enter</Kbd>
         </span>
@@ -427,6 +447,13 @@ export function RunPage() {
       review={review}
       title={(run) => runWords(run.operation, run.servers.length).title}
     />
+    {planning && (
+      <PlanEditor
+        initial={{name: saved?.name ?? "", scope: planning}}
+        servers={recurringServers()}
+        onClose={() => setPlanning(null)}
+      />
+    )}
     {scheduled && (
       <ScheduleEditor
         initial={scheduled}

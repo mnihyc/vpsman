@@ -1,5 +1,6 @@
 import { Bookmark, ChevronDown, Ellipsis } from "lucide-react";
 import { useMemo, useState } from "react";
+import { scopeFromRecord } from "../../backups/backupScope";
 import { useConfirm } from "../../console/confirm";
 import { useConsole } from "../../console/ConsoleContext";
 import { useNavigation, useServers } from "../../console/navigation";
@@ -17,6 +18,7 @@ import {
 } from "../../ui/controls";
 import { Empty, LoadingRows, Notice, toast } from "../../ui/display";
 import { Sheet } from "../../ui/overlays";
+import { PlanEditor } from "../backups/PlanEditor";
 import { ScheduleEditor } from "../automation/ScheduleEditor";
 import {
   buildOperation,
@@ -223,6 +225,7 @@ export function SavedCommands({
   const library = useCommandLibrary(open && permissions.readTemplates);
   const { query, setQuery } = library;
   const [task, setTask] = useState<SaveCommandTask | null>(null);
+  const [planning, setPlanning] = useState<CommandTemplateRecord | null>(null);
   const [scheduling, setScheduling] = useState<CommandTemplateRecord | null>(
     null,
   );
@@ -287,6 +290,7 @@ export function SavedCommands({
                   command={command}
                   key={command.id}
                   onSchedule={setScheduling}
+                  onPlan={setPlanning}
                   onTask={setTask}
                   onUse={onUse}
                 />
@@ -315,6 +319,16 @@ export function SavedCommands({
         </div>
       </Sheet>
       {task && <SaveCommandDialog onClose={() => setTask(null)} task={task} />}
+      {planning?.operation.type === "backup" && (
+        <PlanEditor
+          initial={{
+            name: planning.name,
+            scope: scopeFromRecord(planning.operation),
+          }}
+          servers={savedForExpression(planning)}
+          onClose={() => setPlanning(null)}
+        />
+      )}
       {scheduling && (
         <ScheduleEditor
           initial={{
@@ -351,12 +365,14 @@ function ownPage(type: string): { subpage: string; text: string } | null {
 
 function SavedRow({
   command,
+  onPlan,
   onSchedule,
   onTask,
   onUse,
 }: {
   command: CommandTemplateRecord;
   onSchedule: (command: CommandTemplateRecord) => void;
+  onPlan: (command: CommandTemplateRecord) => void;
   onTask: (task: SaveCommandTask) => void;
   onUse: (command: CommandTemplateRecord) => void;
 }) {
@@ -470,9 +486,21 @@ function SavedRow({
           items={[
             permissions.manageSchedules &&
               !NEVER_SCHEDULED.has(command.operation.type) && {
-                description: "Run it at set times or on an alert",
+                description:
+                  command.operation.type === "backup"
+                    ? "At set times, without retention rules"
+                    : command.operation.type === "shell" &&
+                        !command.operation.pty
+                      ? "Run it at set times or on an alert"
+                      : "Run it at set times",
                 label: "Schedule",
                 onSelect: () => onSchedule(command),
+              },
+            permissions.manageBackupPlans &&
+              command.operation.type === "backup" && {
+                label: "Create backup plan",
+                description: "Choose what to keep and when to back up",
+                onSelect: () => onPlan(command),
               },
             permissions.manageTemplates &&
               !command.built_in && { label: "Rename", onSelect: rename },

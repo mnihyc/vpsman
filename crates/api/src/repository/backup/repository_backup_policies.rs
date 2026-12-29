@@ -649,6 +649,8 @@ fn backup_policy_view(
         return None;
     };
     Some(BackupPolicyView {
+        deferred_until: schedule.deferred_until,
+        max_timeout_secs: schedule.max_timeout_secs,
         schedule_id: schedule.id,
         definition_revision: schedule.definition_revision,
         name: schedule.name,

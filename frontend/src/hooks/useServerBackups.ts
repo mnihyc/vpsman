@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiGet, buildListPath } from "../api";
-import { serverProtections, type ServerProtection } from "../backups/protection";
+import {
+  serverProtections,
+  type ServerProtection,
+} from "../backups/protection";
 import { HISTORY_DETAIL_LIMIT } from "../constants";
+import { useNavigation } from "../console/navigation";
 import { useConsole } from "../console/ConsoleContext";
 import { errorText } from "../errorText";
 import type { BackupArtifactRecord, BackupRequestRecord } from "../types";
@@ -109,13 +113,22 @@ export function useServerProtection(clientId: string): {
   protection: ServerProtection | null;
   records: ServerBackupRecords;
 } {
+  const { dashboard, permissions } = useConsole();
   const {
     backupPolicies,
     backupPoliciesEvidenceAvailable,
-    backupPoliciesTruncated,
     backupSourcesError,
     loadBackupPolicies,
-  } = useConsole().dashboard;
+    loadSchedules,
+    schedules,
+  } = dashboard;
+  const { route } = useNavigation();
+  // Backups owns this read on its own pages. A server tab can be opened
+  // directly without ever visiting the list of backup timers.
+  useEffect(() => {
+    if (route.view === "Fleet" && permissions.readSchedules)
+      void loadSchedules();
+  }, [loadSchedules, permissions.readSchedules, route.view]);
   const records = useServerBackups(clientId);
   useEffect(() => {
     if (!backupPoliciesEvidenceAvailable) void loadBackupPolicies();
@@ -130,10 +143,11 @@ export function useServerProtection(clientId: string): {
             artifacts: records.artifacts,
             backups: records.backups,
             plans: backupPolicies,
-            truncated: records.truncated || backupPoliciesTruncated,
+            schedules,
+            truncated: records.truncated,
           })[0]
         : null,
-    [backupPolicies, backupPoliciesTruncated, clientId, plansKnown, records],
+    [backupPolicies, clientId, plansKnown, records, schedules],
   );
   return {
     error: records.error ?? plansError,

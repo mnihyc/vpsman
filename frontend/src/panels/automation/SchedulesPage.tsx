@@ -1,5 +1,6 @@
 import { Plus } from "lucide-react";
-import { useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
+import { isBackupPlan } from "../../backups/planSchedule";
 import {
   ConsoleDataGrid,
   useMediaQuery,
@@ -48,7 +49,7 @@ export type ScheduleFacts = {
 };
 
 export function SchedulesPage() {
-  const { agents, dashboard } = useConsole();
+  const { agents, dashboard, permissions } = useConsole();
   const { go, href, route, setTab } = useNavigation();
   const rules = useVpsRuleSearchContext();
   const actions = useScheduleActions();
@@ -85,13 +86,25 @@ export function SchedulesPage() {
 
   const creating = route.item === null && route.tab === "new";
   const opened = schedules.find((schedule) => schedule.id === route.item);
-  const editing = route.tab === "edit" || route.tab === "copy";
+  const editing =
+    (route.tab === "edit" || route.tab === "copy") &&
+    !actions.editDenied(opened);
+  // A direct edit/copy link needs the same editor as a menu action.
+  const planId = editing && opened && isBackupPlan(opened) ? opened.id : null;
+  useEffect(() => {
+    if (planId)
+      go("Backups", "policies", {
+        item: planId,
+        tab: route.tab,
+        replace: true,
+      });
+  }, [go, planId, route.tab]);
   // Closing an editor returns to where it was opened from.
   const cameFromSheet = useRef(true);
 
   function openEditor(schedule: ScheduleRecord, tab: "copy" | "edit") {
     cameFromSheet.current = route.item !== null;
-    if (schedule.command_type === "backup") {
+    if (isBackupPlan(schedule)) {
       go("Backups", "policies", { item: schedule.id, tab });
     } else {
       go("Automation", "schedules", { item: schedule.id, tab });
@@ -113,16 +126,16 @@ export function SchedulesPage() {
   const rowActions: ConsoleDataGridAction<ScheduleRecord>[] = [
     ...actions.rowActions(),
     {
-      description: () => actions.denied ?? "",
-      disabled: () => actions.denied !== null,
+      description: ([row]) => actions.editDenied(row) ?? "",
+      disabled: ([row]) => actions.editDenied(row) !== null,
       hidden: (chosen) => chosen.length !== 1,
       label: "Edit",
       onSelect: ([schedule]) => openEditor(schedule, "edit"),
       separatorBefore: true,
     },
     {
-      description: () => actions.denied ?? "",
-      disabled: () => actions.denied !== null,
+      description: ([row]) => actions.editDenied(row) ?? "",
+      disabled: ([row]) => actions.editDenied(row) !== null,
       hidden: (chosen) => chosen.length !== 1,
       label: "Duplicate",
       onSelect: ([schedule]) => openEditor(schedule, "copy"),
@@ -173,6 +186,17 @@ export function SchedulesPage() {
     </Button>
   );
 
+  if (dashboard.operator && !permissions.readSchedules) {
+    return (
+      <>
+        {permissions.manageSchedules && <PageActions>{newSchedule}</PageActions>}
+        <Empty title="Your account cannot read schedules">
+          Viewing schedules requires schedules:read.
+        </Empty>
+        {creating && permissions.manageSchedules && <ScheduleEditor onClose={closeSheet} />}
+      </>
+    );
+  }
   return (
     <>
       <PageSummary>
@@ -273,7 +297,7 @@ export function SchedulesPage() {
         <ScheduleSheet
           actions={actions}
           facts={opened && facts.get(opened.id)}
-          id={editing ? null : route.item}
+          id={editing && opened ? null : route.item}
           onClose={closeSheet}
           onEdit={(tab) => opened && openEditor(opened, tab)}
           schedule={opened ?? null}
@@ -286,7 +310,7 @@ export function SchedulesPage() {
           }
         />
       )}
-      {editing && opened && (
+      {editing && opened && !planId && (
         <ScheduleEditor
           base={route.tab === "edit" ? opened : null}
           copyOf={opened}

@@ -14,7 +14,7 @@ import {
   goTo,
   openAt,
 } from "./support/runHelpers";
-import { expectSigned, sent, toast } from "./support/serverHelpers";
+import { expectSigned, readsOf, sent, toast } from "./support/serverHelpers";
 
 test.describe.configure({ timeout: 60_000 });
 
@@ -195,11 +195,13 @@ test("a plan is paused, run and deleted like any schedule", async ({ page }) => 
   await expect(toast(page)).toContainText("nightly config started on 1 server");
   await chooseMore(page, "Pause");
   await expect(sheet).toContainText("Paused");
+  await expect(page.getByText(/^1 plan, paused/).first()).toBeAttached();
   await chooseMore(page, "Delete");
   const question = page.getByRole("dialog", { name: "Delete nightly config?" });
   await expect(question).toContainText("Backups it already made stay");
   await question.getByRole("button", { name: "Delete plan" }).click();
   await expectClosed(question, sheet);
+  await expect(page.getByText("No backup plans yet")).toBeVisible();
   const changes = await sent<{ body: unknown; method: string; path: string }>(
     page,
     "scheduleActions",
@@ -236,6 +238,76 @@ test("an account that may not read schedules still sees the plans", async ({
   await expect(
     page.getByRole("dialog", { name: "nightly config" }),
   ).toContainText("Every day at 03:00 UTC");
+});
+
+test("backup readers can open an older plan without reading schedule commands", async ({
+  page,
+}) => {
+  const backupPoliciesOverride = Array.from({ length: 1_001 }, (_, index) =>
+    plan({
+      name: "Protected " + index,
+      schedule_id: `52525252-6161-4717-8abc-${String(index).padStart(12, "0")}`,
+      enabled: true,
+      deferred_until: new Date(Date.now() + 48 * 60 * 60_000).toISOString(),
+    }),
+  );
+  await openAt(
+    page,
+    `#/backups/plan/${backupPoliciesOverride[1000].schedule_id}`,
+    {
+      backupPoliciesOverride,
+      operatorRoleOverride: "viewer",
+      operatorScopesOverride: ["fleet:read", "backups:read"],
+    },
+  );
+  await expect(
+    page.getByRole("dialog", { name: "Protected 1000" }),
+  ).toContainText("Every day at 03:00 UTC");
+  await expect(
+    page.getByRole("dialog", { name: "Protected 1000" }),
+  ).toContainText("Paused until");
+  expect(await readsOf(page, "/api/v1/schedules")).toEqual([]);
+  expect(
+    (await readsOf(page, "/api/v1/backup-policies")).map((q) =>
+      new URLSearchParams(q).get("after_id"),
+    ),
+  ).toEqual([null, backupPoliciesOverride[999].schedule_id]);
+  await page.keyboard.press("Escape");
+  await expect(page.getByText(/Linked job details require/)).toBeVisible();
+});
+
+test("a timed backup command and a retention plan open different editors", async ({
+  page,
+}) => {
+  const plain = plan({ schedule_id: OTHER_PLAN_ID, name: "Just the command" });
+  const policy = plan();
+  await openAt(page, `#/automation/schedule/${OTHER_PLAN_ID}`, {
+    schedulesOverride: [
+      scheduleOf(plain, { is_backup_policy: false }),
+      scheduleOf(policy),
+    ],
+    backupPoliciesOverride: [policy],
+  });
+  await page
+    .getByRole("dialog", { name: plain.name })
+    .getByRole("button", { name: "Edit" })
+    .click();
+  const timer = page.getByRole("dialog", { name: "Edit " + plain.name });
+  await expect(
+    timer.getByRole("button", { name: "Keep as it is" }),
+  ).toBeVisible();
+  await expect(timer.getByLabel("Keep for")).toHaveCount(0);
+  await timer.getByRole("button", { name: "Cancel" }).click();
+  await goTo(page, `#/automation/schedule/${PLAN_ID}`);
+  await page
+    .getByRole("dialog", { name: policy.name })
+    .getByRole("button", { name: "Edit" })
+    .click();
+  const editor = page.getByRole("dialog", { name: "Edit " + policy.name });
+  await expect(editor.getByLabel("Keep for")).toHaveValue("30");
+  await expect(page).toHaveURL(
+    new RegExp("/backups/plan/" + PLAN_ID + "/edit"),
+  );
 });
 
 test("a copy of a plan starts switched off", async ({ page }) => {

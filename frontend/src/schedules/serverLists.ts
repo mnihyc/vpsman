@@ -1,3 +1,6 @@
+import { errorText } from "../errorText";
+import type { PrivilegeMaterial } from "../privilege";
+import { buildScheduleTargetUpdatePrivilegeAssertion } from "../scheduleTargetMaintenance";
 import {
   agentsMatchingExpression,
   parseSearchExpression,
@@ -8,6 +11,7 @@ import type {
   AgentView,
   BulkResolveManyRequest,
   BulkResolveManyResponse,
+  BulkUpdateScheduleTargetsRequest,
   BulkUpdateScheduleTargetsResponse,
   ScheduleRecord,
 } from "../types";
@@ -18,8 +22,15 @@ import type {
  * fallen behind and prepare the reviewed update.
  */
 
-/** The control plane accepts this many schedules in one update. */
-export const SERVER_LIST_BATCH_LIMIT = 1_000;
+// Shared API limit for resolving selectors and updating schedules, ping
+// targets or shares. Batches preserve the order of the single review.
+const SERVER_LIST_BATCH_LIMIT = 1_000;
+
+export function* serverListBatches<T>(items: readonly T[]) {
+  for (let i = 0; i < items.length; i += SERVER_LIST_BATCH_LIMIT) {
+    yield items.slice(i, i + SERVER_LIST_BATCH_LIMIT);
+  }
+}
 
 export type ServerListUpdate = {
   schedule: ScheduleRecord;
@@ -86,16 +97,16 @@ export async function resolveServerLists(
   const selectors = Array.from(
     new Set(schedules.map((schedule) => schedule.selector_expression.trim())),
   );
-  const response = await resolveMany({
-    items: selectors.map((selector_expression) => ({ selector_expression })),
-  });
-  assertOrderedResolution(selectors, response);
-  const bySelector = new Map(
-    response.outcomes.map((outcome) => [
-      outcome.selector_expression,
-      outcome.target_client_ids,
-    ]),
-  );
+  const bySelector = new Map<string, string[]>();
+  for (const batch of serverListBatches(selectors)) {
+    const response = await resolveMany({
+      items: batch.map((selector_expression) => ({ selector_expression })),
+    });
+    assertOrderedResolution(batch, response);
+    for (const outcome of response.outcomes) {
+      bySelector.set(outcome.selector_expression, outcome.target_client_ids);
+    }
+  }
   return schedules.flatMap((schedule) => {
     const selectorExpression = schedule.selector_expression.trim();
     const targetClientIds = bySelector.get(selectorExpression) ?? [];
@@ -124,7 +135,7 @@ function assertOrderedResolution(
 }
 
 export function assertOrderedOutcomes(
-  updates: ReadonlyArray<{ schedule: ScheduleRecord }>,
+  updates: ReadonlyArray<{ schedule: Pick<ScheduleRecord, "id"> }>,
   response: BulkUpdateScheduleTargetsResponse,
 ): void {
   if (
@@ -132,6 +143,7 @@ export function assertOrderedOutcomes(
     response.outcomes.some(
       (outcome, index) =>
         outcome.schedule_id !== updates[index]?.schedule.id ||
+        (outcome.schedule && outcome.schedule.id !== outcome.schedule_id) ||
         (outcome.status !== "updated" && outcome.status !== "rejected"),
     )
   ) {
@@ -158,4 +170,58 @@ export function rejectionText(errorCode: string | null | undefined): string {
     REJECTIONS[errorCode ?? ""] ??
     (errorCode ? errorCode.replace(/_/g, " ") : "no reason given")
   );
+}
+
+/** Each definition is signed against the exact revision and server list in
+ * the review. Keep refused and unconfirmed items separate from successes so
+ * retry never replays an accepted batch. */
+export async function updateServerLists(
+  updates: readonly ServerListUpdate[],
+  privilegeMaterial: PrivilegeMaterial,
+  submit: (
+    request: BulkUpdateScheduleTargetsRequest,
+  ) => Promise<BulkUpdateScheduleTargetsResponse>,
+) {
+  const remaining: ServerListUpdate[] = [];
+  const problems: string[] = [];
+  let updated = 0;
+  let checked = 0;
+  for (const batch of serverListBatches(updates)) {
+    try {
+      const items = await Promise.all(
+        batch.map(async (update) => ({
+          schedule_id: update.schedule.id,
+          expected_definition_revision: update.schedule.definition_revision,
+          privilege_assertion:
+            await buildScheduleTargetUpdatePrivilegeAssertion({
+              privilegeMaterial,
+              ...update,
+            }),
+        })),
+      );
+      const response = await submit({ confirmed: true, items });
+      assertOrderedOutcomes(batch, response);
+      response.outcomes.forEach((outcome, index) => {
+        if (outcome.status === "updated") {
+          updated++;
+        } else {
+          const item = batch[index];
+          remaining.push(item);
+          problems.push(
+            `${item.schedule.name}: ${rejectionText(outcome.error_code)}.`,
+          );
+        }
+      });
+      checked += batch.length;
+    } catch (failure) {
+      // A transport failure can follow a commit. Retain the original reviewed
+      // revisions for any retry and do not send later batches on a lost reply.
+      remaining.push(...updates.slice(checked));
+      problems.push(
+        `${updates.length - checked} without confirmation. ${errorText(failure)}`,
+      );
+      break;
+    }
+  }
+  return { updated, remaining, problems };
 }

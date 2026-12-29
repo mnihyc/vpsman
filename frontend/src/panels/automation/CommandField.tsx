@@ -361,6 +361,8 @@ function SavedCommand({
         <p className="autoHint">
           Runs <code>{describeOperation(chosen.operation).text}</code>. Later
           changes to the saved command do not change this schedule.
+          {chosen.operation.type === "backup" &&
+            " This command has no retention rules. Use a backup plan to keep or clean up copies on a schedule."}
         </p>
       )}
     </>

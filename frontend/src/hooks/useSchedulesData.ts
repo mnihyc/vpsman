@@ -1,14 +1,9 @@
 import type { AuthSession } from "../authSession";
 import { useCallback, useRef, useState } from "react";
-import {
-  apiDelete,
-  apiGet,
-  apiPost,
-  apiPut,
-  buildListPath,
-  isApiUnauthorized,
-} from "../api";
+import { apiDelete, apiPost, apiPut, isApiUnauthorized } from "../api";
 import { HISTORY_DETAIL_LIMIT } from "../constants";
+import { readSchedules } from "../schedules/readSchedules";
+import { assertOrderedOutcomes } from "../schedules/serverLists";
 import { errorText } from "../errorText";
 import {
   snapshotSourceAvailable,
@@ -32,6 +27,11 @@ export function useSchedulesData(
   apiToken: AuthSession | null,
   onUnauthorized: () => void,
   onAuditChanged: () => Promise<void>,
+  canRead: boolean,
+  reconcilePlans: (
+    changed: ReadonlyMap<string, ScheduleRecord>,
+    removed?: string,
+  ) => void,
 ) {
   const [schedules, setSchedules] = useState<ScheduleRecord[]>([]);
   const [schedulesTruncated, setSchedulesTruncated] = useState(false);
@@ -47,20 +47,18 @@ export function useSchedulesData(
   currentApiToken.current = apiToken;
 
   const loadSchedules = useCallback(async () => {
-    if (currentApiToken.current !== apiToken) {
+    if (!apiToken || !canRead || currentApiToken.current !== apiToken) {
       return;
     }
     const generation = schedulesLoadGeneration.current + 1;
     schedulesLoadGeneration.current = generation;
     setSchedulesLoading(true);
     try {
-      const records = await apiGet<ScheduleRecord[]>(
-        buildListPath("/api/v1/schedules", {
-          limit: HISTORY_DETAIL_LIMIT,
-          sort: "next_run_at",
-          dir: "asc",
-        }),
+      const records = await readSchedules(
         apiToken,
+        () =>
+          schedulesLoadGeneration.current === generation &&
+          currentApiToken.current === apiToken,
       );
       if (
         schedulesLoadGeneration.current !== generation ||
@@ -69,7 +67,7 @@ export function useSchedulesData(
         return;
       }
       setSchedules(records);
-      setSchedulesTruncated(records.length >= HISTORY_DETAIL_LIMIT);
+      setSchedulesTruncated(false);
       setSchedulesEvidenceAvailable(true);
       setSchedulesKnown(true);
       setSchedulesError(null);
@@ -99,7 +97,7 @@ export function useSchedulesData(
         setSchedulesLoading(false);
       }
     }
-  }, [apiToken, onUnauthorized]);
+  }, [apiToken, canRead, onUnauthorized]);
 
   const beginHomeSchedulesHydration = useCallback(() => {
     setSchedulesLoading(true);
@@ -162,6 +160,28 @@ export function useSchedulesData(
     [apiToken, loadSchedules, onAuditChanged],
   );
 
+  // Apply a committed change to both views. A background read that began
+  // earlier must never put an old server list or a deleted plan back.
+  const reconcile = useCallback(
+    (changed: ReadonlyMap<string, ScheduleRecord>, removed?: string) => {
+      schedulesLoadGeneration.current += 1;
+      setSchedulesLoading(false);
+      setSchedules((current) =>
+        current.flatMap((schedule) => {
+          if (schedule.id === removed) return [];
+          const row = changed.get(schedule.id);
+          return [
+            row && row.definition_revision >= schedule.definition_revision
+              ? row
+              : schedule,
+          ];
+        }),
+      );
+      reconcilePlans(changed, removed);
+    },
+    [reconcilePlans],
+  );
+
   const bulkUpdateScheduleTargets = useCallback(
     async (request: BulkUpdateScheduleTargetsRequest) => {
       const response = await apiPost<BulkUpdateScheduleTargetsResponse>(
@@ -172,6 +192,12 @@ export function useSchedulesData(
       if (currentApiToken.current !== apiToken) {
         return response;
       }
+      assertOrderedOutcomes(
+        request.items.map(({ schedule_id }) => ({
+          schedule: { id: schedule_id },
+        })),
+        response,
+      );
       const updatedSchedules = new Map(
         response.outcomes.flatMap((outcome) =>
           outcome.status === "updated" && outcome.schedule
@@ -179,67 +205,45 @@ export function useSchedulesData(
             : [],
         ),
       );
-      if (updatedSchedules.size > 0) {
-        // The batch response contains the committed ScheduleRecord for every
-        // accepted target update. Claim this projection before applying those
-        // rows so an older list response cannot restore stale target snapshots.
-        schedulesLoadGeneration.current += 1;
-        setSchedules((current) =>
-          current.map(
-            (schedule) => updatedSchedules.get(schedule.id) ?? schedule,
-          ),
-        );
-      }
+      if (updatedSchedules.size) reconcile(updatedSchedules);
       await onAuditChanged();
       return response;
     },
-    [apiToken, onAuditChanged],
+    [apiToken, onAuditChanged, reconcile],
   );
 
+  const changeTiming = useCallback(
+    async (
+      scheduleId: string,
+      action: "enable" | "disable" | "defer",
+      request: SchedulePrivilegeMutationRequest | DeferScheduleRequest,
+    ) => {
+      const row = await apiPost<ScheduleRecord>(
+        `/api/v1/schedules/${scheduleId}/${action}`,
+        apiToken,
+        request,
+      );
+      if (currentApiToken.current !== apiToken) return;
+      reconcile(new Map([[row.id, row]]));
+      await onAuditChanged();
+      return row;
+    },
+    [apiToken, onAuditChanged, reconcile],
+  );
   const enableSchedule = useCallback(
-    async (scheduleId: string, request: SchedulePrivilegeMutationRequest) => {
-      await apiPost<ScheduleRecord>(
-        `/api/v1/schedules/${scheduleId}/enable`,
-        apiToken,
-        request,
-      );
-      if (currentApiToken.current !== apiToken) {
-        return;
-      }
-      await Promise.all([loadSchedules(), onAuditChanged()]);
-    },
-    [apiToken, loadSchedules, onAuditChanged],
+    (id: string, request: SchedulePrivilegeMutationRequest) =>
+      changeTiming(id, "enable", request),
+    [changeTiming],
   );
-
   const disableSchedule = useCallback(
-    async (scheduleId: string, request: SchedulePrivilegeMutationRequest) => {
-      const paused = await apiPost<ScheduleRecord>(
-        `/api/v1/schedules/${scheduleId}/disable`,
-        apiToken,
-        request,
-      );
-      if (currentApiToken.current !== apiToken) {
-        return;
-      }
-      await Promise.allSettled([loadSchedules(), onAuditChanged()]);
-      return paused;
-    },
-    [apiToken, loadSchedules, onAuditChanged],
+    (id: string, request: SchedulePrivilegeMutationRequest) =>
+      changeTiming(id, "disable", request),
+    [changeTiming],
   );
-
   const deferSchedule = useCallback(
-    async (scheduleId: string, request: DeferScheduleRequest) => {
-      await apiPost<ScheduleRecord>(
-        `/api/v1/schedules/${scheduleId}/defer`,
-        apiToken,
-        request,
-      );
-      if (currentApiToken.current !== apiToken) {
-        return;
-      }
-      await Promise.all([loadSchedules(), onAuditChanged()]);
-    },
-    [apiToken, loadSchedules, onAuditChanged],
+    (id: string, request: DeferScheduleRequest) =>
+      changeTiming(id, "defer", request),
+    [changeTiming],
   );
 
   const applyScheduleNow = useCallback(
@@ -264,9 +268,10 @@ export function useSchedulesData(
       if (currentApiToken.current !== apiToken) {
         return;
       }
-      await Promise.all([loadSchedules(), onAuditChanged()]);
+      reconcile(new Map(), scheduleId);
+      await onAuditChanged();
     },
-    [apiToken, loadSchedules, onAuditChanged],
+    [apiToken, onAuditChanged, reconcile],
   );
 
   const clearSchedules = useCallback(() => {

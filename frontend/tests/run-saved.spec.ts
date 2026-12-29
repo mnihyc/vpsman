@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import type { CommandTemplateRecord } from "../src/types";
 import {
   answerWith,
   goTo,
@@ -245,24 +246,27 @@ function deletes(page: Page): Promise<Deletion[]> {
   );
 }
 
-const library = Array.from({ length: 205 }, (_, index) => ({
-  actor_id: "99999999-aaaa-4bbb-8ccc-000000000001",
-  built_in: false,
-  command_type: "shell_argv",
-  created_at: "2026-03-01T04:30:00Z",
-  defaults: { max_timeout_secs: 135 },
-  display_group: "shell",
-  id: `aa456746-5656-4789-8abc-${String(index + 1).padStart(12, "0")}`,
-  name: index === 204 ? "Original clock" : "Check " + index,
-  operation: {
-    type: "shell",
-    pty: false,
-    argv: index === 204 ? ["date", "-u"] : ["uptime"],
-  },
-  scope_kind: "client",
-  scope_value: "agent-sfo-01",
-  updated_at: "2026-03-01T04:30:00Z",
-}));
+const library: CommandTemplateRecord[] = Array.from(
+  { length: 205 },
+  (_, index) => ({
+    actor_id: "99999999-aaaa-4bbb-8ccc-000000000001",
+    built_in: false,
+    command_type: "shell_argv",
+    created_at: "2026-03-01T04:30:00Z",
+    defaults: { max_timeout_secs: 135 },
+    display_group: "shell",
+    id: `aa456746-5656-4789-8abc-${String(index + 1).padStart(12, "0")}`,
+    name: index === 204 ? "Original clock" : "Check " + index,
+    operation: {
+      type: "shell",
+      pty: false,
+      argv: index === 204 ? ["date", "-u"] : ["uptime"],
+    },
+    scope_kind: "client",
+    scope_value: "agent-sfo-01",
+    updated_at: "2026-03-01T04:30:00Z",
+  }),
+);
 
 test("opening, scheduling and editing an older command keep its exact ID and scope", async ({
   page,
@@ -354,6 +358,47 @@ test("an unseen destination is shown before a replacement and keeps the original
       replace: { id: choices[204].id, updated_at: choices[204].updated_at },
     },
   });
+});
+
+test("make a retention plan from a saved or edited backup while keeping the plain timer available", async ({
+  page,
+}) => {
+  const command: CommandTemplateRecord = {
+    ...library[0],
+    name: "Weekly web",
+    command_type: "backup",
+    operation: {
+      type: "backup",
+      paths: ["/srv/site"],
+      include_config: true,
+      follow_symlinks: false,
+      missing_path_policy: "skip",
+    },
+  };
+  await openAt(page, "#/run/saved", { commandTemplatesOverride: [command] });
+  const list = sheet(page);
+  await list.getByRole("button", { name: "Actions for Weekly web" }).click();
+  await expect(page.getByRole("menuitem", { name: /^Schedule/ })).toBeVisible();
+  await page.getByRole("menuitem", { name: /^Create backup plan/ }).click();
+  const form = page.getByRole("dialog", { name: "New backup plan" });
+  await expect(form.getByLabel("Name", { exact: true })).toHaveValue(
+    command.name,
+  );
+  await expect(form.getByLabel("Files and folders")).toHaveValue("/srv/site");
+  await expect(form.getByLabel("Agent settings")).toBeChecked();
+  await expect(form.locator(".serverPickerChips")).toContainText("edge-sfo-01");
+  await form.getByRole("button", { name: "Cancel" }).click();
+  await list.getByRole("button", { name: /^Weekly web/ }).click();
+  const run = page.getByRole("form", { name: "Run" });
+  await run.getByLabel("Files and folders").fill("/srv/site\n/srv/data");
+  await run.getByRole("button", { name: "Create backup plan" }).click();
+  await expect(form.getByLabel("Files and folders")).toHaveValue(
+    "/srv/site\n/srv/data",
+  );
+  await expect(form.locator(".serverPickerChips")).toContainText("edge-sfo-01");
+  expect(
+    await requestCount(page, "POST", /\/(jobs|schedules|backup-policies)$/),
+  ).toBe(0);
 });
 
 test("a new schedule can use a command outside the recent list", async ({

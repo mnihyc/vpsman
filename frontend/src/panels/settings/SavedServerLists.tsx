@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { isBackupPlan } from "../../backups/planSchedule";
 import { ConfirmationPrompt } from "../../components/ConfirmationPrompt";
 import {
   ConsoleDataGrid,
@@ -246,7 +247,7 @@ function ListLink({ list }: { list: SavedList }) {
       </RouteLink>
     );
   }
-  return list.source.command_type === "backup" ? (
+  return isBackupPlan(list.source) ? (
     <RouteLink item={item} subpage="policies" view="Backups">
       {name}
     </RouteLink>
@@ -262,8 +263,7 @@ function ListLink({ list }: { list: SavedList }) {
 function ReviewDialog({ state }: { state: Lists }) {
   const { review } = state;
   const count = review?.changes.length ?? 0;
-  const label =
-    count === 1 ? "Update servers" : `Update ${listCount(count)}`;
+  const label = count === 1 ? "Update servers" : `Update ${listCount(count)}`;
   return (
     <ConfirmationPrompt
       confirmLabel={label}
@@ -292,9 +292,10 @@ function ReviewDialog({ state }: { state: Lists }) {
 /** What the new servers mean depends on what the list belongs to. */
 function whenText({ ping, schedules, share }: ListReview): string {
   return [
-    schedules.length > 0 && "Schedules use the new servers from the next run on.",
-    ping && "Ping targets are checked from the new servers at once.",
-    share && "Shared pages show the new servers at once.",
+    schedules.length > 0 &&
+      "Schedules use the new servers from the next run on.",
+    ping.length > 0 && "Ping targets are checked from the new servers at once.",
+    share.length > 0 && "Shared pages show the new servers at once.",
   ]
     .filter(Boolean)
     .join(" ");
@@ -327,7 +328,8 @@ function ReviewedList({ change }: { change: ListChange }) {
       </dl>
       {change.leavesNone && (
         <p className="fieldError">
-          Its filter matches no server any more, so it would be left without any.
+          Its filter matches no server any more, so it would be left without
+          any.
         </p>
       )}
     </li>

@@ -14,6 +14,13 @@ evidence; it is not represented by a synthetic “source” preset.
 
 ## Schedule Backup Policies
 
+To reuse an existing backup, open it in **Run** and choose **Create backup
+plan**. The same action is in a saved backup command’s menu. Files, link and
+missing-file choices and suggested servers carry over. Set the schedule and
+retention there. Choosing **Schedule** from a saved command instead creates
+a timer without a retention policy. Edit that timer in **Automation**.
+Plans open in **Backups**, including when reached from **Automation**.
+
 Create a policy for a client, pool, or tag selector. Privilege is verified when
 the policy schedule is created or changed. After that, the worker creates due
 runs and dispatches saved backup intent at schedule time, producing the same
@@ -360,7 +367,10 @@ server-side state intact while replacing the VPS.
 
 1. **Servers** says for every VPS whether it is protected: a backup exists that
    can be restored, and it is recent enough for the plan. **Back up now** backs
-   up any number of VPSs once with one job.
+   up any number of VPSs once with one job. A temporary pause changes
+   the next attempt. It never makes an old copy fresh. The freshness check
+   allows one missed run plus one hour after the following due time. For a
+   server without an active plan the window is seven days.
 2. **Plans** are the backup policies. **New plan** asks what, where, when, and
    how long to keep. **Clean up old backups** counts first and then deletes
    exactly what it has counted.

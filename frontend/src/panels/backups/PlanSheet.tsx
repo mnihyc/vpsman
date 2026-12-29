@@ -95,8 +95,8 @@ export function PlanSheet({
       ) : loading ? (
         <LoadingRows label="Loading the plan" rows={4} />
       ) : (
-        <Empty title="This plan no longer exists">
-          It was deleted, or it is not one of the plans loaded here.
+        <Empty title="Backup plan not found">
+          Check the link. This plan may have been deleted.
         </Empty>
       )}
     </Sheet>

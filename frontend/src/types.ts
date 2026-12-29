@@ -2162,6 +2162,8 @@ export type ScheduleTriggerKind = "cron" | "event";
 export type ScheduleRunOn = "triggered_only" | "all_at_once";
 
 export type ScheduleRecord = {
+  /** Only a backup with retention metadata has a plan editor. */
+  is_backup_policy?: boolean;
   last_job_id?: string | null;
   last_job_status?: GeneratedJobStatus | null;
   last_job_created_at?: string | null;
@@ -3616,6 +3618,8 @@ export type DeferScheduleRequest = {
 };
 
 export type BackupPolicyRecord = {
+  deferred_until?: string | null;
+  max_timeout_secs?: number | null;
   schedule_id: string;
   definition_revision: number;
   name: string;

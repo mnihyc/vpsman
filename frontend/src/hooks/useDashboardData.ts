@@ -1,6 +1,6 @@
-import { permissionsOf } from "../console/permissions";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiGet, isApiUnauthorized } from "../api";
+import { permissionsOf } from "../console/permissions";
 import {
   AuthRenewalUnavailableError,
   getCurrentAuthSession, getSessionOperator, hasStoredAuthSession,
@@ -442,10 +442,14 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
   const activeJobsLoading =
     (activeView === "Home" && jobs.jobsLoading) ||
     jobs.jobSourcesLoading(activeJobProjectionSources);
+  const backups = useBackupsData(apiToken, requireAuth, audit.loadAuditLogs);
+  const { readTemplates, readSchedules } = permissionsOf(access.operator);
   const schedules = useSchedulesData(
     apiToken,
     requireAuth,
     audit.loadAuditLogs,
+    readSchedules,
+    backups.reconcilePlanSchedules,
   );
   const system = useSystemData(apiToken, requireAuth);
   const topology = useTopologyData(
@@ -484,7 +488,6 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     topology.topologyGraph,
     topology.tunnelPlans,
   ]);
-  const backups = useBackupsData(apiToken, requireAuth, audit.loadAuditLogs);
   const activeBackupProjectionSources = backupProjectionSourcesForRoute(
     activeView,
     activeSubpage,
@@ -1097,16 +1100,48 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     wsState,
   ]);
 
+  // Schedule impact is used for tag edits, closing alerts and plan status.
+  // Wait for this separate grant so a backup-only reader can use plans
+  // without failing a request for the entire schedule list.
+  useEffect(() => {
+    if (!apiToken || !documentVisible || !readSchedules) return;
+    if (
+      (activeView === "Automation" && activeSubpage === "schedules") ||
+      (activeView === "Backups" && activeSubpage !== "restore") ||
+      (activeView === "Fleet" &&
+        ["alerts", "alert_history", "groups"].includes(activeSubpage)) ||
+      (activeView === "Observability" &&
+        (activeSubpage.startsWith("alerts") || activeSubpage === "webhooks"))
+    ) {
+      void schedules.loadSchedules();
+    }
+  }, [
+    activeView,
+    activeSubpage,
+    apiToken,
+    documentVisible,
+    readSchedules,
+    schedules.loadSchedules,
+  ]);
+
   // A restored session can arrive before the account. The editor does not
   // depend on the command library, so wait only for this optional source.
-  const readTemplates = permissionsOf(access.operator).readTemplates;
   useEffect(() => {
     if (!apiToken || !documentVisible || !readTemplates) return;
-    if ((activeView === "Jobs" && activeSubpage === "dispatch") ||
-        (activeView === "Automation" && activeSubpage === "schedules")) {
+    if (
+      (activeView === "Jobs" && activeSubpage === "dispatch") ||
+      (activeView === "Automation" && activeSubpage === "schedules")
+    ) {
       void jobs.loadCommandTemplates();
     }
-  }, [activeView, activeSubpage, apiToken, documentVisible, readTemplates, jobs.loadCommandTemplates]);
+  }, [
+    activeView,
+    activeSubpage,
+    apiToken,
+    documentVisible,
+    readTemplates,
+    jobs.loadCommandTemplates,
+  ]);
 
   useEffect(() => {
     if (!apiToken || !documentVisible) {
@@ -1122,16 +1157,8 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
       if (activeSubpage === "instances") {
         void inventory.loadTagOrder();
         void backups.loadBackupRequests();
-      } else if (
-        activeSubpage === "alerts" ||
-        activeSubpage === "alert_history"
-      ) {
-        // Closing an alert says which schedules it may start.
-        void schedules.loadSchedules();
       } else if (activeSubpage === "groups") {
         void inventory.loadTagOrder();
-        // Shows which schedules choose their servers by a tag.
-        void schedules.loadSchedules();
       } else if (activeSubpage.startsWith("instance_detail")) {
         // Its tabs read the rest themselves, about this server only.
         void inventory.loadRuntimeConfigApplyStates();
@@ -1158,9 +1185,7 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     } else if (activeView === "Jobs") {
       if (activeSubpage !== "dispatch") void jobs.loadJobHistory();
     } else if (activeView === "Automation") {
-      if (activeSubpage === "schedules") {
-        void schedules.loadSchedules();
-      } else if (activeSubpage === "agent_updates") {
+      if (activeSubpage === "agent_updates") {
         void jobs.loadAgentUpdateReleases();
       }
     } else if (activeView === "Network") {
@@ -1188,17 +1213,10 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
         void jobs.loadFileTransfers();
       } else {
         void backups.loadBackupPolicies();
-        // A plan is a schedule; its pause and its last job are only there.
-        void schedules.loadSchedules();
       }
     } else if (activeView === "Observability") {
       if (activeSubpage === "network_metrics") {
         void topology.loadTunnelPlans();
-      } else if (
-        activeSubpage.startsWith("alerts") ||
-        activeSubpage === "webhooks"
-      ) {
-        void schedules.loadSchedules();
       }
     } else if (activeView === "Audit") {
       if (activeSubpage === "retention_export") {
@@ -1251,7 +1269,6 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     jobs.loadJobHistory,
     jobs.loadProcessSupervisorInventory,
     jobs.loadTerminalSessions,
-    schedules.loadSchedules,
     portForwarding.loadPortForwardRules,
     system.loadSystemDashboard,
     topology.loadNetworkAdapterDefinitions,
@@ -1623,7 +1640,6 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     backupArtifactsTruncated: backups.backupArtifactsTruncated,
     backupPolicies: backups.backupPolicies,
     backupPoliciesEvidenceAvailable: backups.backupPoliciesEvidenceAvailable,
-    backupPoliciesTruncated: backups.backupPoliciesTruncated,
     backups: backups.backups,
     backupsTruncated: backups.backupsTruncated,
     migrationLinks: backups.migrationLinks,

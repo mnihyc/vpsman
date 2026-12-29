@@ -157,6 +157,7 @@ pub(crate) async fn list_backup_policies(
     let _operator = state
         .require_operator_scope(&headers, SCOPE_BACKUPS_READ)
         .await?;
+    crate::routes_schedules::validate_schedule_page(&query)?;
     let policies =
         state
             .repo

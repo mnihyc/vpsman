@@ -48,7 +48,7 @@ export function ScheduleSheet({
   onEdit: (tab: "copy" | "edit") => void;
   schedule: ScheduleRecord | null;
 }) {
-  const { schedulesKnown } = useConsole().dashboard;
+  const { schedulesKnown, schedulesLoading, schedulesError, loadSchedules } = useConsole().dashboard;
   return (
     <Sheet
       actions={
@@ -86,9 +86,12 @@ export function ScheduleSheet({
           </section>
           <ScheduleDetails schedule={schedule} />
         </div>
-      ) : schedulesKnown ? (
-        <Empty title="This schedule no longer exists">
-          It was deleted, or it is not one of the schedules loaded here.
+      ) : schedulesKnown && !schedulesLoading ? (
+        <Empty
+          title={schedulesError ? "Could not check this schedule" : "Schedule not found"}
+          actions={<Button onClick={loadSchedules}>Refresh schedules</Button>}
+        >
+          {schedulesError ?? "Check the link. This schedule may have been deleted."}
         </Empty>
       ) : (
         <LoadingRows label="Loading the schedule" rows={4} />
@@ -297,7 +300,7 @@ export function ScheduleButtons({
           Run now
         </Button>
       )}
-      <Button disabledReason={actions.denied} onClick={() => onEdit("edit")}>
+      <Button disabledReason={actions.editDenied(schedule)} onClick={() => onEdit("edit")}>
         Edit
       </Button>
       <Menu
@@ -328,7 +331,7 @@ export function ScheduleButtons({
             onSelect: () => actions.updateServers([schedule]),
           },
           {
-            disabledReason: actions.denied,
+            disabledReason: actions.editDenied(schedule),
             label: "Duplicate",
             onSelect: () => onEdit("copy"),
           },

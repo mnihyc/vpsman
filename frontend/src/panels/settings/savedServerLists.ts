@@ -1,7 +1,7 @@
+import { isBackupPlan } from "../../backups/planSchedule";
 import {
   matchingServerIds,
   sameServers,
-  SERVER_LIST_BATCH_LIMIT,
   serverListDelta,
 } from "../../schedules/serverLists";
 import {
@@ -109,7 +109,7 @@ export function outdatedLists({
       resourceId: source.id,
       source,
       updatedAt: source.updated_at,
-      what: source.command_type === "backup" ? "Backup plan" : "Schedule",
+      what: isBackupPlan(source) ? "Backup plan" : "Schedule",
     });
   }
   for (const source of pingTargets) {
@@ -169,18 +169,6 @@ export function changesServers(change: {
   removed: readonly string[];
 }): boolean {
   return change.added.length > 0 || change.removed.length > 0;
-}
-
-/** Why these cannot be updated together, or null. */
-export function tooManyLists(lists: readonly SavedList[]): string | null {
-  const most = Math.max(
-    ...KIND_ORDER.map(
-      (kind) => lists.filter((list) => list.kind === kind).length,
-    ),
-  );
-  return most > SERVER_LIST_BATCH_LIMIT
-    ? `At most ${SERVER_LIST_BATCH_LIMIT.toLocaleString("en-US")} of one kind can be updated together. Select fewer.`
-    : null;
 }
 
 export function listCount(count: number): string {

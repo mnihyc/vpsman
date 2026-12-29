@@ -1242,6 +1242,8 @@ pub(crate) struct NetworkEvidenceQuery {
 
 #[derive(Clone, Debug, Default, Deserialize)]
 pub(crate) struct ListQuery {
+    /// Schedule and backup plan lists support seeking past an immutable ID.
+    pub(crate) after_id: Option<Uuid>,
     pub(crate) limit: Option<i64>,
     pub(crate) offset: Option<i64>,
     pub(crate) sort: Option<String>,
@@ -1409,6 +1411,7 @@ pub(crate) struct BulkUpdateScheduleTargetsResponse {
 
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct ScheduleView {
+    pub(crate) is_backup_policy: bool,
     pub(crate) last_job_id: Option<Uuid>,
     pub(crate) last_job_status: Option<String>,
     pub(crate) last_job_created_at: Option<String>,

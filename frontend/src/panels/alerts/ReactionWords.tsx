@@ -24,9 +24,11 @@ export function ReactionWords({
   return (
     <>
       {parts.length > 0 && `${what} ${parts.join(" and ")}. `}
-      {!dashboard.schedulesEvidenceAvailable &&
-        !dashboard.schedulesLoading &&
-        "Schedules that react to alerts may start; they could not be checked."}
+      {(!dashboard.schedulesEvidenceAvailable ||
+        dashboard.schedulesTruncated) &&
+        (dashboard.schedulesLoading
+          ? "Checking which schedules can react to these alerts…"
+          : "Schedules may react to these alerts. The complete list is unavailable.")}
     </>
   );
 }

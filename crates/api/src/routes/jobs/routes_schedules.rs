@@ -53,6 +53,25 @@ enum ScheduleTargetResolutionMode {
     RequireLiveTargets,
 }
 
+/// An advancing cursor cannot use a mutable key such as name or next run.
+/// An offset alongside it would skip part of the next page.
+pub(crate) fn validate_schedule_page(query: &ListQuery) -> Result<(), ApiError> {
+    if query.after_id.is_some()
+        && (query.sort.as_deref() != Some("id")
+            || query
+                .dir
+                .as_deref()
+                .is_some_and(|dir| !dir.eq_ignore_ascii_case("asc"))
+            || query.offset.unwrap_or_default() != 0)
+    {
+        return Err(ApiError::bad_request_with_message(
+            "schedule_cursor_invalid",
+            "Use after_id with ascending ID order and no offset.",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) async fn list_schedules(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -61,6 +80,7 @@ pub(crate) async fn list_schedules(
     let _operator = state
         .require_operator_scope(&headers, SCOPE_SCHEDULES_READ)
         .await?;
+    validate_schedule_page(&query)?;
     let query = ListQuery {
         limit: Some(limit_or_default(query.limit)),
         ..query

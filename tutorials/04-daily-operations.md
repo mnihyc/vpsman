@@ -90,6 +90,10 @@ warning that schedule targets changed automatically. Use **Update servers** in
 the list of schedules when the saved snapshot should be replaced by the
 selector's current resolution. **Copy fixed target IDs** gives you the
 actual saved targets even when the filter now matches different servers.
+The list includes paused and alert-triggered schedules beyond the first
+1,000. Home keeps a bounded preview and labels it when the limit is reached.
+Backup plans show their own timing even if the account cannot read other
+schedules.
 
 For a fleet-wide check, open **Settings > Maintenance > Saved server lists**. It
 lists every schedule (including backup plans), Ping target and active shared page
@@ -97,7 +101,10 @@ whose saved servers are not the ones that match now, with the servers that join
 or leave. Select rows and use **Update servers**, or **Update all**, and check
 the review. A row with an invalid selector or command says so and must be
 corrected in its owning workflow. Each resource keeps its own reviewed write and
-audit boundary; approval records remain immutable evidence.
+audit boundary. For large selections, confirm once. The console sends up to
+1,000 updates per API request in review order. If a batch loses its response,
+check the unresolved items before retrying. Completed schedule changes are
+excluded from further attempts. Approval records remain immutable evidence.
 
 ## Inspect Jobs And Output
 

@@ -211,18 +211,30 @@ function Contents({ backup }: { backup: BackupRequestRecord }) {
 
 /** The plan that made it, or the person. */
 export function StartedBy({ backup }: { backup: BackupRequestRecord }) {
-  const { backupPolicies, schedules } = useConsole().dashboard;
+  const { dashboard, permissions } = useConsole();
   const id = backup.source_schedule_id;
   if (!id) return <>By hand</>;
-  const plan =
-    backupPolicies.find((item) => item.schedule_id === id)?.name ??
-    schedules.find((item) => item.id === id)?.name;
-  return plan ? (
-    <RouteLink item={id} subpage="policies" view="Backups">
-      {plan}
+  const plan = dashboard.backupPolicies.find((item) => item.schedule_id === id);
+  if (plan)
+    return (
+      <RouteLink item={id} subpage="policies" view="Backups">
+        {plan.name}
+      </RouteLink>
+    );
+  if (!permissions.readSchedules) return <>Scheduled</>;
+  const schedule = dashboard.schedules.find((item) => item.id === id);
+  if (
+    !schedule &&
+    dashboard.schedulesEvidenceAvailable &&
+    !dashboard.schedulesTruncated &&
+    !dashboard.schedulesLoading
+  ) {
+    return <>Deleted schedule</>;
+  }
+  return (
+    <RouteLink item={id} subpage="schedules" view="Automation">
+      {schedule?.name ?? "Schedule"}
     </RouteLink>
-  ) : (
-    <>A plan that is gone</>
   );
 }
 

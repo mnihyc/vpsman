@@ -1,5 +1,7 @@
 import { useMemo, useState } from "react";
 import { contentsText, type BackupRow } from "../../backups/backupRows";
+import { isBackupPlan } from "../../backups/planSchedule";
+import { nextRunAt, scheduleState } from "../../schedules/scheduleState";
 import { scopeFromRecord } from "../../backups/backupScope";
 import type { ServerProtection } from "../../backups/protection";
 import {
@@ -7,17 +9,13 @@ import {
   type ConsoleDataGridColumn,
 } from "../../components/ConsoleDataGrid";
 import { useConsole } from "../../console/ConsoleContext";
-import {
-  RouteLink,
-  useNavigation,
-  useServers,
-} from "../../console/navigation";
+import { RouteLink, useNavigation, useServers } from "../../console/navigation";
 import { useBackupRows } from "../../hooks/useBackupRows";
 import { useServerProtection } from "../../hooks/useServerBackups";
 import { describeCron } from "../../schedules/cadence";
 import { exactServerExpression } from "../../serverChoice";
 import { formatByteCount } from "../../telemetryMetrics";
-import type { BackupPolicyRecord } from "../../types";
+import type { ScheduleRecord } from "../../types";
 import { Button } from "../../ui/controls";
 import { Empty, Status, Time } from "../../ui/display";
 import "../../ui/pages/automation.css";
@@ -41,10 +39,7 @@ export function ServerBackups({ clientId }: { clientId: string }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [planning, setPlanning] = useState(false);
   const backUp = useBackUpNow();
-  const itself = useMemo(
-    () => exactServerExpression([clientId]),
-    [clientId],
-  );
+  const itself = useMemo(() => exactServerExpression([clientId]), [clientId]);
   const newest = protection?.lastGood ?? null;
   const running = rows.some((row) => row.state.code === "running");
   const gone = !byId.has(clientId) && "This server no longer exists";
@@ -171,7 +166,7 @@ function ProtectionText({
         )}
         {code === "late" &&
           (plans.length > 0
-            ? " Its plan should have made a newer one."
+            ? " This copy is older than its backup schedule allows."
             : " No active plan includes this server.")}
       </>
     );
@@ -192,19 +187,41 @@ function ProtectionText({
   }
 }
 
-function Plans({ plans }: { plans: readonly BackupPolicyRecord[] }) {
+function Plans({ plans }: { plans: readonly ScheduleRecord[] }) {
   return (
     <ul aria-label="Plans" className="bakPlans">
-      {plans.map((plan) => (
-        <li key={plan.schedule_id}>
-          <RouteLink item={plan.schedule_id} subpage="policies" view="Backups">
-            {plan.name}
-          </RouteLink>{" "}
-          <span className="muted">
-            {describeCron(plan.cron_expr)}, next <Time value={plan.next_run_at} />
-          </span>
-        </li>
-      ))}
+      {plans.map((schedule) => {
+        const state = scheduleState(schedule);
+        const next = nextRunAt(schedule);
+        return (
+          <li key={schedule.id}>
+            {isBackupPlan(schedule) ? (
+              <RouteLink item={schedule.id} subpage="policies" view="Backups">
+                {schedule.name}
+              </RouteLink>
+            ) : (
+              <RouteLink
+                item={schedule.id}
+                subpage="schedules"
+                view="Automation"
+              >
+                {schedule.name}
+              </RouteLink>
+            )}{" "}
+            <span className="muted">
+              {!isBackupPlan(schedule) && "Timer without retention rules. "}
+              {describeCron(schedule.cron_expr ?? "")},{" "}
+              {state.code === "paused_until" || !next ? (
+                state.label
+              ) : (
+                <>
+                  next <Time value={next} />
+                </>
+              )}
+            </span>
+          </li>
+        );
+      })}
     </ul>
   );
 }

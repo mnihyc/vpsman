@@ -1,4 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
+import { isBackupPlan } from "../../backups/planSchedule";
 import { ApiTransportError } from "../../api";
 import type { ConsoleDataGridAction } from "../../components/ConsoleDataGrid";
 import { useConfirm } from "../../console/confirm";
@@ -363,6 +364,10 @@ export function useScheduleActions(noun: ScheduleNoun = "schedule") {
         tone: "danger",
       }),
     denied,
+    editDenied: (record: ScheduleRecord | undefined) =>
+      record && isBackupPlan(record) && !permissions.manageBackupPlans
+        ? "Your account cannot edit backup plans"
+        : denied,
     dialogs,
     pause,
     pending,

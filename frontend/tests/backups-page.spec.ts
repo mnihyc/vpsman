@@ -38,6 +38,35 @@ const FLEET = {
   schedulesOverride: [scheduleOf(plan())],
 };
 
+test("backup coverage and history link a plain timer to its schedule without inventing retention", async ({
+  page,
+}) => {
+  const timer = plan({ name: "Hourly snapshots" });
+  const data = {
+    ...FLEET,
+    backupPoliciesOverride: [],
+    schedulesOverride: [scheduleOf(timer, { is_backup_policy: false })],
+  };
+  await openAt(page, "#/backups", data);
+  const list = page.getByRole("group", { name: "Backups by server data grid" });
+  const link = list.getByRole("link", { name: timer.name });
+  await expect(link).toHaveAttribute(
+    "href",
+    new RegExp("automation/schedule/" + timer.schedule_id),
+  );
+  await link.click();
+  await expect(page.getByRole("dialog", { name: timer.name })).toBeVisible();
+  await page.goto("/#/backups/run/" + backup(2).id);
+  await expect(
+    page
+      .getByRole("dialog", { name: /^Backup of/ })
+      .getByRole("link", { name: timer.name }),
+  ).toHaveAttribute(
+    "href",
+    new RegExp("automation/schedule/" + timer.schedule_id),
+  );
+});
+
 test("says which servers are protected and what to do about the others", async ({
   page,
 }) => {

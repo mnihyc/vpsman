@@ -1,5 +1,6 @@
 import { ChevronDown } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { isBackupPlan } from "../../backups/planSchedule";
 import {
   PROTECTION_ORDER,
   serverProtections,
@@ -14,15 +15,11 @@ import {
 } from "../../components/ConsoleDataGrid";
 import { useConsole } from "../../console/ConsoleContext";
 import { NoServers } from "../../console/NoServers";
-import {
-  RouteLink,
-  useNavigation,
-  useServers,
-} from "../../console/navigation";
+import { RouteLink, useNavigation, useServers } from "../../console/navigation";
 import { nextRunAt, scheduleState } from "../../schedules/scheduleState";
 import { exactServerExpression } from "../../serverChoice";
 import { serverCount } from "../../runTargets";
-import type { AgentView, ScheduleRecord } from "../../types";
+import type { AgentView } from "../../types";
 import {
   Button,
   ButtonGroup,
@@ -57,13 +54,11 @@ export function BackupServersPage() {
     backupArtifacts,
     backupArtifactsTruncated,
     backupPolicies,
-    backupPoliciesTruncated,
     backups,
     backupsTruncated,
     schedules,
   } = dashboard;
-  const truncated =
-    backupsTruncated || backupArtifactsTruncated || backupPoliciesTruncated;
+  const truncated = backupsTruncated || backupArtifactsTruncated;
 
   // The address names a filter, the form or the open server.
   const tab = route.tab ?? "all";
@@ -97,6 +92,7 @@ export function BackupServersPage() {
             artifacts: backupArtifacts,
             backups,
             plans: backupPolicies,
+            schedules,
             truncated,
           }).map((protection, index) => ({
             ...protection,
@@ -109,14 +105,11 @@ export function BackupServersPage() {
       backups,
       known,
       scope.agents,
+      schedules,
       truncated,
     ],
   );
   const summary = summarizeProtection(rows);
-  const scheduleById = useMemo(
-    () => new Map(schedules.map((schedule) => [schedule.id, schedule])),
-    [schedules],
-  );
   const chosen = (servers: readonly Row[]) =>
     exactServerExpression(servers.map((row) => row.clientId));
 
@@ -206,7 +199,7 @@ export function BackupServersPage() {
       >
         <ConsoleDataGrid
           actions={bulkActions}
-          columns={columns(name, scheduleById)}
+          columns={columns(name)}
           defaultSorting={[{ desc: false, id: "state" }]}
           empty={
             <NoServers
@@ -307,22 +300,17 @@ const NEWEST_READ = 1000;
 
 function columns(
   name: (clientId: string) => string,
-  schedules: ReadonlyMap<string, ScheduleRecord>,
 ): ConsoleDataGridColumn<Row>[] {
   const next = (row: Row) =>
     row.plans
-      .flatMap((plan) => {
-        const schedule = schedules.get(plan.schedule_id);
-        return (schedule ? nextRunAt(schedule) : plan.next_run_at) ?? [];
-      })
+      .flatMap((schedule) => nextRunAt(schedule) ?? [])
       .sort((left, right) => timestampMillis(left) - timestampMillis(right))[0];
   /** A plan can be on and still wait, until a date somebody chose. */
   const paused = (row: Row) =>
     row.plans.length > 0 &&
-    row.plans.every((plan) => {
-      const schedule = schedules.get(plan.schedule_id);
-      return schedule && scheduleState(schedule).code === "paused_until";
-    });
+    row.plans.every(
+      (schedule) => scheduleState(schedule).code === "paused_until",
+    );
   return [
     {
       cell: (row) => name(row.clientId),
@@ -383,10 +371,18 @@ function Plans({ row: { plans } }: { row: Row }) {
   if (!first) return <span className="muted">None</span>;
   return (
     <>
-      <RouteLink item={first.schedule_id} subpage="policies" view="Backups">
-        {first.name}
-      </RouteLink>
-      {rest.length > 0 && <span className="muted"> and {rest.length} more</span>}
+      {isBackupPlan(first) ? (
+        <RouteLink item={first.id} subpage="policies" view="Backups">
+          {first.name}
+        </RouteLink>
+      ) : (
+        <RouteLink item={first.id} subpage="schedules" view="Automation">
+          {first.name}
+        </RouteLink>
+      )}
+      {rest.length > 0 && (
+        <span className="muted"> and {rest.length} more</span>
+      )}
     </>
   );
 }

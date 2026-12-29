@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { serverListBatches } from "../src/schedules/serverLists";
 import {
   answersQuestion,
   cleanupCount,
@@ -13,7 +14,6 @@ import {
 } from "../src/panels/settings/fileCleanup";
 import {
   outdatedLists,
-  tooManyLists,
   type SavedList,
 } from "../src/panels/settings/savedServerLists";
 import {
@@ -269,8 +269,11 @@ test("lists only what no longer matches its own filter", () => {
     what: "Schedule",
   });
   expect(
-    lists({ schedules: [schedule({ command_type: "backup" })] })[0].what,
+    lists({ schedules: [schedule({ command_type: "backup", is_backup_policy: true })] })[0].what,
   ).toBe("Backup plan");
+  expect(
+    lists({ schedules: [schedule({ command_type: "backup", is_backup_policy: false })] })[0].what,
+  ).toBe("Schedule");
 });
 
 test("a filter that matches nobody can be saved as an empty list", () => {
@@ -315,7 +318,7 @@ test("believes the control plane about ping targets and shared pages", () => {
   expect(lists({ shares: [share({ status: "revoked" as never })] })).toEqual([]);
 });
 
-test("schedules come first, and too many at once are refused", () => {
+test("schedules come first and large selections keep the order of the review", () => {
   const all = lists({
     pingTargets: [ping({ target_update_available: true })],
     schedules: [schedule({ id: "s2", name: "Z" }), schedule({ name: "A" })],
@@ -327,10 +330,10 @@ test("schedules come first, and too many at once are refused", () => {
     "Gateway",
     "Status page",
   ]);
-  expect(tooManyLists(all)).toBeNull();
-  const [one] = all;
-  expect(tooManyLists(Array.from({ length: 1_000 }, () => one))).toBeNull();
-  expect(tooManyLists(Array.from({ length: 1_001 }, () => one))).toContain(
-    "At most 1,000",
-  );
+  expect([...serverListBatches(all)]).toEqual([all]);
+  expect([...serverListBatches([])]).toEqual([]);
+  const ids = Array.from({length: 2_001}, (_, i) => i);
+  const batches = [...serverListBatches(ids)];
+  expect(batches.map(batch => batch.length)).toEqual([1000,1000,1]);
+  expect(batches.flat()).toEqual(ids);
 });

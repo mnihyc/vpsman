@@ -60,8 +60,7 @@ export function PlansPage() {
   const actions = useScheduleActions("plan");
   const [, copy] = useCopy();
   const phone = useMediaQuery("(max-width: 720px)");
-  const { backupPolicies: plans, backupPoliciesTruncated, schedules } =
-    dashboard;
+  const { backupPolicies: plans, schedules } = dashboard;
   const [cleaning, setCleaning] = useState<{ planId: string | null } | null>(
     null,
   );
@@ -72,10 +71,17 @@ export function PlansPage() {
 
   const rows = useMemo<PlanRow[]>(() => {
     const byId = new Map(schedules.map((schedule) => [schedule.id, schedule]));
-    const own = plans.map((plan) => ({
-      plan,
-      schedule: byId.get(plan.schedule_id) ?? scheduleFromPlan(plan),
-    }));
+    const own = plans.map((plan) => {
+      const current = byId.get(plan.schedule_id);
+      // A newer plan can arrive before its separate job-status refresh.
+      return {
+        plan,
+        schedule:
+          current && current.definition_revision >= plan.definition_revision
+            ? current
+            : scheduleFromPlan(plan),
+      };
+    });
     const facts = scheduleFacts(
       own.map(({ schedule }) => schedule),
       agents,
@@ -89,15 +95,16 @@ export function PlansPage() {
   // Not everybody may read schedules. The plans alone say almost as much.
   const known =
     dashboard.backupPoliciesEvidenceAvailable &&
-    (dashboard.schedulesKnown || dashboard.schedulesError !== null);
+    (!permissions.readSchedules ||
+      dashboard.schedulesKnown ||
+      dashboard.schedulesError !== null);
 
   // An open plan takes the filter's place in the address.
   const lastFilter = useRef<string | null>(null);
   if (route.item === null && route.tab !== "new") {
     lastFilter.current = route.tab;
   }
-  const filter =
-    FILTERS.find((value) => value === lastFilter.current) ?? "all";
+  const filter = FILTERS.find((value) => value === lastFilter.current) ?? "all";
   const attention = rows.filter((row) => inFilter(row, "attention")).length;
   const outdated = rows.filter((row) => row.facts.outdated);
 
@@ -158,9 +165,7 @@ export function PlansPage() {
       label: "Update servers",
       onSelect: (chosen) =>
         actions.updateServers(
-          chosen
-            .filter((row) => row.facts.outdated)
-            .map((row) => row.schedule),
+          chosen.filter((row) => row.facts.outdated).map((row) => row.schedule),
         ),
     },
     {
@@ -186,9 +191,7 @@ export function PlansPage() {
       <PageSummary>
         {known && plans.length > 0 && (
           <>
-            {plans.length}
-            {backupPoliciesTruncated && "+"}{" "}
-            {plans.length === 1 ? "plan" : "plans"}
+            {plans.length} {plans.length === 1 ? "plan" : "plans"}
             {plans.some((plan) => plan.enabled)
               ? ` for ${serverCount(coveredServers(plans))}`
               : plans.length === 1
@@ -237,10 +240,18 @@ export function PlansPage() {
         }
         what="backup plans"
       >
+        {dashboard.operator && !permissions.readSchedules && (
+          <div className="pageNotice">
+            <Notice tone="info">
+              Your account can see backup plans. Linked job details require
+              schedules:read.
+            </Notice>
+          </div>
+        )}
         <LoadProblem
           available={dashboard.schedulesKnown}
           error={dashboard.schedulesError}
-          missing="How their last runs ended and pauses until a date are not shown."
+          missing="Linked job details are unavailable."
           onRetry={dashboard.loadSchedules}
           what="schedules of these plans"
         />
@@ -304,7 +315,6 @@ export function PlansPage() {
             href("Backups", "policies", { item: row.plan.schedule_id })
           }
           rows={rows.filter((row) => inFilter(row, filter))}
-          rowsTruncated={backupPoliciesTruncated}
           searchPlaceholder="Filter by name, path or server"
           storageKey="vpsman.grid.backups.policies"
           title="Backup plans"
@@ -328,7 +338,7 @@ export function PlansPage() {
         />
         <PlanSheet
           actions={actions}
-          id={editing ? null : route.item}
+          id={editing && opened ? null : route.item}
           loading={!known}
           onCleanUp={(planId) => setCleaning({ planId })}
           onClose={closeSheet}

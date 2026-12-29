@@ -60,6 +60,10 @@ pub(crate) struct CreateBackupRequest {
 
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct BackupPolicyView {
+    // These are part of the plan's own timing and signed revision. Reading
+    // them must not depend on access to other schedules and their commands.
+    pub(crate) deferred_until: Option<String>,
+    pub(crate) max_timeout_secs: Option<u64>,
     pub(crate) schedule_id: Uuid,
     pub(crate) definition_revision: i64,
     pub(crate) name: String,

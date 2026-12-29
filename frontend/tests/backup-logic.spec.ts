@@ -413,6 +413,19 @@ test.describe("is a server protected", () => {
     expect(code(records, Date.parse("2026-03-16T11:00:01Z"))).toBe("late");
   });
 
+  test("a pause changes the next attempt without making old backups fresh", () => {
+    const deferred = plan({
+      deferred_until: "2026-03-16T00:00:00Z",
+      max_timeout_secs: 7200,
+    });
+    const records = { artifacts: [file()], backups: [backup()], plans: [deferred] };
+    const now = Date.parse("2026-03-14T04:00:01Z");
+    const schedule = scheduleFromPlan(deferred);
+    expect(code(records, now)).toBe("late");
+    expect(scheduleState(schedule, now).code).toBe("paused_until");
+    expect(schedule.max_timeout_secs).toBe(7200);
+  });
+
   test("gives a new plan the time to make its first backups", () => {
     const records = {
       artifacts: [file()],

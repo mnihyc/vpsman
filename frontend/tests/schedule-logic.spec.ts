@@ -37,6 +37,7 @@ import {
   assertOrderedOutcomes,
   resolveServerLists,
   serverListDelta,
+  updateServerLists,
 } from "../src/schedules/serverLists";
 import { alertCommandProblem } from "../src/schedules/alertCommand";
 import { canonicalSchedulePrivilegeIntent } from "../src/privilege";
@@ -748,6 +749,55 @@ test.describe("saved server lists", () => {
     expect(serverListDelta(["agent-a", "agent-b"], ["agent-a", "agent-c"])).toEqual(
       { added: ["agent-c"], removed: ["agent-b"] },
     );
+  });
+
+  test("review every schedule, then isolate refused and unconfirmed changes across API pages", async () => {
+    const many = Array.from({ length: 1_001 }, (_, index) =>
+      schedule({
+        id: "schedule-" + index,
+        selector_expression: "tag:pool-" + index,
+      }),
+    );
+    const resolved: number[] = [];
+    const changes = await resolveServerLists(many, async ({ items }) => {
+      resolved.push(items.length);
+      return {
+        outcomes: items.map((item) => ({
+          ...item,
+          target_client_ids: ["agent-b"],
+          target_count: 1,
+        })),
+      };
+    });
+    expect(resolved).toEqual([1_000, 1]);
+    expect(changes).toHaveLength(1_001);
+    const sent: string[][] = [];
+    const result = await updateServerLists(
+      changes,
+      { superKeyHex: "00".repeat(32) },
+      async ({ items }) => {
+        sent.push(items.map((item) => item.schedule_id));
+        if (sent.length === 2) throw new Error("Lost response");
+        return {
+          outcomes: items.map(({ schedule_id }, i) =>
+            i === 20
+              ? {
+                  schedule_id,
+                  status: "rejected" as const,
+                  error_code: "schedule_snapshot_stale",
+                }
+              : { schedule_id, status: "updated" as const },
+          ),
+        };
+      },
+    );
+    expect(sent.flat()).toEqual(many.map((row) => row.id));
+    expect(result.updated).toBe(999);
+    expect(result.remaining.map((item) => item.schedule.id)).toEqual([
+      "schedule-20",
+      "schedule-1000",
+    ]);
+    expect(result.problems.join(" ")).toContain("Lost response");
   });
 
   test("refuse answers that do not belong to the question", async () => {
