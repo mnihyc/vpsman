@@ -1911,23 +1911,40 @@ async fn enqueue_network_traffic_import_finalization_if_ready_in_tx(
     Ok(())
 }
 
-async fn job_output_sequence_contiguous_in_tx(
+/// A terminal response from the old agent ends its own output stream. For
+/// a requested switch and restart only the next process proves it took effect.
+enum OutputCompletion {
+    MissingChunks,
+    AwaitingRestart,
+    Ready,
+}
+
+async fn job_output_completion_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     job_id: Uuid,
     client_id: &str,
     final_seq: i32,
-) -> Result<bool> {
+    succeeded: bool,
+) -> Result<OutputCompletion> {
     if final_seq < 0 {
-        return Ok(false);
+        return Ok(OutputCompletion::MissingChunks);
     }
-    let count: i64 = sqlx::query_scalar(
+    // Read the command only for update operations. In particular, never
+    // deserialize large uploads or trust the command name in an output.
+    let row = sqlx::query(
         r#"
-        SELECT COUNT(DISTINCT seq)
-        FROM job_outputs
-        WHERE job_id = $1
-          AND client_id = $2
-          AND seq >= 0
-          AND seq <= $3
+        SELECT (
+            SELECT COUNT(DISTINCT seq)
+            FROM job_outputs
+            WHERE job_id = $1 AND client_id = $2 AND seq BETWEEN 0 AND $3
+        ) AS received,
+        target.agent_update_approved_sha256_hex,
+        CASE WHEN job.command_type IN (
+            'agent_update_activate', 'scheduled_agent_update_activate',
+            'agent_update_check', 'scheduled_agent_update_check'
+        ) THEN job.operation END AS update_operation
+        FROM job_targets target JOIN jobs job ON job.id = target.job_id
+        WHERE target.job_id = $1 AND target.client_id = $2
         "#,
     )
     .bind(job_id)
@@ -1935,7 +1952,23 @@ async fn job_output_sequence_contiguous_in_tx(
     .bind(final_seq)
     .fetch_one(&mut **tx)
     .await?;
-    Ok(count == i64::from(final_seq) + 1)
+    if row.try_get::<i64, _>("received")? != i64::from(final_seq) + 1 {
+        return Ok(OutputCompletion::MissingChunks);
+    }
+    if succeeded {
+        if let Some(sqlx::types::Json(operation)) = row.try_get("update_operation")? {
+            let approved: Option<String> = row.try_get("agent_update_approved_sha256_hex")?;
+            if crate::repository_agent_update_lifecycle::expected_restart_sha(
+                &operation,
+                approved.as_deref(),
+            )
+            .is_some()
+            {
+                return Ok(OutputCompletion::AwaitingRestart);
+            }
+        }
+    }
+    Ok(OutputCompletion::Ready)
 }
 
 async fn contiguous_final_job_output_candidate_in_tx(
@@ -1998,8 +2031,38 @@ pub(crate) async fn terminalize_job_target_from_output_in_tx(
     outcome: &TargetDispatchOutcome,
     write_result: JobOutputWriteResult,
 ) -> Result<bool> {
-    if !job_output_sequence_contiguous_in_tx(tx, job_id, client_id, output_seq).await? {
-        return Ok(false);
+    match job_output_completion_in_tx(
+        tx,
+        job_id,
+        client_id,
+        output_seq,
+        outcome.status == vpsman_server_core::TARGET_STATUS_COMPLETED,
+    )
+    .await?
+    {
+        OutputCompletion::MissingChunks => return Ok(false),
+        OutputCompletion::AwaitingRestart => {
+            // Keep the original deadline, incarnation and exclusive claim.
+            // A replay must not reopen an already reconciled target.
+            sqlx::query(
+                r#"
+                UPDATE job_targets
+                SET status = 'running', message = 'Waiting for the updated agent to reconnect',
+                    started_at = COALESCE(started_at, now()),
+                    delivered_at = COALESCE(delivered_at, now()),
+                    acked_at = COALESCE(acked_at, now()),
+                    dispatch_lease_until = NULL, last_dispatch_error = NULL
+                WHERE job_id = $1 AND client_id = $2 AND completed_at IS NULL
+                    AND status IN ('dispatching', 'running')
+                "#,
+            )
+            .bind(job_id)
+            .bind(client_id)
+            .execute(&mut **tx)
+            .await?;
+            return Ok(false);
+        }
+        OutputCompletion::Ready => {}
     }
     let updated = sqlx::query(
         r#"

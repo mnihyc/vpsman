@@ -3,9 +3,28 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use sqlx::{Postgres, Row, Transaction};
 use uuid::Uuid;
-use vpsman_common::AgentUpdateHeartbeat;
+use vpsman_common::{AgentUpdateHeartbeat, JobCommand};
 
 use crate::model::AuditLogView;
+
+/// A manifest check that finds no newer version never requests approval.
+pub(crate) fn expected_restart_sha<'a>(
+    operation: &'a JobCommand,
+    approved_sha: Option<&'a str>,
+) -> Option<&'a str> {
+    match operation {
+        JobCommand::AgentUpdateActivate {
+            staged_sha256_hex,
+            restart_agent: true,
+        } => Some(staged_sha256_hex),
+        JobCommand::AgentUpdateCheck {
+            activate: true,
+            restart_agent: true,
+            ..
+        } => approved_sha,
+        _ => None,
+    }
+}
 
 pub(crate) async fn record_agent_update_heartbeat_in_tx(
     tx: &mut Transaction<'_, Postgres>,

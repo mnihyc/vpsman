@@ -27,7 +27,8 @@ Target statuses are:
 - `queued`: durable target exists and is eligible for dispatcher claim.
 - `dispatching`: dispatcher has claimed the target and is waiting for gateway/agent ACK or final output.
 - `running`: agent ACK was received and final output is still outstanding.
-- `completed`: final output completed with exit code `0`.
+- `completed`: final output completed with exit code `0`. A self-restarting
+  agent update also requires a matching post-restart heartbeat.
 - `skipped`: backend capability policy intentionally did not dispatch this target.
 - `rejected`: gateway or agent rejected the target before command execution.
 - `failed`: final output completed with non-zero exit code or dispatch preparation failed.
@@ -36,6 +37,22 @@ Target statuses are:
 - `agent_timeout`: final output reported agent-side timeout.
 - `control_timeout`: backend control deadline expired before final output.
 - `canceled`: operator cancellation completed before target completion.
+
+### Agent updates that restart themselves
+
+A manifest check can choose a different binary on each architecture. The
+control plane keeps the approved SHA-256 on that job target. An explicit
+switch already names the expected SHA-256 in the request. An agent's final
+command record closes its own stream. On a successful installation with
+automatic restart, the target stays running until the new process reports
+the matching activation job ID and binary hash. This also handles a
+restart that interrupts the last output delivery. Only then may a staged
+update advance. A different hash fails the target. A missing heartbeat
+at the original deadline yields `agent_lost`.
+
+An up-to-date check, a download without activation, or a switch with manual
+restart ends with the command result. A successful manual switch or rollback
+describes the file on disk. The operator still has to restart the process.
 
 ## Searching Job history
 

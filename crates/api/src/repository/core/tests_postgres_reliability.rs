@@ -1,3 +1,5 @@
+#[path = "tests_postgres_agent_restart.rs"]
+mod agent_restart;
 #[path = "tests_postgres_directional_ospf.rs"]
 mod directional_ospf;
 #[path = "tests_postgres_evidence.rs"]

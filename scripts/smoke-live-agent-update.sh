@@ -5,7 +5,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT_DIR/scripts/lib-smoke.sh"
 
 smoke_enter_root
-smoke_require_tools awk base64 chmod cmp curl docker grep jq openssl sed sha256sum stat
+smoke_require_tools awk base64 chmod cmp curl docker grep jq openssl python3 sed sha256sum stat timeout uname
 smoke_build_binaries
 if [[ -z "${VPSMAN_AGENT_UPDATE_ARTIFACT_BIN:-}" && "${VPSMAN_SMOKE_SKIP_BUILD:-0}" != "1" ]]; then
   cargo build -p vpsman-agent --release >/dev/null
@@ -57,7 +57,8 @@ update_status_file="$SMOKE_TMPDIR/update-status.json"
 runtime_config_cache="$SMOKE_TMPDIR/state/runtime-config/last-accepted.json"
 mkdir -p "$artifact_dir"
 
-cp target/debug/vpsman-agent "$agent_bin"
+# When available, exercise the manifest restart from an older compatible binary too.
+cp "${VPSMAN_AGENT_UPDATE_BASE_BIN:-target/debug/vpsman-agent}" "$agent_bin"
 chmod 0755 "$agent_bin"
 artifact_agent_bin="${VPSMAN_AGENT_UPDATE_ARTIFACT_BIN:-target/release/vpsman-agent}"
 if [[ ! -x "$artifact_agent_bin" && -x target/x86_64-unknown-linux-musl/release/vpsman-agent ]]; then
@@ -78,7 +79,6 @@ cleanup_live_agent_update_smoke() {
     SMOKE_TMPDIR=""
   fi
   smoke_cleanup
-  docker rm -f "$container_name" >/dev/null 2>&1 || true
   if [[ "${VPSMAN_SMOKE_KEEP_TMP:-0}" == "1" && -n "$kept_tmpdir" ]]; then
     echo "kept smoke tmpdir: $kept_tmpdir" >&2
   fi
@@ -143,6 +143,7 @@ docker run --rm -d \
   -e POSTGRES_USER=vpsman \
   -p "127.0.0.1:$pg_port:5432" \
   postgres:16-alpine >/dev/null
+smoke_track_container "$container_name"
 
 deadline=$((SECONDS + 45))
 until docker exec "$container_name" pg_isready -U vpsman -d vpsman >/dev/null 2>&1; do
@@ -221,6 +222,7 @@ start_agent() {
     cd "$SMOKE_TMPDIR"
     exec env \
       VPSMAN_AGENT_CONFIG="$agent_config" \
+      VPSMAN_SUPERVISOR_DIR="$SMOKE_TMPDIR/supervisor" \
       VPSMAN_UPDATE_ROOT_CERT_PEM="$ca_cert" \
       RUST_LOG="${VPSMAN_SMOKE_AGENT_RUST_LOG:-vpsman_agent=warn,vpsman_agent::runtime=info}" \
       "$agent_bin" run
@@ -453,7 +455,7 @@ wait_agent_online
 initial_runtime_config_job_id="$(wait_runtime_config_settled)"
 assert_runtime_config_cache_valid
 
-reject_job_id="$(cat /proc/sys/kernel/random/uuid)"
+reject_job_id="$(python3 -c 'import uuid; print(uuid.uuid4())')"
 reject_body="$(jq -nc \
   --arg job_id "$reject_job_id" \
   --arg client "$client_id" \
@@ -603,6 +605,49 @@ wait_agent_update_lifecycle_audit \
   "rollback_sha256_hex" \
   "$rollback_sha"
 
+# The manual rollback restores the old file. Start it, then use a single
+# manifest job to install and restart. The receipt must include the heartbeat
+# for the exact artifact before --wait returns. A repeat is a no-op.
+manifest_job_id=""
+if [[ -n "${VPSMAN_AGENT_UPDATE_BASE_BIN:-}" ]]; then
+  stop_agent
+  version="$("$artifact_file" --version | awk '{print $2}')"
+  manifest_url="https://localhost:$artifact_port/version.json"
+  jq -n --arg version "$version" --arg url "$artifact_url" \
+    --arg name "vpsman-agent-linux-$(uname -m)-musl" \
+    '{schema_version:3,project:"vpsman",version:$version,tag:("v"+$version),assets:[{name:$name,download_url:$url}]}' \
+    >"$artifact_dir/version.json"
+  old_process="$(api_get "/api/v1/agents" | jq -er --arg id "$client_id" '.[] | select(.id == $id) | .process_incarnation_id')"
+  start_agent "rolled-back"
+  deadline=$((SECONDS + 35))
+  until api_get "/api/v1/agents" | jq -e --arg id "$client_id" --arg old "$old_process" \
+    'any(.[]; .id == $id and .status == "online" and .process_incarnation_id != $old)' >/dev/null; do
+    if (( SECONDS >= deadline )); then
+      echo "rolled-back agent did not reconnect" >&2
+      exit 1
+    fi
+    sleep 0.25
+  done
+  manifest_update() {
+    VPSMAN_SUPER_PASSWORD="$super_password" VPSMAN_SUPER_SALT_HEX="$super_salt_hex" \
+      timeout 75 target/debug/vpsctl --api-url "$api_url" --output json update-agents -yw \
+        --force-unprivileged --version-url "$manifest_url" --timeout 30 "$client_id"
+  }
+  updated="$(manifest_update)"
+  manifest_job_id="$(jq -er '.items[0].job_id' <<<"$updated")"
+  jq -e --arg sha "$artifact_sha" '
+    .items[-1].status == "completed" and
+    any(.items[] | select(.stream == "status") | .data_base64 | @base64d | fromjson;
+      .code == "agent_update_restart_heartbeat_verified" and .artifact_sha256_hex == $sha)
+  ' <<<"$updated" >/dev/null
+  cmp "$agent_bin" "$artifact_file"
+  wait_update_heartbeat_observed "$manifest_job_id"
+  manifest_update | jq -e '
+    .items[-1].status == "completed" and
+    any(.items[] | select(.stream == "status") | .data_base64 | @base64d | fromjson; .status == "current")
+  ' >/dev/null
+fi
+
 stop_api
 start_api "restart"
 api_get "/api/v1/auth/me" | jq -e '.username == "agent-update-smoke"' >/dev/null
@@ -619,6 +664,7 @@ fi
 jq -n \
   --arg client_id "$client_id" \
   --arg stage_job_id "$stage_job_id" \
+  --arg manifest_job_id "$manifest_job_id" \
   --arg activate_job_id "$activate_job_id" \
   --arg rollback_job_id "$rollback_job_id" \
   --arg sha256_hex "$artifact_sha" \
@@ -635,6 +681,7 @@ jq -n \
     rollback: "rolled_back_recorded",
     client_id: $client_id,
     stage_job_id: $stage_job_id,
+    manifest_restart_and_current: (if $manifest_job_id == "" then null else $manifest_job_id end),
     activate_job_id: $activate_job_id,
     rollback_job_id: $rollback_job_id,
     sha256_hex: $sha256_hex

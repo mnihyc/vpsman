@@ -4045,6 +4045,7 @@ impl Repository {
                         target.client_id,
                         target.process_incarnation_id,
                         target.last_dispatch_error,
+                        target.agent_update_approved_sha256_hex,
                         job.operation
                     FROM job_targets target
                     JOIN jobs job ON job.id = target.job_id
@@ -4139,13 +4140,14 @@ impl Repository {
                             continue;
                         }
                     };
-                    let missing_update_heartbeat = matches!(
-                        operation,
-                        JobCommand::AgentUpdateActivate {
-                            restart_agent: true,
-                            ..
-                        }
-                    );
+                    let approved: Option<String> =
+                        row.try_get("agent_update_approved_sha256_hex")?;
+                    let missing_update_heartbeat =
+                        crate::repository_agent_update_lifecycle::expected_restart_sha(
+                            &operation,
+                            approved.as_deref(),
+                        )
+                        .is_some();
                     let (status, message) = if missing_update_heartbeat {
                         (
                             TARGET_STATUS_AGENT_LOST,
@@ -5160,6 +5162,35 @@ impl Repository {
         )
         .await?;
         Ok(())
+    }
+
+    /// Record the candidate before telling the old process that it can
+    /// replace itself. Identical retries are valid, a second build is not.
+    pub(crate) async fn pin_agent_update_candidate(
+        &self,
+        job_id: Uuid,
+        client_id: &str,
+        process_incarnation_id: Uuid,
+        digest: &str,
+    ) -> Result<bool> {
+        match self {
+            Self::Postgres(pool) => {
+                let pinned = sqlx::query(
+                    r#"
+                    UPDATE job_targets
+                    SET agent_update_approved_sha256_hex = $4
+                    WHERE job_id = $1 AND client_id = $2
+                      AND process_incarnation_id = $3
+                      AND status IN ('dispatching', 'running') AND completed_at IS NULL
+                      AND (agent_update_approved_sha256_hex IS NULL OR agent_update_approved_sha256_hex = $4)
+                    "#,
+                )
+                .bind(job_id).bind(client_id).bind(process_incarnation_id)
+                .bind(digest.to_ascii_lowercase())
+                .execute(pool).await?;
+                Ok(pinned.rows_affected() == 1)
+            }
+        }
     }
 
     pub(crate) async fn active_agent_update_check_target_matches(

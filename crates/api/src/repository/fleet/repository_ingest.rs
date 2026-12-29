@@ -109,7 +109,7 @@ async fn mark_old_incarnation_targets_agent_lost_in_tx(
 ) -> Result<Vec<Uuid>> {
     let rows = sqlx::query(
         r#"
-        SELECT target.job_id, target.client_id, job.operation, job.payload_hash
+        SELECT target.job_id, target.client_id, target.agent_update_approved_sha256_hex, job.operation, job.payload_hash
         FROM job_targets target
         JOIN jobs job ON job.id = target.job_id
         WHERE target.client_id = $1
@@ -133,13 +133,11 @@ async fn mark_old_incarnation_targets_agent_lost_in_tx(
             .try_get::<sqlx::types::Json<JobCommand>, _>("operation")
             .map(|operation| operation.0);
         let operation_decode_failed = operation.is_err();
-        if let (
-            Some(JobCommand::AgentUpdateActivate {
-                staged_sha256_hex, ..
-            }),
-            Some(heartbeat),
-        ) = (operation.as_ref().ok(), update_heartbeat)
-        {
+        let approved: Option<String> = row.try_get("agent_update_approved_sha256_hex")?;
+        let expected = operation.as_ref().ok().and_then(|op| {
+            crate::repository_agent_update_lifecycle::expected_restart_sha(op, approved.as_deref())
+        });
+        if let (Some(staged_sha256_hex), Some(heartbeat)) = (expected, update_heartbeat) {
             if heartbeat.activation_job_id == job_id {
                 let expected_sha256_hex = staged_sha256_hex.to_ascii_lowercase();
                 let observed_sha256_hex = heartbeat.sha256_hex.to_ascii_lowercase();

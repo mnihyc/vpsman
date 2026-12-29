@@ -85,24 +85,36 @@ pub(crate) async fn verify_agent_update_artifact(
     {
         return Ok(reject("agent_update_check_target_not_active"));
     }
-    if !state.require_registered_agent_updates() {
-        return Ok(Json(AgentUpdateVerificationResult {
-            job_id,
-            approved: true,
-            message: "registered agent update verification not required".to_string(),
-        }));
+    let required = state.require_registered_agent_updates();
+    if required
+        && !state
+            .repo
+            .agent_update_release_exists_for_artifact(&event.request.sha256_hex)
+            .await?
+    {
+        return Ok(reject("registered agent update artifact missing"));
     }
-    let approved = state
+    if !state
         .repo
-        .agent_update_release_exists_for_artifact(&event.request.sha256_hex)
-        .await?;
+        .pin_agent_update_candidate(
+            job_id,
+            &event.client_id,
+            event.process_incarnation_id,
+            &event.request.sha256_hex,
+        )
+        .await?
+    {
+        return Ok(reject(
+            "agent update candidate changed or target no longer active",
+        ));
+    }
     Ok(Json(AgentUpdateVerificationResult {
         job_id,
-        approved,
-        message: if approved {
+        approved: true,
+        message: if required {
             "registered agent update artifact accepted".to_string()
         } else {
-            "registered agent update artifact missing".to_string()
+            "registered agent update verification not required".to_string()
         },
     }))
 }
