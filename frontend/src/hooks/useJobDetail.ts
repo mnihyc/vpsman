@@ -48,7 +48,9 @@ export function useJobDetail(jobId: string): JobDetail {
   } = useConsole();
   const { documentVisible, jobDetailsInvalidation, jobs, wsState } = dashboard;
   const listed = jobs.find((job) => job.id === jobId) ?? null;
-  const [loaded, setLoaded] = useState<JobHistoryRecord | null>(null);
+  // A bounded recent list may drop this row during navigation. Keep the
+  // selected job here, just as when it comes from the direct endpoint.
+  const [loaded, setLoaded] = useState<JobHistoryRecord | null>(listed);
   const [jobError, setJobError] = useState<string | null>(null);
   const [targets, setTargets] = useState<JobTargetRecord[]>([]);
   const [targetsLoaded, setTargetsLoaded] = useState(false);
@@ -95,7 +97,7 @@ export function useJobDetail(jobId: string): JobDetail {
         // The list follows socket events. An interrupted connection may
         // have missed the last event even if the row is still in the list.
         jobIsFinal(listedJob.current?.status)
-          ? Promise.resolve(null)
+          ? Promise.resolve(listedJob.current)
           : api.loadJob(jobId),
         api.loadJobTargets(jobId),
         readJobDetails && staged.current === true

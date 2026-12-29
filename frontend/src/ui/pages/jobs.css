@@ -697,6 +697,16 @@
   min-width: min(240px, 60%);
 }
 
+/* A successful single-server result has no timing or reason here.
+   Keep the file/report action and the menu together on narrow screens. */
+.jobResult > header > .muted:empty {
+  min-width: 0;
+}
+
+.jobResult > header > .btnRow {
+  margin-inline-start: auto;
+}
+
 .jobResult > .notice {
   flex: none;
   margin: var(--s2) var(--gutter);

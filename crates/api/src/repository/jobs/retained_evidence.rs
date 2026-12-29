@@ -18,6 +18,10 @@ use serde::{Deserialize, Serialize};
 use sqlx::{postgres::PgRow, Postgres, QueryBuilder, Row};
 use uuid::Uuid;
 
+#[path = "restore_evidence.rs"]
+mod restores;
+pub(crate) use restores::RestoreEvidence;
+
 #[path = "backup_evidence.rs"]
 mod backups;
 pub(crate) use backups::{BackupCoverageRequest, BackupEvidence, BackupHistoryPage};
@@ -301,6 +305,57 @@ pub(super) fn fields(scope: Scope) -> Vec<SearchField> {
                 &["now-24h"],
             );
         }
+        Scope::Restore => {
+            add(
+                "id",
+                "text",
+                "r.id::text",
+                "Job ID",
+                &["job", "job_id"],
+                &[],
+            );
+            add("name", "text", "r.name", "Server name", &[], &[]);
+            add(
+                "kind",
+                "text",
+                "r.kind",
+                "Operation",
+                &["type"],
+                &["test", "restore", "undo"],
+            );
+            add(
+                "backup",
+                "text",
+                "r.backup_id",
+                "Source backup ID",
+                &["backup_id"],
+                &[],
+            );
+            add(
+                "source",
+                "text",
+                "r.source_restore_job_id",
+                "Restore being undone",
+                &["source_restore_job_id"],
+                &[],
+            );
+            add(
+                "started",
+                "timestamp",
+                "r.created_at",
+                "When the job was submitted",
+                &["created_at"],
+                &["now-7d"],
+            );
+            add(
+                "reason",
+                "text",
+                "r.message",
+                "Result message",
+                &["message"],
+                &[],
+            );
+        }
         Scope::Backup => {
             add(
                 "id",
@@ -559,6 +614,7 @@ async fn read_page<T>(
         Scope::Terminal => "r.observed_stamp DESC, r.client_id, r.session_id",
         Scope::Artifact => "r.created_at DESC, r.kind, r.id",
         Scope::Backup => "r.made DESC, r.id DESC",
+        Scope::Restore => "r.created_at DESC, r.id DESC, r.client_id",
         Scope::Approval => "r.priority, r.requested_stamp DESC, r.id DESC",
         _ => unreachable!(),
     });

@@ -1,233 +1,353 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
+import { automaticJobTimeout } from "../../../jobMaxTimeout";
+import { DEFAULT_RESTORE_SECS } from "../../../backups/restore";
+import {
+  restoreAddress,
+  type RestoreEntry as Row,
+} from "../../../backups/restoreHistory";
 import {
   restoreOutcome,
   undoOutcome,
-  type RestoreOutcome,
   type UndoOutcome,
 } from "../../../backups/restoreOutcome";
-import { automaticJobTimeout } from "../../../jobMaxTimeout";
-import { DEFAULT_RESTORE_SECS } from "../../../backups/restore";
 import {
   ConsoleDataGrid,
   type ConsoleDataGridColumn,
 } from "../../../components/ConsoleDataGrid";
-import { UndoReview } from "./UndoReview";
+import { LoadProblem } from "../../../components/LoadProblem";
 import { useConsole } from "../../../console/ConsoleContext";
 import {
-  JobLink,
+  RouteButton,
+  RouteLink,
   ServerLink,
   useNavigation,
   useServers,
 } from "../../../console/navigation";
-import { useRecentJobs } from "../../../hooks/useRecentJobs";
-import { jobIsFinal, jobStatusLook, targetReason } from "../../../jobLabels";
+import { useEvidenceSearch } from "../../../hooks/useEvidenceSearch";
+import { useServerOutput } from "../../../hooks/useServerOutput";
+import {
+  targetIsFinal,
+  targetReason,
+  targetStatusLook,
+} from "../../../jobLabels";
 import { agentMay } from "../../../runTargets";
-import type { JobHistoryRecord } from "../../../types";
 import { Button } from "../../../ui/controls";
-import { Empty, Facts, Status, Time } from "../../../ui/display";
+import {
+  Empty,
+  Facts,
+  LoadingRows,
+  Notice,
+  Status,
+  Time,
+} from "../../../ui/display";
 import { Sheet } from "../../../ui/overlays";
 import { timestampMillis } from "../../../utils";
-import { LoadProblem } from "../../../components/LoadProblem";
 import { fileCount, RestoreResult, UndoResult } from "./RestoreSteps";
+import { UndoReview } from "./UndoReview";
 import { useUndo, type StepRun } from "./useRestore";
 
-/** What each of these jobs did is read from its output, one by one. */
-const RESTORES_SHOWN = 20;
+const HISTORY = "/api/v1/backups/restores/search";
+const LABEL = { restore: "Restore", test: "Test", undo: "Undo" };
+const address = (row: Row) => restoreAddress(row.job_id, row.client_id);
+const rowId = (row: Row) => address(row).tab;
+// Match the cadence of the other live job lists while the tab is visible.
+const refreshEvery = (rows: Row[]) =>
+  rows.some((row) => !targetIsFinal(row.status)) ? 5_000 : 30_000;
 
-/** What one restore job did, and where. */
-type Report = {
-  problem: string | null;
-  restored: RestoreOutcome | null;
-  serverId: string | null;
-  undone: UndoOutcome | null;
-};
-
-type Row = { job: JobHistoryRecord; report: Report | null };
-
-/** Tests, restores and undos of the last time, each with its result. */
+/** Load counts for this page. Only the selected target needs its full report. */
 export function RecentRestores({ toolbar }: { toolbar: ReactNode }) {
-  const { error, jobs, reload } = useRecentJobs(
-    "type in [restore, restore_rollback]",
-    RESTORES_SHOWN,
-  );
-  const { jobHref, openJob } = useNavigation();
+  const { go, href, route } = useNavigation();
   const { name } = useServers();
-  const reports = useReports(jobs ?? []);
-  const [openId, setOpenId] = useState<string | null>(null);
-  const rows: Row[] = (jobs ?? []).map((job) => ({
-    job,
-    report: reports.get(job.id) ?? null,
-  }));
-  const opened = rows.find((row) => row.job.id === openId) ?? null;
+  const { rows, available, remote, refresh } = useEvidenceSearch<Row>(
+    HISTORY,
+    "Search retained results by server, backup or job ID. Try kind = test && state = failed, or kind = restore && started >= now-7d.",
+    null,
+    { refreshEvery },
+  );
+  const error = remote.queryError ? null : remote.error;
+  const opened = rows.find((row) => rowId(row) === route.tab);
   return (
     <>
+      {error && !available && <div className="pageNotice">{toolbar}</div>}
       <LoadProblem
-        available={jobs !== null}
+        available={available}
         error={error}
-        onRetry={reload}
+        onRetry={refresh}
         what="recent restores"
       >
         <ConsoleDataGrid
           columns={columns(name)}
+          defaultPageSize={25}
           defaultSorting={[{ desc: true, id: "started" }]}
           empty={
-            <Empty title="Nothing has been restored yet">
+            <Empty
+              title="No restores here"
+              actions={
+                <RouteButton view="Backups" subpage="restore">
+                  Choose a backup
+                </RouteButton>
+              }
+            >
               Choose a backup to restore it or to test it.
             </Empty>
           }
           fill
-          getRowId={(row) => row.job.id}
+          getRowId={rowId}
           itemLabel="restores"
-          loading={jobs === null}
-          onOpenRow={(row) => setOpenId(row.job.id)}
+          loading={!available}
+          onOpenRow={(row) => go("Backups", "restore", address(row))}
           rowActions={[
             {
               hidden: (chosen) => chosen.length !== 1,
               label: "Open job",
-              onSelect: ([row]) => openJob(row.job.id),
+              onSelect: ([row]) =>
+                go("Jobs", "history", { item: row.job_id, tab: row.client_id }),
             },
           ]}
-          rowHref={(row) => jobHref(row.job.id)}
+          rowHref={(row) => href("Backups", "restore", address(row))}
           rows={rows}
-          searchPlaceholder="Filter by server or result"
+          remote={remote}
+          searchPlaceholder="Server, result or backup ID"
           storageKey="vpsman.grid.backups.recentRestores"
           title="Recent restores"
           toolbarActions={toolbar}
         />
       </LoadProblem>
-      <Sheet
-        onClose={() => setOpenId(null)}
-        open={opened !== null}
-        title={(opened && kindOf(opened)) ?? "Restore"}
-      >
-        {opened && <RestoreReport key={opened.job.id} row={opened} />}
-      </Sheet>
+      {route.tab && (
+        <ReportSheet
+          key={route.tab}
+          target={route.tab}
+          listed={opened}
+          onChange={refresh}
+        />
+      )}
     </>
   );
 }
 
-/** Reads targets and output of every job once it is over. */
-function useReports(
-  jobs: readonly JobHistoryRecord[],
-): ReadonlyMap<string, Report> {
-  const { loadJobOutputs, loadJobTargets } = useConsole().dashboard;
-  const [reports, setReports] = useState<ReadonlyMap<string, Report>>(
-    new Map(),
+/** A bookmarked receipt can be on another page or outside the current view.
+ * Split only the job prefix. The rest of the address is the exact client ID. */
+function ReportSheet({
+  target,
+  listed,
+  onChange,
+}: {
+  target: string;
+  listed?: Row;
+  onChange: () => void;
+}) {
+  const { setTab } = useNavigation();
+  const separator = target.indexOf(":");
+  const jobId = target.slice(0, separator);
+  const clientId = target.slice(separator + 1);
+  const valid = separator > 0 && !!clientId;
+  const lookup = useEvidenceSearch<Row>(
+    HISTORY,
+    "",
+    "id = " + JSON.stringify(jobId),
+    {
+      enabled: !listed && valid,
+      clientId,
+      refreshEvery,
+      initialRequest: { query: "", pageSize: 1, sorting: [] },
+    },
   );
-  /** The state a job was read in; it is read again when that has changed. */
-  const asked = useRef(new Map<string, string>());
-  useEffect(() => {
-    for (const { id, status } of jobs) {
-      if (asked.current.get(id) === status) continue;
-      asked.current.set(id, status);
-      void (async () => {
-        const [target] = await loadJobTargets(id);
-        const serverId = target?.client_id ?? null;
-        const outputs =
-          serverId && jobIsFinal(status)
-            ? await loadJobOutputs(id, serverId)
-            : [];
-        const report: Report = {
-          problem: target ? targetReason(target) : null,
-          restored: serverId ? restoreOutcome(outputs, serverId) : null,
-          serverId,
-          undone: serverId ? undoOutcome(outputs, serverId) : null,
-        };
-        setReports((current) => new Map(current).set(id, report));
-      })().catch(() => asked.current.delete(id));
-    }
-  }, [jobs, loadJobOutputs, loadJobTargets]);
-  return reports;
+  const row = listed ?? lookup.rows.find((row) => rowId(row) === target);
+  return (
+    <Sheet
+      open
+      onClose={() => setTab(null)}
+      title={row ? LABEL[row.kind] : "Restore report"}
+    >
+      {row ? (
+        <RestoreReport row={row} onChange={onChange} />
+      ) : (
+        <LoadProblem
+          available={false}
+          what="restore details"
+          error={lookup.remote.error}
+          onRetry={lookup.refresh}
+        >
+          {!valid || lookup.available ? (
+            <Empty title="This restore is no longer available">
+              Check the job and server in the link.
+            </Empty>
+          ) : (
+            <LoadingRows label="Loading the restore" />
+          )}
+        </LoadProblem>
+      )}
+    </Sheet>
+  );
 }
 
-/** A test is a restore job as well; only its report tells them apart. */
-function kindOf({ job, report }: Row): string | null {
-  if (job.command_type.endsWith("restore_rollback")) return "Undo";
-  if (!report) return null;
-  return report.restored?.kind === "tested" ? "Test" : "Restore";
+function resultText(row: Row) {
+  const counts = row.report;
+  if (counts) {
+    if (row.kind === "undo")
+      return counts.failed
+        ? `${fileCount(counts.files)} put back, ${counts.failed} not`
+        : `${fileCount(counts.files)} put back`;
+    if (row.kind === "test") return `Passed, ${fileCount(counts.files)}`;
+    return `${fileCount(counts.files)} restored${counts.command_failed ? ", command failed" : ""}`;
+  }
+  return targetReason(row) ?? targetStatusLook(row.status).label;
 }
 
-function resultText({ job, report }: Row): string {
-  const { restored = null, undone = null } = report ?? {};
-  if (undone) {
-    return undone.failures.length > 0
-      ? `${fileCount(undone.undone)} put back, ${undone.failures.length} not`
-      : `${fileCount(undone.undone)} put back`;
-  }
-  if (restored?.kind === "tested") {
-    return `Passed, ${fileCount(restored.files)}`;
-  }
-  if (restored) {
-    return restored.failedCommand
-      ? `${fileCount(restored.files)} restored, command failed`
-      : `${fileCount(restored.files)} restored`;
-  }
-  return report?.problem ?? jobStatusLook(job.status).label;
+function Result({ row, summary = true }: { row: Row; summary?: boolean }) {
+  const look = targetStatusLook(row.status);
+  const partial = summary && (row.report?.command_failed || row.report?.failed);
+  return (
+    <Status pulse={look.active} tone={partial ? "warn" : look.tone}>
+      {summary ? resultText(row) : look.label}
+    </Status>
+  );
 }
 
-function toneOf({ job, report }: Row) {
-  if (report?.undone?.failures.length) return "warn";
-  if (report?.restored?.kind === "restored" && report.restored.failedCommand) {
-    return "warn";
-  }
-  return jobStatusLook(job.status).tone;
-}
-
-function RestoreReport({ row }: { row: Row }) {
+function RestoreReport({ row, onChange }: { row: Row; onChange: () => void }) {
   const { byId } = useServers();
-  const { job, report } = row;
-  const serverId = report?.serverId ?? null;
+  const { permissions } = useConsole();
+  const { job_id: jobId, client_id: serverId } = row;
   const [undone, setUndone] = useState<StepRun<UndoOutcome> | null>(null);
-  const undo = useUndo({ onStarted: setUndone, serverId: serverId ?? "" });
+  const undo = useUndo({
+    onStarted: (run) => {
+      setUndone(run);
+      onChange();
+    },
+    serverId,
+  });
   const run = {
-    jobId: job.id,
-    problem: report?.problem ?? null,
-    running: !jobIsFinal(job.status),
+    jobId,
+    problem: targetReason(row),
+    running: !targetIsFinal(row.status),
   };
-
   const [undoing, setUndoing] = useState(false);
-  const server = serverId ? byId.get(serverId) : null;
-
+  const server = byId.get(serverId);
+  const { outputs, error, retry, loading } = useServerOutput(
+    jobId,
+    permissions.readJobDetails && !run.running ? serverId : null,
+    {
+      done: true,
+      version: row.status,
+      stream: "status",
+    },
+  );
+  const restored = useMemo(
+    () => (row.kind !== "undo" ? restoreOutcome(outputs, serverId) : null),
+    [outputs, row.kind, serverId],
+  );
+  const rolledBack = useMemo(
+    () => (row.kind === "undo" ? undoOutcome(outputs, serverId) : null),
+    [outputs, row.kind, serverId],
+  );
   return (
     <div className="autoSheet">
       <Facts
         items={[
-          serverId && { label: "Server", value: <ServerLink id={serverId} /> },
-          { label: "Started", value: <Time value={job.created_at} /> },
+          { label: "Server", value: <ServerLink id={serverId} /> },
+          { label: "Submitted", value: <Time value={row.created_at} /> },
           {
-            label: "Result",
-            value: (
-              <Status pulse={run.running} tone={toneOf(row)}>
-                {resultText(row)}
-              </Status>
-            ),
+            label: "Status",
+            value: <Result row={row} summary={!restored && !rolledBack} />,
           },
           {
             label: "Job",
-            value: <JobLink id={job.id}>Open job</JobLink>,
+            value: (
+              <RouteLink
+                view="Jobs"
+                subpage="history"
+                item={jobId}
+                tab={serverId}
+              >
+                Open job
+              </RouteLink>
+            ),
           },
-        ].filter((item) => typeof item !== "string")}
+          row.backup_id
+            ? {
+                label: "Source",
+                value: (
+                  <RouteLink
+                    view="Backups"
+                    subpage="requests"
+                    item={row.backup_id}
+                  >
+                    Open backup
+                  </RouteLink>
+                ),
+              }
+            : null,
+          row.source_restore_job_id
+            ? {
+                label: "Source",
+                value: (
+                  <RouteLink
+                    {...restoreAddress(row.source_restore_job_id, serverId)}
+                  >
+                    Open original restore
+                  </RouteLink>
+                ),
+              }
+            : null,
+        ]}
       />
-      {serverId && report?.restored?.kind === "restored" && (
+      {!run.running && !permissions.readJobDetails && (
+        <p>Reading file reports requires job details access.</p>
+      )}
+      {loading && <LoadingRows label="Loading the file report" />}
+      {error && (
+        <Notice
+          tone="bad"
+          title="Could not read the file report"
+          action={<Button onClick={retry}>Try again</Button>}
+        >
+          {error}
+        </Notice>
+      )}
+      {!run.running &&
+        permissions.readJobDetails &&
+        !loading &&
+        !error &&
+        !restored &&
+        !rolledBack && (
+          <Notice
+            tone="warn"
+            action={<Button onClick={retry}>Check again</Button>}
+          >
+            No file report is available. The job may have stopped before
+            reporting or its output may have expired.
+          </Notice>
+        )}
+      {restored?.kind === "tested" && (
+        <p>
+          {fileCount(restored.files)} would be restored. No files were changed.
+        </p>
+      )}
+      {restored?.kind === "restored" && (
         <RestoreResult
+          includeJobLink={false}
           onUndo={() => setUndoing(true)}
-          run={{ ...run, outcome: report.restored }}
+          run={{ ...run, outcome: restored }}
           serverId={serverId}
           undone={!!undone?.running || undone?.outcome?.remaining === 0}
         />
       )}
-      {undoing && serverId && (
+      {undoing && (
         <UndoReview
           undo={undo}
-          sourceId={job.id}
+          sourceId={jobId}
           serverId={serverId}
+          report={outputs}
           seconds={automaticJobTimeout(DEFAULT_RESTORE_SECS)}
           withoutRoot={server ? !agentMay(server, "restore") : false}
           onClose={() => setUndoing(false)}
         />
       )}
-      {report?.undone && (
-        <UndoResult run={{ ...run, outcome: report.undone }} />
+      {rolledBack && (
+        <UndoResult
+          includeJobLink={false}
+          run={{ ...run, outcome: rolledBack }}
+        />
       )}
       {undone && <UndoResult run={undone} />}
     </div>
@@ -237,45 +357,36 @@ function RestoreReport({ row }: { row: Row }) {
 function columns(
   name: (clientId: string) => string,
 ): ConsoleDataGridColumn<Row>[] {
-  const server = ({ report }: Row) =>
-    report?.serverId ? name(report.serverId) : null;
   return [
     {
-      cell: (row) => server(row) ?? <span className="muted">–</span>,
+      cell: (row) => name(row.client_id),
       header: "Server",
-      id: "server",
-      searchValue: (row) => `${server(row) ?? ""} ${row.job.id}`,
-      sortValue: (row) => server(row)?.toLowerCase() ?? "",
+      id: "name",
+      sortValue: (row) => row.name,
       width: "fit",
     },
     {
-      cell: (row) => kindOf(row) ?? <span className="muted">–</span>,
+      cell: (row) => LABEL[row.kind],
       header: "What",
       id: "kind",
-      searchValue: kindOf,
-      sortValue: kindOf,
+      sortValue: (row) => row.kind,
       width: "fit",
     },
     {
-      cell: (row) => (
-        <Status pulse={!jobIsFinal(row.job.status)} tone={toneOf(row)}>
-          {resultText(row)}
-        </Status>
-      ),
+      cell: (row) => <Result row={row} />,
       header: "Result",
-      id: "result",
+      id: "state",
       minSize: 160,
       mobileState: true,
-      searchValue: resultText,
       size: 260,
-      sortValue: resultText,
+      sortValue: (row) => row.status,
       width: "grow",
     },
     {
-      cell: ({ job }) => <Time value={job.created_at} />,
-      header: "Started",
+      cell: (row) => <Time value={row.created_at} />,
+      header: "Submitted",
       id: "started",
-      sortValue: ({ job }) => timestampMillis(job.created_at),
+      sortValue: (row) => timestampMillis(row.created_at),
       width: "fit",
     },
   ];

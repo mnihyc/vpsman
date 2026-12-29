@@ -4,6 +4,7 @@ import { OutputViewer } from "../../components/OutputViewer";
 import { LazyDetails } from "../../components/RequestDetails";
 import { useConsole } from "../../console/ConsoleContext";
 import {
+  RouteButton,
   ServerLink,
   useNavigation,
   useServers,
@@ -13,6 +14,7 @@ import { parseLatestFileStatus } from "../../fileBrowser";
 import { useServerOutput } from "../../hooks/useServerOutput";
 import { structuredResult } from "../../jobData";
 import {
+  baseJobType,
   durationText,
   targetIsFinal,
   targetDetail,
@@ -35,6 +37,8 @@ import { AgentUpdateResult, readAgentUpdate } from "./AgentUpdateResult";
 import { AppliedSettings } from "./AppliedSettings";
 import { readAppliedSettings } from "./applyResult";
 import { ResultData } from "./ResultData";
+import { hasPermission } from "../access/permissions";
+import { restoreAddress } from "../../backups/restoreHistory";
 
 type Download = "combined" | "stderr" | "stdout";
 
@@ -153,34 +157,42 @@ export function ServerResult({
         <span className="muted">
           {[reason, !footer && timeTaken(target)].filter(Boolean).join(", ")}
         </span>
-        {hasFile && (
-          <Button
-            busy={saving}
-            icon={Download}
-            onClick={() => void saveFile()}
-            size="sm"
-          >
-            Save file
-          </Button>
-        )}
-        <Menu
-          items={[
-            { label: "Open server", onSelect: () => openServer(clientId) },
-            downloadable.length > 0 &&
-              !removed && {
-                label: "Download output and errors together",
-                onSelect: () => void download("combined"),
-              },
-          ]}
-          label="More about this server"
-          trigger={
-            <IconButton
-              icon={Ellipsis}
-              label="More about this server"
+        <div className="btnRow">
+          {["restore", "restore_rollback"].includes(baseJobType(command)) &&
+            hasPermission(dashboard.operator?.scopes ?? [], "backups:read") && (
+              <RouteButton {...restoreAddress(jobId, clientId)} size="sm">
+                {baseJobType(command) === "restore" ? "Restore report" : "Undo report"}
+              </RouteButton>
+            )}
+          {hasFile && (
+            <Button
+              busy={saving}
+              icon={Download}
+              onClick={() => void saveFile()}
               size="sm"
-            />
-          }
-        />
+            >
+              Save file
+            </Button>
+          )}
+          <Menu
+            items={[
+              { label: "Open server", onSelect: () => openServer(clientId) },
+              downloadable.length > 0 &&
+                !removed && {
+                  label: "Download output and errors together",
+                  onSelect: () => void download("combined"),
+                },
+            ]}
+            label="More about this server"
+            trigger={
+              <IconButton
+                icon={Ellipsis}
+                label="More about this server"
+                size="sm"
+              />
+            }
+          />
+        </div>
       </header>
       {problem && (
         <Notice onDismiss={() => setProblem(null)} tone="bad">

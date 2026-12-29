@@ -13,6 +13,7 @@ pub(super) enum Scope {
     Terminal,
     Artifact,
     Backup,
+    Restore,
     Approval,
 }
 
@@ -24,6 +25,7 @@ impl Scope {
             Self::Terminal => "terminal",
             Self::Artifact => "artifact",
             Self::Backup => "backup",
+            Self::Restore => "restore",
             Self::Approval => "approval",
         }
     }
@@ -34,7 +36,7 @@ impl Scope {
                 .into_iter()
                 .filter(|f| f.scope == self.name())
                 .collect(),
-            Self::Terminal | Self::Artifact | Self::Backup | Self::Approval => {
+            Self::Terminal | Self::Artifact | Self::Backup | Self::Restore | Self::Approval => {
                 super::evidence::fields(self)
             }
         }
@@ -725,7 +727,7 @@ impl Filter {
                 sql.push(match scope {
                     Scope::Job => "concat_ws(' ',j.id,j.command_type,replace(j.command_type,'_',' '),j.status,j.actor_id,CASE WHEN j.actor_id IS NULL THEN 'worker automation' ELSE 'operator' END,CASE WHEN j.privileged THEN 'privileged' ELSE 'unprivileged' END,j.source_schedule_id,j.causation_id,j.payload_hash)"
                     ,Scope::Target=>"concat_ws(' ',t.client_id,c.display_name,t.status,t.message,t.exit_code,t.capability_degraded_reason)",
-                    Scope::Artifact | Scope::Terminal | Scope::Backup | Scope::Approval => "r.search_text",
+                    Scope::Artifact | Scope::Terminal | Scope::Backup | Scope::Restore | Scope::Approval => "r.search_text",
                 });
                 sql.push(" ILIKE ")
                     .push_bind(like_pattern(raw, !raw.contains(['*', '?'])))

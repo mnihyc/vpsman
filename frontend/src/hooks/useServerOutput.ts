@@ -21,41 +21,50 @@ type Read = { complete: boolean; outputs: JobOutputRecord[] };
 export function useServerOutput(
   jobId: string,
   clientId: string | null,
-  { done, version }: { done: boolean; version: unknown },
+  {
+    done,
+    version,
+    stream,
+  }: { done: boolean; version: unknown; stream?: JobOutputRecord["stream"] },
 ): ServerOutput {
-  const { loadJobOutputs } = useConsole().dashboard;
+  const { apiToken, loadJobOutputs } = useConsole().dashboard;
   const load = useRef(loadJobOutputs);
   load.current = loadJobOutputs;
+  // The same server can occur in two jobs opened consecutively.
+  const key =
+    clientId && JSON.stringify([apiToken?.epoch, jobId, clientId, stream]);
   const known = useRef(new Map<string, Read>());
   const reads = useRef(new LatestReadConsumer<void>());
   const [shown, setShown] = useState<{
-    clientId: string;
+    key: string;
     error: string | null;
     outputs: JobOutputRecord[];
   } | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    if (!clientId) return undefined;
-    const before = known.current.get(clientId);
-    if (before) setShown({ clientId, error: null, outputs: before.outputs });
+    if (!clientId || !key) return undefined;
+    const before = known.current.get(key);
+    if (before) setShown({ key, error: null, outputs: before.outputs });
     if (before?.complete) return undefined;
     let current = true;
     void reads.current.enqueue(async () => {
       if (!current) return;
       try {
-        const outputs = (await load.current(jobId, clientId)).filter(
-          (output) => output.client_id === clientId,
+        const outputs = (await load.current(jobId, clientId, stream)).filter(
+          (output) =>
+            output.client_id === clientId &&
+            (!stream || output.stream === stream),
         );
-        known.current.set(clientId, {
+        known.current.set(key, {
           complete: done && outputs.some((output) => output.done),
           outputs,
         });
-        if (current) setShown({ clientId, error: null, outputs });
+        if (current) setShown({ key, error: null, outputs });
       } catch (error) {
         if (!current) return;
         setShown({
-          clientId,
+          key,
           error: errorText(error),
           outputs: before?.outputs ?? [],
         });
@@ -64,13 +73,17 @@ export function useServerOutput(
     return () => {
       current = false;
     };
-  }, [attempt, clientId, done, jobId, version]);
+  }, [attempt, clientId, done, jobId, key, stream, version]);
 
-  const own = shown && shown.clientId === clientId ? shown : null;
+  const own = shown && shown.key === key ? shown : null;
   return {
     error: own?.error ?? null,
     loading: clientId !== null && own === null,
     outputs: own?.outputs ?? [],
-    retry: () => setAttempt((value) => value + 1),
+    retry: () => {
+      if (key) known.current.delete(key);
+      setShown(null);
+      setAttempt((value) => value + 1);
+    },
   };
 }

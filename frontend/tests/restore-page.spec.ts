@@ -568,6 +568,121 @@ test("a restore goes on after its page was left, and is listed with its result",
   await expect(report).toContainText("Undone. 2 files put back as before.");
 });
 
+test("older restores keep a direct job link, load one report and can undo after a read failure", async ({
+  page,
+}) => {
+  const mock = await installRestoreMock(page);
+  const sheet = await openRestore(page);
+  await sheet.getByRole("button", { name: "Restore", exact: true }).click();
+  await fillUnlockDialog(page);
+  await page.getByRole("button", { name: /^Restore on/ }).click();
+  await expect(sheet).toContainText("2 files restored.", COPYING);
+  await sheet.getByRole("button", { name: "Done" }).click();
+  const jobId = mock.jobs[0].job_id;
+  // 25 unrelated entries fill a page, including a failed rehearsal that
+  // stopped before the agent could produce any file report.
+  for (let i = 0; i < 25; i++) {
+    mock.newer.push({
+      job_id: crypto.randomUUID(),
+      client_id: OTHER,
+      name: "core-fra-02",
+      created_at: new Date().toISOString(),
+      kind: "test",
+      status: "failed",
+      exit_code: 1,
+      message: "copy missing",
+      backup_id: crypto.randomUUID(),
+      source_restore_job_id: null,
+      report: null,
+    });
+  }
+  mock.outputReads.length = 0;
+  await page.getByRole("button", { name: "Recent restores" }).click();
+  const grid = page.getByRole("group", { name: "Recent restores data grid" });
+  await expect(grid.locator("[data-row-id]")).toHaveCount(25);
+  await expect(grid.locator("[data-row-id]").first()).toContainText("Test");
+  expect(mock.outputReads).toHaveLength(0);
+  await grid.getByRole("button", { name: "Next page" }).click();
+  await expect(grid).toContainText("2 files restored");
+  expect(mock.historyQueries.at(-1)?.offset).toBe(25);
+  expect(mock.outputReads).toHaveLength(0);
+  mock.reportsFail = true;
+  await grid.locator("[data-row-id]").click();
+  const dialog = page.getByRole("dialog", { name: "Restore", exact: true });
+  await expect(dialog).toContainText("Could not read the file report");
+  await expect(
+    dialog.getByRole("button", { name: "Undo restore" }),
+  ).toHaveCount(0);
+  mock.reportsFail = false;
+  await dialog.getByRole("button", { name: "Try again" }).click();
+  await expect(
+    dialog.getByRole("button", { name: "Undo restore" }),
+  ).toBeVisible();
+  expect(mock.outputReads.at(-1)?.get("client_id")).toBe(SOURCE);
+  expect(mock.outputReads.at(-1)?.get("stream")).toBe("status");
+  const link = page.url();
+  await dialog.getByRole("link", { name: "Open job" }).click();
+  await expect(page).toHaveURL(
+    new RegExp("/job/" + jobId + "/" + SOURCE + "$"),
+  );
+  await page.getByRole("link", { name: "Restore report" }).click();
+  await expect(page).toHaveURL(link);
+  await expect(dialog).toContainText("2 files restored.");
+  const read = mock.outputReads.length;
+  await dialog.getByRole("button", { name: "Undo restore" }).click();
+  const undo = page.getByRole("dialog", { name: /Undo the restore/ });
+  await expect(undo).toContainText("/etc/hosts");
+  expect(mock.outputReads).toHaveLength(read);
+  await undo.getByRole("button", { name: "Undo restore" }).click();
+  await expect(dialog).toContainText("Undone. 2 files put back as before.");
+  expect(mock.jobs.at(-1)?.operation).toMatchObject({
+    source_restore_job_id: jobId,
+  });
+});
+
+test("a restore history search sends the selected servers and does not request hidden output", async ({
+  page,
+}) => {
+  const mock = await installRestoreMock(page, {
+    operatorScopesOverride: ["fleet:read", "backups:read"],
+  });
+  await page.addInitScript(
+    (id) =>
+      window.localStorage.setItem(
+        "vpsman.fleetViews",
+        JSON.stringify({ query: "id:" + id }),
+      ),
+    SOURCE,
+  );
+  for (const client_id of [SOURCE, OTHER])
+    mock.newer.push({
+      client_id,
+      job_id: crypto.randomUUID(),
+      name: client_id,
+      created_at: new Date().toISOString(),
+      kind: "restore",
+      status: "completed",
+      message: null,
+      exit_code: 0,
+      backup_id: BACKUP_ID,
+      source_restore_job_id: null,
+      report: null,
+    });
+  await open(page, "#/backups/restore/recent");
+  const grid = page.getByRole("group", { name: "Recent restores data grid" });
+  await expect(grid.locator("[data-row-id]")).toHaveCount(1);
+  await grid.getByPlaceholder(/Server, result/).fill(BACKUP_ID);
+  await expect
+    .poll(() => mock.historyQueries.at(-1))
+    .toMatchObject({ q: BACKUP_ID, client_ids: [SOURCE] });
+  await grid.locator("[data-row-id]").click();
+  const report = page.getByRole("dialog", { name: "Restore", exact: true });
+  await expect(report).toContainText(
+    "Reading file reports requires job details access.",
+  );
+  expect(mock.outputReads).toHaveLength(0);
+});
+
 test("a backup without a file cannot be restored or downloaded", async ({
   page,
 }) => {

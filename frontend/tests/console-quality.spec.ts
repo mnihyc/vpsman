@@ -59,6 +59,7 @@ const INNER_ADDRESSES: Record<string, string[]> = {
     "#/backups/restore/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
     "#/backups/restore/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee/agent-fra-02",
     "#/backups/restore/recent",
+    "#/backups/restore/prepared",
   ],
   config: [
     "#/config/server/agent-sfo-01",

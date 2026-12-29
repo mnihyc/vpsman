@@ -409,6 +409,13 @@ server-side state intact while replacing the VPS.
    `/var/lib/vpsman/restores/<backup>/<vps>`. A custom destination can
    replace existing files. **Open files there** opens the destination directly.
 
+**Restore > Recent restores** searches all retained tests, restores and undos
+by server, job or backup ID. Try `kind = test && state = failed` to find
+rehearsals that failed before reporting any files. Open a row or choose
+**Restore report** on the job to inspect the result for that server. A job
+reader can see its report while the output is retained. **Undo restore**
+uses the recorded file list, excluding prior successful and pending undos.
+
 To plan without copying data, choose the original or another VPS, expand
 **Save draft**, and add an optional note. **Save restore draft** records
 only the plan. Reopen that exact plan from **Restore > Prepared**. A server

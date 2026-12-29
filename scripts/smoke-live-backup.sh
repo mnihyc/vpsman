@@ -437,6 +437,20 @@ jq -e --arg plan "$migration_restore_plan_id" --arg target "$replacement_client_
 smoke_wait_api_job_status "$api_url" "$migration_job_id" completed 45 >/dev/null
 migration_restored_selected="$migration_restore_root${selected_file}"
 cmp -s "$selected_file" "$migration_restored_selected"
+api_auth_get "/api/v1/file-transfers?client_id=$replacement_client_id&upload_sha256_hex=$artifact_sha&limit=1" |
+  jq -e --arg session "$migration_archive_transfer_session_id" '
+    length == 1 and .[0].session_id == $session and .[0].status == "completed"
+  ' >/dev/null
+history_json="$(curl -fsS -H "Authorization: Bearer $access_token" -H "Content-Type: application/json" \
+  -d '{}' "$api_url/api/v1/backups/restores/search")"
+jq -e --arg restore "$restore_job_id" --arg rollback "$rollback_job_id" --arg migration "$migration_job_id" \
+  --arg backup "$backup_request_id" --arg replacement "$replacement_client_id" '
+    .total == 4 and
+    any(.rows[]; .job_id == $restore and .backup_id == $backup and .report.files == 2) and
+    any(.rows[]; .job_id == $rollback and .source_restore_job_id == $restore and .kind == "undo" and .report.files == 2) and
+    any(.rows[]; .job_id == $migration and .client_id == $replacement and .report.files == 2) and
+    all(.rows[]; .status == "completed" and .report.failed == 0)
+  ' <<<"$history_json" >/dev/null
 audits_json="$(api_auth_get "/api/v1/audit?limit=120")"
 jq -e --arg migration_link_id "$migration_link_id" '
   .[] | select(.action == "migration.linked_metadata_only" and .target == ("migration_link:" + $migration_link_id))
@@ -478,5 +492,5 @@ jq -n \
     migration_restored_selected_file: $migration_restored_selected,
     staged_restore_archive: $restore_archive,
     selected_sha256_hex: $selected_sha,
-    checks: ["agent_plain_backup", "plain_tar_artifact_content", "auto_object_store_link", "artifact_metadata_link", "restore_run", "restore_rollback", "vty_restore_run", "migration_run_restore", "job_output_status", "audit"]
+    checks: ["agent_plain_backup", "plain_tar_artifact_content", "auto_object_store_link", "artifact_metadata_link", "restore_run", "restore_rollback", "vty_restore_run", "migration_run_restore", "destination_receipt", "restore_history", "job_output_status", "audit"]
   }'

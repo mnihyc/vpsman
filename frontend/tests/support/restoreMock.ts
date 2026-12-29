@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
+import type { RestoreEntry } from "../../src/backups/restoreHistory";
 import type {
   BackupArtifactRecord,
   BackupRequestRecord,
@@ -63,6 +64,15 @@ export class RestoreMock {
   transfersFail = false;
   readonly receiptQueries: URLSearchParams[] = [];
   private readonly finished = new Map<string, FinishedJob>();
+  readonly newer: RestoreEntry[] = [];
+  readonly outputReads: URLSearchParams[] = [];
+  reportsFail = false;
+  readonly historyQueries: {
+    client_ids?: string[];
+    q: string;
+    limit: number;
+    offset: number;
+  }[] = [];
 
   constructor(readonly servers: RemoteServers) {}
 
@@ -134,6 +144,73 @@ export class RestoreMock {
         ? json(this.start(request))
         : null;
     }
+    if (pathname === "/api/v1/backups/restores/search" && body) {
+      const query = JSON.parse(body);
+      this.historyQueries.push(query);
+      const { client_ids, q, limit, offset } = query;
+      const exact = q.match(/^id = "([^"]+)"$/)?.[1];
+      const retained: RestoreEntry[] = [...this.finished]
+        .reverse()
+        .map(([job_id, job]) => {
+          const op = job.request.operation;
+          const kind =
+            op?.type === "restore_rollback"
+              ? "undo"
+              : op?.type === "restore" && op.dry_run
+                ? "test"
+                : "restore";
+          const report = job.report;
+          const count =
+            kind === "undo"
+              ? report?.rolled_back_count
+              : kind === "test"
+                ? report?.matched_count
+                : report?.restored_count;
+          return {
+            job_id,
+            client_id: job.clientId,
+            name: job.clientId,
+            created_at: now(),
+            kind,
+            status: job.exitCode === 0 ? "completed" : "failed",
+            message: job.message,
+            exit_code: job.exitCode,
+            backup_id:
+              op?.type === "restore" ? op.source_backup_request_id : null,
+            source_restore_job_id:
+              op?.type === "restore_rollback" ? op.source_restore_job_id : null,
+            report:
+              typeof count === "number"
+                ? {
+                    files: count,
+                    failed: Number(report?.failed_count ?? 0),
+                    command_failed: report?.status === "post_restore_failed",
+                  }
+                : null,
+          };
+        });
+      const found = [...this.newer, ...retained].filter(
+        (row) =>
+          (!client_ids || client_ids.includes(row.client_id)) &&
+          (exact
+            ? exact === row.job_id
+            : [
+                row.name,
+                row.job_id,
+                row.backup_id,
+                row.kind,
+                row.status,
+                row.message,
+              ]
+                .join(" ")
+                .includes(q)),
+      );
+      return json({
+        fields: [],
+        total: found.length,
+        rows: found.slice(offset, offset + limit),
+      });
+    }
     if (pathname === "/api/v1/jobs/search" && body?.includes("restore")) {
       const rows = [...this.finished].map(([id, job]) =>
         this.read(id, job, ""),
@@ -145,6 +222,17 @@ export class RestoreMock {
     );
     const job = match && this.finished.get(match[1]);
     if (!match || !job || method !== "GET") return null;
+    if (match[2] === "/outputs") {
+      this.outputReads.push(new URL(address).searchParams);
+      if (this.reportsFail)
+        return json(
+          {
+            message: "Report storage is unavailable",
+            error: "report_unavailable",
+          },
+          503,
+        );
+    }
     await this.waitFor;
     return json(this.read(match[1], job, match[2] ?? ""));
   }
@@ -486,7 +574,7 @@ export async function installRestoreMock(
         window.location.href,
       );
       if (
-        !/^\/api\/v1\/(backups\/[^/]+\/artifact$|file-transfers$|jobs(\/|$)|migration-|restore-plans$)/.test(
+        !/^\/api\/v1\/(backups\/restores\/search$|backups\/[^/]+\/artifact$|file-transfers$|jobs(\/|$)|migration-|restore-plans$)/.test(
           address.pathname,
         )
       ) {

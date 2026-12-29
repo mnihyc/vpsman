@@ -6,7 +6,7 @@ import type {
 } from "../../../backups/restoreOutcome";
 import { useConsole } from "../../../console/ConsoleContext";
 import { ToolLink } from "../../remote/ToolLink";
-import { JobLink, useServers } from "../../../console/navigation";
+import { JobLink, RouteLink, useServers } from "../../../console/navigation";
 import { Button } from "../../../ui/controls";
 import {
   CodeBlock,
@@ -249,12 +249,14 @@ export function RestoreResult({
   run,
   serverId,
   undone,
+  includeJobLink = true,
 }: {
   onUndo: () => void;
   run: StepRun<RestoreOutcome>;
   serverId: string;
   /** Taking it back has begun, so the folder is no longer the point. */
   undone: boolean;
+  includeJobLink?: boolean;
 }) {
   const { permissions } = useConsole();
   const { outcome, problem } = run;
@@ -264,7 +266,7 @@ export function RestoreResult({
         <span role="alert">
           {problem ?? "The server did not report a result"}
         </span>{" "}
-        <JobOf run={run} />
+        {includeJobLink && <JobOf run={run} />}
       </>
     );
   }
@@ -276,7 +278,7 @@ export function RestoreResult({
         {failedCommand
           ? `, but the command afterwards ${failedCommand.how}.`
           : "."}{" "}
-        <JobOf run={run} />
+        {includeJobLink && <JobOf run={run} />}
       </span>
       {outcome.incompleteReport && (
         <span>
@@ -329,7 +331,13 @@ export function RestoreResult({
 }
 
 /** What taking the restore back has done, exceptions first. */
-export function UndoResult({ run }: { run: StepRun<UndoOutcome> }) {
+export function UndoResult({
+  run,
+  includeJobLink = true,
+}: {
+  run: StepRun<UndoOutcome>;
+  includeJobLink?: boolean;
+}) {
   if (run.running) return <span>Undoing the restore</span>;
   const failures = run.outcome?.failures ?? [];
   if (failures.length > 0) {
@@ -337,7 +345,7 @@ export function UndoResult({ run }: { run: StepRun<UndoOutcome> }) {
       <div className="bakResult" role="alert">
         <span>
           {fileCount(run.outcome?.undone ?? 0)} put back, {failures.length} not.{" "}
-          <JobOf run={run} />
+          {includeJobLink && <JobOf run={run} undo />}
         </span>
         <ul className="bakPaths">
           {failures.map((failure) => (
@@ -352,14 +360,15 @@ export function UndoResult({ run }: { run: StepRun<UndoOutcome> }) {
   }
   return run.problem ? (
     <span role="alert">
-      The restore was not undone: {run.problem}. <JobOf run={run} />
+      The restore was not undone: {run.problem}.{" "}
+      {includeJobLink && <JobOf run={run} undo />}
     </span>
   ) : (
     <span>
       {run.outcome?.remaining
         ? `${fileCount(run.outcome.undone)} put back. ${fileCount(run.outcome.remaining)} still restored.`
         : `Undone. ${fileCount(run.outcome?.undone ?? 0)} put back as before.`}{" "}
-      <JobOf run={run} />
+      {includeJobLink && <JobOf run={run} undo />}
     </span>
   );
 }
@@ -379,8 +388,23 @@ function useTimePassed(since: number | null, milliseconds: number): boolean {
   return passed;
 }
 
-function JobOf({ run }: { run: StepRun<unknown> | null }) {
-  return run ? <JobLink id={run.jobId}>Open job</JobLink> : null;
+function JobOf({
+  run,
+  undo,
+}: {
+  run: StepRun<unknown> | null;
+  undo?: boolean;
+}) {
+  return run ? (
+    <RouteLink
+      className="bakJobLink"
+      view="Jobs"
+      subpage="history"
+      item={run.jobId}
+    >
+      {undo ? "Open undo job" : "Open job"}
+    </RouteLink>
+  ) : null;
 }
 
 export function fileCount(count: number): string {

@@ -81,6 +81,11 @@
   max-width: 100%;
 }
 
+.bakJobLink {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .bakSteps {
   display: grid;
   border-block: 1px solid var(--line);

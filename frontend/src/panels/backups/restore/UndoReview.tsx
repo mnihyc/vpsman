@@ -14,7 +14,7 @@ import { RouteButton, useServers } from "../../../console/navigation";
 import { errorText } from "../../../errorText";
 import { durationText } from "../../../jobLabels";
 import { jobTimeoutProblem } from "../../../jobMaxTimeout";
-import type { RestoreRollbackFile } from "../../../types";
+import type { JobOutputRecord, RestoreRollbackFile } from "../../../types";
 import { Button, DurationInput, Field } from "../../../ui/controls";
 import { LoadingRows, Notice } from "../../../ui/display";
 import { Disclosure } from "../../../ui/page";
@@ -51,6 +51,7 @@ const columns: ConsoleDataGridColumn<RestoreRollbackFile>[] = [
 export function UndoReview({
   sourceId,
   serverId,
+  report,
   seconds,
   withoutRoot,
   undo,
@@ -58,6 +59,9 @@ export function UndoReview({
 }: {
   sourceId: string;
   serverId: string;
+  /** The report of a completed job is immutable. Recheck earlier undos
+   * every time, and fetch the report again on an explicit retry. */
+  report?: JobOutputRecord[];
   seconds: number;
   withoutRoot: boolean;
   undo: ReturnType<typeof useUndo>;
@@ -79,7 +83,9 @@ export function UndoReview({
     let current = true;
     setReadingError(null);
     void Promise.all([
-      loadJobOutputs(sourceId, serverId, "status"),
+      report && !attempt
+        ? report
+        : loadJobOutputs(sourceId, serverId, "status"),
       apiGet<Previous>(
         `/api/v1/jobs/${encodeURIComponent(sourceId)}/targets/${encodeURIComponent(serverId)}/restore-undos`,
         apiToken,
@@ -109,7 +115,7 @@ export function UndoReview({
       current = false;
       mounted.current = false;
     };
-  }, [sourceId, serverId, attempt, loadJobOutputs, apiToken]);
+  }, [sourceId, serverId, attempt, loadJobOutputs, apiToken, report]);
   const chosen = useMemo(() => {
     const keep = new Set(selected);
     return (

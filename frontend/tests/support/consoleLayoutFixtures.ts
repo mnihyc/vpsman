@@ -10835,6 +10835,10 @@ export async function installConsoleApiMock(
             kind==="agent-update-releases"?agentUpdateReleasesFixture.find(row=>row.id===id):fileTransferSourceArtifactsFixture.find(row=>row.id===id);
           return record?jsonResponse(record):jsonResponse({error:"record_not_found"},404);
         }
+        if (pathname === "/api/v1/backups/restores/search" && method === "POST") {
+          // Restore workflows install the richer executing-server fixture.
+          return jsonResponse({ fields: [], rows: [], total: 0 });
+        }
         if (pathname === "/api/v1/jobs/search" && method === "POST") {
           // Presentation fixture only. Typed predicates, target correlation and
           // database cursors are verified against PostgreSQL in repository tests.

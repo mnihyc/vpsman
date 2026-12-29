@@ -9,7 +9,8 @@ use crate::{
     model::{AuditLogView, JobApprovalView, ListQuery},
     repository_job_search::evidence::{
         ApprovalCounts, ApprovalScope, ArtifactAccess, ArtifactEvidence, BackupCoverageRequest,
-        BackupEvidence, BackupHistoryPage, EvidencePage, EvidenceRequest, TerminalEvidence,
+        BackupEvidence, BackupHistoryPage, EvidencePage, EvidenceRequest, RestoreEvidence,
+        TerminalEvidence,
     },
     repository_job_search::{
         search_fields, JobSearch, JobSearchPage, JobSearchRequest, JobSearchValue,
@@ -162,6 +163,25 @@ pub(crate) async fn search_terminals(
     state
         .repo
         .terminal_evidence(request, admin, jobs)
+        .await
+        .map(Json)
+}
+
+pub(crate) async fn search_restores(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<EvidenceRequest>,
+) -> Result<Json<EvidencePage<RestoreEvidence>>, ApiError> {
+    let actor = state
+        .require_operator_scope(&headers, SCOPE_BACKUPS_READ)
+        .await?;
+    let scopes = &actor.operator.scopes;
+    if !operator_has_scope(scopes, SCOPE_FLEET_READ) {
+        return Err(ApiError::forbidden("operator_scope_insufficient"));
+    }
+    state
+        .repo
+        .restore_history(request, operator_has_scope(scopes, SCOPE_JOBS_READ))
         .await
         .map(Json)
 }

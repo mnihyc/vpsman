@@ -31,6 +31,10 @@ type Options<T, S> = {
   /** An explicit server detail owns its scope, even outside the list's filter. */
   clientId?: string;
   enabled?: boolean;
+  /** A direct detail needs a single record even when no grid is mounted. */
+  initialRequest?: ConsoleDataGridRemoteRequest;
+  /** Use a faster cadence for visible work in progress. */
+  refreshEvery?: (rows: T[]) => number;
   /** Reread the displayed page after a mutation or a live update. */
   revision?: number;
   queryText?: (text: string) => string;
@@ -49,7 +53,7 @@ export function useEvidenceSearch<T, Summary = never>(
   const { dashboard, scope } = useConsole();
   const { apiToken, documentVisible, operator } = dashboard;
   const [request, setRequest] = useState<ConsoleDataGridRemoteRequest | null>(
-    null,
+    options.initialRequest ?? null,
   );
   const [page, setPage] = useState(0);
   const [revision, setRevision] = useState(0);
@@ -64,8 +68,6 @@ export function useEvidenceSearch<T, Summary = never>(
   } | null>(null);
   const [loading, setLoading] = useState(false);
   const refresh = useCallback(() => setRevision((n) => n + 1), []);
-  // Historical records change slowly. Refresh an open, visible list once per minute.
-  useSteadyRefresh(refresh, 60_000);
 
   const members = options.clientId
     ? [options.clientId]
@@ -177,6 +179,11 @@ export function useEvidenceSearch<T, Summary = never>(
       : previous?.key === key && previous.revision === options.revision
         ? previous.value
         : null;
+  // Historical records change slowly. Refresh an open, visible list once per minute.
+  useSteadyRefresh(
+    refresh,
+    options.refreshEvery?.(shown?.rows ?? []) ?? 60_000,
+  );
   const error = failure?.key === key ? failure : null;
   const fields = result?.value.fields;
   const remote = useMemo<ConsoleDataGridRemote>(

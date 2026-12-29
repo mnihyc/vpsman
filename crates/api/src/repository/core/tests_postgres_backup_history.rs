@@ -563,3 +563,96 @@ async fn postgres_backup_history_checks_the_matching_upload_before_taking_the_ne
     );
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn postgres_backup_history_restores_page_targets_and_only_disclose_authorized_counts() {
+    use crate::{
+        repository_job_search::evidence::EvidenceRequest, routes_job_search::search_restores,
+    };
+    let Some(db) = PgReliabilityTestDb::maybe_new().await else {
+        return;
+    };
+    let (operator, headers) = postgres_operator_session(&db.repo, "restore-history").await;
+    for client in ["south", "east"] {
+        insert_client(&db.pool, client, None).await;
+    }
+    let backup_id = Uuid::new_v4();
+    sqlx::query("WITH submitted AS (
+        INSERT INTO jobs(id,command_type,status,target_count,payload_hash,request_fingerprint,operation,created_at)
+        SELECT md5('restore'||n)::uuid,
+          CASE WHEN n=2 THEN 'restore_rollback' ELSE 'restore' END,
+          CASE WHEN n<=2 THEN 'failed' ELSE 'completed' END, 1, 'saved',n::text,
+          CASE WHEN n=2 THEN jsonb_build_object('type','restore_rollback','source_restore_job_id',md5('restore0')::uuid)
+          ELSE jsonb_build_object('type','restore','dry_run',n=1,'source_backup_request_id',$1::uuid) END,
+          now()-(75-n)*interval '1 hour' FROM generate_series(0,74) n
+        RETURNING id,status
+        )
+        INSERT INTO job_targets(job_id,client_id,status)
+        SELECT id,CASE WHEN id IN (md5('restore0')::uuid,md5('restore1')::uuid,md5('restore2')::uuid) THEN 'south' ELSE 'east' END,status
+        FROM submitted")
+        .bind(backup_id).execute(&db.pool).await.unwrap();
+    let job: Uuid = sqlx::query_scalar("SELECT md5('restore0')::uuid")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    sqlx::query(r#"INSERT INTO job_outputs(job_id,client_id,seq,stream,data,done) VALUES
+        ($1,'south',0,'status','{"type":"restore_report_part","data":"file-list-private"}',false),
+        ($1,'south',1,'status','{"type":"restore","status":"post_restore_failed","report_parts":1,"restored_count":1000,"message":"hook-private"}',true),
+        (md5('restore1')::uuid,'south',0,'status','premature stop',true),
+        (md5('restore2')::uuid,'south',0,'status','{"type":"restore_rollback","status":"partial_failure","rolled_back_count":100,"failed_count":3}',true)"#)
+        .bind(job).execute(&db.pool).await.unwrap();
+    let history = |request| {
+        search_restores(
+            State(postgres_app_state(&db)),
+            headers.clone(),
+            Json(request),
+        )
+    };
+    let last = || EvidenceRequest {
+        limit: Some(1),
+        offset: Some(74),
+        ..Default::default()
+    };
+    let Json(page) = history(last()).await.unwrap();
+    assert_eq!(page.total, 75);
+    let restored = &page.rows[0];
+    assert_eq!(restored.job_id, job);
+    let counts = restored.report.as_ref().unwrap();
+    assert_eq!(counts.files, 1000);
+    assert!(counts.command_failed);
+    let body = serde_json::to_string(&page).unwrap();
+    assert!(!body.contains("private"));
+    let Json(tests) = history(EvidenceRequest {
+        client_ids: Some(vec!["south".into()]),
+        q: format!("kind = test && state = failed && backup = {backup_id}"),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    assert_eq!(tests.total, 1);
+    assert!(tests.rows[0].report.is_none());
+    let Json(by_server) = history(EvidenceRequest {
+        client_ids: Some(vec!["south".into()]),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    assert_eq!(by_server.total, 3);
+    let undo = &by_server.rows[0];
+    assert_eq!(undo.kind, "undo");
+    let counts = undo.report.as_ref().unwrap();
+    assert_eq!((counts.files, counts.failed), (100, 3));
+    sqlx::query(r#"UPDATE operators SET role='viewer',scopes='["fleet:read","backups:read"]'::jsonb WHERE id=$1"#)
+        .bind(operator.operator.id).execute(&db.pool).await.unwrap();
+    assert!(history(last()).await.unwrap().0.rows[0].report.is_none());
+    sqlx::query(r#"UPDATE operators SET scopes='["backups:read"]'::jsonb WHERE id=$1"#)
+        .bind(operator.operator.id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        history(last()).await.err().unwrap().status,
+        StatusCode::FORBIDDEN
+    );
+    db.cleanup().await;
+}
