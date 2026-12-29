@@ -28,7 +28,12 @@ test.describe("the values of one server", () => {
   test("are set and cleared, each checked by the control plane first", async ({
     page,
   }) => {
-    await openConsoleAt(page, SFO);
+    await openConsoleAt(page, SFO, {
+      trafficAfterRuleChange: {
+        quota_total_bytes: 4_000_000_000_000,
+        cycle_percent: 60.25,
+      },
+    });
     await expect(field(page, "Traffic quota")).toHaveValue("3");
     await expect(field(page, "Traffic quota, unit")).toHaveValue("TB");
     await field(page, "Traffic quota").fill("04.0");
@@ -36,6 +41,13 @@ test.describe("the values of one server", () => {
     // Tidied once the field is left, so everybody writes it the same way.
     await expect(field(page, "Traffic quota")).toHaveValue("4");
     await expect(sheet(page).getByText("Was: 3 TB")).toBeVisible();
+    await expect(sheet(page)).toContainText(
+      "Usage above follows the saved rules",
+    );
+    const refresh = await holdRequests(
+      page,
+      "/api/v1/fleet/snapshot?mode=full",
+    );
     await sheet(page).getByRole("button", { name: "Save changes" }).click();
     await expect(sheet(page)).toHaveCount(0);
 
@@ -62,8 +74,18 @@ test.describe("the values of one server", () => {
       },
     ]);
     const row = page.getByRole("row", { name: /edge-sfo-01/ });
-    await expect(row).toContainText("4 TB");
+    // The old meter read 2.4 TB. It must not be paired with the new quota
+    // while the control plane recomputes the period over retained counters.
+    await refresh.waiting();
+    await expect(row.getByText("4 TB", { exact: true })).toBeVisible();
+    await expect(row.getByRole("meter")).toHaveCount(0);
     await expect(row).not.toContainText("LN.V2.HKGv3");
+    await refresh.release();
+    await expect(row.getByText("4.0 TB", { exact: true })).toBeVisible();
+    await expect(row.getByRole("meter")).toHaveAttribute(
+      "aria-valuenow",
+      "60.25",
+    );
   });
 
   test("are entered in parts and sent the way the control plane writes them", async ({
@@ -77,6 +99,7 @@ test.describe("the values of one server", () => {
     await field(page, "Price, period").selectOption({ label: "per year" });
     await field(page, "Renews on").selectOption({ label: "June" });
     await field(page, "Renews on, day").fill("5");
+    await expect(sheet(page)).toContainText(/Next renewal \d{4}-06-05 UTC/);
     await field(page, "Port speed").fill("1.5");
     await field(page, "Traffic quota, unit").selectOption({
       label: "Unlimited",

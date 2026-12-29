@@ -47,6 +47,9 @@ test("nothing is claimed when the renewal day is not known", () => {
   // A day alone does not say in which month a yearly plan is paid.
   expect(renewal("y", "15", "2026-06-01T00:00:00Z")).toBeNull();
   expect(renewal("weekly", "15", "2026-06-01T00:00:00Z")).toBeNull();
+  expect(renewal("m", "04-15", "2026-03-01T00:00:00Z")).toBeNull();
+  expect(renewal("q", "02-30", "2026-03-01T00:00:00Z")).toBeNull();
+  expect(renewal("hy", "04-31", "2026-03-01T00:00:00Z")).toBeNull();
   expect(nextRenewal(null)).toBeNull();
 });
 

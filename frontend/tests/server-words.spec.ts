@@ -5,6 +5,7 @@ import { serverTraffic } from "../src/servers/serverTraffic";
 import {
   alertsText,
   coresText,
+  formatShare,
   networkHint,
   pingText,
   trafficGap,
@@ -80,6 +81,36 @@ test("the quota that counts is named with its direction", () => {
   expect(trafficText(both, decimal)).toBe("2.4 of 3.0 TB");
 });
 
+test("a directional limit takes priority over a larger-direction selector", () => {
+  const record = counted({
+    cycle_percent: 125,
+    quota_rx_bytes: 0.4 * TB,
+    quota_total_bytes: 3 * TB,
+    selector_breakdown: [
+      { direction: "tx/rx" },
+    ] as TrafficAccountingRecord["selector_breakdown"],
+  });
+  expect(trafficText(record, decimal)).toBe("500 of 400 GB in");
+  expect(record).toMatchObject({ over: true, direction: "RX" });
+  expect(formatShare(100.01)).toBe(">100%");
+  expect(formatShare(99.999)).toBe("<100%");
+  expect(formatShare(100)).toBe("100%");
+});
+test("no selected stream has reported yet", () => {
+  for (const state of ["incomplete", "unknown"]) {
+    const traffic = counted({
+      state,
+      last_sample_at: null,
+      rx_bytes: 0,
+      tx_bytes: 0,
+      total_bytes: 0,
+      cycle_percent: 0,
+      quota_total_bytes: 3 * TB,
+    });
+    expect(traffic.usedBytes).toBeNull();
+    expect(traffic.percent).toBeNull();
+  }
+});
 test("traffic without a limit or a reset is only an amount", () => {
   const unlimited = counted({ quota_total_bytes: -1 });
   expect(trafficText(unlimited, decimal)).toBe("2.4 TB");

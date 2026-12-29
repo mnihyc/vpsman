@@ -548,7 +548,7 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
           snapshotSourceFailure(vpsRuleValuesSource),
         );
       }
-      if (trafficAccountingSource.data) {
+      if (vpsRulesAreCurrent && trafficAccountingSource.data) {
         setTrafficAccounting(
           withoutDeletedClients(
             trafficAccountingSource.data,
@@ -598,10 +598,12 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
           snapshotSourceFailure(webhookDeliveriesSource),
         );
       }
-      publishFleetDetailError(
-        "traffic accounting",
-        snapshotSourceFailure(trafficAccountingSource),
-      );
+      if (vpsRulesAreCurrent) {
+        publishFleetDetailError(
+          "traffic accounting",
+          snapshotSourceFailure(trafficAccountingSource),
+        );
+      }
       if (alertsAreCurrent) {
         publishFleetDetailError(
           "fleet alerts",
@@ -844,8 +846,8 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
             }
             if (detailFence.vpsRules === vpsRuleListGeneration.current) {
               setVpsRuleEvidenceAvailable(false);
+              publishFleetDetailError("traffic accounting", message);
             }
-            publishFleetDetailError("traffic accounting", message);
             if (
               detailFence.notificationDeliveries ===
               fleetAlertNotificationDeliveryGeneration.current
@@ -1390,6 +1392,22 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
           deletedClientIds.current,
         ),
       );
+      // A late snapshot for the old rules cannot describe this period. Drop
+      // only the affected usage until the new aggregate has been read.
+      const recount = new Set(
+        committed.changes
+          .filter(
+            (change) =>
+              matchesVpsRuleChangeAction(change.action, "set", "unset") &&
+              (change.key.startsWith("traffic.") || change.key === "network.interfaces"),
+          )
+          .map((change) => change.client_id),
+      );
+      if (recount.size > 0) {
+        setTrafficAccounting((current) =>
+          current.filter((entry) => !recount.has(entry.client_id)),
+        );
+      }
       // Counted traffic, live speed and alerts follow from these values.
       void loadFleet(true);
     },

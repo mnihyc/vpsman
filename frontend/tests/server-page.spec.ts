@@ -137,7 +137,7 @@ test.describe("the overview", () => {
     await expect(traffic).toContainText("29.90 ¥/m");
     await expect(
       traffic.getByRole("meter", { name: "Share of the traffic quota" }),
-    ).toHaveAttribute("aria-valuenow", "80");
+    ).toHaveAttribute("aria-valuenow", "80.33");
     await traffic.getByRole("link", { name: "Edit" }).click();
     await expect(page).toHaveURL(
       new RegExp(`\\?view=traffic#/server/${SFO}/config$`),

@@ -23,11 +23,19 @@ export function nextRenewal(
   if (!months) return null;
   const match = /^(?:(\d{1,2})-)?(\d{1,2})$/.exec(cycle);
   if (!match) return null;
-  if (!match[1] && months > 1) return null;
+  if (Boolean(match[1]) !== months > 1) return null;
   const day = Number(match[2]);
   const anchorMonth = match[1] ? Number(match[1]) - 1 : now.getUTCMonth();
   if (day < 1 || day > 31 || anchorMonth < 0 || anchorMonth > 11) return null;
-  const today = utcDay(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  // Check a calendar anchor against a leap year. A valid February 29
+  // repeats on the last day in shorter years, while February 30 is invalid.
+  if (match[1] && utcDay(2000, anchorMonth, day).getUTCDate() !== day)
+    return null;
+  const today = utcDay(
+    now.getUTCFullYear(),
+    now.getUTCMonth(),
+    now.getUTCDate(),
+  );
   // Start early enough that the first candidate is never after the answer.
   let month = now.getUTCFullYear() * 12 + anchorMonth - 12;
   for (let step = 0; step <= 24 / months + 1; step += 1) {
@@ -78,6 +86,8 @@ export function planCosts(
   }
   return [...totals]
     .sort((left, right) => right[1].sum - left[1].sum)
-    .map(([currency, { decimals, sum }]) => `${sum.toFixed(decimals)} ${currency}`)
+    .map(
+      ([currency, { decimals, sum }]) => `${sum.toFixed(decimals)} ${currency}`,
+    )
     .join(", ");
 }

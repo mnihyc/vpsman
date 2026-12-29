@@ -4259,6 +4259,7 @@ export async function installConsoleApiMock(
     telemetryFailurePath?: "network-rates" | "rollups" | "tunnels";
     telemetryNetworkRateScales?: number[];
     trafficAccountingOverride?: Partial<(typeof trafficAccounting)[number]>;
+    trafficAfterRuleChange?: Partial<TrafficAccountingRecord>;
     terminalSessionsOverride?: typeof terminalSessions;
     totpSetupDelayMs?: number;
     totpSetupOperatorIdOverride?: string;
@@ -4452,6 +4453,7 @@ export async function installConsoleApiMock(
       totpSetupSwitchSessionFixture,
       topologyGraphFixture,
       trafficAccountingFixture,
+      trafficAfterRuleChange,
       tunnelPlansFixture,
       portSpeedRulesDelayMsFixture,
       vpsRulesApplyDelayMsFixture,
@@ -8453,6 +8455,20 @@ export async function installConsoleApiMock(
             }
           }
           if (body.confirmed === true) {
+            if (
+              trafficAfterRuleChange &&
+              response.changes.some(
+                (change) =>
+                  change.client_id === trafficAccountingFixture[0]?.client_id &&
+                  change.key.startsWith("traffic.") &&
+                  change.action !== "unchanged",
+              )
+            ) {
+              Object.assign(
+                trafficAccountingFixture[0],
+                trafficAfterRuleChange,
+              );
+            }
             response.committed_records = response.changes
               .flatMap((change) => {
                 const record = vpsRuleValuesFixture.find(
@@ -14200,6 +14216,7 @@ export async function installConsoleApiMock(
         options.totpSetupOperatorIdOverride ?? null,
       totpSetupSwitchSessionFixture: options.totpSetupSwitchSession ?? false,
       topologyGraphFixture: topologyGraph,
+      trafficAfterRuleChange: options.trafficAfterRuleChange,
       trafficAccountingFixture: options.trafficAccountingOverride
         ? trafficAccounting.map((record, index) =>
             index === 0
@@ -14207,7 +14224,7 @@ export async function installConsoleApiMock(
               : record,
           )
         : trafficAccounting,
-      tunnelPlansFixture: options.adapterTunnelPlans??tunnelPlans,
+      tunnelPlansFixture: options.adapterTunnelPlans ?? tunnelPlans,
       portSpeedRulesDelayMsFixture: options.portSpeedRulesDelayMs ?? 0,
       vpsRulesApplyDelayMsFixture: options.vpsRulesApplyDelayMs ?? 0,
       vpsRulesEffectiveDelayMsByClientFixture:

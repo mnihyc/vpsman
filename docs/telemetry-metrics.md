@@ -293,6 +293,24 @@ traffic.
   quota, and reset-time edits are applied at read time over the same per-stream
   authority.
 
+### Reading a bill
+
+Open a row under **Configuration > Traffic & billing**. **Period** shows
+the measured interval in UTC, including a label if that period has ended.
+**How traffic is counted** shows both the total and the directional
+limits, followed by the contribution from each selected interface. For
+example, a 1 TB send quota can drive the meter even if the total quota
+is unlimited. The largest percentage of a finite quota governs the
+meter. An interface with no sample is identified separately from one
+that reported zero traffic.
+
+Changes to the rules take effect on save. The panel waits for the new
+report before putting the usage and limit together again. The form
+previews a renewal as a UTC date and a reset as a time in the selected
+time zone. Billing renewals and traffic resets are independent. If the
+31st is selected, shorter months use the last day and the following
+month returns to the selected day when possible.
+
 ### One-time vnStat history import
 
 vnStat is not a selectable runtime accounting backend. Agent-managed tunnel

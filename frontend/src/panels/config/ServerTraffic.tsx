@@ -1,22 +1,16 @@
 import type { ReactNode } from "react";
 import { useConsole } from "../../console/ConsoleContext";
-import { RouteLink, useUnsavedGuard, useServers } from "../../console/navigation";
-import { useByteCountFormatter } from "../../panelDisplay";
-import { serverTraffic } from "../../servers/serverTraffic";
-import { Button } from "../../ui/controls";
 import {
-  Empty,
-  Facts,
-  LoadingRows,
-  Meter,
-  Notice,
-  Status,
-  Time,
-} from "../../ui/display";
+  RouteLink,
+  useUnsavedGuard,
+  useServers,
+} from "../../console/navigation";
+import { TrafficCalculation } from "./TrafficCalculation";
+import { Button } from "../../ui/controls";
+import { Empty, LoadingRows, Notice } from "../../ui/display";
 import { ServerFactFields } from "./FactFields";
 import { NO_CHANGE, useMayChange } from "./mayChange";
 import { alertRulesUsing } from "./trafficFacts";
-import { resetDayText, trafficLook } from "./trafficLook";
 import { useServerFacts, type ServerFactsForm } from "./useServerFacts";
 import "../../ui/pages/config.css";
 
@@ -34,11 +28,7 @@ function ServerTrafficView({ clientId }: { clientId: string }) {
         <Button
           busy={form.saving}
           disabledReason={
-            !mayChange
-              ? NO_CHANGE
-              : form.changed
-                ? null
-                : "Nothing has changed"
+            !mayChange ? NO_CHANGE : form.changed ? null : "Nothing has changed"
           }
           onClick={() => void form.save()}
           variant="primary"
@@ -88,7 +78,12 @@ export function ServerTrafficForm({
   }
   return (
     <div className="cfgForm">
-      <TrafficNow clientId={clientId} />
+      <TrafficCalculation
+        clientId={clientId}
+        changed={form.edited.some(
+          (key) => key.startsWith("traffic.") || key === "network.interfaces",
+        )}
+      />
       {form.loadError && (
         <Notice
           action={
@@ -116,58 +111,6 @@ export function ServerTrafficForm({
   );
 }
 
-function TrafficNow({ clientId }: { clientId: string }) {
-  const { dashboard } = useConsole();
-  const bytes = useByteCountFormatter();
-  const traffic = serverTraffic(
-    dashboard.trafficAccounting.find((row) => row.client_id === clientId),
-  );
-  const look = trafficLook(traffic);
-  const { record } = traffic;
-  return (
-    <Facts
-      items={[
-        {
-          label: "Traffic",
-          value: (
-            <Status tone={look.tone}>
-              {traffic.problem ? `${look.label}: ${traffic.problem}` : look.label}
-            </Status>
-          ),
-        },
-        traffic.usedBytes !== null && {
-          label: "Used",
-          value: (
-            <span className="cfgUsed">
-              {traffic.quotaBytes === null
-                ? `${bytes(traffic.usedBytes)}${traffic.unlimited ? ", unlimited" : ""}`
-                : `${bytes(traffic.usedBytes)} of ${bytes(traffic.quotaBytes)}`}
-              {traffic.percent !== null && (
-                <Meter
-                  label="Share of the quota"
-                  tone={traffic.over ? "bad" : undefined}
-                  value={traffic.percent}
-                />
-              )}
-            </span>
-          ),
-        },
-        record !== null &&
-          record.reset_day !== null && {
-            label: "Resets",
-            // Without recent data the last known period may have ended long ago.
-            value:
-              record.cycle_end && Date.parse(record.cycle_end) > Date.now() ? (
-                <Time value={record.cycle_end} />
-              ) : (
-                resetDayText(record.reset_day, record.reset_hour)
-              ),
-          },
-      ]}
-    />
-  );
-}
-
 /** Who else reads a value that is about to change. */
 export function AlertRuleUse({ keys }: { keys: readonly string[] }) {
   const { dashboard } = useConsole();
@@ -175,7 +118,9 @@ export function AlertRuleUse({ keys }: { keys: readonly string[] }) {
   if (rules.length === 0) return null;
   return (
     <p className="muted">
-      {rules.length === 1 ? "An alert rule reads" : `${rules.length} alert rules read`}{" "}
+      {rules.length === 1
+        ? "An alert rule reads"
+        : `${rules.length} alert rules read`}{" "}
       this:{" "}
       {rules.slice(0, 3).map((rule, index) => (
         <span key={rule.ruleId}>

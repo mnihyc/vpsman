@@ -101,6 +101,9 @@ export function trafficHint(
 
 /** One decimal while it still matters, none from 100 % on. */
 export function formatShare(percent: number): string {
+  if (percent > 100 && percent < 100.5) return ">100%";
+  if (percent < 100 && percent >= 99.95) return "<100%";
+  if (percent > 0 && percent < 0.05) return "<0.1%";
   return `${percent >= 100 || percent === 0 ? Math.round(percent) : percent.toFixed(1)}%`;
 }
 

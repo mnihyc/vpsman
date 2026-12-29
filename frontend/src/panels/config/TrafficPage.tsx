@@ -18,6 +18,7 @@ import { PageActions, PageSummary } from "../../ui/page";
 import { ChangeLink, NO_CHANGE, useMayChange } from "./mayChange";
 import { ServerTrafficForm } from "./ServerTraffic";
 import { FootProvider } from "./ReviewFoot";
+import { renewalDate } from "./factParts";
 import { factsByServer, type ServerFacts } from "./trafficFacts";
 import { factText, trafficLook, trafficNeedsFixing } from "./trafficLook";
 import { TrafficManyForm } from "./TrafficManyForm";
@@ -28,6 +29,7 @@ type TrafficRow = {
   id: string;
   name: string;
   traffic: ServerTraffic;
+  renewal: string | null;
 };
 
 const FILTERS = {
@@ -80,6 +82,10 @@ export function TrafficPage() {
         facts: facts.get(agent.id) ?? {},
         id: agent.id,
         name: name(agent.id),
+        renewal: renewalDate(
+          facts.get(agent.id)?.["billing.price"]?.value_raw ?? null,
+          facts.get(agent.id)?.["billing.cycle"]?.value_raw ?? "",
+        ),
         traffic: serverTraffic(traffic.get(agent.id)),
       }),
     );
@@ -95,8 +101,7 @@ export function TrafficPage() {
   // Nought would claim that all is well before the traffic of any server came.
   const counted =
     listed &&
-    (rows.length === 0 ||
-      rows.some((row) => row.traffic.state !== "unknown"));
+    (rows.length === 0 || rows.some((row) => row.traffic.state !== "unknown"));
   const known = (amount: number) => (counted ? amount : undefined);
 
   return (
@@ -293,10 +298,7 @@ function ServerTrafficSheet({
       closeDisabled={form.saving}
       footer={
         <>
-          <Button
-            disabled={form.saving}
-            onClick={() => onClose(false)}
-          >
+          <Button disabled={form.saving} onClick={() => onClose(false)}>
             {form.changed ? "Cancel" : "Close"}
           </Button>
           <Button
@@ -380,13 +382,28 @@ function trafficColumns(
     },
     fact("quota", "Quota", "traffic.quota.total", {
       align: "end",
-      cell: (row) => quotaText(row) ?? <span className="muted">–</span>,
+      cell: (row) => quotaText(row, bytes) ?? <span className="muted">–</span>,
+      searchValue: (row) =>
+        [quotaText(row, bytes), row.facts["traffic.quota.total"]?.value_raw]
+          .filter(Boolean)
+          .join(" "),
       sortValue: (row) => row.traffic.quotaBytes,
     }),
     fact("resets", "Resets on", "traffic.reset_day", { hideBelow: 760 }),
-    fact("product", "Product", "product.name", { hideBelow: 700, width: "grow" }),
+    fact("product", "Product", "product.name", {
+      hideBelow: 700,
+      width: "grow",
+    }),
     fact("price", "Price", "billing.price", { align: "end", hideBelow: 860 }),
-    fact("renews", "Renews on", "billing.cycle", { hideBelow: 960 }),
+    fact("renews", "Next renewal (UTC)", "billing.cycle", {
+      hideBelow: 960,
+      cell: (row) => row.renewal ?? <span className="muted">–</span>,
+      sortValue: (row) => row.renewal,
+      searchValue: (row) =>
+        [row.renewal, row.facts["billing.cycle"]?.value_raw]
+          .filter(Boolean)
+          .join(" "),
+    }),
     fact("speed", "Port speed", "network.port_speed", { align: "end" }),
     fact("counted", "Counted interfaces", "traffic.selectors"),
     fact("interfaces", "Interfaces to use", "network.interfaces"),
@@ -423,7 +440,20 @@ function UsedCell({
   );
 }
 
-function quotaText({ facts }: TrafficRow): string | null {
+function quotaText(
+  { facts, traffic }: TrafficRow,
+  bytes: (n: number) => string,
+): string | null {
+  // The numerator in the adjacent meter belongs to this exact limit.
+  if (traffic.quotaBytes !== null || traffic.unlimited) {
+    const limit =
+      traffic.quotaBytes === null ? "Unlimited" : bytes(traffic.quotaBytes);
+    return traffic.direction === "RX"
+      ? `${limit} received`
+      : traffic.direction === "TX"
+        ? `${limit} sent`
+        : limit;
+  }
   const total = facts["traffic.quota.total"]?.value_raw;
   if (total) return factText("traffic.quota.total", total);
   const received = facts["traffic.quota.rx"]?.value_raw;
@@ -435,7 +465,7 @@ function quotaText({ facts }: TrafficRow): string | null {
     sent && sent !== "-1" && `${factText("traffic.quota.tx", sent)} sent`,
   ].filter(Boolean);
   if (parts.length > 0) return parts.join(", ");
-  return received ?? sent ? "Unlimited" : null;
+  return (received ?? sent) ? "Unlimited" : null;
 }
 
 function stateRank(traffic: ServerTraffic): number {

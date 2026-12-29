@@ -55,22 +55,31 @@ export function serverTraffic(
   }
   const state = trafficState(record);
   const configured = record.selectors.length > 0 && record.reset_day !== null;
-  const limiting = configured ? trafficLimitingQuota(record) : null;
+  // Until a single selected stream reports, the API's zero placeholders
+  // describe missing evidence. A partial report can still show real use.
+  const counted =
+    configured &&
+    state !== "waiting" &&
+    (state !== "incomplete" || Boolean(record.last_sample_at));
+  const limiting = counted ? trafficLimitingQuota(record) : null;
   const unlimited =
-    configured && trafficQuotaState(record) === "unlimited"
+    counted && trafficQuotaState(record) === "unlimited"
       ? trafficUnlimitedQuota(record)
       : null;
   const percent =
-    configured && limiting && isAmount(record.cycle_percent)
+    counted && limiting && isAmount(record.cycle_percent)
       ? record.cycle_percent
       : null;
+  const quota = limiting ?? unlimited;
   return {
-    direction: configured
-      ? (trafficNonTotalSelectorDirection(record) ??
-        limiting?.direction ??
-        unlimited?.direction ??
-        null)
-      : null,
+    direction:
+      quota?.direction && quota.direction !== "Total"
+        ? quota.direction
+        : counted
+          ? (trafficNonTotalSelectorDirection(record) ??
+            quota?.direction ??
+            null)
+          : null,
     over: percent !== null && percent > 100,
     percent,
     problem:
@@ -81,7 +90,7 @@ export function serverTraffic(
     record,
     state,
     unlimited: unlimited !== null,
-    usedBytes: configured
+    usedBytes: counted
       ? (limiting?.used ??
         unlimited?.used ??
         (isAmount(record.total_bytes) ? record.total_bytes : null))

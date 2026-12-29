@@ -1,3 +1,5 @@
+import { nextRenewal } from "../home/renewals";
+
 /**
  * The control plane keeps every value of "Traffic & billing" as one text, such
  * as "29.90 CNY/m". People fill in its parts instead. A value whose main part
@@ -63,6 +65,24 @@ export function pricePeriod(text: string): string | null {
 /** An empty month is every month. */
 export type RenewalParts = { day: string; month: string };
 
+/** The renewal is a UTC date. It is independent of the traffic reset hour. */
+export function renewalDate(
+  price: string | null,
+  cycle: string,
+  now = new Date(),
+): string | null {
+  const period = price && pricePeriod(price);
+  if (!period) return null;
+  return (
+    nextRenewal(
+      { cycle, period_code: period === "h" ? "hy" : period, disabled: false },
+      now,
+    )
+      ?.toISOString()
+      .slice(0, 10) ?? null
+  );
+}
+
 export function readRenewal(text: string): RenewalParts {
   const [first, second] = text.trim().split("-");
   return second === undefined
@@ -96,7 +116,7 @@ export function writeReset({ day, hour, never }: ResetParts): string {
 export function nextReset(text: string, now = new Date()): Date | null {
   const { day, hour } = readReset(text);
   const wanted = /^\d{1,2}$/.test(day) ? Number(day) : 0;
-  if (wanted < 1 || wanted > 31) return null;
+  if (wanted < 1 || wanted > 31 || !/^([01]\d|2[0-3])$/.test(hour)) return null;
   const year = now.getUTCFullYear();
   const inMonth = (month: number) => {
     const last = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();

@@ -15,6 +15,7 @@ import {
   readPrice,
   readRenewal,
   readReset,
+  renewalDate,
   writeAmount,
   writePrice,
   writeRenewal,
@@ -72,11 +73,7 @@ export function FactInput({
       return <RenewalInput {...shared} />;
     case "network.port_speed":
       return (
-        <AmountInput
-          {...shared}
-          units={["Mbps", "Gbps"]}
-          usualUnit="Gbps"
-        />
+        <AmountInput {...shared} units={["Mbps", "Gbps"]} usualUnit="Gbps" />
       );
     case "traffic.quota.rx":
     case "traffic.quota.total":
@@ -311,6 +308,12 @@ function RenewalInput({ first, label, onLeave, other, ...text }: Shared) {
       <TextInput {...first} disabled placeholder="Set a price first" value="" />
     );
   }
+  const date = renewalDate(price, text.value);
+  const note = date && (
+    <span className="valueNote" aria-live="polite">
+      Next renewal {date} UTC
+    </span>
+  );
   const wrongMonth = MONTH_OPTIONS.filter(({ value }) => value === month);
   const choices =
     period === null
@@ -325,6 +328,7 @@ function RenewalInput({ first, label, onLeave, other, ...text }: Shared) {
         <span>Day</span>
         <DayInput {...first} onChange={changeDay} value={day} />
         <span>of every month</span>
+        {note}
       </Row>
     );
   }
@@ -338,6 +342,7 @@ function RenewalInput({ first, label, onLeave, other, ...text }: Shared) {
       />
       <span>day</span>
       <DayInput aria-label={`${label}, day`} onChange={changeDay} value={day} />
+      {note}
     </Row>
   );
 }

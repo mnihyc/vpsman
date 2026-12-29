@@ -340,7 +340,12 @@ export function Meter({
       aria-label={label}
       aria-valuemax={100}
       aria-valuemin={0}
-      aria-valuenow={Math.round(clamped)}
+      aria-valuenow={clamped}
+      aria-valuetext={
+        value > 100
+          ? `${value.toLocaleString(undefined, { maximumFractionDigits: 2 })}% (above scale)`
+          : undefined
+      }
       className="meter"
       data-tone={tone}
       role="meter"

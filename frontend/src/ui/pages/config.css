@@ -444,8 +444,36 @@
 }
 
 .cfgUsed {
-  color: var(--ink-3);
   font-size: var(--fs-sm);
+}
+
+.cfgUtc {
+  display: inline-block;
+}
+
+.cfgAccounting {
+  display: grid;
+  gap: var(--s2);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.cfgStreams {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cfgStreams > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--s3);
+  padding-block: var(--s2);
+  border-top: 1px solid var(--line);
+}
+
+.cfgStreams .muted {
+  grid-column: 1/-1;
 }
 
 /* Presets. */
