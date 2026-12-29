@@ -488,7 +488,7 @@ export function useJobsData(
   }, [apiToken, onUnauthorized, publishJobsError]);
 
   const loadCommandTemplates = useCallback(async () => {
-    if (currentApiToken.current !== apiToken) return;
+    if (currentApiToken.current !== apiToken || !apiToken) return;
     const generation = ++commandTemplatesLoadGeneration.current;
     const overlayRevision = commandTemplatesOverlay.current.revision;
     setProjectionError(jobSourceErrors.current, "commandTemplates", null);
@@ -1350,6 +1350,10 @@ export function useJobsData(
       ) {
         return response;
       }
+      const replaced = request.review?.replace?.id;
+      if (replaced && replaced !== response.id) {
+        recordProjectionDelete(commandTemplatesOverlay.current, replaced);
+      }
       recordProjectionUpsert(
         commandTemplatesOverlay.current,
         response.id,
@@ -1358,7 +1362,7 @@ export function useJobsData(
       setProjectionError(jobSourceErrors.current, "commandTemplates", null);
       setCommandTemplates((current) => {
         const merged = upsertBoundedProjection(
-          current,
+          replaced && replaced !== response.id ? current.filter((entry) => entry.id !== replaced) : current,
           response,
           (template) => template.id,
           compareCommandTemplates,

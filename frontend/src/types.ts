@@ -2092,7 +2092,14 @@ export type CommandTemplateRecord = {
   updated_at: string;
 };
 
+export type CommandTemplateRevision = Pick<CommandTemplateRecord, "id" | "updated_at">;
+export type CommandTemplateReview = {
+  rename?: CommandTemplateRevision;
+  replace?: CommandTemplateRevision;
+};
+
 export type UpsertCommandTemplateRequest = {
+  review?: CommandTemplateReview;
   name: string;
   scope_kind: string;
   scope_value?: string | null;
@@ -2105,6 +2112,7 @@ export type UpsertCommandTemplateRequest = {
 export type DeleteCommandTemplateRequest = {
   confirmed: boolean;
   reviewed_name: string;
+  reviewed_updated_at?: string;
 };
 
 export type JobOutputCompareMode = "binary" | "text";

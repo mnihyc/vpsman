@@ -8,7 +8,7 @@ import {
   type PrivilegeMaterial,
   type SchedulePrivilegeIntentInput,
 } from "../privilege";
-import { reviewedJobTimeout } from "../jobMaxTimeout";
+import { jobTimeoutProblem, reviewedJobTimeout } from "../jobMaxTimeout";
 import { scriptProblem } from "../shellScript";
 import { commandLine } from "../operationText";
 import { commandTypeOf } from "../runRequest";
@@ -53,6 +53,9 @@ export type ScheduleDraft = {
   /** The expression the server picker writes. */
   servers: string;
   templateId: string;
+  /** A schedule uses a copy of the exact template chosen, including one
+   * outside the recent page. Background refreshes must not change it. */
+  template?: CommandTemplateRecord;
   /** Null: the default of the control plane. */
   timeLimitSecs: number | null;
   trigger: ScheduleTriggerKind;
@@ -146,7 +149,13 @@ type DraftWhat = {
 export function draftWhat(
   draft: Pick<
     ScheduleDraft,
-    "command" | "script" | "terminal" | "templateId" | "trigger" | "what"
+    | "command"
+    | "script"
+    | "terminal"
+    | "templateId"
+    | "template"
+    | "trigger"
+    | "what"
   >,
   templates: readonly CommandTemplateRecord[],
   /** What the edited or copied schedule runs, for "keep". */
@@ -181,7 +190,10 @@ export function draftWhat(
       : none("The saved command cannot be read. Choose what to run");
   }
   if (draft.what === "template") {
-    const template = templates.find((item) => item.id === draft.templateId);
+    const template =
+      draft.template?.id === draft.templateId
+        ? draft.template
+        : templates.find((item) => item.id === draft.templateId);
     if (!template) return none("Choose a saved command");
     if (!event) {
       return { eventArgv: null, operation: template.operation, problem: null };
@@ -280,9 +292,8 @@ export function scheduleDraftProblems(
     if (when) problems.when = when;
   }
   if (context.serversProblem) problems.servers = context.serversProblem;
-  if (draft.timeLimitSecs !== null && draft.timeLimitSecs < 1) {
-    problems.timeLimit = "Choose at least 1 second";
-  }
+  const limitProblem = jobTimeoutProblem(draft.timeLimitSecs);
+  if (limitProblem) problems.timeLimit = limitProblem;
   return problems;
 }
 

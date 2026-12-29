@@ -1,4 +1,6 @@
 import { useMemo } from "react";
+import { useCommandLibrary } from "../../hooks/useCommandLibrary";
+import { useConsole } from "../../console/ConsoleContext";
 import { ShellScriptField } from "../../components/ShellScriptField";
 import { shellSyntaxIn } from "../../shellScript";
 import { savedForExpression, savedSettings } from "../run/savedCommand";
@@ -16,6 +18,7 @@ import {
   Field,
   Menu,
   Segmented,
+  SearchInput,
   Select,
   TextArea,
 } from "../../ui/controls";
@@ -24,7 +27,7 @@ import { Disclosure } from "../../ui/page";
 
 type What = ScheduleDraft["what"];
 
-/** Characters only a shell gives a meaning to. */
+/** Recognize commands that already invoke a shell. */
 const SHELL_PROGRAM = /(^|\/)(ba|da|z)?sh$/;
 
 /** Timers can run scripts or direct commands. Alerts use argument templates. */
@@ -45,6 +48,31 @@ export function CommandField({
   templatesTruncated: boolean;
 }) {
   const event = draft.trigger === "event";
+  const { readTemplates } = useConsole().permissions;
+  const selected =
+    draft.template ?? templates.find((item) => item.id === draft.templateId);
+  // Follow the new choice only while these fields still have their suggested
+  // values. A manually named schedule or a custom target survives a switch.
+  function choose(template: CommandTemplateRecord | undefined) {
+    const suggestedLimit = selected
+      ? savedSettings(selected).maxTimeoutSecs
+      : null;
+    onChange({
+      templateId: template?.id ?? "",
+      template,
+      ...((!draft.name.trim() || draft.name === selected?.name) && {
+        name: template?.name ?? "",
+      }),
+      ...((!selected
+        ? !draft.servers.trim()
+        : draft.servers === savedForExpression(selected)) && {
+        servers: template ? savedForExpression(template) : "",
+      }),
+      ...(draft.timeLimitSecs === suggestedLimit && {
+        timeLimitSecs: template ? savedSettings(template).maxTimeoutSecs : null,
+      }),
+    });
+  }
   const keepOffered =
     !event &&
     kept !== null &&
@@ -56,7 +84,9 @@ export function CommandField({
       : []),
     { label: "Command", value: "command" },
     ...(!event ? [{ label: "Script", value: "script" as const }] : []),
-    { label: "Saved command", value: "template" },
+    ...(readTemplates
+      ? [{ label: "Saved command", value: "template" as const }]
+      : []),
     ...(event ? [{ label: "Nothing (test)", value: "nothing" as const }] : []),
   ];
   return (
@@ -94,21 +124,8 @@ export function CommandField({
         <SavedCommand
           alert={event}
           error={error}
-          onChange={(template) =>
-            onChange({
-              name: draft.name.trim() ? draft.name : (template?.name ?? ""),
-              templateId: template?.id ?? "",
-              ...(template &&
-                !draft.servers.trim() && {
-                  servers: savedForExpression(template),
-                }),
-              ...(template &&
-                draft.timeLimitSecs === null && {
-                  timeLimitSecs: savedSettings(template).maxTimeoutSecs,
-                }),
-            })
-          }
-          templates={templates}
+          onChange={choose}
+          selected={selected}
           truncated={templatesTruncated}
           value={draft.templateId}
         />
@@ -249,18 +266,22 @@ function SavedCommand({
   alert,
   error,
   onChange,
-  templates,
+  selected,
   truncated,
   value,
 }: {
   alert: boolean;
   error?: string;
   onChange: (template: CommandTemplateRecord | undefined) => void;
-  templates: readonly CommandTemplateRecord[];
+  selected?: CommandTemplateRecord;
   truncated: boolean;
   value: string;
 }) {
-  const chosen = templates.find((template) => template.id === value);
+  const library = useCommandLibrary(true);
+  const chosen = selected?.id === value ? selected : undefined;
+  const templates = chosen
+    ? [chosen, ...library.commands.filter((item) => item.id !== chosen.id)]
+    : library.commands;
   const group = (label: string, items: CommandTemplateRecord[]) =>
     items.length > 0 && (
       <optgroup label={label}>
@@ -277,14 +298,32 @@ function SavedCommand({
     );
   return (
     <>
+      {truncated && (
+        <SearchInput
+          label="Search saved commands"
+          value={library.query}
+          onChange={library.setQuery}
+          placeholder="Find by name, command or server"
+        />
+      )}
+      {library.error && (
+        <Notice
+          tone="bad"
+          action={
+            <Button onClick={library.loadMore} size="sm">
+              Try again
+            </Button>
+          }
+        >
+          {library.error}
+        </Notice>
+      )}
       <Field
         error={error}
         hint={
-          truncated
-            ? `The ${templates.length} newest saved commands. Older ones may be missing`
-            : alert
-              ? "Only programs with arguments can react to an alert"
-              : undefined
+          alert
+            ? "Only programs with arguments can react to an alert"
+            : undefined
         }
         label="Saved command"
       >
@@ -296,7 +335,13 @@ function SavedCommand({
           }
           value={value}
         >
-          <option value="">Choose a saved command</option>
+          <option value="">
+            {library.pending
+              ? "Searching…"
+              : library.query && !library.commands.length
+                ? "No matching commands"
+                : "Choose a saved command"}
+          </option>
           {group(
             "Yours",
             templates.filter((template) => !template.built_in),
@@ -307,6 +352,11 @@ function SavedCommand({
           )}
         </Select>
       </Field>
+      {library.more && !library.error && (
+        <Button busy={library.pending} size="sm" onClick={library.loadMore}>
+          Load more saved commands
+        </Button>
+      )}
       {chosen && (
         <p className="autoHint">
           Runs <code>{describeOperation(chosen.operation).text}</code>. Later

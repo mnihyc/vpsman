@@ -1,8 +1,10 @@
 import { useMemo, useState } from "react";
+import { apiPost, ApiResponseError } from "../../api";
 import { VpsCombobox } from "../../components/VpsCombobox";
 import { useConsole } from "../../console/ConsoleContext";
 import { errorText } from "../../errorText";
 import { useOneAtATime } from "../../hooks/useOneAtATime";
+import { operationTitle } from "../../operationText";
 import type { CommandTemplateRecord } from "../../types";
 import { Button, Field, Select, TextInput } from "../../ui/controls";
 import { Notice } from "../../ui/display";
@@ -10,6 +12,7 @@ import { Dialog } from "../../ui/overlays";
 import {
   sameIdentity,
   saveProblems,
+  scopeOf,
   type SavedFor,
 } from "./savedCommand";
 
@@ -17,7 +20,11 @@ export type SaveCommandTask = {
   /** Left out of the search for a command with the same name. */
   itself: CommandTemplateRecord | null;
   name: string;
-  save: (name: string, target: SavedFor) => Promise<void>;
+  save: (
+    name: string,
+    target: SavedFor,
+    replace?: CommandTemplateRecord,
+  ) => Promise<void>;
   target: SavedFor;
   title: string;
 };
@@ -30,7 +37,8 @@ export function SaveCommandDialog({
   onClose: () => void;
   task: SaveCommandTask;
 }) {
-  const { agents, dashboard } = useConsole();
+  const { agents, dashboard, permissions } = useConsole();
+  const [destination, setDestination] = useState<CommandTemplateRecord>();
   const [name, setName] = useState(task.name);
   const [target, setTarget] = useState<SavedFor>(task.target);
   const [showProblems, setShowProblems] = useState(false);
@@ -50,10 +58,14 @@ export function SaveCommandDialog({
       ].sort((left, right) => left.localeCompare(right)),
     [agents, target],
   );
-  const existing = dashboard.commandTemplates.find(
-    (command) =>
-      command.id !== task.itself?.id && sameIdentity(command, name, target),
-  );
+  const existing =
+    destination && sameIdentity(destination, name, target)
+      ? destination
+      : dashboard.commandTemplates.find(
+          (command) =>
+            command.id !== task.itself?.id &&
+            sameIdentity(command, name, target),
+        );
   const problems = saveProblems(name, target);
   const nameProblem = existing?.built_in
     ? "A built-in command has this name. Choose another."
@@ -69,9 +81,37 @@ export function SaveCommandDialog({
     setSaving(true);
     setError(null);
     try {
-      await task.save(name.trim(), target);
+      await task.save(name.trim(), target, existing);
       onClose();
     } catch (failure) {
+      // A destination outside the recent list or changed since it loaded.
+      // Show its current contents and leave the next decision to the operator.
+      if (
+        failure instanceof ApiResponseError &&
+        failure.code === "command_template_review_stale" &&
+        permissions.readTemplates
+      ) {
+        const [current] = await apiPost<CommandTemplateRecord[]>(
+          "/api/v1/command-templates/search",
+          dashboard.apiToken,
+          {
+            name: name.trim(),
+            ...scopeOf(target, existing ?? task.itself ?? undefined),
+            limit: 1,
+          },
+        ).catch(() => []);
+        if (
+          current &&
+          current.id !== task.itself?.id &&
+          sameIdentity(current, name, target) &&
+          (current.id !== existing?.id ||
+            current.updated_at !== existing.updated_at)
+        ) {
+          setDestination(current);
+          setSaving(false);
+          return;
+        }
+      }
       setError(errorText(failure));
       setSaving(false);
     }
@@ -115,9 +155,13 @@ export function SaveCommandDialog({
         <Field
           error={nameProblem}
           hint={
-            existing
-              ? "This name is taken. Saving replaces that command."
-              : undefined
+            existing ? (
+              <>
+                Replace the saved command{" "}
+                <code>{operationTitle(existing.operation)}</code> or choose
+                another name.
+              </>
+            ) : undefined
           }
           label="Name"
         >

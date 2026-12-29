@@ -17,6 +17,10 @@ export const emptySummary: FleetSummary = {
   warnings: 0,
 };
 
+// A short pause batches keystrokes on database-backed searches.
+// Paging, refresh and retry actions stay immediate.
+export const SEARCH_TYPING_DELAY_MS = 200;
+
 export const FLEET_DETAIL_LIMIT = 200;
 export const HISTORY_DETAIL_LIMIT = 1_000;
 

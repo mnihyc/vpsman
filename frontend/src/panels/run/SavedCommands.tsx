@@ -4,9 +4,10 @@ import { useConfirm } from "../../console/confirm";
 import { useConsole } from "../../console/ConsoleContext";
 import { useNavigation, useServers } from "../../console/navigation";
 import { errorText } from "../../errorText";
+import { useCommandLibrary } from "../../hooks/useCommandLibrary";
 import { useOneAtATime } from "../../hooks/useOneAtATime";
 import { operationTitle } from "../../operationText";
-import type { CommandTemplateRecord } from "../../types";
+import type { CommandTemplateRecord, CommandTemplateReview } from "../../types";
 import {
   Button,
   ButtonGroup,
@@ -38,6 +39,18 @@ import { SaveCommandDialog, type SaveCommandTask } from "./SaveCommandDialog";
 
 /* Saving what is on the page ---------------------------------------------------- */
 
+function commandReview(
+  replace?: CommandTemplateRecord,
+  rename?: CommandTemplateRecord,
+): CommandTemplateReview {
+  return {
+    ...(replace && {
+      replace: { id: replace.id, updated_at: replace.updated_at },
+    }),
+    ...(rename && { rename: { id: rename.id, updated_at: rename.updated_at } }),
+  };
+}
+
 export function SaveCommandButton({
   onProblems,
   onSaved,
@@ -58,13 +71,17 @@ export function SaveCommandButton({
   const own = saved && !saved.built_in ? saved : null;
   const complete = Object.keys(runFormProblems(state.form)).length === 0;
 
-  function request(name: string, target: SavedFor) {
+  function request(
+    name: string,
+    target: SavedFor,
+    replace?: CommandTemplateRecord,
+  ) {
     return saveCommandRequest({
       forceUnprivileged: state.force && needOfForm(state.form) !== "any",
       maxTimeoutSecs: chosenTimeLimit(state.timeLimitSecs),
       name,
       operation: buildOperation(state.form),
-      scope: scopeOf(target, own ?? undefined),
+      scope: scopeOf(target, replace ?? own ?? undefined),
     });
   }
 
@@ -77,10 +94,11 @@ export function SaveCommandButton({
     setTask({
       itself: null,
       name: saved ? copyName(saved.name, names) : "",
-      save: async (name, target) => {
-        const command = await dashboard.upsertCommandTemplate(
-          request(name, target),
-        );
+      save: async (name, target, replace) => {
+        const command = await dashboard.upsertCommandTemplate({
+          ...request(name, target, replace),
+          review: commandReview(replace),
+        });
         toast({ title: `Saved "${command.name}"` });
         onSaved(command);
       },
@@ -96,9 +114,11 @@ export function SaveCommandButton({
     }
     setSaving(true);
     try {
-      await dashboard.upsertCommandTemplate(
-        request(command.name, savedFor(command)),
-      );
+      const updated = await dashboard.upsertCommandTemplate({
+        ...request(command.name, savedFor(command)),
+        review: commandReview(command),
+      });
+      onSaved(updated);
       toast({ title: `Saved "${command.name}"` });
     } catch (error) {
       toast({
@@ -199,39 +219,39 @@ export function SavedCommands({
   onUse: (command: CommandTemplateRecord) => void;
   open: boolean;
 }) {
-  const { dashboard } = useConsole();
-  const [query, setQuery] = useState("");
+  const { dashboard, permissions } = useConsole();
+  const library = useCommandLibrary(open && permissions.readTemplates);
+  const { query, setQuery } = library;
   const [task, setTask] = useState<SaveCommandTask | null>(null);
   const [scheduling, setScheduling] = useState<CommandTemplateRecord | null>(
     null,
   );
-  const { commandTemplates: commands } = dashboard;
-  const words = query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
   const shown = useMemo(
-    () =>
-      commands
-        .filter((command) => {
-          const text = `${command.name} ${operationTitle(command.operation)} ${command.scope_value ?? ""}`;
-          return words.every((word) => text.toLocaleLowerCase().includes(word));
-        })
-        .sort(byOwnThenName),
-    // `words` is derived from the query on every render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [commands, query],
+    () => [...library.commands].sort(byOwnThenName),
+    [library.commands],
   );
-  const loading = dashboard.jobsLoading && commands.length === 0;
+  const loading =
+    dashboard.jobSourcesLoading(["commandTemplates"]) &&
+    !dashboard.commandTemplates.length;
+  const error = dashboard.jobSourcesError(["commandTemplates"]);
+  if (!permissions.readTemplates)
+    return open && dashboard.operator ? (
+      <Sheet onClose={onClose} open size="lg" title="Saved commands">
+        <Empty title="Your account cannot read saved commands" />
+      </Sheet>
+    ) : null;
   return (
     <>
       <Sheet onClose={onClose} open={open} size="lg" title="Saved commands">
         <div className="savedCommands">
-          {commands.length > 0 && (
+          {(dashboard.commandTemplates.length > 0 || query) && (
             <SearchInput
               label="Find a saved command"
               onChange={setQuery}
               value={query}
             />
           )}
-          {dashboard.jobsError && (
+          {error && (
             <Notice
               action={
                 <Button
@@ -243,10 +263,22 @@ export function SavedCommands({
               }
               tone="bad"
             >
-              {dashboard.jobsError}
+              {error}
             </Notice>
           )}
-          {loading ? (
+          {library.error && (
+            <Notice
+              tone="bad"
+              action={
+                <Button onClick={library.loadMore} size="sm">
+                  Try again
+                </Button>
+              }
+            >
+              {library.error}
+            </Notice>
+          )}
+          {loading || (library.pending && !shown.length) ? (
             <LoadingRows label="Loading saved commands" />
           ) : shown.length > 0 ? (
             <ul>
@@ -260,7 +292,7 @@ export function SavedCommands({
                 />
               ))}
             </ul>
-          ) : commands.length > 0 ? (
+          ) : library.error ? null : query ? (
             <Empty
               actions={
                 <Button onClick={() => setQuery("")}>Clear search</Button>
@@ -269,16 +301,16 @@ export function SavedCommands({
               title={`Nothing matches "${query.trim()}"`}
             />
           ) : (
-            !dashboard.jobsError && (
+            !error && (
               <Empty icon={Bookmark} title="No saved commands yet">
                 Enter a command and choose Save to keep it here.
               </Empty>
             )
           )}
-          {dashboard.commandTemplatesTruncated && (
-            <p className="muted">
-              The first {commands.length} are shown. Older ones are not listed.
-            </p>
+          {library.more && !library.error && (
+            <Button busy={library.pending} onClick={library.loadMore}>
+              Load more saved commands
+            </Button>
           )}
         </div>
       </Sheet>
@@ -288,6 +320,7 @@ export function SavedCommands({
           initial={{
             name: scheduling.name,
             templateId: scheduling.id,
+            template: scheduling,
             servers: savedForExpression(scheduling),
             timeLimitSecs: savedSettings(scheduling).maxTimeoutSecs,
             what: "template",
@@ -327,7 +360,7 @@ function SavedRow({
   onTask: (task: SaveCommandTask) => void;
   onUse: (command: CommandTemplateRecord) => void;
 }) {
-  const { dashboard } = useConsole();
+  const { dashboard, permissions } = useConsole();
   const { go } = useNavigation();
   const { name: serverName } = useServers();
   const confirm = useConfirm();
@@ -336,24 +369,27 @@ function SavedRow({
   const page = usable ? null : ownPage(command.operation.type);
 
   /** The same operation and settings under another name or for others. */
-  const requestFor = (name: string, scope: SavedFor) =>
+  const requestFor = (
+    name: string,
+    scope: SavedFor,
+    replace?: CommandTemplateRecord,
+  ) =>
     saveCommandRequest({
       ...savedSettings(command),
       name,
       operation: command.operation,
-      scope: scopeOf(scope, command),
+      scope: scopeOf(scope, replace ?? command),
     });
 
   function rename() {
     onTask({
       itself: command,
       name: command.name,
-      save: async (name, scope) => {
-        const renamed = await dashboard.upsertCommandTemplate(
-          requestFor(name, scope),
-        );
-        // The API knows a command by name and scope, so this made a second one.
-        if (renamed.id !== command.id) await remove(command);
+      save: async (name, scope, replace) => {
+        const renamed = await dashboard.upsertCommandTemplate({
+          ...requestFor(name, scope, replace),
+          review: commandReview(replace, command),
+        });
         toast({ title: `Renamed to "${renamed.name}"` });
       },
       target,
@@ -366,8 +402,11 @@ function SavedRow({
     onTask({
       itself: null,
       name: copyName(command.name, names),
-      save: async (name, scope) => {
-        await dashboard.upsertCommandTemplate(requestFor(name, scope));
+      save: async (name, scope, replace) => {
+        await dashboard.upsertCommandTemplate({
+          ...requestFor(name, scope, replace),
+          review: commandReview(replace),
+        });
         toast({ title: `Saved "${name}"` });
       },
       target,
@@ -375,10 +414,11 @@ function SavedRow({
     });
   }
 
-  function remove({ id, name }: CommandTemplateRecord) {
+  function remove({ id, name, updated_at }: CommandTemplateRecord) {
     return dashboard.deleteCommandTemplate(id, {
       confirmed: true,
       reviewed_name: name,
+      reviewed_updated_at: updated_at,
     });
   }
 
@@ -423,27 +463,37 @@ function SavedRow({
           </small>
         )}
       </button>
-      <Menu
-        items={[
-          !NEVER_SCHEDULED.has(command.operation.type) && {
-            description: "Run it at set times or on an alert",
-            label: "Schedule",
-            onSelect: () => onSchedule(command),
-          },
-          !command.built_in && { label: "Rename", onSelect: rename },
-          { label: "Duplicate", onSelect: duplicate },
-          !command.built_in && {
-            label: "Delete",
-            onSelect: askToDelete,
-            separatorBefore: true,
-            tone: "danger",
-          },
-        ]}
-        label={`Actions for ${command.name}`}
-        trigger={
-          <IconButton icon={Ellipsis} label={`Actions for ${command.name}`} />
-        }
-      />
+      {(permissions.manageTemplates ||
+        (permissions.manageSchedules &&
+          !NEVER_SCHEDULED.has(command.operation.type))) && (
+        <Menu
+          items={[
+            permissions.manageSchedules &&
+              !NEVER_SCHEDULED.has(command.operation.type) && {
+                description: "Run it at set times or on an alert",
+                label: "Schedule",
+                onSelect: () => onSchedule(command),
+              },
+            permissions.manageTemplates &&
+              !command.built_in && { label: "Rename", onSelect: rename },
+            permissions.manageTemplates && {
+              label: "Duplicate",
+              onSelect: duplicate,
+            },
+            permissions.manageTemplates &&
+              !command.built_in && {
+                label: "Delete",
+                onSelect: askToDelete,
+                separatorBefore: true,
+                tone: "danger",
+              },
+          ]}
+          label={`Actions for ${command.name}`}
+          trigger={
+            <IconButton icon={Ellipsis} label={`Actions for ${command.name}`} />
+          }
+        />
+      )}
     </li>
   );
 }

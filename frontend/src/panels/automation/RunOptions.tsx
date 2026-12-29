@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { durationText } from "../../jobLabels";
 import {
   NEVER_PAUSE,
@@ -44,10 +44,6 @@ export function RunOptionsField({
   trigger: ScheduleTriggerKind;
 }) {
   const pauses = options.maxFailures !== NEVER_PAUSE;
-  // A time limit is meant in minutes, unless a saved one needs seconds.
-  const [limitUnit] = useState<"minutes" | "seconds">(() =>
-    (timeLimit?.value ?? 0) % 60 === 0 ? "minutes" : "seconds",
-  );
   return (
     <Disclosure
       label="More options"
@@ -144,7 +140,7 @@ export function RunOptionsField({
             optional
           >
             <DurationInput
-              minUnit={limitUnit}
+              emptyUnit="minutes"
               onChange={timeLimit.onChange}
               value={timeLimit.value}
             />

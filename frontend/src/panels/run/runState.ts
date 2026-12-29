@@ -22,7 +22,7 @@ export type RunState = {
   force: boolean;
   form: RunForm;
   /** The saved command it was loaded from, if any. */
-  savedId: string | null;
+  saved: CommandTemplateRecord | null;
   /** Selector expression; empty means nothing has been chosen. */
   servers: string;
   fixedClientIds?: readonly string[];
@@ -41,7 +41,7 @@ export function newRun(
   return {
     force: false,
     form: { ...emptyRunForm(), kind },
-    savedId: null,
+    saved: null,
     servers,
     staged: false,
     stages: DEFAULT_STAGES,
@@ -57,7 +57,7 @@ export function withKind(state: RunState, kind: RunKind): RunState {
     ...state,
     force: false,
     form: { ...state.form, kind },
-    savedId: null,
+    saved: null,
     staged: false,
     stages: DEFAULT_STAGES,
     timeLimitSecs: usualTimeLimit(kind),
@@ -77,7 +77,7 @@ export function withSavedCommand(
     ...state,
     force: settings.forceUnprivileged,
     form,
-    savedId: saved.id,
+    saved,
     staged: false,
     stages: DEFAULT_STAGES,
     // A command for any server leaves the servers to the person.
@@ -127,7 +127,7 @@ export function withPreset(
       ...state,
       force: false,
       form,
-      savedId: null,
+      saved: null,
       timeLimitSecs: usualTimeLimit(form.kind),
       suggestedLimit: true,
     };

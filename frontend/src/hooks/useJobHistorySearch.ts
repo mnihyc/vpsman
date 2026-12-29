@@ -3,6 +3,7 @@ import { apiGet, apiPost, ApiResponseError, LatestReadConsumer } from "../api";
 import type { AuthSession } from "../authSession";
 import type { ConsoleDataGridRemote, ConsoleDataGridRemoteRequest } from "../components/ConsoleDataGrid";
 import type { SearchCompletion } from "../components/SearchExpressionInput";
+import { SEARCH_TYPING_DELAY_MS } from "../constants";
 import {
   JOB_SEARCH_HELP, jobSearchCompletion, lookupKey,
   type JobSearchField, type JobSearchPage, type JobSearchValue, type JobRolloutSummary,
@@ -12,9 +13,6 @@ import { useJobTargets } from "./useJobTargets";
 import { parseSearchExpression } from "../searchExpression";
 import type { JobDetailsInvalidationSignal, JobHistoryRecord } from "../types";
 
-// Wait for a short typing pause, not one SQL query per keystroke. Paging,
-// Refresh and live invalidations use the existing immediate read consumer.
-const SEARCH_TYPING_DELAY_MS = 200;
 const EMPTY_ROWS: JobHistoryRecord[] = [];
 const EMPTY_STAGES: ReadonlyMap<string, JobRolloutSummary> = new Map();
 

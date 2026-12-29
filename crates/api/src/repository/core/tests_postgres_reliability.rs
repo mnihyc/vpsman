@@ -1,5 +1,7 @@
 #[path = "tests_postgres_agent_restart.rs"]
 mod agent_restart;
+#[path = "tests_postgres_command_library.rs"]
+mod command_library;
 #[path = "tests_postgres_directional_ospf.rs"]
 mod directional_ospf;
 #[path = "tests_postgres_evidence.rs"]
@@ -13135,6 +13137,7 @@ async fn postgres_audited_mutations_roll_back_when_audit_insert_fails() {
         .repo
         .upsert_command_template(
             &UpsertCommandTemplateRequest {
+                review: None,
                 name: "atomic-command".to_string(),
                 scope_kind: "global".to_string(),
                 scope_value: None,
@@ -13356,6 +13359,7 @@ async fn postgres_audited_mutations_roll_back_when_audit_insert_fails() {
         db.repo
             .upsert_command_template(
                 &UpsertCommandTemplateRequest {
+                    review: None,
                     name: "atomic-command".to_string(),
                     scope_kind: "global".to_string(),
                     scope_value: None,
@@ -13386,7 +13390,7 @@ async fn postgres_audited_mutations_roll_back_when_audit_insert_fails() {
     set_rejected_audit_action(&db.pool, "command_template.deleted").await;
     assert_forced_audit_failure(
         db.repo
-            .delete_command_template(command_template.id, &command_template.name, &operator)
+            .delete_command_template(command_template.id, &command_template.name, None, &operator)
             .await,
     );
     assert!(sqlx::query_scalar::<_, bool>(

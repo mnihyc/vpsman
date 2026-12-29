@@ -123,8 +123,9 @@ export function RunPage() {
       : showProblems && resolving === "none"
         ? "Choose servers"
         : null;
-  const saved =
-    commandTemplates.find(({ id }) => id === state.savedId) ?? null;
+  // Hold the version the operator actually loaded. A background refresh or
+  // a command leaving the first page must not change the edit's destination.
+  const saved = state.saved;
   const reads = onlyReads(form) && !state.staged;
   const limit = displayedTimeLimit(state);
 
@@ -221,15 +222,15 @@ export function RunPage() {
   return (
     <>
     <PageActions>
-      <Button icon={Bookmark} onClick={() => setTab("saved")}>
+      {permissions.readTemplates && <Button icon={Bookmark} onClick={() => setTab("saved")}>
         Saved commands
-      </Button>
-      <SaveCommandButton
+      </Button>}
+      {permissions.manageTemplates && <SaveCommandButton
         onProblems={() => setShowProblems(true)}
-        onSaved={(command) => change({ savedId: command.id })}
+        onSaved={(command) => change({ saved: command })}
         saved={saved}
         state={state}
-      />
+      />}
     </PageActions>
     <form
       aria-label="Run"
@@ -296,7 +297,7 @@ export function RunPage() {
                 <IconButton
                   icon={X}
                   label="Stop using the saved command"
-                  onClick={() => change({ savedId: null })}
+                  onClick={() => change({ saved: null })}
                   size="sm"
                 />
               </span>
@@ -308,7 +309,7 @@ export function RunPage() {
             onChange={(next) => change({ form: next })}
             problems={problems}
           />
-          {empty && !saved && (
+          {empty && !saved && permissions.readTemplates && (
             <SavedCommandPicks
               onShowAll={() => setTab("saved")}
               onUse={loadSaved}

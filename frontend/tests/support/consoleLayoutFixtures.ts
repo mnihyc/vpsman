@@ -4218,6 +4218,7 @@ export async function installConsoleApiMock(
     /** Output, stored request and servers of single jobs, by job id. */
     jobOutputsOverride?: Record<string, FixtureJobOutput[]>;
     jobRequestsOverride?: Record<string, { operation: unknown }>;
+    commandTemplatesOverride?: typeof commandTemplates;
     jobTargetsOverride?: Record<string, JobTargetRecord[]>;
     jobRolloutsOverride?: JobRolloutRecord[];
     jobsOverride?: JobHistoryRecord[];
@@ -10872,12 +10873,24 @@ export async function installConsoleApiMock(
           return jsonResponse(jobsFixture);
         }
         if (pathname === "/api/v1/command-templates" && method === "GET") {
-          return jsonResponse(commandTemplatesFixture);
+          return jsonResponse(commandTemplatesFixture.slice(0,200));
+        }
+        if (pathname === "/api/v1/command-templates/search" && method === "POST") {
+          const { q = "", offset = 0, limit, name, scope_kind, scope_value } =
+            await readJsonBody(input, init) as {
+              q?: string; offset?: number; limit: number; name?: string; scope_kind?: string; scope_value?: string;
+            };
+          const matches = commandTemplatesFixture.filter((item) =>
+            (!name || item.name === name) && (!scope_kind || item.scope_kind === scope_kind) &&
+            (!scope_value || item.scope_value === scope_value) &&
+            q.toLowerCase().split(/\s+/).every(word => JSON.stringify(item).toLowerCase().includes(word)));
+          return jsonResponse(matches.slice(offset, offset + limit));
         }
         if (pathname === "/api/v1/command-templates" && method === "POST") {
           const body = await readJsonBody(input, init);
           requests.commandTemplates.push(body);
           const request = body as {
+            review?: { rename?: { id: string };replace?: {id:string} };
             display_group?: string | null;
             defaults?: Record<string, unknown> | null;
             name?: string;
@@ -10893,7 +10906,7 @@ export async function installConsoleApiMock(
             created_at: "2026-06-02T10:04:00Z",
             defaults: request.defaults ?? {},
             display_group: request.display_group ?? "shell",
-            id: "47474747-5656-4789-8abc-defdefdefdef",
+            id: request.review?.rename?.id ?? request.review?.replace?.id ?? "47474747-5656-4789-8abc-defdefdefdef",
             name: request.name ?? "saved-template",
             operation: request.operation ?? {
               argv: ["uptime"],
@@ -14042,7 +14055,7 @@ export async function installConsoleApiMock(
         options.runtimeConfigWorkspaceRefreshFailureAfterApply ?? false,
       runtimeConfigPatchGeneratorsFixture: runtimeConfigPatchGenerators,
       jobCommandTypeByOperationTypeFixture: JOB_COMMAND_TYPE_BY_OPERATION_TYPE,
-      commandTemplatesFixture: commandTemplates,
+      commandTemplatesFixture: options.commandTemplatesOverride ?? commandTemplates,
       clientKeyRevocationsFixture: clientKeyRevocations,
       keyLifecycleReportFixture: keyLifecycleReport,
       fleetAlertNotificationChannelsFixture:

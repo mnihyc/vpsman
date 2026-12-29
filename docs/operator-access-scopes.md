@@ -36,7 +36,7 @@ role receives the scopes needed for normal daily operation. The default
 - `terminal:read`: terminal session records and retained PTY replay bytes.
 - `integrations:read`: webhook rules, webhook dry runs, webhook deliveries,
   alert notification channels, and alert notification deliveries.
-- `templates:read`: built-in and user-defined command templates and their operation payloads.
+- `templates:read`: browse and search built-in and user-defined command templates and read their operation payloads. Run also accepts one-off commands without library access.
 - `schedules:read`: saved schedule definitions, target snapshots, timing, and
   recurring operation payloads.
 - `config:read`: configuration preset definitions, the typed per-VPS desired

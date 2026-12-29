@@ -939,6 +939,7 @@ const DURATION_UNITS = [
 /** A length of time as number and unit. The value is always in seconds. */
 export function DurationInput({
   disabled,
+  emptyUnit,
   id,
   label,
   maxUnit = "days",
@@ -953,6 +954,8 @@ export function DurationInput({
   id?: string;
   /** Accessible name when no Field label points at the input. */
   label?: string;
+  /** Suggested unit when unset. All permitted units remain available. */
+  emptyUnit?: (typeof DURATION_UNITS)[number]["label"];
   maxUnit?: (typeof DURATION_UNITS)[number]["label"];
   minUnit?: (typeof DURATION_UNITS)[number]["label"];
   onChange: (seconds: number | null) => void;
@@ -962,12 +965,29 @@ export function DurationInput({
     DURATION_UNITS.findIndex((unit) => unit.label === minUnit),
     DURATION_UNITS.findIndex((unit) => unit.label === maxUnit) + 1,
   );
-  const [unit, setUnit] = useState(() => largestExactUnit(value, units));
+  // Keep the unit steady while typing, even when e.g. 60 seconds happens to
+  // be one minute. A different saved value needs a unit that expresses it exactly.
+  const [edit, setEdit] = useState<{
+    value: number | null;
+    unit: (typeof DURATION_UNITS)[number];
+  } | null>(null);
+  const unit =
+    edit?.value === value && units.includes(edit.unit)
+      ? edit.unit
+      : value === null
+        ? (units.find((item) => item.label === emptyUnit) ?? units[0])
+        : largestExactUnit(value, units);
   const seconds = unit.seconds;
-  const shown =
-    value === null ? "" : String(Math.round((value / seconds) * 100) / 100);
+  const shown = value === null ? "" : String(value / seconds);
+  function change(next: number | null, chosen = unit) {
+    setEdit({ value: next, unit: chosen });
+    onChange(next);
+  }
   return (
-    <span className="inputShell durationInput" data-invalid={rest["aria-invalid"] || undefined}>
+    <span
+      className="inputShell durationInput"
+      data-invalid={rest["aria-invalid"] || undefined}
+    >
       <input
         {...rest}
         aria-label={label}
@@ -977,7 +997,7 @@ export function DurationInput({
         min={0}
         onChange={(event) => {
           const amount = Number(event.target.value);
-          onChange(
+          change(
             event.target.value.trim() === "" || !Number.isFinite(amount)
               ? null
               : Math.round(amount * seconds),
@@ -993,8 +1013,8 @@ export function DurationInput({
         onChange={(event) => {
           const next = units.find((item) => item.label === event.target.value);
           if (!next) return;
-          setUnit(next);
-          if (value !== null) onChange(Math.round((value / seconds) * next.seconds));
+          if (value === null) setEdit({ value, unit: next });
+          else change(Math.round((value / seconds) * next.seconds), next);
         }}
         value={unit.label}
       >

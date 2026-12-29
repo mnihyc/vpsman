@@ -5,6 +5,7 @@ import type {
   ConsoleDataGridRemoteRequest,
 } from "../components/ConsoleDataGrid";
 import { useConsole } from "../console/ConsoleContext";
+import { SEARCH_TYPING_DELAY_MS } from "../constants";
 import { errorText } from "../errorText";
 import { jobSearchCompletion, type JobSearchField } from "../jobHistorySearch";
 import { composeJobQuery } from "../panels/jobs/jobQuery";
@@ -13,7 +14,6 @@ import { useSteadyRefresh } from "./useSteadyRefresh";
 type Page<T> = { rows: T[]; total: number; fields: JobSearchField[] };
 
 const NO_HINTS = new Map();
-const SEARCH_DELAY_MS = 200; // Same keyboard debounce as the job search.
 
 /** Filter and sort before taking a page. A late answer from another account,
  * tab, filter or server selection cannot replace the requested records. */
@@ -108,7 +108,7 @@ export function useEvidenceSearch<T>(
           if (!controller.signal.aborted) setLoading(false);
         }
       },
-      request?.query ? SEARCH_DELAY_MS : 0,
+      request?.query ? SEARCH_TYPING_DELAY_MS : 0,
     );
     return () => {
       window.clearTimeout(timer);

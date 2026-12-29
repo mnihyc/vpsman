@@ -17,9 +17,13 @@ pub(crate) struct CommandTemplateView {
     pub(crate) updated_at: String,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub(crate) struct CommandTemplateQuery {
     pub(crate) limit: Option<i64>,
+    pub(crate) offset: Option<i64>,
+    pub(crate) q: Option<String>,
+    pub(crate) name: Option<String>,
+    pub(crate) id: Option<Uuid>,
     pub(crate) scope_kind: Option<String>,
     pub(crate) scope_value: Option<String>,
     pub(crate) command_type: Option<String>,
@@ -28,7 +32,25 @@ pub(crate) struct CommandTemplateQuery {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(crate) struct CommandTemplateRevision {
+    pub(crate) id: Uuid,
+    pub(crate) updated_at: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CommandTemplateReview {
+    /// Move this record without changing its saved operation or defaults.
+    pub(crate) rename: Option<CommandTemplateRevision>,
+    /// None means the operator saw no other record at the destination.
+    pub(crate) replace: Option<CommandTemplateRevision>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct UpsertCommandTemplateRequest {
+    /// Older clients deliberately upsert by name and scope.
+    pub(crate) review: Option<CommandTemplateReview>,
     pub(crate) name: String,
     pub(crate) scope_kind: String,
     #[serde(default)]
@@ -48,6 +70,7 @@ pub(crate) struct DeleteCommandTemplateRequest {
     #[serde(default)]
     pub(crate) confirmed: bool,
     pub(crate) reviewed_name: String,
+    pub(crate) reviewed_updated_at: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]

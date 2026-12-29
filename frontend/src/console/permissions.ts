@@ -21,6 +21,8 @@ export type Permissions = {
   /** Output, approvals and delivery order. Fleet readers can still inspect target status. */
   readJobDetails: boolean;
   readSchedules: boolean;
+  readTemplates: boolean;
+  manageTemplates: boolean;
   /** Run commands and other jobs on servers. */
   runJobs: boolean;
 };
@@ -51,6 +53,8 @@ export function permissionsOf(operator: OperatorView | null): Permissions {
     manageSchedules: operates && may("schedules:write"),
     readJobDetails: may("jobs:read"),
     readSchedules: may("schedules:read"),
+    readTemplates: may("templates:read"),
+    manageTemplates: operates && may("templates:write"),
     runJobs: operates && may("jobs:write"),
   };
 }

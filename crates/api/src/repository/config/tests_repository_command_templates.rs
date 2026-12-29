@@ -2,6 +2,7 @@ use super::*;
 
 fn shell_template_request(name: &str, scope_kind: &str) -> UpsertCommandTemplateRequest {
     UpsertCommandTemplateRequest {
+        review: None,
         name: name.to_string(),
         scope_kind: scope_kind.to_string(),
         scope_value: None,

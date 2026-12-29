@@ -13,8 +13,8 @@ use vpsman_common::{
 use crate::{
     model::{AuthContext, JobOutputView},
     model_command_templates::{
-        CommandTemplateView, JobOutputComparisonGroupView, JobOutputComparisonRowView,
-        JobOutputComparisonView, UpsertCommandTemplateRequest,
+        CommandTemplateQuery, CommandTemplateView, JobOutputComparisonGroupView,
+        JobOutputComparisonRowView, JobOutputComparisonView, UpsertCommandTemplateRequest,
     },
     object_store::BackupObjectStore,
     repository::Repository,
@@ -26,65 +26,91 @@ const OUTPUT_COMPARISON_PREVIEW_BYTES: usize = 2048;
 impl Repository {
     pub(crate) async fn list_command_templates(
         &self,
-        limit: i64,
-        scope_kind: Option<&str>,
-        scope_value: Option<&str>,
-        command_type: Option<&str>,
-        display_group: Option<&str>,
+        query: &CommandTemplateQuery,
     ) -> Result<Vec<CommandTemplateView>> {
-        let limit = limit.clamp(1, 200);
+        let limit = crate::util::limit_or_default(query.limit).min(200);
+        let offset = query.offset.unwrap_or_default().max(0);
+        let words = query
+            .q
+            .as_deref()
+            .unwrap_or_default()
+            .split_whitespace()
+            .map(str::to_lowercase)
+            .collect::<Vec<_>>();
         let mut builtins = builtin_command_templates()
             .into_iter()
             .filter(|row| {
-                command_template_matches_filters(
-                    row,
-                    scope_kind,
-                    scope_value,
-                    command_type,
-                    display_group,
+                query.id.is_none_or(|id| id == row.id)
+                    && query.name.as_ref().is_none_or(|name| name == &row.name)
+                    && command_template_matches_filters(
+                        row,
+                        query.scope_kind.as_deref(),
+                        query.scope_value.as_deref(),
+                        query.command_type.as_deref(),
+                        query.display_group.as_deref(),
+                    )
+            })
+            .filter(|row| {
+                let text = format!(
+                    "{} {} {} {} {} {} {}",
+                    row.id,
+                    row.name,
+                    row.scope_kind,
+                    row.scope_value.as_deref().unwrap_or_default(),
+                    row.command_type,
+                    row.display_group.as_deref().unwrap_or_default(),
+                    row.operation
                 )
+                .to_lowercase();
+                words.iter().all(|word| text.contains(word))
             })
             .collect::<Vec<_>>();
-        let mut user_rows = match self {
-            Self::Postgres(pool) => {
-                let rows = sqlx::query(
-                    r#"
-                    SELECT
-                        id,
-                        name,
-                        scope_kind,
-                        scope_value,
-                        command_type,
-                        display_group,
-                        operation,
-                        defaults,
-                        actor_id,
-                        created_at::text AS created_at,
-                        updated_at::text AS updated_at
-                    FROM command_templates
-                    WHERE ($2::text IS NULL OR scope_kind = $2)
-                      AND ($3::text IS NULL OR scope_value = $3)
-                      AND ($4::text IS NULL OR command_type = $4)
-                      AND ($5::text IS NULL OR display_group = $5)
-                    ORDER BY updated_at DESC, name ASC
-                    LIMIT $1
-                    "#,
-                )
-                .bind(limit)
-                .bind(scope_kind)
-                .bind(scope_value)
-                .bind(command_type)
-                .bind(display_group)
-                .fetch_all(pool)
-                .await?;
-                rows.into_iter()
-                    .map(command_template_from_row)
-                    .collect::<std::result::Result<Vec<_>, sqlx::Error>>()
-                    .map_err(anyhow::Error::from)?
-            }
-        };
-        builtins.append(&mut user_rows);
-        Ok(builtins.into_iter().take(limit as usize).collect())
+        // The built-ins occupy the front of the same pagination sequence.
+        let skip = offset.min(builtins.len() as i64);
+        builtins.drain(..skip as usize);
+        builtins.truncate(limit as usize);
+        let remaining = limit - builtins.len() as i64;
+        if remaining == 0 {
+            return Ok(builtins);
+        }
+        let Self::Postgres(pool) = self;
+        let rows = sqlx::query(
+            r#"
+            SELECT id,name,scope_kind,scope_value,command_type,display_group,operation,
+                   defaults,actor_id,created_at::text AS created_at,updated_at::text AS updated_at
+            FROM command_templates
+            WHERE ($1::text IS NULL OR scope_kind = $1)
+              AND ($2::text IS NULL OR scope_value = $2)
+              AND ($3::text IS NULL OR command_type = $3)
+              AND ($4::text IS NULL OR display_group = $4)
+              AND ($5::uuid IS NULL OR id = $5)
+              AND ($7::text IS NULL OR name = $7)
+              AND NOT EXISTS (
+                 SELECT 1 FROM unnest($6::text[]) AS terms(word)
+                 WHERE strpos(lower(concat_ws(' ', id, name, scope_kind, scope_value, command_type,
+                    display_group, operation->>'argv', operation->>'script', operation->>'name',
+                    operation->>'path', operation->>'paths', operation->>'service',
+                    operation->'plan'->>'name')), terms.word) = 0
+              )
+            ORDER BY command_templates.updated_at DESC, name ASC, id ASC
+            LIMIT $8 OFFSET $9
+            "#,
+        )
+        .bind(&query.scope_kind)
+        .bind(&query.scope_value)
+        .bind(&query.command_type)
+        .bind(&query.display_group)
+        .bind(query.id)
+        .bind(&words)
+        .bind(&query.name)
+        .bind(remaining)
+        .bind(offset - skip)
+        .fetch_all(pool)
+        .await?;
+        for row in rows {
+            builtins.push(command_template_from_row(row)?);
+        }
+        Ok(builtins)
     }
 
     pub(crate) async fn upsert_command_template(
@@ -104,23 +130,87 @@ impl Repository {
         match self {
             Self::Postgres(pool) => {
                 let mut tx = pool.begin().await?;
-                let existing_id = sqlx::query_scalar::<_, Uuid>(
+                let rename = request
+                    .review
+                    .as_ref()
+                    .and_then(|review| review.rename.as_ref());
+                // Lock both names in a stable order. A move onto an existing
+                // command can replace only the exact destination reviewed.
+                let current = sqlx::query(
                     r#"
-                    SELECT id
+                    SELECT id,name,scope_kind,scope_value,command_type,display_group,
+                           operation,defaults,actor_id,created_at::text AS created_at,
+                           updated_at::text AS updated_at
                     FROM command_templates
-                    WHERE name = $1
-                      AND scope_kind = $2
-                      AND (
-                        ($2 = 'global' AND scope_value IS NULL)
-                        OR ($2 <> 'global' AND scope_value = $3)
-                      )
+                    WHERE (name = $1 AND scope_kind = $2 AND scope_value IS NOT DISTINCT FROM $3)
+                        OR id = $4
+                    ORDER BY id FOR UPDATE
                     "#,
                 )
                 .bind(&request.name)
                 .bind(&request.scope_kind)
                 .bind(&request.scope_value)
-                .fetch_optional(&mut *tx)
-                .await?;
+                .bind(rename.map(|r| r.id))
+                .fetch_all(&mut *tx)
+                .await?
+                .into_iter()
+                .map(command_template_from_row)
+                .collect::<Result<Vec<_>, _>>()?;
+                let destination = current
+                    .iter()
+                    .find(|row| rename.is_none_or(|from| from.id != row.id));
+                if let Some(review) = &request.review {
+                    ensure!(
+                        review.replace.as_ref().map(|r| (r.id, &r.updated_at))
+                            == destination.map(|r| (r.id, &r.updated_at)),
+                        "command_template_review_stale"
+                    );
+                }
+                if let Some(from) = rename {
+                    ensure!(
+                        current
+                            .iter()
+                            .any(|r| r.id == from.id && r.updated_at == from.updated_at),
+                        "command_template_review_stale"
+                    );
+                    if let Some(previous) = destination {
+                        sqlx::query("DELETE FROM command_templates WHERE id=$1")
+                            .bind(previous.id)
+                            .execute(&mut *tx)
+                            .await?;
+                        insert_command_template_audit_in_tx(
+                            &mut tx,
+                            previous,
+                            operator,
+                            "command_template.deleted",
+                        )
+                        .await?;
+                    }
+                    // Changing a name or scope cannot rewrite even a single
+                    // argument, default or file in the existing operation.
+                    let row = sqlx::query(
+                        r#"
+                        UPDATE command_templates
+                        SET name=$2, scope_kind=$3, scope_value=$4, actor_id=$5, updated_at=now()
+                        WHERE id=$1
+                        RETURNING id,name,scope_kind,scope_value,command_type,display_group,
+                                  operation,defaults,actor_id,created_at::text AS created_at,updated_at::text AS updated_at
+                        "#,
+                    )
+                    .bind(from.id).bind(&request.name).bind(&request.scope_kind).bind(&request.scope_value)
+                    .bind(operator.operator.id).fetch_one(&mut *tx).await?;
+                    let view = command_template_from_row(row)?;
+                    insert_command_template_audit_in_tx(
+                        &mut tx,
+                        &view,
+                        operator,
+                        "command_template.renamed",
+                    )
+                    .await?;
+                    tx.commit().await?;
+                    return Ok(view);
+                }
+                let existing_id = destination.map(|r| r.id);
                 let row = if let Some(existing_id) = existing_id {
                     sqlx::query(
                         r#"
@@ -213,6 +303,7 @@ impl Repository {
         &self,
         template_id: Uuid,
         reviewed_name: &str,
+        reviewed_updated_at: Option<&str>,
         operator: &AuthContext,
     ) -> Result<Option<CommandTemplateView>> {
         ensure!(
@@ -222,17 +313,18 @@ impl Repository {
         match self {
             Self::Postgres(pool) => {
                 let mut tx = pool.begin().await?;
-                let current_name = sqlx::query_scalar::<_, String>(
-                    "SELECT name FROM command_templates WHERE id = $1 FOR UPDATE",
+                let current_name = sqlx::query_as::<_, (String, String)>(
+                    "SELECT name,updated_at::text FROM command_templates WHERE id = $1 FOR UPDATE",
                 )
                 .bind(template_id)
                 .fetch_optional(&mut *tx)
                 .await?;
-                let Some(current_name) = current_name else {
+                let Some((current_name, updated_at)) = current_name else {
                     return Ok(None);
                 };
                 ensure!(
-                    current_name == reviewed_name.trim(),
+                    current_name == reviewed_name.trim()
+                        && reviewed_updated_at.is_none_or(|seen| seen == updated_at),
                     "command_template_delete_review_stale"
                 );
                 let row = sqlx::query(

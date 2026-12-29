@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { requestCount } from "./support/runHelpers";
 import { installConsoleApiMock } from "./support/consoleLayoutFixtures";
 import {
   openConsoleSubpage,
@@ -75,30 +76,31 @@ test("initial Home hydrates from one request and navigation loads owned data", a
 
   await clearTrackedRequests(page);
   await openConsoleSubpage(page, "Jobs", "History");
-  // The list loads what it shows, not what other pages about jobs show.
+  // Stage summaries travel with each page. The badge reads only the totals.
   await expect
     .poll(() => trackedGetPaths(page))
     .toEqual(
-      expect.arrayContaining([
-        "/api/v1/jobs",
-        "/api/v1/job-approvals",
-        "/api/v1/job-rollouts",
-      ]),
+      expect.arrayContaining(["/api/v1/jobs", "/api/v1/jobs/search/fields"]),
     );
+  await expect
+    .poll(() => requestCount(page, "POST", /\/job-approvals\/counts$/))
+    .toBe(1);
   await page.waitForTimeout(300);
+  expect(await requestCount(page, "POST", /\/job-approvals\/search$/)).toBe(0);
   const others =
-    /agent-update-releases|command-templates|file-transfer|process-supervisor|server-jobs|terminal-sessions/;
-  expect((await trackedGetPaths(page)).filter((path) => others.test(path))).toEqual(
-    [],
-  );
+    /job-approvals|job-rollouts|agent-update-releases|command-templates|file-transfer|process-supervisor|server-jobs|terminal-sessions/;
+  expect(
+    (await trackedGetPaths(page)).filter((path) => others.test(path)),
+  ).toEqual([]);
 
   await clearTrackedRequests(page);
   await openConsoleSubpage(page, "System", "Overview");
   await expect
-    .poll(async () =>
-      (await trackedGetPaths(page)).filter(
-        (path) => path === "/api/v1/system/dashboard",
-      ).length,
+    .poll(
+      async () =>
+        (await trackedGetPaths(page)).filter(
+          (path) => path === "/api/v1/system/dashboard",
+        ).length,
     )
     .toBe(1);
 });

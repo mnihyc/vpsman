@@ -1,3 +1,4 @@
+import { permissionsOf } from "../console/permissions";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiGet, isApiUnauthorized } from "../api";
 import {
@@ -1096,6 +1097,17 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     wsState,
   ]);
 
+  // A restored session can arrive before the account. The editor does not
+  // depend on the command library, so wait only for this optional source.
+  const readTemplates = permissionsOf(access.operator).readTemplates;
+  useEffect(() => {
+    if (!apiToken || !documentVisible || !readTemplates) return;
+    if ((activeView === "Jobs" && activeSubpage === "dispatch") ||
+        (activeView === "Automation" && activeSubpage === "schedules")) {
+      void jobs.loadCommandTemplates();
+    }
+  }, [activeView, activeSubpage, apiToken, documentVisible, readTemplates, jobs.loadCommandTemplates]);
+
   useEffect(() => {
     if (!apiToken || !documentVisible) {
       return;
@@ -1144,15 +1156,10 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
         void jobs.loadFileTransferSources();
       }
     } else if (activeView === "Jobs") {
-      if (activeSubpage === "dispatch") {
-        void jobs.loadCommandTemplates();
-      } else {
-        void jobs.loadJobHistory();
-      }
+      if (activeSubpage !== "dispatch") void jobs.loadJobHistory();
     } else if (activeView === "Automation") {
       if (activeSubpage === "schedules") {
         void schedules.loadSchedules();
-        void jobs.loadCommandTemplates();
       } else if (activeSubpage === "agent_updates") {
         void jobs.loadAgentUpdateReleases();
       }
@@ -1240,7 +1247,6 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     inventory.loadRuntimeConfigPatchGenerators,
     jobs.loadFileTransfers,
     jobs.loadAgentUpdateReleases,
-    jobs.loadCommandTemplates,
     jobs.loadFileTransferSources,
     jobs.loadJobHistory,
     jobs.loadProcessSupervisorInventory,

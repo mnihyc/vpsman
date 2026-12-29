@@ -38,7 +38,8 @@ use crate::{
         upload_backup_artifact_session_chunk, MAX_BACKUP_ARTIFACT_UPLOAD_BODY_BYTES,
     },
     routes_command_templates::{
-        delete_command_template, list_command_templates, upsert_command_template,
+        delete_command_template, list_command_templates, search_command_templates,
+        upsert_command_template,
     },
     routes_configuration_presets::{
         apply_configuration_source_override, clone_configuration_preset,
@@ -611,6 +612,10 @@ pub(crate) fn build_router(state: AppState) -> Router {
         .route(
             "/api/v1/server-jobs/artifact-cleanup",
             post(create_artifact_cleanup_job),
+        )
+        .route(
+            "/api/v1/command-templates/search",
+            post(search_command_templates),
         )
         .route(
             "/api/v1/command-templates",

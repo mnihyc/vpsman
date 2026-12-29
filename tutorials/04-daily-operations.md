@@ -48,6 +48,20 @@ PTY enabled/disabled policy, and process-group or direct-child cleanup for a
 VPS. Use one point-in-time target selection to set explicit overrides on
 multiple VPSs. Explicit argv jobs remain the preferred frequent-use path.
 
+### Reusing a command
+
+Use **Run > Save** to keep the operation, its time limit and a suggested
+server or tag. **Saved commands** finds entries by name, command or server
+across the whole collection. A search for several words requires every word.
+**Load more saved commands** also works without a search. Select a command to
+edit or run it, or use its menu to schedule, rename or duplicate it.
+
+**Save changes** edits the version you opened. **Rename** moves that version
+to a new name or scope in one transaction. When **Replace** appears, the exact
+destination is included in the review. If the command or its destination has
+changed, reopen it to compare, or save your work under another name. Existing
+jobs and schedules keep the command they recorded.
+
 ### Target confirmation is the execution boundary
 
 Selectors are resolved before submission. In the browser, open **Run**, enter a
