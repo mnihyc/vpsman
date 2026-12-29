@@ -6,9 +6,10 @@ use axum::{
 
 use crate::{
     error::ApiError,
-    model::{AuditLogView, ListQuery},
+    model::{AuditLogView, JobApprovalView, ListQuery},
     repository_job_search::evidence::{
-        ArtifactAccess, ArtifactEvidence, EvidencePage, EvidenceRequest, TerminalEvidence,
+        ApprovalCounts, ApprovalScope, ArtifactAccess, ArtifactEvidence, EvidencePage,
+        EvidenceRequest, TerminalEvidence,
     },
     repository_job_search::{
         search_fields, JobSearch, JobSearchPage, JobSearchRequest, JobSearchValue,
@@ -121,6 +122,28 @@ pub(crate) async fn job_search_values(
             "Job search hints could not be loaded.",
         ),
     )?))
+}
+
+pub(crate) async fn search_approvals(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<EvidenceRequest>,
+) -> Result<Json<EvidencePage<JobApprovalView>>, ApiError> {
+    state
+        .require_operator_scope(&headers, SCOPE_JOBS_READ)
+        .await?;
+    state.repo.approval_evidence(request).await.map(Json)
+}
+
+pub(crate) async fn approval_counts(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(scope): Json<ApprovalScope>,
+) -> Result<Json<ApprovalCounts>, ApiError> {
+    state
+        .require_operator_scope(&headers, SCOPE_JOBS_READ)
+        .await?;
+    state.repo.approval_counts(scope).await.map(Json)
 }
 
 pub(crate) async fn search_terminals(

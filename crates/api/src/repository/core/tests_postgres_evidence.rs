@@ -533,3 +533,112 @@ async fn postgres_delivery_lookup_and_review_never_widen_the_message_selection()
         .is_none());
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn postgres_approval_evidence_keeps_old_actions_visible_and_exactly_scoped() {
+    let Some(db) = PgReliabilityTestDb::maybe_new().await else {
+        return;
+    };
+    let (operator, headers) = postgres_operator_session(&db.repo, "approval-history").await;
+    sqlx::query(
+        r#"
+        INSERT INTO job_approvals (
+            id,job_id,command_type,selector_expression,target_client_ids,target_count,
+            payload_hash,request_fingerprint,requester_username,requester_role,
+            requested_at,request_reason,status,decided_at,decision_username,decision_reason,job_request
+        )
+        SELECT md5('approval-'||n)::uuid,md5('job-'||n)::uuid,'shell_argv','tag:fleet',
+               CASE WHEN n>300 THEN ARRAY['Edge','secondary'] ELSE ARRAY['edge'] END,
+               CASE WHEN n>300 THEN 2 ELSE 1 END,'hash','request','ops','operator',
+               now()-n*interval '1 minute', CASE n WHEN 301 THEN 'nightly restart' ELSE 'patch' END,
+               CASE n WHEN 301 THEN 'pending' WHEN 302 THEN 'approved' WHEN 303 THEN 'approved' ELSE 'rejected' END,
+               CASE WHEN n<>301 THEN now() END, CASE WHEN n<>301 THEN 'reviewer' END,
+               CASE WHEN n=302 THEN 'deploy after midnight' END, '{"operation":"unlisted payload"}'
+        FROM generate_series(1,303) n
+        "#,
+    ).execute(&db.pool).await.unwrap();
+    sqlx::query("INSERT INTO jobs(id,approval_id,command_type,status,target_count,payload_hash,request_fingerprint)
+        VALUES(md5('job-303')::uuid,md5('approval-303')::uuid,'shell_argv','completed',2,'hash','request')")
+        .execute(&db.pool).await.unwrap();
+    let counts = "/api/v1/job-approvals/counts";
+    let search = "/api/v1/job-approvals/search";
+    let all = request(
+        &db,
+        &headers,
+        search,
+        Some(json!({"limit":2})),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(all["total"], 303);
+    assert_eq!(all["rows"][0]["status"], "pending");
+    assert_eq!(all["rows"][1]["status"], "approved");
+    assert_eq!(all["rows"][1]["job_recorded"], false);
+    assert!(!all.to_string().contains("unlisted payload"));
+    let upper = Some(json!({"client_ids":["Edge"]}));
+    assert_eq!(
+        request(&db, &headers, counts, upper.clone(), StatusCode::OK).await,
+        json!({"total":3,"pending":1,"awaiting_dispatch":1})
+    );
+    assert_eq!(
+        request(
+            &db,
+            &headers,
+            counts,
+            Some(json!({"client_ids":["edge"]})),
+            StatusCode::OK
+        )
+        .await,
+        json!({"total":300,"pending":0,"awaiting_dispatch":0})
+    );
+    assert_eq!(
+        request(
+            &db,
+            &headers,
+            search,
+            Some(json!({"client_ids":[]})),
+            StatusCode::OK
+        )
+        .await["total"],
+        0
+    );
+    for q in [
+        "state = pending && nightly",
+        "status = awaiting_dispatch && reviewer = reviewer && midnight",
+        "server in [/^Edge$/] && state = approved",
+        "target != secondary && id = \"no-such-id\"",
+    ] {
+        let page = request(
+            &db,
+            &headers,
+            search,
+            Some(json!({"q":q,"client_ids":["Edge"],"sort":[{"id":"requested","desc":true}]})),
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(
+            page["total"],
+            if q.starts_with("target") { 0 } else { 1 },
+            "{q}"
+        );
+    }
+    let page = request(
+        &db,
+        &headers,
+        search,
+        Some(json!({"q":"state = rejected","offset":299,"limit":10})),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(page["total"], 300);
+    assert_eq!(page["rows"].as_array().unwrap().len(), 1);
+    sqlx::query(r#"UPDATE operators SET role='viewer',scopes='["fleet:read"]'::jsonb WHERE id=$1"#)
+        .bind(operator.operator.id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    for path in [search, counts] {
+        request(&db, &headers, path, Some(json!({})), StatusCode::FORBIDDEN).await;
+    }
+    db.cleanup().await;
+}

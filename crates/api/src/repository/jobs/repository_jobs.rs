@@ -1670,7 +1670,7 @@ fn job_actor_id(operator: &AuthContext) -> Option<Uuid> {
     }
 }
 
-fn job_approval_from_row(row: PgRow) -> Result<JobApprovalView> {
+pub(crate) fn job_approval_from_row(row: PgRow) -> Result<JobApprovalView, sqlx::Error> {
     Ok(JobApprovalView {
         job_recorded: row.try_get("job_recorded")?,
         id: row.try_get("id")?,
@@ -1948,7 +1948,10 @@ impl Repository {
                 .bind(search_pattern(&query.q))
                 .fetch_all(pool)
                 .await?;
-                rows.into_iter().map(job_approval_from_row).collect()
+                rows.into_iter()
+                    .map(job_approval_from_row)
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(Into::into)
             }
         }
     }

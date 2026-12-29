@@ -54,6 +54,20 @@ An up-to-date check, a download without activation, or a switch with manual
 restart ends with the command result. A successful manual switch or rollback
 describes the file on disk. The operator still has to restart the process.
 
+### Approval decisions and dispatch
+
+**Jobs > Approvals** lists requests that still need action first. The badge
+includes both pending decisions and saved approvals awaiting dispatch.
+Use the status filter to separate them, or combine a server, requester,
+reviewer, time and reason in the search box. A fleet selection narrows the
+list by exact server ID. A decision still covers the **entire** original
+request, including targets outside the filter.
+
+If the response to a decision is interrupted, the console reads that
+approval by ID. An approved request without a job offers **Retry dispatch**
+with the same job ID. A recorded job can be opened directly. If the read
+also fails, **Check status** reads again without resubmitting a decision.
+
 ## Searching Job history
 
 Use **Jobs > In stages** to find every retained rollout. The expression

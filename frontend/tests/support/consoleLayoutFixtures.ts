@@ -10546,6 +10546,32 @@ export async function installConsoleApiMock(
             );
           return new Response(null, { status: 204 });
         }
+        if (["/api/v1/job-approvals/search", "/api/v1/job-approvals/counts"].includes(pathname) && method === "POST") {
+          const request = await readJsonBody(input,init) as {
+            client_ids?: string[]; limit?: number; offset?: number; q?: string;
+          };
+          const state = (row:Record<string,unknown>) =>
+            row.status === "approved" && !row.job_recorded ? "awaiting_dispatch" : row.status;
+          const available = currentJobApprovals.filter((row) =>
+            !request.client_ids || (row.target_client_ids as string[]).some(id=>request.client_ids?.includes(id)));
+          if (pathname.endsWith("/counts")) return jsonResponse({
+            total: available.length,
+            pending:available.filter((row)=>row.status==="pending").length,
+            awaiting_dispatch:available.filter((row)=>state(row)==="awaiting_dispatch").length,
+          });
+          // The database tests exercise field parsing, sort and history boundaries.
+          const q = request.q?.trim() ?? "";
+          const condition = q.match(/state = (\w+)/)?.[1];
+          const id = q.match(/^id = ([0-9a-f-]+)/)?.[1];
+          const rows = available.filter((row) => {
+            if (id) return id === row.id;
+            if (condition) return state(row)===condition;
+            if (q.includes("state in")) return ["pending","awaiting_dispatch"].includes(String(state(row)));
+            return JSON.stringify(row).toLowerCase().includes(q.toLowerCase());
+          });
+          const start=request.offset??0;
+          return jsonResponse({rows:rows.slice(start,start+(request.limit??50)),total:rows.length,fields:[]});
+        }
         if (pathname === "/api/v1/job-approvals" && method === "GET") {
           return jsonResponse(currentJobApprovals);
         }

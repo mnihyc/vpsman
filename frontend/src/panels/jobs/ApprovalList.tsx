@@ -5,84 +5,121 @@ import {
   type ConsoleDataGridColumn,
 } from "../../components/ConsoleDataGrid";
 import { useConsole } from "../../console/ConsoleContext";
-import { FLEET_DETAIL_LIMIT } from "../../constants";
+import { useEvidenceSearch } from "../../hooks/useEvidenceSearch";
+import type { useApprovalCounts } from "./useApprovalCounts";
+import { PageSummary } from "../../ui/page";
 import { approvalStatusLook, jobTypeLabel } from "../../jobLabels";
 import type { JobApprovalRecord } from "../../types";
-import { Button, IconButton } from "../../ui/controls";
+import { Button, IconButton, Select } from "../../ui/controls";
 import { Empty, Notice, Status, Time } from "../../ui/display";
 import { ApprovalSheet } from "./ApprovalSheet";
 
-/** Jobs that somebody asked for and that wait for a second person. */
+const FILTERS = [
+  { label: "All requests", value: "" },
+  { label: "Needs action", value: "state in [pending, awaiting_dispatch]" },
+  { label: "Waiting for approval", value: "state = pending" },
+  { label: "Awaiting dispatch", value: "state = awaiting_dispatch" },
+  { label: "Dispatched", value: "state = approved" },
+  { label: "Rejected", value: "state = rejected" },
+];
+
+/** The scope limits the list only. An approval always names the full request. */
 export function ApprovalList({
-  loaded,
+  approvals,
 }: {
-  /** They have been read at least once. */
-  loaded: boolean;
+  approvals: ReturnType<typeof useApprovalCounts>;
 }) {
-  const { jobApprovals, jobSourcesError, jobSourcesLoading, loadJobApprovals } =
-    useConsole().dashboard;
-  const loading = jobSourcesLoading(["jobApprovals"]);
-  const error = jobSourcesError(["jobApprovals"]);
-  const [openId, setOpenId] = useState<string | null>(null);
-  const opened = jobApprovals.find(({ id }) => id === openId);
+  const [filter, setFilter] = useState("");
+  const [opened, setOpened] = useState<JobApprovalRecord | null>(null);
+  const { scope } = useConsole();
+  const { rows, remote, refresh } = useEvidenceSearch<JobApprovalRecord>(
+    "/api/v1/job-approvals/search",
+    "Search retained requests. Try requester = ops, state = awaiting_dispatch or requested >= now-7d.",
+    filter || null,
+  );
   const columns = useMemo(approvalColumns, []);
+  const reload = () => {
+    refresh();
+    approvals.refresh();
+  };
+  const counts = approvals.counts;
   return (
     <>
-      {error && (
+      <PageSummary>
+        {[
+          counts &&
+            counts.pending > 0 &&
+            `${counts.pending} waiting for approval`,
+          counts &&
+            counts.awaiting_dispatch > 0 &&
+            `${counts.awaiting_dispatch} awaiting dispatch`,
+          scope.active && "Decisions apply to every server in each request",
+        ]
+          .filter(Boolean)
+          .join(", ")}
+      </PageSummary>
+      {remote.error && !remote.queryError && (
         <div className="pageNotice">
           <Notice
             action={
-              <Button
-                busy={loading}
-                onClick={() => void loadJobApprovals()}
-                size="sm"
-              >
+              <Button busy={remote.loading} onClick={reload} size="sm">
                 Try again
               </Button>
             }
             title={
-              jobApprovals.length > 0
+              rows.length
                 ? "The list could not be refreshed"
                 : "The approvals could not be loaded"
             }
             tone="bad"
           >
-            {error}
+            {remote.error}
           </Notice>
         </div>
       )}
       <ConsoleDataGrid
         columns={columns}
-        defaultSorting={[{ desc: true, id: "requested" }]}
         empty={
-          <Empty title="Nothing waits for approval">
-            Jobs that another program asks for through the API show up here
-            when they need a second person.
-          </Empty>
+          filter ? (
+            <Empty title="No matching requests" />
+          ) : (
+            <Empty title="No requests for approval">
+              Requests submitted for review through the API appear here.
+            </Empty>
+          )
         }
         fill
         getRowId={(approval) => approval.id}
         itemLabel="requests"
-        loading={!loaded}
-        onOpenRow={(approval) => setOpenId(approval.id)}
-        rows={jobApprovals}
-        rowsTruncated={jobApprovals.length >= FLEET_DETAIL_LIMIT}
+        onOpenRow={setOpened}
+        remote={remote}
+        rows={rows}
+        searchPlaceholder="Requester, server, ID or reason"
         storageKey="vpsman.jobs.approvals"
         title="Requests for approval"
         toolbarActions={
-          <IconButton
-            busy={loading}
-            icon={RefreshCw}
-            label="Refresh"
-            onClick={() => void loadJobApprovals()}
-          />
+          <>
+            <Select
+              aria-label="Approval status"
+              options={FILTERS}
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+            />
+            <IconButton
+              busy={remote.loading}
+              icon={RefreshCw}
+              label="Refresh"
+              onClick={reload}
+            />
+          </>
         }
       />
       {opened && (
         <ApprovalSheet
-          approval={opened}
+          approval={rows.find((item) => item.id === opened.id) ?? opened}
           key={opened.id}
-          onClose={() => setOpenId(null)}
+          onClose={() => setOpened(null)}
+          onChange={reload}
         />
       )}
     </>
@@ -113,8 +150,7 @@ function approvalColumns(): ConsoleDataGridColumn<JobApprovalRecord>[] {
       mobileState: true,
       searchValue: (approval) =>
         `${approvalStatusLook(approval.status).label} ${approval.status}`,
-      // Those that wait come first, however long ago they were asked for.
-      sortValue: (approval) => (approval.status === "pending" ? 0 : 1),
+      sortValue: (approval) => approval.status,
       width: "fit",
     },
     {
@@ -140,7 +176,7 @@ function approvalColumns(): ConsoleDataGridColumn<JobApprovalRecord>[] {
       cell: (approval) =>
         approval.request_reason ?? <span className="muted">–</span>,
       header: "Why",
-      id: "risk",
+      id: "reason",
       searchValue: (approval) =>
         `${approval.request_reason ?? ""} ${approval.risk}`,
       sortValue: (approval) => approval.request_reason ?? "",

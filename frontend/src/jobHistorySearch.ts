@@ -10,7 +10,7 @@ export type JobSearchField = {
   operators: string[];
   examples: string[];
   values: string[];
-  scope: "job" | "target" | "terminal" | "artifact";
+  scope: "job" | "target" | "terminal" | "artifact" | "approval";
 };
 
 export type JobSearchValue = { value: string; label: string };

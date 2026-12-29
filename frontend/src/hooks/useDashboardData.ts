@@ -1696,7 +1696,6 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     initialHomeSnapshotPending:
       homeSnapshotOwnsVisit && homeSnapshotPendingKey === homeVisitKey,
     jobs: jobs.jobs,
-    jobApprovals: jobs.jobApprovals,
     commandTemplates: jobs.commandTemplates,
     commandTemplatesTruncated: jobs.commandTemplatesTruncated,
     deleteCommandTemplate: jobs.deleteCommandTemplate,
@@ -1794,7 +1793,6 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     loadCommandTemplates: jobs.loadCommandTemplates,
     loadFileTransfers: jobs.loadFileTransfers,
     loadFileTransferSources: jobs.loadFileTransferSources,
-    loadJobApprovals: jobs.loadJobApprovals,
     loadProcessSupervisorInventory: jobs.loadProcessSupervisorInventory,
     loadServerJobs: jobs.loadServerJobs,
     loadTerminalSessions: jobs.loadTerminalSessions,

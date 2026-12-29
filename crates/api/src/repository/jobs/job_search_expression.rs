@@ -12,6 +12,7 @@ pub(super) enum Scope {
     Target,
     Terminal,
     Artifact,
+    Approval,
 }
 
 impl Scope {
@@ -21,6 +22,7 @@ impl Scope {
             Self::Target => "target",
             Self::Terminal => "terminal",
             Self::Artifact => "artifact",
+            Self::Approval => "approval",
         }
     }
 
@@ -30,7 +32,7 @@ impl Scope {
                 .into_iter()
                 .filter(|f| f.scope == self.name())
                 .collect(),
-            Self::Terminal | Self::Artifact => super::evidence::fields(self),
+            Self::Terminal | Self::Artifact | Self::Approval => super::evidence::fields(self),
         }
     }
 }
@@ -538,7 +540,7 @@ fn find_field(name: &str, scope: Scope) -> Result<SearchField, String> {
 fn is_text(field: &SearchField) -> bool {
     matches!(
         field.kind,
-        "text" | "status" | "source" | "rollout" | "target" | "lineage"
+        "text" | "status" | "source" | "rollout" | "target" | "lineage" | "approval_server"
     )
 }
 
@@ -556,7 +558,7 @@ fn comparison(
         if ordered {
             return Err("Use = null or != null for missing values.".into());
         }
-        if matches!(field.kind, "target" | "lineage") {
+        if matches!(field.kind, "target" | "lineage" | "approval_server") {
             return Err(format!(
                 "{} is a collection; use target_count or a negated membership expression.",
                 field.name
@@ -714,7 +716,7 @@ impl Filter {
                 sql.push(match scope {
                     Scope::Job => "concat_ws(' ',j.id,j.command_type,replace(j.command_type,'_',' '),j.status,j.actor_id,CASE WHEN j.actor_id IS NULL THEN 'worker automation' ELSE 'operator' END,CASE WHEN j.privileged THEN 'privileged' ELSE 'unprivileged' END,j.source_schedule_id,j.causation_id,j.payload_hash)"
                     ,Scope::Target=>"concat_ws(' ',t.client_id,c.display_name,t.status,t.message,t.exit_code,t.capability_degraded_reason)",
-                    Scope::Artifact | Scope::Terminal => "r.search_text",
+                    Scope::Artifact | Scope::Terminal | Scope::Approval => "r.search_text",
                 });
                 sql.push(" ILIKE ")
                     .push_bind(like_pattern(raw, !raw.contains(['*', '?'])))
@@ -749,7 +751,7 @@ impl Filter {
                 }
                 // Collection != means no member matches; it is not satisfied
                 // merely because a different target/lineage member exists.
-                let collection = matches!(field.kind, "target" | "lineage");
+                let collection = matches!(field.kind, "target" | "lineage" | "approval_server");
                 if collection && *op == ComparisonOperator::NotEq {
                     sql.push("NOT (");
                 }
@@ -817,7 +819,7 @@ impl Filter {
                 collection_start(sql, field);
                 push_field(sql, field, now);
                 sql.push(" ~ ").push_bind(pattern.clone());
-                if matches!(field.kind, "target" | "lineage") {
+                if matches!(field.kind, "target" | "lineage" | "approval_server") {
                     sql.push(")");
                 }
             }
@@ -830,9 +832,15 @@ fn target_start(sql: &mut QueryBuilder<'static, Postgres>) {
 }
 
 fn collection_start(sql: &mut QueryBuilder<'static, Postgres>, field: &SearchField) {
-    if field.kind == "lineage" {
-        sql.push("EXISTS (SELECT 1 FROM unnest(j.schedule_lineage) lineage(value) WHERE ");
-    }
+    match field.kind {
+        "lineage" => {
+            sql.push("EXISTS (SELECT 1 FROM unnest(j.schedule_lineage) lineage(value) WHERE ")
+        }
+        "approval_server" => {
+            sql.push("EXISTS (SELECT 1 FROM unnest(r.target_client_ids) approved_server(id) WHERE ")
+        }
+        _ => return,
+    };
 }
 
 fn push_field(sql: &mut QueryBuilder<'static, Postgres>, field: &SearchField, now: DateTime<Utc>) {

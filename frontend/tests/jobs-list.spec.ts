@@ -173,9 +173,12 @@ test("a job that waits for a person says so in the list", async ({
   await expect(page).toHaveURL(/#\/jobs\/staged$/);
   await expect(row(page, /Command/)).toHaveCount(1);
   const jobs = await postedBodies<{ q: string }>(page);
-  expect(jobs[jobs.length-1].q).toContain("rollout != none");
+  expect(jobs[jobs.length - 1].q).toContain("rollout != none");
   expect(await requestCount(page, "GET", /job-rollouts$/)).toBe(0);
-  await row(page, /Waiting for you/).getByRole("link").first().click();
+  await row(page, /Waiting for you/)
+    .getByRole("link")
+    .first()
+    .click();
   await expect(page).toHaveURL(new RegExp(`#/job/${JOB_IDS.staged}$`));
   await expect(page.getByRole("region", { name: "Stages" })).toBeVisible();
 });
@@ -199,20 +202,24 @@ test("nothing is said to be missing before it was read", async ({
   await expect(row(page, /Waiting for you/)).toBeVisible();
 });
 
-test("approval history does not show an empty queue before its first answer", async ({ page }) => {
+test("approval history does not show an empty queue before its first answer", async ({
+  page,
+}) => {
   await openAt(page, "#/settings/preferences", stories());
   const releaseApprovals = await holdRequests(page, {
-    method: "GET", path: /^\/api\/v1\/job-approvals$/,
+    method: "POST",
+    path: /^\/api\/v1\/job-approvals\/search$/,
   });
   await goTo(page, "#/jobs/approvals");
   await expect(
     page.getByRole("status", { name: "Loading requests" }),
   ).toBeVisible();
-  await expect(page.getByText("Nothing waits for approval")).toHaveCount(0);
+  await expect(page.getByText("No requests for approval")).toHaveCount(0);
   await releaseApprovals();
   await expect(page.getByText(/^Restart app service/)).toBeVisible();
   await tab(page, "In stages").click();
-  await expect(row(page, /Waiting for you/)).toBeVisible();
+  await expect(list(page)).toContainText("Waiting for you");
+  await expect(list(page)).toContainText("stage 1 of 3");
 });
 
 test("a job can be run again right from the list, on the same servers", async ({
@@ -270,24 +277,148 @@ test("rejecting needs a reason, and the request is read on demand", async ({
       decision: "reject",
     }),
   ]);
-  await expect(page.getByText("Rejected").first()).toBeVisible();
+  await expect(
+    page.locator("[data-row-id]").filter({ hasText: "Rejected" }).first(),
+  ).toBeVisible();
 });
 
-test("a saved approval can retry dispatch after the first attempt failed", async ({page}) => {
+test("approval filters keep the complete request visible inside a server selection", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, "the selector lives in the phone menu");
+  await openAt(page, "#/jobs/approvals");
+  await expect(
+    page.getByText("Restart app service during maintenance window"),
+  ).toBeVisible();
+  await recordPosts(page, /job-approvals\/search$/);
+  await page.getByRole("button", { name: /^Showing All servers/ }).click();
+  await page.getByRole("combobox", { name: "Servers to show" }).fill("sfo");
+  await page.keyboard.press("Escape");
+  await page
+    .getByLabel("Approval status")
+    .selectOption({ label: "Awaiting dispatch" });
+  await expect(page.getByText("No matching requests")).toBeVisible();
+  await page
+    .getByLabel("Approval status")
+    .selectOption({ label: "Needs action" });
+  await page.getByText("Restart app service during maintenance window").click();
+  const sheet = page.getByRole("dialog", { name: "Command" });
+  await expect(sheet).toContainText("edge-sfo-01");
+  await expect(sheet).toContainText("backup-nyc-03");
+  const calls = await postedBodies<{ q: string; client_ids: string[] }>(page);
+  expect(calls[calls.length - 1]).toMatchObject({
+    q: "state in [pending, awaiting_dispatch]",
+    client_ids: ["agent-sfo-01"],
+  });
+});
+
+test("after a lost decision and status response only a status check is offered", async ({
+  page,
+}) => {
+  await openAt(page, "#/jobs/approvals");
+  await page.getByText("Restart app service during maintenance window").click();
+  const sheet = page.getByRole("dialog", { name: "Command" });
+  const [approval] = await page.evaluate(async () =>
+    (await fetch("/api/v1/job-approvals")).json(),
+  );
+  const post = { method: "POST", path: /\/approve$/ };
+  const read = { method: "POST", path: /job-approvals\/search$/ };
+  await answerWith(page, post, { status: 503, body: { error: "unavailable" } });
+  await answerWith(page, read, { status: 503, body: { error: "unavailable" } });
+  await recordPosts(page, post.path);
+  const confirm = sheet.getByRole("button", { name: "Approve and run" });
+  await confirm.click();
+  const check = sheet.getByRole("button", { name: "Check status" });
+  await expect(check).toBeVisible();
+  await expect(confirm).toHaveCount(0);
+  await expect(sheet.getByRole("button", { name: "Reject" })).toHaveCount(0);
+  await answerWith(page, read, {
+    status: 200,
+    body: {
+      total: 1,
+      rows: [
+        {
+          ...approval,
+          job_recorded: true,
+          status: "approved",
+          decision_username: "approver",
+          decided_at: new Date().toISOString(),
+        },
+      ],
+      fields: [],
+    },
+  });
+  await check.click();
+  await expect(
+    sheet.getByRole("button", { name: "Open the job" }),
+  ).toBeVisible();
+  await expect(
+    sheet.getByRole("button", { name: "Retry dispatch" }),
+  ).toHaveCount(0);
+  await expect(confirm).toHaveCount(0);
+  await expect(check).toHaveCount(0);
+  expect(await postedBodies(page)).toHaveLength(1);
+});
+
+test("fleet status readers do not load approval lists or stage details", async ({
+  page,
+}) => {
+  await openAt(page, "#/jobs/approvals", {
+    operatorRoleOverride: "viewer",
+    operatorScopesOverride: ["fleet:read"],
+  });
+  await expect(page.getByText("No access to approvals")).toBeVisible();
+  await goTo(page, "#/jobs/staged");
+  await expect(page.getByText("No access to staged jobs")).toBeVisible();
+  await goTo(page, "#/jobs");
+  await expect(list(page)).toContainText("Command");
+  expect(
+    await requestCount(page, "POST", /job-approvals\/(counts|search)$/),
+  ).toBe(0);
+  expect(await requestCount(page, "GET", /job-rollouts/)).toBe(0);
+});
+
+test("a saved approval can retry dispatch after the first attempt failed", async ({
+  page,
+}) => {
   await openAt(page, "#/jobs/approvals");
   await page.getByText("Restart app service during maintenance window").click();
   const sheet = page.getByRole("dialog", { name: "Command" });
   const approvals = await page.evaluate(async () =>
     (await fetch("/api/v1/job-approvals")).json(),
   );
-  const approval = approvals.find((item: {status:string}) => item.status === "pending");
-  await answerWith(page, {method: "POST", path: /\/approve$/}, {
-    status: 400, body: {error:"job_max_timeout_secs_exceeds_limit"},
-  });
-  await answerWith(page, {method:"GET", path:/\/job-approvals$/}, {
-    status: 200, body:[{...approval, job_recorded:false, status:"approved",
-      decided_at: new Date().toISOString(), decision_username:"operator"}],
-  });
+  const approval = approvals.find(
+    (item: { status: string }) => item.status === "pending",
+  );
+  await answerWith(
+    page,
+    { method: "POST", path: /\/approve$/ },
+    {
+      status: 400,
+      body: { error: "job_max_timeout_secs_exceeds_limit" },
+    },
+  );
+  await answerWith(
+    page,
+    { method: "POST", path: /\/job-approvals\/search$/ },
+    {
+      status: 200,
+      body: {
+        rows: [
+          {
+            ...approval,
+            job_recorded: false,
+            status: "approved",
+            decided_at: new Date().toISOString(),
+            decision_username: "operator",
+          },
+        ],
+        total: 1,
+        fields: [],
+      },
+    },
+  );
   await sheet.getByRole("button", { name: "Approve and run" }).click();
   await expect(sheet).toContainText("Approved, awaiting dispatch");
   await expect(sheet.getByText("Open the job")).toHaveCount(0);

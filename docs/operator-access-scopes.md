@@ -24,7 +24,8 @@ role receives the scopes needed for normal daily operation. The default
   summaries, the narrow canonical product-name display projection, and other
   non-payload operational status. It does not expose generic VPS rule records.
 - `jobs:read`: durable job output payloads, output archives, file-download
-  payloads, output chunks, output comparison previews, process-supervisor
+  payloads, output chunks, output comparison previews, stage details,
+  approval metadata and decisions for inspection, process-supervisor
   inventory, file-transfer session records, file-transfer source artifacts, and
   file-transfer handoff downloads.
 - `backups:read`: backup requests, backup policies, restore plans, backup

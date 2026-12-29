@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { apiPost } from "../../api";
 import { ServerNames } from "../../components/ServerPicker";
 import { useConsole } from "../../console/ConsoleContext";
 import { useNavigation, useServers } from "../../console/navigation";
@@ -30,10 +31,12 @@ const NOTE_MAX_LENGTH = 1024;
 
 /** One request for approval: what it would do, and the decision about it. */
 export function ApprovalSheet({
-  approval,
+  approval: listed,
+  onChange,
   onClose,
 }: {
   approval: JobApprovalRecord;
+  onChange: () => void;
   onClose: () => void;
 }) {
   const { dashboard, permissions } = useConsole();
@@ -43,10 +46,43 @@ export function ApprovalSheet({
   const [noteMissing, setNoteMissing] = useState(false);
   const [deciding, setDeciding] = useState<"approve" | "reject" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [checked, setChecked] = useState<JobApprovalRecord | null>(null);
+  const [unknown, setUnknown] = useState(false);
+  const [checking, setChecking] = useState(false);
+  // A read of the current page can arrive before an earlier decision is
+  // published. Never put a decided request back into the pending state.
+  const approval =
+    checked && (listed.status === "pending" || checked.job_recorded)
+      ? checked
+      : listed;
   const pending = approval.status === "pending";
   const retry =
     approval.status === "approved" && approval.job_recorded === false;
   const look = approvalStatusLook(approval.status);
+
+  async function checkDecision() {
+    setChecking(true);
+    try {
+      const reply = await apiPost<{ rows: JobApprovalRecord[] }>(
+        "/api/v1/job-approvals/search",
+        dashboard.apiToken,
+        { q: `id = ${approval.id}`, limit: 1 },
+      );
+      const record = reply.rows.find(
+        (row) => row.id === approval.id && row.job_id === approval.job_id,
+      );
+      setUnknown(!record);
+      if (record) {
+        setChecked(record);
+        if (record.status === "rejected" || record.job_recorded) setError(null);
+      }
+    } catch {
+      setUnknown(true);
+    } finally {
+      setChecking(false);
+      onChange();
+    }
+  }
 
   async function decide(decision: "approve" | "reject") {
     const reason = retry ? null : note.trim() || null;
@@ -75,12 +111,13 @@ export function ApprovalSheet({
             : "Rejected",
         tone: "info",
       });
+      onChange();
       onClose();
       if (job) openJob(job.job_id);
     } catch (failure) {
       // A decision can commit even when dispatch fails or its reply is lost.
-      await dashboard.loadJobApprovals().catch(() => undefined);
       setError(errorText(failure));
+      await checkDecision();
       setDeciding(null);
     }
   }
@@ -89,6 +126,7 @@ export function ApprovalSheet({
     <Sheet
       closeDisabled={deciding !== null}
       footer={
+        !unknown &&
         (pending || retry) &&
         permissions.runJobs && (
           <>
@@ -243,7 +281,20 @@ export function ApprovalSheet({
             request and job ID. The decision stays on record.
           </Notice>
         )}
-        {error && (
+        {unknown && (
+          <Notice
+            action={
+              <Button busy={checking} onClick={() => void checkDecision()}>
+                Check status
+              </Button>
+            }
+            title="The decision may already be saved"
+            tone="warn"
+          >
+            Check its current status before sending it again.
+          </Notice>
+        )}
+        {error && !unknown && (
           <Notice
             tone="bad"
             title={

@@ -137,7 +137,7 @@ export function useEvidenceSearch<T>(
       queryError: error?.invalid ? error.reason : null,
       hasNextPage:
         !!shown && !!request && (page + 1) * request.pageSize < shown.total,
-      loading: loading || !request,
+      loading: loading || (!shown && !error),
       help,
       onRequest,
       onPageChange: setPage,

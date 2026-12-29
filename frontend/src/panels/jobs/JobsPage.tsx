@@ -1,8 +1,6 @@
 import { Play } from "lucide-react";
 import { useConsole } from "../../console/ConsoleContext";
 import { RouteButton, useNavigation } from "../../console/navigation";
-import { useLoadedOnce } from "../../hooks/useLoadedOnce";
-import { useSteadyRefresh } from "../../hooks/useSteadyRefresh";
 import { Tabs, type TabItem } from "../../ui/controls";
 import { Empty } from "../../ui/display";
 import { PageActions, PageTabs } from "../../ui/page";
@@ -12,23 +10,16 @@ import { ArtifactInventory } from "./ArtifactInventory";
 import { ApprovalList } from "./ApprovalList";
 import { jobViewOf, viewCondition, type JobView } from "./jobQuery";
 import { JobTable } from "./JobTable";
-
-const noApprovals = async () => {};
-const APPROVALS_REFRESH_MS = 60_000;
+import { useApprovalCounts } from "./useApprovalCounts";
 
 /** Every job, with the few questions people ask most as tabs. */
 export function JobsPage() {
   const { dashboard, permissions, scope } = useConsole();
-  const { jobApprovals, loadJobApprovals, operator } = dashboard;
+  const { operator } = dashboard;
   const { href, route, setTab } = useNavigation();
   const view = jobViewOf(route.tab);
   const canRead = hasPermission(operator?.scopes ?? [], "jobs:read");
-  const readApprovals = canRead ? loadJobApprovals : noApprovals;
-  const approvalsLoaded = useLoadedOnce(canRead ? loadJobApprovals : null);
-  useSteadyRefresh(readApprovals, APPROVALS_REFRESH_MS);
-  const waiting = jobApprovals.filter(
-    ({ status }) => status === "pending",
-  ).length;
+  const approvals = useApprovalCounts(canRead);
   const tab = (
     id: JobView,
     label: string,
@@ -48,11 +39,13 @@ export function JobsPage() {
     ...(canRead ? [tab("staged", "In stages")] : []),
     tab("artifacts", "Artifacts"),
     // Most control planes never ask for an approval.
-    ...(canRead &&
-    (jobApprovals.length > 0 ||
-      view === "approvals" ||
-      dashboard.jobSourcesError(["jobApprovals"]))
-      ? [tab("approvals", "Approvals", { count: waiting, countTone: "warn" })]
+    ...(canRead && (approvals.show || view === "approvals")
+      ? [
+          tab("approvals", "Approvals", {
+            count: approvals.waiting,
+            countTone: "warn",
+          }),
+        ]
       : []),
   ];
   return (
@@ -88,7 +81,7 @@ export function JobsPage() {
           </Empty>
         )
       ) : view === "approvals" ? (
-        <ApprovalList loaded={approvalsLoaded} />
+        <ApprovalList approvals={approvals} />
       ) : (
         <JobTable
           targetClientIds={

@@ -5,9 +5,13 @@ use super::{
     JobSearchSort, SearchField,
 };
 use crate::{
-    model::AuditLogView, model_terminal::TerminalSessionView, repository::Repository,
-    repository_jobs::audit_log_from_row, repository_terminal_sessions::terminal_session_from_row,
-    util::exact_client_ids, ApiError,
+    model::{AuditLogView, JobApprovalView},
+    model_terminal::TerminalSessionView,
+    repository::Repository,
+    repository_jobs::{audit_log_from_row, job_approval_from_row},
+    repository_terminal_sessions::terminal_session_from_row,
+    util::exact_client_ids,
+    ApiError,
 };
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -86,6 +90,122 @@ pub(super) fn fields(scope: Scope) -> Vec<SearchField> {
                 },
             });
         };
+    if scope == Scope::Approval {
+        add(
+            "server",
+            "approval_server",
+            "approved_server.id",
+            "One of the exact server IDs in the request",
+            &["client_id", "target"],
+            &["edge-1"],
+        );
+        add(
+            "state",
+            "text",
+            "r.state",
+            "Decision or dispatch state",
+            &["status"],
+            &["pending", "awaiting_dispatch"],
+        );
+        add(
+            "type",
+            "text",
+            "r.command_type",
+            "Requested operation",
+            &["command", "command_type"],
+            &["shell_argv"],
+        );
+        add(
+            "id",
+            "text",
+            "r.id::text",
+            "Approval ID",
+            &["approval_id"],
+            &[],
+        );
+        add(
+            "job",
+            "text",
+            "r.job_id::text",
+            "Requested job ID",
+            &["job_id"],
+            &[],
+        );
+        add(
+            "requester",
+            "text",
+            "r.requester_username",
+            "Who asked for the job",
+            &["asked_by"],
+            &[],
+        );
+        add(
+            "reason",
+            "text",
+            "r.request_reason",
+            "Reason for the job",
+            &["why"],
+            &[],
+        );
+        add("risk", "text", "r.risk", "Recorded risk", &[], &[]);
+        add(
+            "selector",
+            "text",
+            "r.selector_expression",
+            "Selector saved at request time",
+            &[],
+            &[],
+        );
+        add(
+            "scope",
+            "integer",
+            "r.target_count",
+            "Number of servers",
+            &["targets", "target_count"],
+            &["10"],
+        );
+        add(
+            "requested",
+            "timestamp",
+            "r.requested_stamp",
+            "Request time",
+            &["requested_at"],
+            &["now-7d"],
+        );
+        add(
+            "reviewer",
+            "text",
+            "r.decision_username",
+            "Who made the decision",
+            &["decision_by"],
+            &[],
+        );
+        add(
+            "note",
+            "text",
+            "r.decision_reason",
+            "Decision note",
+            &["decision_reason"],
+            &[],
+        );
+        add(
+            "decided",
+            "timestamp",
+            "r.decided_stamp",
+            "Decision time",
+            &["decided_at"],
+            &["now-24h"],
+        );
+        fields
+            .iter_mut()
+            .find(|f| f.name == "state")
+            .unwrap()
+            .values = ["pending", "awaiting_dispatch", "approved", "rejected"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        return fields;
+    }
     add(
         "server",
         "text",
@@ -289,12 +409,19 @@ async fn read_page<T>(
     source.push(")");
     if let Some(ids) = request.client_ids {
         let ids = exact_client_ids(ids).map_err(invalid)?;
-        // Unassigned releases and transfer sources are shared across the
-        // fleet. A server filter can constrain only the host-bound backups.
-        source
-            .push(" AND (r.client_id IS NULL OR r.client_id = ANY(")
-            .push_bind(ids)
-            .push("::text[]))");
+        if scope == Scope::Approval {
+            source
+                .push(" AND r.target_client_ids && ")
+                .push_bind(ids)
+                .push("::text[]");
+        } else {
+            // Unassigned releases and transfer sources are shared across the
+            // fleet. A server filter can constrain only the host-bound backups.
+            source
+                .push(" AND (r.client_id IS NULL OR r.client_id = ANY(")
+                .push_bind(ids)
+                .push("::text[]))");
+        }
     }
     source.push(" ORDER BY ");
     let mut used = std::collections::HashSet::new();
@@ -306,6 +433,11 @@ async fn read_page<T>(
         if !used.insert(column.name) {
             return Err(invalid("Duplicate sort column."));
         }
+        if column.kind == "approval_server" {
+            return Err(invalid(
+                "Sort approvals by server count, not a member of the request.",
+            ));
+        }
         source
             .push(column.sql)
             .push(if sort.desc { " DESC" } else { " ASC" })
@@ -314,6 +446,7 @@ async fn read_page<T>(
     source.push(match scope {
         Scope::Terminal => "r.observed_stamp DESC, r.client_id, r.session_id",
         Scope::Artifact => "r.created_at DESC, r.kind, r.id",
+        Scope::Approval => "r.priority, r.requested_stamp DESC, r.id DESC",
         _ => unreachable!(),
     });
     source
@@ -488,6 +621,95 @@ impl Repository {
                 created_at: row.try_get("created_text")?,
             })
         })
+        .await
+    }
+}
+
+/// A saved approval may still need dispatch. Both kinds of outstanding work
+/// stay ahead of past decisions in the default order, regardless of age.
+#[derive(Serialize)]
+pub(crate) struct ApprovalCounts {
+    pub(crate) total: i64,
+    pub(crate) pending: i64,
+    pub(crate) awaiting_dispatch: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ApprovalScope {
+    pub(crate) client_ids: Option<Vec<String>>,
+}
+
+impl Repository {
+    pub(crate) async fn approval_counts(
+        &self,
+        scope: ApprovalScope,
+    ) -> Result<ApprovalCounts, ApiError> {
+        let Repository::Postgres(pool) = self;
+        let ids = scope
+            .client_ids
+            .map(exact_client_ids)
+            .transpose()
+            .map_err(invalid)?;
+        let row = sqlx::query(
+            r#"
+            SELECT count(*) AS total,
+                   count(*) FILTER (WHERE a.status='pending') AS pending,
+                   count(*) FILTER (WHERE a.status='approved' AND j.id IS NULL) AS awaiting_dispatch
+            FROM job_approvals a
+            LEFT JOIN jobs j ON j.id=a.job_id AND j.approval_id=a.id
+            WHERE $1::text[] IS NULL OR a.target_client_ids && $1
+            "#,
+        )
+        .bind(ids)
+        .fetch_one(pool)
+        .await
+        .map_err(unavailable)?;
+        Ok(ApprovalCounts {
+            total: row.try_get("total").map_err(unavailable)?,
+            pending: row.try_get("pending").map_err(unavailable)?,
+            awaiting_dispatch: row.try_get("awaiting_dispatch").map_err(unavailable)?,
+        })
+    }
+
+    pub(crate) async fn approval_evidence(
+        &self,
+        request: EvidenceRequest,
+    ) -> Result<EvidencePage<JobApprovalView>, ApiError> {
+        // Leave the stored job payload out even for a request matched by ID.
+        let source = QueryBuilder::new(
+            r#"
+            WITH requests AS (
+                SELECT a.id, a.status, a.job_id, a.command_type, a.selector_expression,
+                       a.target_client_ids, a.target_count, a.privileged, a.destructive,
+                       a.force_unprivileged, a.max_timeout_secs, a.payload_hash, a.request_fingerprint,
+                       a.requester_id, a.requester_username, a.requester_role, a.request_reason,
+                       a.risk, a.decision_by, a.decision_username, a.decision_reason,
+                       a.requested_at::text AS requested_at, a.decided_at::text AS decided_at,
+                       a.requested_at AS requested_stamp, a.decided_at AS decided_stamp,
+                       j.id IS NOT NULL AS job_recorded,
+                       CASE WHEN a.status='approved' AND j.id IS NULL THEN 'awaiting_dispatch'
+                            ELSE a.status END AS state
+                FROM job_approvals a LEFT JOIN jobs j ON j.id=a.job_id AND j.approval_id=a.id
+            ), records AS (
+                SELECT requests.*,
+                    CASE WHEN state IN ('pending','awaiting_dispatch') THEN 0 ELSE 1 END AS priority,
+                    concat_ws(' ', id, job_id, command_type, replace(command_type,'_',' '),
+                        status, state, replace(state,'_',' '), selector_expression,
+                        array_to_string(target_client_ids,' '), requester_username, requester_role,
+                        request_reason, risk, decision_username, decision_reason, payload_hash,
+                        request_fingerprint) AS search_text
+                FROM requests
+            )
+            "#,
+        );
+        read_page(
+            self,
+            Scope::Approval,
+            source,
+            request,
+            job_approval_from_row,
+        )
         .await
     }
 }
