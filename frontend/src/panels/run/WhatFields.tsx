@@ -1,5 +1,6 @@
 import { useConsole } from "../../console/ConsoleContext";
 import { useMemo } from "react";
+import { focusTextOnOpen } from "../../ui/focusReturn";
 import { DEFAULT_UPDATE_VERSION_URL } from "../../jobDispatchPreset";
 import { useLoadedOnce } from "../../hooks/useLoadedOnce";
 import { ShellScriptField } from "../../components/ShellScriptField";
@@ -16,12 +17,6 @@ import {
 } from "../../ui/controls";
 import { type ProcessAction, type RunForm, type RunProblems } from "./runForm";
 
-// Touch screens should open at the top with the saved commands in reach.
-// Desktop keyboard users can start typing as soon as the form opens.
-function focusEmptyEditor() {
-  return !window.matchMedia("(pointer: coarse)").matches;
-}
-
 type FieldsProps = {
   form: RunForm;
   onChange: (form: RunForm) => void;
@@ -37,7 +32,7 @@ export function WhatFields(props: FieldsProps) {
     case "script":
       return (
         <ShellScriptField
-          autoFocus={!props.form.script && focusEmptyEditor()}
+          autoFocus={!props.form.script && focusTextOnOpen()}
           error={props.problems.script}
           onChange={(script) => props.onChange({ ...props.form, script })}
           value={props.form.script}
@@ -98,7 +93,7 @@ function CommandFields({ form, onChange, problems }: FieldsProps) {
           autoCapitalize="off"
           autoComplete="off"
           autoCorrect="off"
-          autoFocus={!text && focusEmptyEditor()}
+          autoFocus={!text && focusTextOnOpen()}
           className="runCommand"
           code
           onChange={(event) =>

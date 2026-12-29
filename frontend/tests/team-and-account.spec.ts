@@ -167,6 +167,23 @@ test("Esc closes one layer at a time and returns to where one was", async ({
   await expect(name).toBeFocused();
 });
 
+test("opening a form by tapping keeps the keyboard closed until requested", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile, "touch activation");
+  await open(page, TEAM);
+  await main(page).getByRole("link", { name: "noc-operator" }).tap();
+  const sheet = dialog(page, "noc-operator");
+  await sheet.getByRole("button", { name: "Reset password" }).tap();
+  const question = dialog(page, "Reset the password of noc-operator?");
+  const field = question.getByLabel("New password", { exact: true });
+  await expect(question.locator(":focus")).toHaveCount(1);
+  await expect(field).not.toBeFocused();
+  await field.tap();
+  await expect(field).toBeFocused();
+});
+
 test("a new operator starts with what the role is meant for", async ({
   page,
 }) => {

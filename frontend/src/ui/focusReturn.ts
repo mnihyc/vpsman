@@ -14,7 +14,26 @@ function remember(element: HTMLElement) {
   trail.length = Math.min(trail.length, TRAIL_LENGTH);
 }
 
+// Hardware keyboards also open forms on touch screens. A tap should keep
+// the on-screen keyboard closed until a field is selected. An Enter key on
+// the same button should put the cursor straight in the first field.
+let lastInput: "touch" | "keyboard" | "mouse" | undefined;
+
+export function focusTextOnOpen(): boolean {
+  return lastInput === undefined
+    ? !window.matchMedia("(pointer: coarse)").matches
+    : lastInput !== "touch";
+}
+
 if (typeof document !== "undefined") {
+  document.addEventListener(
+    "keydown",
+    (event) => {
+      if (!["Shift", "Alt", "Meta", "Control"].includes(event.key))
+        lastInput = "keyboard";
+    },
+    true,
+  );
   document.addEventListener(
     "focusin",
     ({ target }) => {
@@ -28,7 +47,8 @@ if (typeof document !== "undefined") {
   // Safari gives no button the focus on a click.
   document.addEventListener(
     "pointerdown",
-    ({ target }) => {
+    ({ target, pointerType }) => {
+      lastInput = pointerType === "mouse" ? "mouse" : "touch";
       const pressed =
         target instanceof Element &&
         target.closest<HTMLElement>("button, a[href]");

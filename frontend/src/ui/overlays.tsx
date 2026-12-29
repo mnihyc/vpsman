@@ -6,7 +6,7 @@ import {
   keepOpenForOpenList,
   keepOpenForOverlayParts,
 } from "./controls";
-import { captureFocusTrail, returnFocus } from "./focusReturn";
+import { captureFocusTrail, focusTextOnOpen, returnFocus } from "./focusReturn";
 
 /** The usual limit within which two clicks count as one double click. */
 const DOUBLE_CLICK_MS = 500;
@@ -65,10 +65,10 @@ export function Sheet(props: OverlayProps) {
 /**
  * A form starts in its first field, everything else on the dialog itself, so
  * no button is armed by accident. Fields in a closed fold do not count, they
- * cannot take the focus. Phones keep their keyboard closed.
+ * cannot take the focus. Touch activation keeps the keyboard closed.
  */
 export function firstField(content: HTMLElement | null): HTMLElement | null {
-  if (!content || window.matchMedia("(pointer: coarse)").matches) {
+  if (!content || !focusTextOnOpen()) {
     return content;
   }
   return (

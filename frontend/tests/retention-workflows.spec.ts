@@ -228,7 +228,11 @@ test("overflowing tabs stay reachable by name and the extra menu retires when th
   await expect(
     menu.getByRole("menuitem", { name: "Approval", exact: false }),
   ).toContainText("Approvals (1)");
+  await expect(menu.getByRole("menuitem").first()).toBeFocused();
   await page.keyboard.press("End");
+  // Roving focus is applied on the next task. Verify the destination
+  // before invoking it, including on a touch device with a keyboard.
+  await expect(menu.getByRole("menuitem", { name: /^Approvals/ })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/#\/jobs\/approvals$/);
   const selected = page
