@@ -73,27 +73,32 @@ export function JobTable({
     false,
   );
   const [steps, setSteps] = useBrowserFlag("vpsman.jobs.showSteps", false);
-  const { refresh, refreshing, refreshNow, remote, rows, stages } = useJobHistorySearch(
-    apiToken,
-    documentVisible,
-    jobs,
-    jobDetailsInvalidation,
-    (typed) =>
-      composeJobQuery("", [
-        condition,
-        clientId && serverCondition(clientId),
-        everyStep || steps || asksForBackground(typed)
-          ? null
-          : withoutBackgroundSteps(),
-      ]) || null,
-    clientId ? [clientId] : targetClientIds,
-  );
+  const { refresh, refreshing, refreshNow, remote, rows, stages } =
+    useJobHistorySearch(
+      apiToken,
+      documentVisible,
+      jobs,
+      jobDetailsInvalidation,
+      (typed) =>
+        composeJobQuery("", [
+          condition,
+          clientId && serverCondition(clientId),
+          everyStep || steps || asksForBackground(typed)
+            ? null
+            : withoutBackgroundSteps(),
+        ]) || null,
+      clientId ? [clientId] : targetClientIds,
+    );
   // Pauses can change without a job event. Refresh the visible page at the
   // usual rollout cadence while it contains active stages.
   useSteadyRefresh(refresh, stages.size ? 10_000 : REFRESH_MS);
   useJobPeople(rows);
   const titles = useJobTitles(rows, commands);
-  const results = useServerResults(rows, clientId);
+  const {
+    results,
+    error: resultError,
+    retry: retryResults,
+  } = useServerResults(rows, clientId);
   // What a queued job waits for is mostly on the same page of the list.
   const activeHere = useMemo(
     () =>
@@ -109,7 +114,8 @@ export function JobTable({
     (job: JobHistoryRecord): JobState | null => {
       if (clientId) {
         const result = results.get(job.id);
-        if (!result) return null;
+        if (!result)
+          return resultError ? { label: "Unavailable", tone: "off" } : null;
         const [first] =
           result.status === "queued" ? jobsInTheWay(job, activeHere) : [];
         return {
@@ -124,7 +130,7 @@ export function JobTable({
         ? { ...stagesLook(rollout), note: stagePosition(rollout) }
         : jobStatusLook(job.status);
     },
-    [activeHere, clientId, results, stages],
+    [activeHere, clientId, resultError, results, stages],
   );
   const columns = useMemo(
     () => jobColumns({ explained: clientId !== null, stateOf, titles }),
@@ -141,8 +147,21 @@ export function JobTable({
   const failed = remote.error !== null && remote.queryError === null;
   return (
     <>
-      {(failed || refused || repeat.error) && (
+      {(failed || refused || repeat.error || resultError) && (
         <div className="pageNotice">
+          {resultError && (
+            <Notice
+              tone="bad"
+              title="Cannot read results for this server"
+              action={
+                <Button size="sm" onClick={retryResults}>
+                  Try again
+                </Button>
+              }
+            >
+              {resultError}
+            </Notice>
+          )}
           {failed && (
             <Notice
               action={

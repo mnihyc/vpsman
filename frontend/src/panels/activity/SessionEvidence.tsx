@@ -267,7 +267,7 @@ function SessionDetails({ row }: { row: Row }) {
         >
           Open terminal
         </RouteButton>
-        <RouteButton view="Audit" subpage="events" tab={"session:" + id}>
+        <RouteButton view="Audit" subpage="events" tab={`terminal:${id}:${record.client_id}`}>
           Find activity
         </RouteButton>
       </div>

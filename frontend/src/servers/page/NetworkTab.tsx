@@ -55,8 +55,8 @@ export function NetworkTab({
 
 function Interfaces({ row, tabs }: { row: ServerRow; tabs: ServerTabs }) {
   const { id } = row;
-  const { telemetryNetworkRates, telemetryTunnels, vpsRuleValues } =
-    useConsole().dashboard;
+  const { dashboard, permissions } = useConsole();
+  const { telemetryNetworkRates, telemetryTunnels, vpsRuleValues } = dashboard;
   const { runReason } = useServerAccess();
   const { ask, asking, problem, reading } = useInterfaceReading(id);
   const bytes = useByteCountFormatter();
@@ -89,7 +89,12 @@ function Interfaces({ row, tabs }: { row: ServerRow; tabs: ServerTabs }) {
       actions={
         <Button
           busy={asking}
-          disabledReason={runReason ?? offline}
+          disabledReason={
+            runReason ??
+            (!permissions.readJobDetails
+              ? "Reading interface addresses requires permission to view job output"
+              : offline)
+          }
           onClick={() => void ask()}
         >
           {reading ? "Read again" : "Read addresses"}

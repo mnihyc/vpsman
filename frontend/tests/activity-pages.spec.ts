@@ -173,7 +173,7 @@ test("a job opens with its failures first and leads to the job", async ({
   await expect(steps.first()).toContainText(
     "Exit code 100, Unable to locate package",
   );
-  await expect(steps.nth(1)).toContainText("Done");
+  await expect(steps.nth(1)).toContainText("Succeeded");
   await expect(steps.last()).toContainText("Requested");
   // The raw form of one entry unfolds in place.
   await steps.first().click();
@@ -555,6 +555,8 @@ test("the log of one server knows its jobs and what only names it inside", async
   const asked = await reads(page, "/api/v1/audit");
   expect(asked.some((query) => query.includes(`client%3A${FRA}`))).toBe(true);
   expect(asked.some((query) => !query.includes("q="))).toBe(true);
+  await log.locator('[data-row-id="requested"]').getByText(/Speed test on/).first().click();
+  await expect(page.getByRole("link",{name:"Open job"})).toHaveAttribute("href",new RegExp(`#/job/${JOB}/${FRA}$`));
 });
 
 test("without the permission the log stays closed", async ({ page }) => {

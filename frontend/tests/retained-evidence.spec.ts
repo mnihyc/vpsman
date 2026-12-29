@@ -236,3 +236,46 @@ test("session evidence requires both read permissions", async ({ page }) => {
     reads.some(({ url }) => url.includes("terminal-sessions/search")),
   ).toBe(false);
 });
+
+test("finding activity from a terminal keeps the exact server and session", async ({
+  page,
+}) => {
+  const session = terminalSessions[0];
+  const audits = [session.client_id, "agent-fra-02"].map((client_id, i) => ({
+    id: "shared-session-" + i,
+    actor_id: null,
+    created_at: "2026-06-02T10:00:00Z",
+    action: "terminal.input",
+    target: `terminal:${client_id}:${session.session_id}`,
+    command_hash: null,
+    metadata: {
+      client_id,
+      terminal_session_id: session.session_id,
+      job_id: i ? terminalSessions[1].job_id : session.job_id,
+    },
+  }));
+  await openAt(page, "#/activity/sessions", { auditLogsOverride: audits });
+  const grid = page.getByRole("group", {
+    name: "Terminal session evidence data grid",
+  });
+  await grid
+    .locator("[data-row-id]")
+    .filter({ hasText: "edge-sfo" })
+    .first()
+    .click();
+  await page.getByRole("link", { name: "Find activity" }).click();
+  const entry = page.getByRole("link", { name: /^Terminal on edge-sfo/ });
+  await expect(entry).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: /^Terminal on core-fra/ }),
+  ).toHaveCount(0);
+  await entry.click();
+  const sheet = page.getByRole("dialog");
+  await expect(sheet).not.toContainText("core-fra");
+  await expect(
+    sheet.getByRole("link", { name: "Open terminal" }),
+  ).toHaveAttribute(
+    "href",
+    new RegExp(`/terminal/${session.client_id}/${session.session_id}$`),
+  );
+});

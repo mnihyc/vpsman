@@ -361,6 +361,54 @@ test("one package-filtered list offers the matching host and preserves a custom 
   });
 });
 
+test("one server's recent updates use its own status, scope and link, also after a failed read", async ({
+  page,
+}) => {
+  const id = "agent-sfo-01";
+  const otherCase = id.toUpperCase();
+  const data = jobStories([id, otherCase]);
+  const mixed = data.jobsOverride.find((job) => job.id === JOB_IDS.mixed)!;
+  mixed.command_type = "package_update_batch";
+  mixed.status = "partial_success";
+  mixed.target_count = 2;
+  const [ours, other] = data.jobTargetsOverride[mixed.id];
+  const elsewhere = { ...mixed, id: JOB_IDS.failed, status: "failed" as const };
+  await openAt(page, "#/settings/account", {
+    jobsOverride: [mixed, elsewhere],
+    jobTargetsOverride: {
+      [mixed.id]: [
+        { ...ours, client_id: id, status: "completed" },
+        { ...other, client_id: otherCase, status: "failed" },
+      ],
+      [elsewhere.id]: [
+        {
+          ...other,
+          job_id: elsewhere.id,
+          client_id: otherCase,
+          status: "failed",
+        },
+      ],
+    },
+  });
+  await answerWith(
+    page,
+    { method: "POST", path: /\/job-targets\/statuses$/, times: 1 },
+    { status: 503, body: { error: "unavailable", message: "Try again soon." } },
+  );
+  await goTo(page, "#/automation/os-updates/" + id);
+  const sheet = page.getByRole("dialog", { name: /edge-sfo-01/ });
+  await expect(sheet).toContainText("Cannot read results for this server");
+  await expect(sheet).not.toContainText("Partly succeeded");
+  await sheet.getByRole("button", { name: "Try again", exact: true }).click();
+  const link = sheet.locator(`a[href*="${mixed.id}"]`).first();
+  await expect(link).toHaveAttribute(
+    "href",
+    new RegExp(`#/job/${mixed.id}/${id}$`),
+  );
+  await expect(link).toContainText("Succeeded");
+  await expect(sheet.locator(`a[href*="${elsewhere.id}"]`)).toHaveCount(0);
+});
+
 test("a failed batch checks only failures and requires a fresh plan before retry", async ({
   page,
 }) => {

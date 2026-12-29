@@ -59,6 +59,7 @@ export function useServerJobs(
         cursor: known.cursor,
         limit: PAGE,
         q: serverCondition(clientId),
+        target_client_ids: [clientId],
         sort: [{ desc: true, id: "created_at" }],
       },
       request.signal,

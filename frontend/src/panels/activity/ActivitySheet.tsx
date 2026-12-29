@@ -1,7 +1,12 @@
 import { ChevronRight } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { ApiResponseError } from "../../api";
-import { auditNumber, auditText, auditTexts, readableCode } from "../../auditMetadata";
+import {
+  auditNumber,
+  auditText,
+  auditTexts,
+  readableCode,
+} from "../../auditMetadata";
 import { presentAudit, type AuditReference } from "../../auditPresentation";
 import {
   auditServers,
@@ -40,16 +45,19 @@ import {
   activityEntries,
   calendarDay,
   type ActivityEntry,
+  recordedResult,
 } from "./activityLog";
 
 /** The entries of the log behind one line, and where they lead. */
 export function ActivitySheet({
+  clientId,
   entries,
   id,
   names,
   onClose,
   rows,
 }: {
+  clientId?: string;
   entries: readonly ActivityEntry[];
   id: string;
   names: AuditNames;
@@ -98,7 +106,7 @@ export function ActivitySheet({
   }
   return (
     <Sheet
-      footer={<EntryLinks entry={entry} />}
+      footer={<EntryLinks entry={entry} clientId={clientId} />}
       onClose={onClose}
       open
       title={entry.what}
@@ -144,7 +152,13 @@ function useSingleEntry(id: string | null) {
   return { ...state, retry: () => setAttempt(attempt + 1) };
 }
 
-function EntryLinks({ entry }: { entry: ActivityEntry }) {
+function EntryLinks({
+  entry,
+  clientId,
+}: {
+  entry: ActivityEntry;
+  clientId?: string;
+}) {
   const { dashboard, permissions } = useConsole();
   const { route } = useNavigation();
   const { byId } = useServers();
@@ -152,7 +166,10 @@ function EntryLinks({ entry }: { entry: ActivityEntry }) {
   const first = (kind: AuditReference["kind"]) =>
     references.find((reference) => reference.kind === kind)?.id;
   const job = first("job");
-  const terminal = first("terminal") ?? dashboard.terminalSessions.find(record => record.job_id === job)?.session_id;
+  const terminal =
+    first("terminal") ??
+    dashboard.terminalSessions.find((record) => record.job_id === job)
+      ?.session_id;
   const schedule = first("schedule");
   const target = targetLink(entry.lead);
   const server = entry.clientIds.length === 1 ? entry.clientIds[0] : undefined;
@@ -169,17 +186,36 @@ function EntryLinks({ entry }: { entry: ActivityEntry }) {
         </RouteButton>
       )}
       {target && (target.view !== "Access" || permissions.admin) && (
-        <RouteButton item={target.item} subpage={target.subpage} view={target.view}>
+        <RouteButton
+          item={target.item}
+          subpage={target.subpage}
+          view={target.view}
+        >
           {target.label}
         </RouteButton>
       )}
       {entry.kind === "terminal" && server && terminal && (
-        <RouteButton item={server} tab={terminal} subpage="terminal" view="Remote Operations">
+        <RouteButton
+          item={server}
+          tab={terminal}
+          subpage="terminal"
+          view="Remote Operations"
+        >
           Open terminal
         </RouteButton>
       )}
       {entry.kind !== "terminal" && job && (
-        <RouteButton item={job} subpage="history" variant="primary" view="Jobs">
+        <RouteButton
+          item={job}
+          tab={
+            clientId && entry.clientIds.includes(clientId)
+              ? clientId
+              : undefined
+          }
+          subpage="history"
+          variant="primary"
+          view="Jobs"
+        >
           Open job
         </RouteButton>
       )}
@@ -294,18 +330,12 @@ function Servers({ ids }: { ids: string[] }) {
 const STEPS_SHOWN = 12;
 
 /** Every entry behind the line; for a job, its failures come first. */
-function Steps({
-  entry,
-  names,
-}: {
-  entry: ActivityEntry;
-  names: AuditNames;
-}) {
+function Steps({ entry, names }: { entry: ActivityEntry; names: AuditNames }) {
   const [all, setAll] = useState(false);
   const steps = useMemo(() => {
     if (entry.kind !== "job") return entry.audits;
     const isBad = (audit: AuditLogRecord) => {
-      const tone = presentAudit(audit).outcome?.tone;
+      const tone = recordedResult(audit)?.tone;
       return tone === "bad" || tone === "warn";
     };
     return [
@@ -366,7 +396,8 @@ function Step({
   sameDay: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const { outcome, what } = presentAudit(audit, names);
+  const { what } = presentAudit(audit, names);
+  const outcome = recordedResult(audit);
   const exitCode = auditNumber(audit, "exit_code");
   const message = auditText(audit, "message");
   const detail = [
@@ -384,12 +415,11 @@ function Step({
           {stepTitle(audit, names) ?? what}
           {detail.length > 0 && <small>{detail.join(", ")}</small>}
         </span>
-        {outcome ? (
-          <Status tone={outcome.tone}>{outcome.label}</Status>
-        ) : (
-          audit.action === "job.target_result" && <Status tone="ok">Done</Status>
-        )}
-        <time dateTime={audit.created_at} title={formatFullTime(audit.created_at)}>
+        {outcome && <Status tone={outcome.tone}>{outcome.label}</Status>}
+        <time
+          dateTime={audit.created_at}
+          title={formatFullTime(audit.created_at)}
+        >
           {sameDay
             ? clockWithSeconds(audit.created_at)
             : formatFullTime(audit.created_at)}
@@ -427,7 +457,9 @@ function RawEntry({ audit }: { audit: AuditLogRecord }) {
           },
           audit.command_hash !== null && {
             label: "Content hash",
-            value: <CopyValue label="content hash" value={audit.command_hash} />,
+            value: (
+              <CopyValue label="content hash" value={audit.command_hash} />
+            ),
           },
           ...presentation.references.map((reference) => ({
             label: REFERENCE_LABELS[reference.kind],

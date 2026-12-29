@@ -131,7 +131,8 @@ export function ServerUpdatesSheet({
             <RecentRuns
               empty="No check and no installation yet."
               key={row.server.id}
-              query={`type in [package_update_apply, package_update_batch, package_update_plan] && target = "${row.server.id}"`}
+              clientId={row.server.id}
+              query="type in [package_update_apply, package_update_batch, package_update_plan]"
               showType
             />
           </section>

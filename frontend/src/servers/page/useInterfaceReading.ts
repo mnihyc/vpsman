@@ -26,7 +26,7 @@ export function useInterfaceReading(clientId: string): {
   problem: ReadingProblem | null;
   reading: InterfaceReading | null;
 } {
-  const { dashboard, privilege } = useConsole();
+  const { dashboard, privilege, permissions } = useConsole();
   const { name } = useServers();
   const [reading, setReading] = useState<InterfaceReading | null>(null);
   const [asking, setAsking] = useState(false);
@@ -42,12 +42,15 @@ export function useInterfaceReading(clientId: string): {
 
   // An answer may be incomplete, which the agent reports as a failed job.
   const { jobs } = useRecentJobs(
-    composeJobQuery("", [
-      "type = network_interfaces",
-      "status in [completed, failed, partial_success]",
-      serverCondition(clientId),
-    ]),
+    permissions.readJobDetails
+      ? composeJobQuery("", [
+          "type = network_interfaces",
+          "status in [completed, failed, partial_success]",
+          serverCondition(clientId),
+        ])
+      : null,
     1,
+    clientId,
   );
   const newest = jobs?.[0]?.id ?? null;
   /** The job whose answer was asked for last; earlier ones come too late. */

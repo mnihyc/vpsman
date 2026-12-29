@@ -151,6 +151,7 @@ function ServerLog({ clientId }: { clientId: string }) {
       />
       {opened && (
         <ActivitySheet
+          clientId={clientId}
           entries={entries}
           id={opened}
           key={opened}

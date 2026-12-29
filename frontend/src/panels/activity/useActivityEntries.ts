@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { useConsole } from "../../console/ConsoleContext";
 import { useServers } from "../../console/navigation";
+import { terminalKey } from "../remote/terminal/sessionModel";
 import { useJobPeople } from "../../hooks/useJobPeople";
 import { activityEntries, oldestResult } from "./activityLog";
 import { logNames } from "./logNames";
@@ -40,7 +41,10 @@ export function useActivityEntries(
             // A job that every page knows is kept up to date.
             new Map([...ofServer.jobs, ...jobs].map((job) => [job.id, job])),
             new Map(
-              terminalSessions.map((session) => [session.session_id, session]),
+              terminalSessions.map((session) => [
+                terminalKey(session),
+                session,
+              ]),
             ),
             names,
             clientId,

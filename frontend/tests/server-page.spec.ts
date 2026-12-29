@@ -315,6 +315,26 @@ test.describe("the network tab", () => {
     expectSigned(jobs[0]);
   });
 
+  test("a job issuer without output access can inspect rates without fetching or collecting address reports", async ({
+    page,
+  }) => {
+    const jobId = "abababab-1111-4222-8333-444444444444";
+    await openConsole(page, `#/server/${SFO}/network`, {
+      operatorRoleOverride: "operator",
+      operatorScopesOverride: ["fleet:read", "jobs:write", "network:read"],
+      jobOutputsOverride: { [jobId]: [interfacesOutput(jobId)] as never },
+      jobsOverride: [interfacesJob(jobId)],
+      jobTargetsOverride: { [jobId]: [interfacesTarget(jobId)] },
+    });
+    const read = page.getByRole("button", { name: "Read addresses" });
+    await expect(read).toHaveAttribute("aria-disabled", "true");
+    const eth0 = page.locator('[data-row-id="eth0"]').first();
+    await expect(eth0).toBeVisible();
+    await expect(eth0).not.toContainText("203.0.113.7/24");
+    expect(await readsOf(page, `/api/v1/jobs/${jobId}/outputs`)).toEqual([]);
+    expect(await sent(page, "jobs")).toEqual([]);
+  });
+
   test("shows the last answer again, and what was missing in it", async ({
     page,
   }) => {

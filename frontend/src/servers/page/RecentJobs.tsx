@@ -1,25 +1,18 @@
 import { useNavigation } from "../../console/navigation";
 import { useRecentJobs } from "../../hooks/useRecentJobs";
-import {
-  baseJobType,
-  jobStatusLook,
-  jobTypeLabel,
-  targetStatusLook,
-} from "../../jobLabels";
+import { baseJobType, jobTypeLabel } from "../../jobLabels";
 import {
   composeJobQuery,
   serverCondition,
   withoutBackgroundSteps,
 } from "../../panels/jobs/jobQuery";
 import { useServerResults } from "../../panels/jobs/useServerResults";
-import type { JobHistoryRecord } from "../../types";
 import { Button, followInApp } from "../../ui/controls";
 import { LoadingRows, Notice, Status, Time } from "../../ui/display";
 import { Section } from "../../ui/page";
 import type { ServerTabs } from "./serverTabs";
 
 const SHOWN = 5;
-const NO_JOBS: readonly JobHistoryRecord[] = [];
 
 /** The newest jobs on this server, each with its result here. */
 export function RecentJobs({
@@ -35,7 +28,7 @@ export function RecentJobs({
     SHOWN,
     serverId,
   );
-  const results = useServerResults(jobs ?? NO_JOBS, serverId);
+  const results = useServerResults(jobs, serverId);
   return (
     <Section
       actions={
@@ -69,6 +62,19 @@ export function RecentJobs({
           {error}
         </Notice>
       )}
+      {results.error && (
+        <Notice
+          title="Cannot read results for this server"
+          tone="bad"
+          action={
+            <Button size="sm" onClick={results.retry}>
+              Try again
+            </Button>
+          }
+        >
+          {results.error}
+        </Notice>
+      )}
       {!jobs ? (
         !error && <LoadingRows label="Loading jobs" rows={3} />
       ) : jobs.length === 0 ? (
@@ -76,10 +82,7 @@ export function RecentJobs({
       ) : (
         <div className="listRows">
           {jobs.map((job) => {
-            const result = results.get(job.id);
-            const look = result
-              ? targetStatusLook(result.status)
-              : jobStatusLook(job.status);
+            const look = results.statusOf(job.id);
             const address = { item: job.id, tab: serverId };
             return (
               <a

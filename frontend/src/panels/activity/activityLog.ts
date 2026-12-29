@@ -15,10 +15,18 @@ import {
   SYSTEM_ACTOR,
   type AuditOutcome,
 } from "../../auditPresentation";
-import { jobStatusLook } from "../../jobLabels";
+import {
+  jobStatusLook,
+  targetIsFinal,
+  targetStatusLook,
+} from "../../jobLabels";
 import type { AuditLogRecord, JobHistoryRecord } from "../../types";
 import type { TerminalSessionRecord } from "../../typesTerminal";
 import { timestampMillis } from "../../utils";
+import {
+  terminalKey,
+  terminalStateLook,
+} from "../remote/terminal/sessionModel";
 import { isBackgroundStep } from "../jobs/jobQuery";
 
 /* Kinds of activity --------------------------------------------------------- */
@@ -123,9 +131,10 @@ export function matchesType(entry: ActivityEntry, type: ActivityType): boolean {
   if (entry.kind === "terminal") return type === "terminal";
   const { action } = entry.lead;
   // "Schedule started its job" belongs to the jobs, not to the settings.
-  const owner = (Object.keys(TYPE_RULES) as Array<keyof typeof TYPE_RULES>).find(
-    (candidate) =>
-      TYPE_RULES[candidate].actions.some((start) => action.startsWith(start)),
+  const owner = (
+    Object.keys(TYPE_RULES) as Array<keyof typeof TYPE_RULES>
+  ).find((candidate) =>
+    TYPE_RULES[candidate].actions.some((start) => action.startsWith(start)),
   );
   return owner === type;
 }
@@ -161,6 +170,11 @@ const BY_ITSELF = new Set([SCHEDULE_ACTOR, SYSTEM_ACTOR]);
 /** Links open the log for one person, server or session: "person:<id>". */
 export function filtersFromTab(tab: string | null): ActivityFilters | null {
   const [kind, ...rest] = (tab ?? "").split(":");
+  if (kind === "terminal") {
+    const [session, ...client] = rest;
+    const server = client.join(":");
+    return server && session ? { ...NO_FILTERS, server, session } : null;
+  }
   const value = rest.join(":");
   return value && ["person", "server", "session"].includes(kind)
     ? { ...NO_FILTERS, [kind]: value }
@@ -309,9 +323,10 @@ export function activityEntries(
   // The rows come from several requests, each with its own order.
   const audits = newestFirst(log, (audit) => audit.created_at);
   const terminalOfJob = new Map<string, string>();
-  for (const [id, terminal] of terminals) terminalOfJob.set(terminal.job_id, id);
+  for (const terminal of terminals.values())
+    terminalOfJob.set(terminal.job_id, terminalKey(terminal));
   for (const audit of audits) {
-    const terminal = auditText(audit, "terminal_session_id");
+    const terminal = auditTerminalKey(audit);
     const job = auditText(audit, "job_id");
     if (terminal && job) terminalOfJob.set(job, terminal);
   }
@@ -337,7 +352,12 @@ export function activityEntries(
       const job = jobs.get(key.slice("job:".length));
       return jobEntry(group, job, names, clientId);
     }
-    if (key.startsWith("terminal:")) return terminalEntry(group, names);
+    if (key.startsWith("terminal:"))
+      return terminalEntry(
+        group,
+        names,
+        terminals.get(key.slice("terminal:".length)),
+      );
     if (key.startsWith("failed:") && group.length > 1) {
       return failedSignIns(group, names);
     }
@@ -359,12 +379,25 @@ const SCHEDULED_RUNS = new Set([
   "schedule.event_dispatched",
 ]);
 
+function auditTerminalKey(audit: AuditLogRecord): string | null {
+  const session_id = auditText(audit, "terminal_session_id");
+  if (!session_id) return null;
+  const client_id =
+    auditText(audit, "client_id") ??
+    (audit.target.startsWith("terminal:") &&
+    audit.target.endsWith(":" + session_id)
+      ? audit.target.slice("terminal:".length, -1 - session_id.length)
+      : auditClientIds(audit)[0]);
+  return client_id ? terminalKey({ client_id, session_id }) : null;
+}
+
 function groupKey(
   audit: AuditLogRecord,
   terminalOfJob: ReadonlyMap<string, string>,
 ): string | null {
   if (audit.action.startsWith("terminal.")) {
-    const terminal = auditText(audit, "terminal_session_id");
+    const job = auditText(audit, "job_id");
+    const terminal = auditTerminalKey(audit) ?? (job && terminalOfJob.get(job));
     return terminal ? `terminal:${terminal}` : null;
   }
   if (audit.action.startsWith("job.") || SCHEDULED_RUNS.has(audit.action)) {
@@ -416,7 +449,8 @@ function entryOf(
   };
 }
 
-const isResult = (audit: AuditLogRecord) => audit.action === "job.target_result";
+const isResult = (audit: AuditLogRecord) =>
+  audit.action === "job.target_result";
 
 /** When the oldest result of a job on this server was written. */
 export function oldestResult(
@@ -428,6 +462,93 @@ export function oldestResult(
   );
   const [oldest] = newestFirst(results, (audit) => audit.created_at).slice(-1);
   return oldest?.created_at ?? null;
+}
+
+/** Read the target outcome itself. An accepted dispatch is not a successful
+ * execution, and canceling a target is different from an execution failure. */
+export function recordedResult(audit: AuditLogRecord): AuditOutcome | null {
+  if (isResult(audit)) {
+    const status = auditText(audit, "status") ?? auditText(audit, "result");
+    if (status && targetIsFinal(status)) return targetStatusLook(status);
+  }
+  return presentAudit(audit).outcome;
+}
+
+/** One latest result per target. The original audit events remain in Details. */
+function targetResults(
+  audits: readonly AuditLogRecord[],
+  clientId: string | null,
+) {
+  const byServer = new Map<string, AuditLogRecord>();
+  for (const audit of audits) {
+    if (!isResult(audit)) continue;
+    const id = auditText(audit, "client_id") ?? auditClientIds(audit)[0];
+    if (clientId && id !== clientId) continue;
+    const key = id ?? audit.id;
+    if (!byServer.has(key)) byServer.set(key, audit);
+  }
+  return [...byServer.values()];
+}
+
+/** A missing result in a filtered or paged log says nothing about whether
+ * one particular server succeeded. Show known partial counts as such. */
+function jobOutcome(
+  results: AuditLogRecord[],
+  total: number | null,
+  job: JobHistoryRecord | undefined,
+  singleServer: boolean,
+  request: AuditOutcome | null,
+): AuditOutcome | null {
+  if (results.length === 1 && (singleServer || total === 1))
+    return recordedResult(results[0]);
+  if (singleServer && total !== 1)
+    return { label: "No result recorded", tone: "off" };
+  let failed = 0,
+    stopped = 0,
+    skipped = 0,
+    succeeded = 0;
+  for (const result of results) {
+    const status = auditText(result, "status") ?? auditText(result, "result");
+    if (
+      status === "canceled" ||
+      status === "cancelled" ||
+      status === "execution_canceled"
+    )
+      stopped++;
+    else if (status === "skipped") skipped++;
+    else if (status === "completed") succeeded++;
+    else {
+      const outcome = recordedResult(result);
+      if (outcome?.tone === "bad" || outcome?.tone === "warn") failed++;
+    }
+  }
+  const parts = [
+    failed && [failed, "failed"],
+    stopped && [stopped, "stopped"],
+    skipped && [skipped, "skipped"],
+  ].filter((part): part is [number, string] => !!part);
+  if (parts.length) {
+    return {
+      label: parts
+        .map(
+          ([count, action]) =>
+            `${count}${parts.length === 1 && total !== null && total > count ? ` of ${total}` : ""} ${action}`,
+        )
+        .join(", "),
+      tone: failed ? (failed === total ? "bad" : "warn") : "off",
+    };
+  }
+  if (job) return jobStatusLook(job.status);
+  if (succeeded && succeeded === total) return targetStatusLook("completed");
+  if (succeeded)
+    return {
+      label:
+        total && total > succeeded
+          ? `${succeeded} of ${total} succeeded`
+          : `${succeeded} succeeded`,
+      tone: "off",
+    };
+  return request;
 }
 
 /** Entries that say what the job is; the last three were never started. */
@@ -448,23 +569,14 @@ function jobEntry(
   const request = audits.find((audit) => REQUESTS.has(audit.action));
   const lead = request ?? audits[audits.length - 1];
   const entry = entryOf(lead, audits, names, "job");
-  const results = audits.filter(
-    (audit) =>
-      isResult(audit) &&
-      (clientId === null || auditClientIds(audit).includes(clientId)),
-  );
-  const failed = results.filter((audit) => {
-    const tone = presentAudit(audit).outcome?.tone;
-    return tone === "bad" || tone === "warn";
-  }).length;
+  const results = targetResults(audits, clientId);
   const total =
-    clientId !== null
-      ? 1
-      : (job?.target_count ??
-        (request &&
-          (auditNumber(request, "target_count") ||
-            auditClientIds(request).length)) ??
-        results.length);
+    job?.target_count ??
+    (request
+      ? auditNumber(request, "target_count") ||
+        auditClientIds(request).length ||
+        null
+      : null);
   if (!request && job) {
     // Only results are loaded; the job itself still says what it was.
     entry.what = jobSentence(
@@ -488,20 +600,15 @@ function jobEntry(
   if (request?.action === "schedule.due_materialized") {
     entry.detail = scheduleDetail(recordedName(request));
   }
-  // Once the one server has answered, what the others did does not matter.
-  const status = clientId !== null && results.length > 0 ? null : job?.status;
-  if (failed > 0) {
-    entry.outcome = {
-      label: total > 1 ? `${failed} of ${total} failed` : "Failed",
-      tone: failed < total ? "warn" : "bad",
-    };
-  } else if (status) {
-    const look = jobStatusLook(status);
-    entry.outcome =
-      look.tone === "ok" ? null : { label: look.label, tone: look.tone };
-  } else if (results.length > 0) {
-    entry.outcome = null;
-  }
+  entry.outcome = jobOutcome(
+    results,
+    total,
+    job,
+    clientId !== null,
+    entry.outcome,
+  );
+  const status =
+    clientId && results[0] ? auditText(results[0], "status") : job?.status;
   const type = (request && requestedJobType(request)) ?? job?.command_type;
   entry.background =
     type !== undefined &&
@@ -520,20 +627,23 @@ function scheduleDetail(name: string | null): string | null {
 function terminalEntry(
   audits: AuditLogRecord[],
   names: AuditNames,
+  session: TerminalSessionRecord | undefined,
 ): ActivityEntry {
   const first = audits[audits.length - 1];
   // The person who typed, not the job that opened it, if both are known.
-  const lead = audits.find((audit) => audit.action.startsWith("terminal.")) ?? first;
+  const lead =
+    audits.find((audit) => audit.action.startsWith("terminal.")) ?? first;
   const entry = entryOf(lead, audits, names, "terminal");
   const minutes = Math.round(
-    (timestampMillis(audits[0].created_at) - timestampMillis(first.created_at)) /
+    (timestampMillis(audits[0].created_at) -
+      timestampMillis(first.created_at)) /
       60_000,
   );
   return {
     ...entry,
     at: first.created_at,
     detail: minutes > 0 ? `${minutes} min` : null,
-    outcome: null,
+    outcome: entry.outcome ?? (session ? terminalStateLook(session) : null),
     what: `Terminal on ${auditServers(lead, names) ?? "a server"}`,
   };
 }

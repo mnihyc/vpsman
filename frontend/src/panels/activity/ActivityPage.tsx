@@ -220,6 +220,7 @@ function ActivityLog() {
       />
       {item.id && (
         <ActivitySheet
+          clientId={filters.server || undefined}
           entries={entries}
           id={item.id}
           key={item.id}

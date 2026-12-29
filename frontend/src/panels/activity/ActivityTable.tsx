@@ -177,7 +177,7 @@ export function ActivityQuestion({
   const known = people.some(([key]) => key === filters.person);
   return (
     <>
-      <span className="actSearch" data-page-search>
+      <span className="actSearch" data-page-search data-grow="">
         <SearchInput
           label="Search the activity log"
           onChange={onTextChange}

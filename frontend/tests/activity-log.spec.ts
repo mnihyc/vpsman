@@ -141,7 +141,7 @@ test("a job whose request is not loaded is described by the job itself", () => {
   );
   expect(entry).toMatchObject({
     at: job.created_at,
-    outcome: null,
+    outcome: {label:"Succeeded", tone:"ok"},
     person: "Operator aaaaaaaa",
     personKey: OLGA,
     what: "Speed test on 2 servers",
@@ -183,10 +183,12 @@ test("the log of one server gives the result there", () => {
     background: false,
     outcome: { label: "Failed", tone: "bad" },
   });
-  // Nothing went wrong here, so there is nothing to look at either.
-  expect(on("v-1")).toMatchObject({ background: true, outcome: null });
-  // No answer yet: the job says how it is going.
-  expect(on("v-3").outcome?.label).toBe("Partly succeeded");
+  expect(on("v-1")).toMatchObject({
+    background: true,
+    outcome: { label: "Succeeded", tone: "ok" },
+  });
+  // The outcome of the job does not say how the third server fared.
+  expect(on("v-3").outcome?.label).toBe("No result recorded");
 
   // Jobs are looked up as far back as there are results, and no further.
   const terminal = row(
@@ -197,6 +199,86 @@ test("the log of one server gives the result there", () => {
   );
   expect(oldestResult([...rows, terminal], "v-1")).toBe(rows[1].created_at);
   expect(oldestResult([terminal], "v-1")).toBeNull();
+});
+
+test("stopped, skipped and failed targets keep their meanings and duplicate events count once", () => {
+  const results = [
+    row("10:03:00", "job.target_result", {
+      job_id: "mixed",
+      client_id: "v-1",
+      status: "canceled",
+    }),
+    row("10:02:30", "job.target_result", {
+      job_id: "mixed",
+      client_id: "v-1",
+      status: "failed",
+    }),
+    row("10:02:00", "job.target_result", {
+      job_id: "mixed",
+      client_id: "V-1",
+      status: "skipped",
+    }),
+    row("10:00:00", "job.dispatch_requested", {
+      job_id: "mixed",
+      client_ids: ["v-1", "V-1", "v-2"],
+      command_type: "shell_argv",
+    }),
+  ];
+  const stopped = entriesOf(results, NO_JOBS, "v-1")[0];
+  expect(stopped.outcome).toEqual({ label: "Stopped", tone: "off" });
+  expect(entriesOf(results, NO_JOBS, "V-1")[0].outcome?.label).toBe("Skipped");
+  expect(stopped.audits).toHaveLength(4);
+  const csv = activityCsv(results, logNames(results, server, NOBODY));
+  expect(csv).toContain("Stopped");
+  expect(csv).toContain("Skipped");
+  expect(entriesOf(results)[0].outcome).toEqual({
+    label: "1 stopped, 1 skipped",
+    tone: "off",
+  });
+  expect(
+    matchesFilters(stopped, { ...NO_FILTERS, result: "problem" }, null),
+  ).toBe(false);
+  results.push(
+    row(
+      "10:03:10",
+      "job.target_result",
+      { job_id: "mixed", status: "agent_timeout" },
+      { target: "client:v-2" },
+    ),
+  );
+  expect(entriesOf(results, NO_JOBS, "v-2")[0].outcome).toEqual({
+    label: "Timed out",
+    tone: "bad",
+  });
+  expect(entriesOf(results)[0].outcome).toEqual({
+    label: "1 failed, 1 stopped, 1 skipped",
+    tone: "warn",
+  });
+});
+
+test("a confirmed subset is never reported as a successful fleet run", () => {
+  const entries = entriesOf([
+    row("10:01:00", "job.target_result", {
+      job_id: "slow",
+      client_id: "v-1",
+      status: "completed",
+    }),
+    row("10:00:00", "job.dispatch_requested", {
+      job_id: "slow",
+      target_count: 2,
+      client_ids: ["v-1", "v-2"],
+    }),
+  ]);
+  expect(entries[0].outcome).toEqual({
+    label: "1 of 2 succeeded",
+    tone: "off",
+  });
+  // A result without a request is evidence only about that one target.
+  expect(
+    entriesOf(
+      entries[0].audits.filter((item) => item.action === "job.target_result"),
+    )[0].outcome?.label,
+  ).toBe("1 succeeded");
 });
 
 test("a scheduled job is named by its schedule, also without its request", () => {
@@ -477,6 +559,24 @@ test("a terminal is one line from the job that opened it to its last input", () 
     what: "Terminal on edge-1",
   });
   expect(entry.at).toContain("10:00:00");
+});
+
+test("terminal grouping keeps the server and session together for matching event and job IDs",()=>{
+  const terminal_session_id="61616161-2222-4333-8444-555555555555";
+  const logs=["Edge","edge"].flatMap((client_id,i)=>[
+    row("10:00:00","job.dispatch_requested",{job_id:"job-"+i,client_ids:[client_id]}),
+    row("10:00:01","terminal.open",{job_id:"job-"+i,client_id,terminal_session_id}),
+    row("10:01:00","terminal.input",{client_id,terminal_session_id}),
+  ]);
+  const entries = entriesOf(logs);
+  expect(entries).toHaveLength(2);
+  const scope=filtersFromTab("terminal:"+terminal_session_id+":Edge")!;
+  expect(searchesFor("all",scope)).toEqual([terminal_session_id]);
+  const exact=entries.filter(entry=>matchesFilters(entry,scope,null));
+  expect(exact).toHaveLength(1);
+  expect(exact[0].clientIds).toEqual(["Edge"]);
+  expect(exact[0].audits).toHaveLength(3);
+  expect(filtersFromTab("session:"+terminal_session_id)?.server).toBe("");
 });
 
 test("equal failed sign-ins within an hour are one line", () => {

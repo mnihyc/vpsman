@@ -3,7 +3,7 @@ import { presentAudit } from "../../auditPresentation";
 import { saveBlob } from "../../saveBlob";
 import type { AuditLogRecord } from "../../types";
 import { getPreferredTimeZone, timestampMillis } from "../../utils";
-import { calendarDay } from "./activityLog";
+import { calendarDay, recordedResult } from "./activityLog";
 
 /** One line for each entry of the log, also for those shown as one row. */
 export function activityCsv(
@@ -17,7 +17,7 @@ export function activityCsv(
       entry.actor,
       entry.what,
       auditServers(audit, names) ?? "",
-      entry.outcome?.label ?? "",
+      recordedResult(audit)?.label ?? "",
       entry.sourceIp ?? "",
       audit.action,
       audit.target,

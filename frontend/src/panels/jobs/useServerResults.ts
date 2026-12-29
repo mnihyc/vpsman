@@ -1,37 +1,72 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useConsole } from "../../console/ConsoleContext";
+import { errorText } from "../../errorText";
+import { targetStatusLook, type StateLook } from "../../jobLabels";
 import type { JobHistoryRecord, JobTargetRecord } from "../../types";
 
+type Results = ReadonlyMap<string, JobTargetRecord>;
+const EMPTY: Results = new Map();
+
 /**
- * How each of these jobs ended on one server, by job id. A job on many servers
- * says nothing about this one, so its result is read separately. Reads nothing
- * without a server.
+ * Read a visible page of jobs for one exact server. A job-wide outcome
+ * cannot tell us which server failed or which one is still waiting.
  */
 export function useServerResults(
-  jobs: readonly JobHistoryRecord[],
+  jobs: readonly JobHistoryRecord[] | null,
   clientId: string | null,
-): ReadonlyMap<string, JobTargetRecord> {
-  const { loadExactJobTargetStatuses } = useConsole().dashboard;
-  const [results, setResults] = useState<ReadonlyMap<string, JobTargetRecord>>(
-    new Map(),
-  );
+) {
+  const { apiToken, loadExactJobTargetStatuses } = useConsole().dashboard;
+  const [revision, setRevision] = useState(0);
+  const retry = useCallback(() => setRevision((n) => n + 1), []);
+  const [answer, setAnswer] = useState<{
+    key: string;
+    results: Results;
+    error: string | null;
+  } | null>(null);
+  const key = JSON.stringify([apiToken?.epoch, clientId]);
   useEffect(() => {
-    if (!clientId || jobs.length === 0) return undefined;
+    if (!clientId || !jobs?.length) return;
     let current = true;
     loadExactJobTargetStatuses(
       jobs.map((job) => ({ client_id: clientId, job_id: job.id })),
     )
       .then((targets) => {
-        if (current) {
-          setResults(new Map(targets.map((target) => [target.job_id, target])));
-        }
+        if (!current) return;
+        // The API guarantees a matching pair in request order. Keep an
+        // incomplete response from looking like a successful lookup.
+        if (
+          targets.length !== jobs.length ||
+          targets.some(
+            (row, i) => row.client_id !== clientId || row.job_id !== jobs[i].id,
+          )
+        )
+          throw new Error("The control plane returned different job targets.");
+        setAnswer({
+          key,
+          results: new Map(targets.map((target) => [target.job_id, target])),
+          error: null,
+        });
       })
-      .catch(() => {
-        // The next refresh of the list reads them again.
+      .catch((failure) => {
+        if (current)
+          setAnswer({ key, results: EMPTY, error: errorText(failure) });
       });
     return () => {
       current = false;
     };
-  }, [clientId, jobs, loadExactJobTargetStatuses]);
-  return results;
+  }, [clientId, jobs, key, revision, loadExactJobTargetStatuses]);
+
+  const own = jobs?.length && answer?.key === key ? answer : null;
+  const results = own?.results ?? EMPTY;
+  const error = own?.error ?? null;
+  function statusOf(id: string): StateLook {
+    const target = results.get(id);
+    return target
+      ? targetStatusLook(target.status)
+      : {
+          label: error ? "Unavailable" : "Checking…",
+          tone: "off",
+        };
+  }
+  return { error, results, retry, statusOf };
 }
