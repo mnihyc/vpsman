@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useHistoryEntryState } from "../../historyEntryState";
 import { ServerPicker } from "../../components/ServerPicker";
 import { useConsole } from "../../console/ConsoleContext";
 import {
@@ -32,7 +33,8 @@ import {
 } from "./ChangeSteps";
 import { NO_CHANGE, useMayChange } from "./mayChange";
 import { FootProvider } from "./ReviewFoot";
-import { serverIsConnected } from "./syncState";
+import { serverCount } from "../../runTargets";
+import { exactServerExpression } from "../../serverChoice";
 import { TrafficManyForm } from "./TrafficManyForm";
 import type { SavedChange } from "./useApplyProgress";
 
@@ -43,6 +45,18 @@ const KINDS: ReadonlyArray<{ label: string; value: ChangeKind }> = [
   { label: "Template", value: "template" },
   { label: "Text", value: "text" },
 ];
+
+const GUIDE: Record<ChangeKind, string> = {
+  settings:
+    "Change individual values. For shared settings that stay linked, choose Preset. For a one-time patch, choose Template or Text.",
+  preset:
+    "Link servers to a preset. Later edits to that preset will reach the same servers.",
+  traffic:
+    "Set or clear plan details and counting rules on the control plane. No agent work is needed.",
+  template:
+    "Fill in a reusable template once. Editing the template later leaves these servers unchanged.",
+  text: "Apply a TOML patch once. Other settings keep their current values.",
+};
 
 /** The tab names the kind and may name a preset: "preset-<id>". */
 function startOf(tab: string | null): {
@@ -75,12 +89,19 @@ export function ChangeSettings() {
 
 function ChangeFlow() {
   const { route, setTab } = useNavigation();
+  const { scope, dashboard } = useConsole();
   const { kind, presetId } = startOf(route.tab);
   const [expression, setExpression] = useState(rememberedChangeServers);
   const [serversProblem, setServersProblem] = useState<string | null>(null);
-  const [result, setResult] = useState<
+  // Back from one job returns to the other servers and the same revisions.
+  // Only process memory holds the receipt, never the address or disk.
+  const [result, setResult] = useHistoryEntryState<
     (SavedChange & { title: string }) | null
-  >(null);
+  >(
+    `config.result.${dashboard.operator?.id}`,
+    null,
+    Boolean(dashboard.operator),
+  );
   const [foot, setFoot] = useState<HTMLElement | null>(null);
   const [drafts, setDrafts] = useState<readonly ChangeKind[]>([]);
   // A kind that has been opened keeps its draft while another one is in view.
@@ -149,7 +170,9 @@ function ChangeFlow() {
     const props = stepProps(of);
     switch (of) {
       case "preset":
-        return <PresetStep {...props} key={startPreset} startWith={startPreset} />;
+        return (
+          <PresetStep {...props} key={startPreset} startWith={startPreset} />
+        );
       case "traffic":
         return (
           <TrafficManyForm
@@ -177,6 +200,7 @@ function ChangeFlow() {
               Change something else
             </Button>
           }
+          onChange={(next) => setResult({ ...result, ...next })}
           change={result}
           title={result.title}
         />
@@ -192,8 +216,12 @@ function ChangeFlow() {
               options={KINDS}
               value={kind}
             />
+            <p className="cfgWhere">{GUIDE[kind]}</p>
             {opened.map((of) => (
-              <FootProvider key={of} value={of === kind && !result ? foot : null}>
+              <FootProvider
+                key={of}
+                value={of === kind && !result ? foot : null}
+              >
                 <div
                   className={of === kind ? "cfgStep" : undefined}
                   hidden={of !== kind}
@@ -209,6 +237,9 @@ function ChangeFlow() {
               onChange={chooseServers}
               value={expression}
             />
+            {scope.active && (
+              <FilterChoice matches={matching} onChoose={chooseServers} />
+            )}
             {matching && <WhatHappens clientIds={matching} kind={kind} />}
           </section>
         </div>
@@ -235,6 +266,38 @@ function useMatchingServers(expression: string): readonly string[] | null {
   );
 }
 
+function FilterChoice({
+  matches,
+  onChoose,
+}: {
+  matches: readonly string[] | null;
+  onChoose: (next: string) => void;
+}) {
+  const { scope } = useConsole();
+  const ids = new Set(scope.agents.map((server) => server.id));
+  const outside = matches?.filter((id) => !ids.has(id)).length ?? 0;
+  if (!outside && matches?.length === ids.size) return null;
+  return (
+    <div className="stack" data-gap="sm">
+      {outside > 0 && (
+        <p className="cfgWhere">
+          {serverCount(outside)} outside the current fleet filter.
+        </p>
+      )}
+      {ids.size > 0 && (
+        <div>
+          <Button
+            size="sm"
+            onClick={() => onChoose(exactServerExpression([...ids]))}
+          >
+            Use {serverCount(ids.size)} in the fleet filter
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function WhatHappens({
   clientIds,
   kind,
@@ -243,21 +306,24 @@ function WhatHappens({
   kind: ChangeKind;
 }) {
   const { byId } = useServers();
-  const waiting = clientIds.filter(
-    (id) => !serverIsConnected(byId.get(id)?.status),
+  const states = clientIds.map((id) => byId.get(id)?.status);
+  const paused = states.filter(
+    (status) => status === "suspended" || status === "revoked",
   ).length;
-  const sentences =
-    clientIds.length === 0
-      ? ["No server matches this choice."]
-      : [
-          kind === "traffic" &&
-            "This is kept on the control plane. Nothing is sent to the servers.",
-          kind !== "traffic" &&
-            waiting > 0 &&
-            (clientIds.length === 1
-              ? "It is not connected and gets the change when it connects."
-              : `${waiting} of them ${waiting === 1 ? "is not connected and gets the change when it connects" : "are not connected and get the change when they connect"}.`),
-          "Servers you add later do not get this change.",
-        ];
+  const waiting = states.filter(
+    (status) =>
+      status !== "online" && status !== "suspended" && status !== "revoked",
+  ).length;
+  if (!clientIds.length)
+    return <p className="cfgWhere">No server matches this choice.</p>;
+  const sentences = [
+    kind !== "traffic" &&
+      waiting > 0 &&
+      `${serverCount(waiting)} will get the settings on connection.`,
+    kind !== "traffic" &&
+      paused > 0 &&
+      `${serverCount(paused)} cannot receive settings while access is suspended or revoked.`,
+    "The review fixes the server list. Servers added later stay unchanged.",
+  ];
   return <p className="cfgWhere">{sentences.filter(Boolean).join(" ")}</p>;
 }

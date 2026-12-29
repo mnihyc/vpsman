@@ -1873,6 +1873,7 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     previewRuntimeConfigBulkOverride:
       inventory.previewRuntimeConfigBulkOverride,
     applyRuntimeConfigBulkOverride: inventory.applyRuntimeConfigBulkOverride,
+    retryRuntimeConfig: inventory.retryRuntimeConfig,
     previewConfigurationPreset: inventory.previewConfigurationPreset,
     previewConfigurationSourceOverride:
       inventory.previewConfigurationSourceOverride,

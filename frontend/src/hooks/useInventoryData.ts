@@ -33,6 +33,8 @@ import type {
   PreviewConfigurationPresetRequest,
   DeleteRuntimeConfigPatchGeneratorRequest,
   RuntimeConfigApplyStateRecord,
+  RuntimeConfigDispatchRecord,
+  RuntimeRetryRequest,
   RuntimeConfigBulkOverridePreview,
   RuntimeConfigClientWorkspace,
   RuntimeConfigOverridePreview,
@@ -658,6 +660,21 @@ export function useInventoryData(
     [apiToken, loadRuntimeConfigApplyStates],
   );
 
+  const retryRuntimeConfig = useCallback(
+    async (request: RuntimeRetryRequest) => {
+      const response = await apiPost<RuntimeConfigDispatchRecord[]>(
+        "/api/v1/runtime-config/retry",
+        apiToken,
+        request,
+      );
+      if (currentApiToken.current === apiToken) {
+        await retainMutationSuccessAfterRefresh(loadRuntimeConfigApplyStates);
+      }
+      return response;
+    },
+    [apiToken, loadRuntimeConfigApplyStates],
+  );
+
   const upsertRuntimeConfigPatchGenerator = useCallback(
     async (request: UpsertRuntimeConfigPatchGeneratorRequest) => {
       const response = await apiPost<RuntimeConfigPatchGeneratorRecord>(
@@ -771,6 +788,7 @@ export function useInventoryData(
   return {
     applyConfigurationSourceOverride,
     applyRuntimeConfigBulkOverride,
+    retryRuntimeConfig,
     applyRuntimeConfigOverride,
     bulkMutateTags,
     clearInventory,

@@ -53,24 +53,42 @@ export function BulkSettingsForm({
   showProblems: boolean;
 }) {
   const problems = showProblems ? bulkEditProblems(edits) : {};
+  function addSetting(spec: AgentSetting) {
+    onChange([
+      ...edits,
+      { action: "set", key: spec.key, value: spec.defaultValue ?? null },
+    ]);
+  }
   const add = (
     <AddSetting
       chosen={new Set(edits.map((edit) => edit.key))}
-      onAdd={(spec) =>
-        onChange([
-          ...edits,
-          { action: "set", key: spec.key, value: spec.defaultValue ?? null },
-        ])
-      }
+      onAdd={addSetting}
     />
   );
   if (edits.length === 0) {
     return (
       <div className="cfgStart">
         {add}
-        <span className="muted">
-          One or several. Everything else stays as it is.
-        </span>
+        {[
+          ["telemetry_interval_secs", "Metrics interval"],
+          ["network.latency_monitoring_enabled", "Tunnel monitoring"],
+          ["update.unmanaged_enabled", "Automatic updates"],
+          ["backup.max_archive_bytes", "Backup size limit"],
+        ].map(([key, title]) => {
+          const spec = agentSetting(key);
+          return (
+            spec && (
+              <Button
+                key={key}
+                size="sm"
+                variant="quiet"
+                onClick={() => addSetting(spec)}
+              >
+                {title}
+              </Button>
+            )
+          );
+        })}
       </div>
     );
   }
@@ -141,8 +159,7 @@ function BulkRow({
           />
         ) : (
           <span className="cfgRowText">
-            Back to the default (
-            {formatSettingValue(spec, spec.defaultValue)})
+            Back to the default ({formatSettingValue(spec, spec.defaultValue)})
           </span>
         )}
         {error && (

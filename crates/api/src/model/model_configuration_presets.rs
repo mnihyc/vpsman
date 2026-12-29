@@ -198,6 +198,34 @@ pub(crate) struct ConfigurationSourceOverridePreviewView {
     pub(crate) preview_hash: String,
 }
 
+impl ConfigurationSourceChangeView {
+    pub(crate) fn changes_assignment(&self) -> bool {
+        self.before_preset_id != self.after_preset_id || self.before_origin != self.after_origin
+    }
+}
+
+impl ConfigurationSourceOverridePreviewView {
+    /// A mixed selection is reviewed as a whole. Servers already at the
+    /// requested assignment need no write and no new application attempt.
+    /// Repeating an entirely identical explicit assignment retains the
+    /// existing check-again operation for an out-of-date server.
+    pub(crate) fn application_clients(&self) -> Vec<String> {
+        let check_only = self.check_only();
+        self.targets
+            .iter()
+            .filter(|target| check_only || target.changes_assignment())
+            .map(|target| target.client_id.clone())
+            .collect()
+    }
+    pub(crate) fn check_only(&self) -> bool {
+        matches!(self.action, ConfigurationOverrideAction::Set)
+            && !self
+                .targets
+                .iter()
+                .any(ConfigurationSourceChangeView::changes_assignment)
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct ApplyConfigurationSourceOverrideResponse {
     #[serde(flatten)]

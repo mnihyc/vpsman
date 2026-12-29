@@ -365,13 +365,16 @@ test.describe("a preset for many servers", () => {
     ).toBeChecked();
     await reviewButton(page).click();
     const review = page.getByRole("dialog", {
-      name: 'Use "FRR OSPF updater" on 2 servers?',
+      name: /^Use "FRR OSPF updater" on backup-nyc-03/,
     });
     await expect(review).toContainText(/edge-sfo-01.* already uses it/);
-    await confirmAndUnlock(page, review, "Change 2 servers");
+    await confirmAndUnlock(page, review, "Change preset");
     await expect(
       page.getByRole("heading", { name: "Preset saved" }),
     ).toBeVisible();
+    const result = page.getByRole("group", { name: "Preset saved data grid" });
+    await expect(result).toContainText("backup-nyc-03");
+    await expect(result).not.toContainText("edge-sfo-01");
 
     const requests = await sent(page, "configurationSourceOverrides");
     const change = {

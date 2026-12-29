@@ -82,6 +82,54 @@ impl AgentRuntimeConfig {
     }
 }
 
+// The retry review and execution must agree about changes to live resources.
+// Adapter display names and ordering alone do not require a restart.
+pub fn runtime_tunnel_snapshots_match(
+    left: &crate::AgentRuntimeStatusTelemetryPlan,
+    right: &crate::AgentRuntimeStatusTelemetryPlan,
+) -> bool {
+    let mut left = left.clone();
+    let mut right = right.clone();
+    if let Some(adapter) = &mut left.runtime_adapter {
+        adapter.definition_name.clear();
+    }
+    if let Some(adapter) = &mut right.runtime_adapter {
+        adapter.definition_name.clear();
+    }
+    left == right
+}
+
+pub fn runtime_tunnel_snapshot_sets_match(
+    left: &[crate::AgentRuntimeStatusTelemetryPlan],
+    right: &[crate::AgentRuntimeStatusTelemetryPlan],
+) -> bool {
+    left.len() == right.len()
+        && left.iter().all(|old| {
+            right
+                .iter()
+                .any(|new| runtime_tunnel_snapshots_match(old, new))
+        })
+}
+
+pub fn port_forwarding_snapshots_match(
+    left: &crate::AgentPortForwardingConfig,
+    right: &crate::AgentPortForwardingConfig,
+) -> bool {
+    let normalize = |config: &crate::AgentPortForwardingConfig| {
+        let mut config = config.clone();
+        // The document hash still covers display labels on the wire. Compare
+        // executable content here without changing that protocol contract.
+        config.desired_hash.clear();
+        for rule in &mut config.rules {
+            if let Some(adapter) = &mut rule.adapter {
+                adapter.definition_name.clear();
+            }
+        }
+        config
+    };
+    normalize(left) == normalize(right)
+}
+
 pub fn runtime_config_content_hash(config: &AgentRuntimeConfig) -> serde_json::Result<String> {
     let mut normalized = config.clone();
     normalized.version = 0;

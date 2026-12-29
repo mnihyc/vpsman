@@ -132,6 +132,41 @@
   flex-basis: 100%;
 }
 
+.cfgRetryBar {
+  padding: var(--s2) var(--gutter);
+}
+
+.cfgResultDetail {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s3);
+}
+
+.cfgResultDetail a,
+.cfgSync > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+}
+
+.cfgRetry {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.cfgRetry > li {
+  padding-block: var(--s2);
+  border-bottom: 1px solid var(--line);
+}
+
+.cfgRetry .code {
+  white-space: normal;
+  font-size: var(--fs-xs);
+}
+
 .cfgFailed {
   display: grid;
   gap: 2px;

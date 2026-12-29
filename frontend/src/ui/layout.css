@@ -363,7 +363,14 @@
 
 /* Keyboard navigation must scroll a focused control above the sticky save bar. */
 .main:has(.saveBar, .runBar) {
-  scroll-padding-bottom: calc(var(--ctl) + var(--s6));
+  --bar-clearance: calc(var(--ctl) + var(--s6));
+  scroll-padding-bottom: var(--bar-clearance);
+}
+
+/* The bar is already in view. Reserving space for it a second time
+   scrolls the focused button, moving the edited field out of sight. */
+.main :is(.saveBar, .runBar) :is(button, input, select, a, [tabindex]) {
+  scroll-margin-bottom: calc(-1 * var(--bar-clearance));
 }
 
 .pageHead {

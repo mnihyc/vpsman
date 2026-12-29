@@ -1057,7 +1057,16 @@ impl Repository {
                         "configuration_source_override_preview_stale"
                     );
                 }
-                for target in &preview.targets {
+                let application_clients = preview.application_clients();
+                if preview.check_only() {
+                    sqlx::query("SELECT enqueue_runtime_config_reconcile($1, 'configuration_source_override_applied', $2)")
+                        .bind(&application_clients).bind(operator.operator.id).execute(&mut *tx).await?;
+                }
+                for target in preview
+                    .targets
+                    .iter()
+                    .filter(|target| target.changes_assignment())
+                {
                     match preview.action {
                         ConfigurationOverrideAction::Set => {
                             sqlx::query(
@@ -1115,14 +1124,18 @@ impl Repository {
                         "preset_id": preview.preset.as_ref().map(|preset| preset.id),
                         "selector_expression": preview.selector_expression,
                         "target_clients": preview.targets.iter().map(|target| target.client_id.as_str()).collect::<Vec<_>>(),
+                        "application_clients": &application_clients,
+                        "check_only": preview.check_only(),
                         "preview_hash": preview.preview_hash,
                     }),
                     operator,
                 )
                 .await?;
-                let revisions =
-                    crate::repository_runtime_config::runtime_revisions_in_tx(&mut tx, &target_ids)
-                        .await?;
+                let revisions = crate::repository_runtime_config::runtime_revisions_in_tx(
+                    &mut tx,
+                    &application_clients,
+                )
+                .await?;
                 tx.commit().await?;
                 Ok(revisions)
             }

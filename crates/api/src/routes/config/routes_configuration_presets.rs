@@ -327,7 +327,7 @@ pub(crate) async fn apply_configuration_source_override(
     let mut sync = dispatch_runtime_config_for_clients(
         &state,
         &operator,
-        target_ids,
+        preview.application_clients(),
         "configuration_source_override_applied",
     )
     .await;

@@ -581,7 +581,15 @@ test("the review of one server reads well on a phone", async ({ page }) => {
   await openConsoleAt(page, SFO);
   await setting(page, "Send metrics every").fill("50");
   expect(await pageProblems(page)).toEqual([]);
-  await review(page).click();
-  await expect(page.getByRole("dialog")).toBeVisible();
+  const position=await page.locator(".main").evaluate(main=>main.scrollTop);
+  await review(page).focus();
+  await page.keyboard.press("Enter");
+  const modal=page.getByRole("dialog",{name:/Change 1 setting of edge-sfo-01/});
+  await expect(modal.getByRole("heading")).toBeInViewport();
+  await expect.poll(()=>modal.evaluate(root=>root.contains(document.activeElement))).toBe(true);
   expect(await pageProblems(page)).toEqual([]);
+  await modal.getByRole("button",{name:"Cancel"}).click();
+  await expect(review(page)).toBeFocused();
+  expect(await page.locator(".main").evaluate(main=>main.scrollTop)).toBe(position);
+  await expect(setting(page,"Send metrics every")).toHaveValue("50");
 });

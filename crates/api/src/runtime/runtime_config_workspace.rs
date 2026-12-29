@@ -891,6 +891,31 @@ async fn load_bulk_contexts(
     Ok(contexts)
 }
 
+/// One read of the shared inputs, matching the bulk settings review. Recompose
+/// before locking. A subsequent source change also has to pass the owner's
+/// revision check in the retry transaction.
+pub(crate) async fn retry_content_hashes(
+    state: &AppState,
+    client_ids: &[String],
+) -> Result<BTreeMap<String, String>, ApiError> {
+    let mut hashes = BTreeMap::new();
+    for context in load_bulk_contexts(state, client_ids).await? {
+        let config = compose_with_override(
+            &context,
+            state,
+            context
+                .saved_override
+                .as_ref()
+                .map(|record| record.toml.as_str()),
+        )
+        .await?;
+        let hash = runtime_config_content_hash(&config)
+            .map_err(|error| ApiError::from(anyhow::Error::from(error)))?;
+        hashes.insert(context.agent.id, hash);
+    }
+    Ok(hashes)
+}
+
 async fn compose_with_override(
     context: &WorkspaceContext,
     state: &AppState,

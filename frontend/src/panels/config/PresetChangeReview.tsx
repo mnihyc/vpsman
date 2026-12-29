@@ -16,14 +16,21 @@ import {
 export function PresetChangeReview({ flow }: { flow: PresetChangeFlow }) {
   const { name } = useServers();
   const { review } = flow;
-  const ids = review?.preview.targets.map((target) => target.client_id) ?? [];
+  const ids =
+    review?.preview.targets
+      .filter((target) => review.again || !sameChoice(target))
+      .map((target) => target.client_id) ?? [];
   const where = ids.length === 1 ? name(ids[0]) : serverCount(ids.length);
   const preset = review?.preview.preset?.name;
   const unchanged = review?.preview.targets.filter(sameChoice) ?? [];
   return (
     <ConfirmationPrompt
       confirmLabel={
-        review?.again ? "Send again" : ids.length === 1 ? "Change preset" : `Change ${where}`
+        review?.again
+          ? "Send again"
+          : ids.length === 1
+            ? "Change preset"
+            : `Change ${where}`
       }
       error={flow.applyError}
       onCancel={flow.close}
@@ -48,12 +55,14 @@ export function PresetChangeReview({ flow }: { flow: PresetChangeFlow }) {
           {unchanged.length > 0 && !review.again && (
             <Notice tone="info">
               <ServerCount ids={unchanged.map((target) => target.client_id)} />{" "}
-              {unchanged.length === 1 ? "already uses" : "already use"} it as the saved preset.
+              {unchanged.length === 1 ? "already uses" : "already use"} it as
+              the saved preset.
             </Notice>
           )}
           {review.again && (
             <Notice tone="info">
-              The control plane checks the saved settings again and retries any failed delivery.
+              The control plane checks the saved settings again and retries any
+              failed delivery.
             </Notice>
           )}
           <Disclosure label="Technical details">

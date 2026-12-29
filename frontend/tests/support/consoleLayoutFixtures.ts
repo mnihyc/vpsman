@@ -4202,6 +4202,7 @@ export async function installConsoleApiMock(
     homeSnapshotSourceFailure?: "monitoring_cards" | "system_dashboard";
     recordPagesSaturated?: boolean;
     runtimeConfigApplyFailure?: boolean;
+    failNextApplication?: Record<string,import("../../src/types").RuntimeRetryScope>;
     runtimeConfigBulkAgentCount?: number;
     runtimeConfigBulkPreviewStateDrift?: boolean;
     runtimeConfigBulkNoOpClientIds?: string[];
@@ -4360,6 +4361,7 @@ export async function installConsoleApiMock(
       configurationSourcesFixture,
       networkAdapterDefinitionsFixture,
       runtimeConfigApplyStatesFixture,
+      failNextApplication,
       runtimeConfigDefaultsFixture,
       runtimeFieldSchemaFixture,
       runtimeTunnelForcedFieldsFixture,
@@ -4912,6 +4914,7 @@ export async function installConsoleApiMock(
         tagOrderUpdates: [] as unknown[],
         bulkResolve: [] as unknown[],
         runtimeConfigPatches: [] as unknown[],
+        runtimeConfigRetries: [] as unknown[],
         configurationPresetMutations: [] as unknown[],
         configurationSourceOverrides: [] as unknown[],
         networkAdapterMutations: [] as unknown[],
@@ -5291,6 +5294,7 @@ export async function installConsoleApiMock(
           }
           const now = new Date().toISOString();
           Object.assign(state, {
+            retry_scope: undefined,
             source_revision: String(runtimeSyncCount),
             reconciled_revision: String(runtimeSyncCount),
             pending_content_hash: String(runtimeSyncCount % 10).repeat(64),
@@ -5302,6 +5306,15 @@ export async function installConsoleApiMock(
             pending_version: runtimeSyncCount,
             updated_at: now,
           });
+          const scope = failNextApplication[clientId];
+          if (scope) {
+            delete failNextApplication[clientId];
+            Object.assign(state, {
+              pending_status: "failed",
+              pending_error: "service unavailable",
+              retry_scope: scope,
+            });
+          }
         }
         // The outcome of a save never names a job; the apply state does later.
         return clientIds.map((clientId) => ({
@@ -9893,7 +9906,9 @@ export async function installConsoleApiMock(
                   ? {
                       ...record,
                       runtime_sync:
-                        state.pending_status === "queued"
+                        state.pending_status === "failed"
+                          ? { reason: state.pending_error, state:"failed" }
+                          :state.pending_status === "queued"
                           ? { reason: state.pending_reason, state: "queued" }
                           : {
                               reason:
@@ -9903,6 +9918,33 @@ export async function installConsoleApiMock(
                     }
                   : record;
               }),
+          );
+        }
+        if (pathname === "/api/v1/runtime-config/retry" && method === "POST") {
+          const body = asFixtureRecord(await readJsonBody(input, init)) ?? {};
+          requests.runtimeConfigRetries.push(body);
+          const targets =
+            body.targets as import("../../src/types").RuntimeRetryTarget[];
+          if (!body.confirmed || !body.privilege_assertion || !targets.length)
+            return jsonResponse({ error: "privilege_assertion_required" }, 403);
+          const exact = targets.every((target) =>
+            runtimeApplyStates.some(
+              (current) =>
+                current.client_id === target.client_id &&
+                current.source_revision === target.revision &&
+                current.reconciled_revision === target.revision &&
+                current.pending_status === "failed" &&
+                current.pending_job_id === target.failed_job_id &&
+                current.retry_scope === target.scope,
+            ),
+          );
+          if (!exact)
+            return jsonResponse({ error: "runtime_config_retry_stale" }, 409);
+          return jsonResponse(
+            queueRuntimeSync(
+              targets.map((target) => target.client_id),
+              "operator_runtime_config_retry",
+            ),
           );
         }
         if (
@@ -10109,7 +10151,18 @@ export async function installConsoleApiMock(
               409,
             );
           }
-          const targetIds = new Set(targetClientIds);
+          const changedIds = targets
+            .filter(
+              (target) =>
+                target.before_preset_id !== target.after_preset_id ||
+                target.before_origin !== target.after_origin,
+            )
+            .map((target) => target.client_id);
+          const targetIds = new Set(changedIds);
+          const sending =
+            !changedIds.length && action === "set"
+              ? targetClientIds
+              : changedIds;
           mutableConfigurationSources = mutableConfigurationSources.map(
             (record) =>
               record.behavior === behavior && targetIds.has(record.client_id)
@@ -10130,17 +10183,17 @@ export async function installConsoleApiMock(
             sync: configurationSourceSyncFailureFixture
               ? [
                   {
-                    client_id: targetClientIds[0],
+                    client_id: sending[0],
                     error: "Runtime apply queue unavailable",
                     job_id: null,
                     status: "queue_failed",
                   },
                   ...queueRuntimeSync(
-                    targetClientIds.slice(1),
+                    sending.slice(1),
                     "Preset changed",
                   ),
                 ]
-              : queueRuntimeSync(targetClientIds, "Preset changed"),
+              : queueRuntimeSync(sending, "Preset changed"),
           });
         }
         const runtimeWorkspaceMatch = pathname.match(
@@ -13907,6 +13960,7 @@ export async function installConsoleApiMock(
       configurationSourcesFixture: configurationSources,
       networkAdapterDefinitionsFixture: options.networkAdapterDefinitionsOverride ?? networkAdapterDefinitions,
       runtimeConfigApplyStatesFixture: runtimeConfigApplyStates,
+      failNextApplication: options.failNextApplication ?? {},
       runtimeConfigDefaultsFixture: runtimeConfigDefaults,
       runtimeFieldSchemaFixture: runtimeFieldSchema(),
       runtimeTunnelForcedFieldsFixture: runtimeTunnelForcedFields,

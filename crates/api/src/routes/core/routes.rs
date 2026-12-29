@@ -133,7 +133,7 @@ use crate::{
     routes_runtime_config_workspace::{
         apply_bulk_runtime_config_overrides, apply_single_runtime_config_override,
         get_runtime_config_workspace, preview_bulk_runtime_config_overrides,
-        preview_single_runtime_config_override,
+        preview_single_runtime_config_override, retry_runtime_config,
     },
     routes_schedules::{
         apply_schedule_now, bulk_update_schedule_targets, create_schedule, defer_schedule,
@@ -554,6 +554,7 @@ pub(crate) fn build_router(state: AppState) -> Router {
             post(apply_bulk_runtime_config_overrides)
                 .layer(DefaultBodyLimit::max(MAX_RUNTIME_CONFIG_PATCH_BODY_BYTES)),
         )
+        .route("/api/v1/runtime-config/retry", post(retry_runtime_config))
         .route(
             "/api/v1/runtime-config/apply-state",
             get(list_runtime_config_apply_states),

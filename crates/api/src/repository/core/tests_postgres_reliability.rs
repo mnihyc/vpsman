@@ -14,6 +14,8 @@ mod package_updates;
 mod port_forward_bulk;
 #[path = "tests_postgres_port_forward_pools.rs"]
 mod port_forward_pools;
+#[path = "tests_postgres_runtime_retry.rs"]
+mod runtime_retry;
 #[path = "tests_postgres_schedule_failures.rs"]
 mod schedule_failures;
 #[path = "tests_postgres_schedule_timeout.rs"]

@@ -85,8 +85,21 @@ reviewed targets remain separate from the policy evidence subject.
 
 Per-VPS override replacement/reset and reviewed bulk incremental runtime-config
 apply require `config:write`. Reading live agent evidence additionally dispatches
-an explicit ConfigRead job under the existing job-dispatch authority; the page
-does not poll it or use it as the saved override base.
+an explicit ConfigRead job under the existing job-dispatch authority. The
+page does not poll it or use it as the saved override base.
+
+Retrying a failed application uses `POST /api/v1/runtime-config/retry`.
+It requires an operator with `config:read` and `config:write`, confirmation
+and a privilege assertion. Forced network work also requires `network:write`.
+Take `retry_scope` from the exact failed entry of
+`GET /api/v1/runtime-config/apply-state`. Send `targets` in review order
+with fields `client_id`, `revision` (the string source revision),
+`failed_job_id` and `scope`. The database privilege intent uses
+`runtime_config.retry`, target `runtime_config`, the resolved IDs and
+a SHA-256 payload hash of the compact JSON target array with that field
+order. A changed attempt, application state, scope or effective configuration
+rejects the whole operation. Success returns one queued receipt per server.
+The per-server audit includes both revisions and the failed job ID.
 
 Tunnel-plan mutations and the reviewed, plan-scoped **Clear speed tests** and
 **Clear all results** actions require `network:write`. Clearing evidence does

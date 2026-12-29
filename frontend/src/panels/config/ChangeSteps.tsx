@@ -27,7 +27,7 @@ import {
   type TemplateChoice,
 } from "./TemplateForm";
 import { useBulkChange, type BulkChangeFlow } from "./useBulkChange";
-import { usePresetChange } from "./usePresetChange";
+import { sameChoice, usePresetChange } from "./usePresetChange";
 
 export type ChangeStepProps = {
   /** Servers the choice matches right now, as far as the console can tell. */
@@ -149,7 +149,9 @@ export function PresetStep({
   const flow = usePresetChange((response) =>
     onSaved(
       "Preset saved",
-      response.targets.map((target) => target.client_id),
+      response.targets
+        .filter((target) => !sameChoice(target))
+        .map((target) => target.client_id),
       response.sync,
     ),
   );

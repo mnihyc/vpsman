@@ -21,14 +21,15 @@ use tracing::{debug, info, warn};
 use vpsman_common::{
     decode_json, decode_noise_key_hex, encode_json, job_command_min_supported_protocol_version,
     job_command_protocol_version, job_command_safety, job_command_type_label,
-    maybe_compress_payload, payload_hash, runtime_config_content_hash,
-    runtime_config_reconcile_scope_from_reason, validate_agent_config_shape,
-    AgentBuiltinTunnelDriverCapabilities, AgentBuiltinTunnelDriverCapability,
-    AgentCapabilitySnapshot, AgentConfig, AgentHello, AgentNetworkConfig, AgentPrivilegeMode,
-    AgentRuntimeConfig, AgentRuntimeConfigReloadRequest, AgentSessionDisconnect,
-    AgentUpdateVerificationResult, CommandOutput, CommandResume, Frame, JobAck, JobCancelAck,
-    JobCancelRequest, JobCommand, JobCommandSafety, JobRequest, MessageKind, NoiseFrameStream,
-    OutputStream, PortForwardRuntimeSnapshot, PortForwardRuntimeStatus,
+    maybe_compress_payload, payload_hash, port_forwarding_snapshots_match,
+    runtime_config_content_hash, runtime_config_reconcile_scope_from_reason,
+    runtime_tunnel_snapshot_sets_match, runtime_tunnel_snapshots_match,
+    validate_agent_config_shape, AgentBuiltinTunnelDriverCapabilities,
+    AgentBuiltinTunnelDriverCapability, AgentCapabilitySnapshot, AgentConfig, AgentHello,
+    AgentNetworkConfig, AgentPrivilegeMode, AgentRuntimeConfig, AgentRuntimeConfigReloadRequest,
+    AgentSessionDisconnect, AgentUpdateVerificationResult, CommandOutput, CommandResume, Frame,
+    JobAck, JobCancelAck, JobCancelRequest, JobCommand, JobCommandSafety, JobRequest, MessageKind,
+    NoiseFrameStream, OutputStream, PortForwardRuntimeSnapshot, PortForwardRuntimeStatus,
     RuntimeConfigReconcileResource, RuntimeConfigReconcileScope, SequencedCommandOutput,
     ServerEndpoint, ServerHello, TelemetryEnvelope, TerminalStreamOutput,
     MAX_CONFIGURABLE_JOB_TIMEOUT_SECS, STATUS_OUTPUT_MAX_BYTES,
@@ -1816,21 +1817,6 @@ fn runtime_tunnel_identity_matches(
         )
 }
 
-fn runtime_tunnel_snapshots_match(
-    left: &vpsman_common::AgentRuntimeStatusTelemetryPlan,
-    right: &vpsman_common::AgentRuntimeStatusTelemetryPlan,
-) -> bool {
-    let mut left = left.clone();
-    let mut right = right.clone();
-    if let Some(adapter) = &mut left.runtime_adapter {
-        adapter.definition_name.clear();
-    }
-    if let Some(adapter) = &mut right.runtime_adapter {
-        adapter.definition_name.clear();
-    }
-    left == right
-}
-
 fn runtime_adapter_execution_matches(
     left: Option<&vpsman_common::RuntimeTunnelAdapterCommands>,
     right: Option<&vpsman_common::RuntimeTunnelAdapterCommands>,
@@ -1841,37 +1827,6 @@ fn runtime_adapter_execution_matches(
         adapter
     };
     left.map(strip_name) == right.map(strip_name)
-}
-
-fn runtime_tunnel_snapshot_sets_match(
-    left: &[vpsman_common::AgentRuntimeStatusTelemetryPlan],
-    right: &[vpsman_common::AgentRuntimeStatusTelemetryPlan],
-) -> bool {
-    left.len() == right.len()
-        && left.iter().all(|old| {
-            right
-                .iter()
-                .any(|new| runtime_tunnel_snapshots_match(old, new))
-        })
-}
-
-fn port_forwarding_snapshots_match(
-    left: &vpsman_common::AgentPortForwardingConfig,
-    right: &vpsman_common::AgentPortForwardingConfig,
-) -> bool {
-    let normalize = |config: &vpsman_common::AgentPortForwardingConfig| {
-        let mut config = config.clone();
-        // The document hash still covers display labels on the wire. Compare
-        // executable content here without changing that protocol contract.
-        config.desired_hash.clear();
-        for rule in &mut config.rules {
-            if let Some(adapter) = &mut rule.adapter {
-                adapter.definition_name.clear();
-            }
-        }
-        config
-    };
-    normalize(left) == normalize(right)
 }
 
 fn runtime_tunnel_underlay_identity_matches(

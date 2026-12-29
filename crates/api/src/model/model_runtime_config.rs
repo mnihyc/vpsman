@@ -14,8 +14,95 @@ pub(crate) struct RuntimeConfigOverrideView {
     pub(crate) updated_by: Option<Uuid>,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum RuntimeRetryScope {
+    Settings,
+    Tunnels,
+    Forwarding,
+    TunnelsAndForwarding,
+}
+
+impl RuntimeRetryScope {
+    // An agent accepts a new snapshot even when its hooks fail. Sending the
+    // same document again would otherwise skip the failed resources.
+    pub(crate) fn for_failure(
+        previous: Option<&AgentRuntimeConfig>,
+        failed: &AgentRuntimeConfig,
+        reason: &str,
+    ) -> Self {
+        use vpsman_common::{
+            port_forwarding_snapshots_match, runtime_config_reconcile_scope_from_reason,
+            runtime_tunnel_snapshot_sets_match, RuntimeConfigReconcileResource as Resource,
+        };
+        let previous = previous.map(|config| &config.network);
+        let scope = runtime_config_reconcile_scope_from_reason(reason);
+        let tunnels = scope.includes(Resource::RuntimeTunnels)
+            || !runtime_tunnel_snapshot_sets_match(
+                previous.map_or(&[][..], |network| {
+                    network.runtime_status_telemetry_plans.as_slice()
+                }),
+                &failed.network.runtime_status_telemetry_plans,
+            );
+        let forwarding = scope.includes(Resource::PortForwarding)
+            || !port_forwarding_snapshots_match(
+                previous
+                    .map(|network| &network.port_forwarding)
+                    .unwrap_or(&Default::default()),
+                &failed.network.port_forwarding,
+            );
+        match (tunnels, forwarding) {
+            (false, false) => Self::Settings,
+            (true, false) => Self::Tunnels,
+            (false, true) => Self::Forwarding,
+            (true, true) => Self::TunnelsAndForwarding,
+        }
+    }
+
+    /// Reuse the resource requests understood by installed agents. Preserve
+    /// explicit table repair and authoritative reconnect semantics.
+    pub(crate) fn reason(self, originally: &str) -> &'static str {
+        match (self, originally) {
+            (Self::Settings, _) => "operator_runtime_config_retry",
+            (Self::Tunnels, _) => "agent_reconnect_runtime_tunnels_sync",
+            (Self::Forwarding, "port_forward_table_reapply" | "port_forward_bulk_reapply") => {
+                "port_forward_table_reapply"
+            }
+            (Self::Forwarding, _) => "agent_reconnect_port_forwarding_sync",
+            (Self::TunnelsAndForwarding, "agent_reconnect_authoritative_sync") => {
+                "agent_reconnect_authoritative_sync"
+            }
+            (Self::TunnelsAndForwarding, "agent_reconnect_authoritative_port_forwarding_sync") => {
+                "agent_reconnect_authoritative_port_forwarding_sync"
+            }
+            (Self::TunnelsAndForwarding, _) => "agent_reconnect_network_resources_sync",
+        }
+    }
+}
+
+/// Signed in this field order. The failed job, desired state and scope are
+/// a single unit. A stale selection must be reviewed again.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RuntimeRetryTarget {
+    pub(crate) client_id: String,
+    pub(crate) revision: String,
+    pub(crate) failed_job_id: Uuid,
+    pub(crate) scope: RuntimeRetryScope,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RuntimeRetryRequest {
+    pub(crate) targets: Vec<RuntimeRetryTarget>,
+    pub(crate) confirmed: bool,
+    pub(crate) privilege_assertion: Option<PrivilegeAssertion>,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct RuntimeConfigApplyStateView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) retry_scope: Option<RuntimeRetryScope>,
     pub(crate) source_revision: Option<String>,
     pub(crate) reconciled_revision: Option<String>,
     pub(crate) client_id: String,
@@ -56,7 +143,23 @@ pub(crate) struct RuntimeConfigApplyStateRecord {
 
 impl RuntimeConfigApplyStateRecord {
     pub(crate) fn view(&self) -> RuntimeConfigApplyStateView {
+        let retry_scope = if self.pending_status.as_deref() == Some("failed")
+            && self.pending_job_id.is_some()
+            && self.source_revision.is_some()
+            && self.source_revision == self.reconciled_revision
+        {
+            self.pending_config.as_ref().map(|pending| {
+                RuntimeRetryScope::for_failure(
+                    self.applied_config.as_ref(),
+                    pending,
+                    self.pending_reason.as_deref().unwrap_or_default(),
+                )
+            })
+        } else {
+            None
+        };
         RuntimeConfigApplyStateView {
+            retry_scope,
             source_revision: self.source_revision.clone(),
             reconciled_revision: self.reconciled_revision.clone(),
             client_id: self.client_id.clone(),

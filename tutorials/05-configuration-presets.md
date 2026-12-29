@@ -53,11 +53,34 @@ Preset**. Then:
    servers is shown at once.
 3. Choose **Review change**. The control plane resolves the request again and
    freezes the exact servers shown in the review.
-4. Confirm only after checking which servers change from which preset to which.
-   The page then shows for every VPS whether it runs the new settings; saving is
-   not proof that an agent applied them.
+4. Check which servers will change, then confirm. The full selection stays
+   fixed for that review. In a mixed selection the control plane skips servers
+   that already use the requested assignment.
 
-The choice of servers is not stored as a live rule.
+Use **Agent settings** to change individual values. **Metrics interval** and
+other shortcuts add a field to the same editor. **Preset** keeps a link to
+the saved definition. **Template** and **Text** apply a one-time patch. A
+server added to the filter later receives none of these assignments.
+**Traffic & billing** changes the control plane's accounting only.
+
+## Check application and retry failures
+
+The result records each server's revision. **Check application** updates
+the results. **Open job** shows the associated attempt once the control
+plane has assigned one. Back returns to the same results in the open
+tab. After reloading, use **Configuration > Servers** to see current state.
+
+Use **Retry failed** from the result, the server list or a single server.
+Confirm the named servers, revisions and network work. The retry leaves
+saved overrides, notes and preset selections alone. If a reviewed attempt
+has since succeeded or the desired settings changed, refresh the list and
+choose again. The whole retry request is rejected in that case.
+
+An agent can remember settings even if a tunnel or forwarding action failed.
+The review identifies which groups of network resources need to be reapplied.
+A retry can interrupt those connections. It uses the current definitions.
+Check the original job for a failed removal that needs separate inspection
+on the host.
 
 ## See What A VPS Uses
 

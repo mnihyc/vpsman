@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use anyhow::{Context, Result};
 use sqlx::{postgres::PgPool, types::Json as SqlJson, Postgres, QueryBuilder, Row, Transaction};
@@ -9,7 +9,8 @@ use crate::runtime_config_workspace::runtime_config_override_revision;
 use crate::{
     model::{
         AuthContext, RuntimeConfigApplyStateRecord, RuntimeConfigApplyStateView,
-        RuntimeConfigOverrideReplacement, RuntimeConfigOverrideView,
+        RuntimeConfigDispatchView, RuntimeConfigOverrideReplacement, RuntimeConfigOverrideView,
+        RuntimeRetryScope, RuntimeRetryTarget,
     },
     repository::Repository,
     repository_key_lifecycle::lock_postgres_client_lifecycles_in_tx,
@@ -27,6 +28,119 @@ pub(crate) struct ClaimedRuntimeConfigReconciliation {
 
 pub(crate) enum RuntimeConfigDesiredStateGuard {
     Postgres { tx: Transaction<'static, Postgres> },
+}
+
+impl RuntimeConfigDesiredStateGuard {
+    /// Retry the reviewed failures without replacing an override, preset or note.
+    /// The owner locks are held until the new revisions and audit records commit.
+    pub(crate) async fn retry_failed(
+        self,
+        targets: &[RuntimeRetryTarget],
+        current_hashes: &BTreeMap<String, String>,
+        operator: &AuthContext,
+    ) -> Result<Vec<RuntimeConfigDispatchView>> {
+        let RuntimeConfigDesiredStateGuard::Postgres { mut tx } = self;
+        let ids: Vec<_> = targets
+            .iter()
+            .map(|target| target.client_id.clone())
+            .collect();
+        let rows=sqlx::query(r#"
+            SELECT state.client_id, owner.source_revision::text AS revision, state.pending_job_id,
+                   state.pending_content_hash, state.pending_reason, state.applied_config, state.pending_config
+            FROM client_runtime_config_apply_state state
+            JOIN client_runtime_config_owners owner USING (client_id)
+            JOIN visible_clients client ON client.id=state.client_id
+            WHERE state.client_id=ANY($1) AND state.pending_status='failed'
+              AND owner.reconciled_revision=owner.source_revision
+              AND client.status NOT IN ('revoked','suspended','deleted')
+            ORDER BY state.client_id
+            FOR UPDATE OF state
+            "#).bind(&ids).fetch_all(&mut *tx).await?;
+        let mut requested = targets
+            .iter()
+            .map(|target| (target.client_id.as_str(), target))
+            .collect::<HashMap<_, _>>();
+        const STALE: &str = "runtime_config_retry_stale";
+        anyhow::ensure!(
+            !ids.is_empty() && requested.len() == ids.len() && rows.len() == ids.len(),
+            STALE
+        );
+        let mut groups = BTreeMap::<&str, Vec<String>>::new();
+        for row in rows {
+            let client_id: String = row.try_get("client_id")?;
+            let target = requested.remove(client_id.as_str()).context(STALE)?;
+            let previous: Option<SqlJson<AgentRuntimeConfig>> = row.try_get("applied_config")?;
+            let pending: Option<SqlJson<AgentRuntimeConfig>> = row.try_get("pending_config")?;
+            let pending = pending.context(STALE)?;
+            let original = row
+                .try_get::<Option<String>, _>("pending_reason")?
+                .unwrap_or_default();
+            let scope = RuntimeRetryScope::for_failure(previous.as_deref(), &pending, &original);
+            let expected_hash = current_hashes.get(&client_id).context(STALE)?;
+            anyhow::ensure!(
+                target.revision == row.try_get::<String, _>("revision")?
+                    && Some(target.failed_job_id)
+                        == row.try_get::<Option<Uuid>, _>("pending_job_id")?
+                    && row
+                        .try_get::<Option<String>, _>("pending_content_hash")?
+                        .as_ref()
+                        == Some(expected_hash)
+                    && target.scope == scope,
+                STALE
+            );
+            groups
+                .entry(scope.reason(&original))
+                .or_default()
+                .push(client_id);
+        }
+        for (reason, clients) in groups {
+            sqlx::query("SELECT enqueue_runtime_config_reconcile($1, $2, $3)")
+                .bind(&clients)
+                .bind(reason)
+                .bind(operator.operator.id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        let revisions = runtime_revisions_in_tx(&mut tx, &ids).await?;
+        let mut sync = Vec::with_capacity(ids.len());
+        let mut audits = QueryBuilder::<Postgres>::new(
+            "INSERT INTO audit_logs (id, actor_id, action, target, metadata) ",
+        );
+        audits.push_values(targets, |mut row, target| {
+            let revision = revisions.0.get(&target.client_id);
+            let mut metadata = runtime_config_override_audit_metadata(
+                &target.client_id,
+                "retry_failed_application",
+                operator,
+            );
+            metadata["failed_job_id"] = serde_json::json!(target.failed_job_id);
+            metadata["failed_revision"] = serde_json::json!(target.revision);
+            metadata["desired_revision"] = serde_json::json!(revision);
+            metadata["scope"] = serde_json::json!(target.scope);
+            row.push_bind(Uuid::new_v4())
+                .push_bind(operator.operator.id)
+                .push_bind("runtime_config.application_retried")
+                .push_bind(format!("client:{}", target.client_id))
+                .push_bind(SqlJson(metadata));
+            sync.push(RuntimeConfigDispatchView {
+                client_id: target.client_id.clone(),
+                desired_revision: revision.cloned(),
+                status: "queued".into(),
+                job_id: None,
+                error: None,
+            });
+        });
+        anyhow::ensure!(
+            sync.iter().zip(targets).all(|(receipt, target)| receipt
+                .desired_revision
+                .as_ref()
+                .is_some_and(|revision| revision != &target.revision)),
+            STALE
+        );
+        audits.build().execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(sync)
+    }
 }
 
 impl ClaimedRuntimeConfigReconciliation {

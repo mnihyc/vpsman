@@ -4386,7 +4386,25 @@ export type ApplyRuntimeConfigBulkOverrideResponse = {
   sync: RuntimeConfigDispatchRecord[];
 };
 
+export type RuntimeRetryScope =
+  | "settings"
+  | "tunnels"
+  | "forwarding"
+  | "tunnels_and_forwarding";
+export type RuntimeRetryTarget = {
+  client_id: string;
+  revision: string;
+  failed_job_id: string;
+  scope: RuntimeRetryScope;
+};
+export type RuntimeRetryRequest = {
+  confirmed: true;
+  targets: RuntimeRetryTarget[];
+  privilege_assertion: PrivilegeAssertion;
+};
+
 export type RuntimeConfigApplyStateRecord = {
+  retry_scope?: RuntimeRetryScope;
   source_revision?: string | null;
   reconciled_revision?: string | null;
   client_id: string;

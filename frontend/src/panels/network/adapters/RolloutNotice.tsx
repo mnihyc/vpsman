@@ -25,6 +25,10 @@ export function RolloutNotice({
     dashboard.operator?.scopes ?? [],
     "config:read",
   );
+  const canReadJobs = hasPermission(
+    dashboard.operator?.scopes ?? [],
+    "jobs:read",
+  );
   const current = new Map(
     dashboard.runtimeConfigApplyStates.map((row) => [row.client_id, row]),
   );
@@ -75,7 +79,7 @@ export function RolloutNotice({
             {saved?.desired_revision && (
               <span className="muted">Revision {saved.desired_revision}</span>
             )}
-            {job && <JobLink id={job}>Open job</JobLink>}
+            {canReadJobs && job && <JobLink id={job}>Open job</JobLink>}
           </div>
           {!waiting && look.detail && <span>{look.detail}</span>}
           {waiting && !job && mayRead && (

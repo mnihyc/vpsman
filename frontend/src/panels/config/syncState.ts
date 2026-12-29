@@ -4,6 +4,7 @@ import type {
   ConfigurationSourceView,
   RuntimeConfigApplyStateRecord,
   RuntimeConfigDispatchRecord,
+  RuntimeRetryTarget,
 } from "../../types";
 import type { Tone } from "../../ui/display";
 
@@ -100,18 +101,25 @@ export function serverSync({
   /** Nothing will arrive by itself, so "Checking" would never end. */
   unreadable?: boolean;
 }): SyncLook {
-  if (sync?.state === "applied") return SYNCED;
+  // The pending job may still be from the previous revision. A source
+  // change can precede both reconciliation and the next comparison.
+  const newer = Boolean(
+    applied?.source_revision &&
+    applied.source_revision !== applied.reconciled_revision,
+  );
+  if (!newer && sync?.state === "applied") return SYNCED;
   const paused = PAUSED[serverStatus ?? ""];
   if (paused) {
     return { ...paused, attention: false, state: "paused", tone: "off" };
   }
   const connected = serverIsConnected(serverStatus);
-  const state =
-    sync?.state ??
-    (applied?.pending_status === "failed" ||
-    applied?.pending_status === "queued"
-      ? applied.pending_status
-      : null);
+  const state = newer
+    ? "queued"
+    : (sync?.state ??
+      (applied?.pending_status === "failed" ||
+      applied?.pending_status === "queued"
+        ? applied.pending_status
+        : null));
   if (state === null) {
     return {
       attention: false,
@@ -287,4 +295,26 @@ export function confirmationJob(
     return null;
   if (current.pending_status) return current.pending_job_id ?? null;
   return current.applied_at ? (current.applied_job_id ?? null) : null;
+}
+
+/** A failed job is retryable only until another attempt or a new save. */
+export function retryTarget(
+  record: RuntimeConfigApplyStateRecord | null | undefined,
+): RuntimeRetryTarget | null {
+  if (
+    !record?.retry_scope ||
+    record.pending_status !== "failed" ||
+    !record.pending_job_id ||
+    !record.source_revision ||
+    record.source_revision !== record.reconciled_revision
+  )
+    return null;
+  // Preserve this order in the signed request. RuntimeRetryTarget in the API
+  // reconstructs these same fields before verifying the privilege intent.
+  return {
+    client_id: record.client_id,
+    revision: record.source_revision,
+    failed_job_id: record.pending_job_id,
+    scope: record.retry_scope,
+  };
 }

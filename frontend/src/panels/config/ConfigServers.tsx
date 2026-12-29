@@ -8,19 +8,22 @@ import { NoServers } from "../../console/NoServers";
 import { useNavigation, useServers } from "../../console/navigation";
 import { exactServerExpression } from "../../serverChoice";
 import { serverCount } from "../../runTargets";
-import type { ConfigurationSourceView } from "../../types";
+import type { ConfigurationSourceView, RuntimeRetryTarget } from "../../types";
 import { Button, Segmented } from "../../ui/controls";
 import { Notice, Status, Time } from "../../ui/display";
 import { PageActions, PageSummary } from "../../ui/page";
+import { hasPermission } from "../access/permissions";
 import { openChangeFlow } from "./changeFlowStart";
 import { ChangeLink, useMayChange } from "./mayChange";
 import { behaviorLabel } from "./presetDefinitions";
-import { syncRank, type SyncLook } from "./syncState";
+import { retryTarget, syncRank, type SyncLook } from "./syncState";
+import { useRetrySettings } from "./useRetrySettings";
 import { useSyncLooks } from "./useSyncLooks";
 
 type ServerRow = {
   id: string;
   job: string | null;
+  retry: RuntimeRetryTarget | null;
   lastSent: string | null;
   look: SyncLook;
   name: string;
@@ -31,7 +34,8 @@ type ServerRow = {
 const FILTERS = {
   attention: (look: SyncLook) => look.attention,
   sending: (look: SyncLook) => look.state === "sending",
-  waiting: (look: SyncLook) => look.state === "offline" || look.state === "paused",
+  waiting: (look: SyncLook) =>
+    look.state === "offline" || look.state === "paused",
 } as const;
 
 type Filter = "all" | keyof typeof FILTERS;
@@ -49,6 +53,11 @@ export function ConfigServers() {
   const { name } = useServers();
   const lookOf = useSyncLooks();
   const mayChange = useMayChange();
+  const recovery = useRetrySettings();
+  const canReadJobs = hasPermission(
+    dashboard.operator?.scopes ?? [],
+    "jobs:read",
+  );
   const filter: Filter =
     navigation.route.tab && navigation.route.tab in FILTERS
       ? (navigation.route.tab as Filter)
@@ -58,22 +67,33 @@ export function ConfigServers() {
   const compared = listed && Boolean(dashboard.configurationSourcesLoadedAt);
   const rows = useMemo(() => {
     const applied = new Map(
-      dashboard.runtimeConfigApplyStates.map((state) => [state.client_id, state]),
+      dashboard.runtimeConfigApplyStates.map((state) => [
+        state.client_id,
+        state,
+      ]),
     );
     const own = ownPresets(dashboard.configurationSources);
     return scope.agents.map((agent): ServerRow => {
       const record = applied.get(agent.id);
+      const look = lookOf(agent.id);
       return {
         id: agent.id,
-        job: record?.pending_status === "failed" ? (record.pending_job_id ?? null) : null,
+        job:
+          canReadJobs &&
+          look.state === "failed" &&
+          record?.pending_status === "failed"
+            ? (record.pending_job_id ?? null)
+            : null,
+        retry: look.state === "failed" ? retryTarget(record) : null,
         lastSent: record?.applied_at ?? null,
-        look: lookOf(agent.id),
+        look,
         name: name(agent.id),
         presets: compared ? (own.get(agent.id) ?? "") : null,
       };
     });
   }, [
     compared,
+    canReadJobs,
     dashboard.configurationSources,
     dashboard.runtimeConfigApplyStates,
     lookOf,
@@ -91,6 +111,20 @@ export function ConfigServers() {
   const error =
     dashboard.configurationSourcesError ?? dashboard.runtimeConfigApplyError;
 
+  const targets = (chosen: ServerRow[]) =>
+    chosen.flatMap((row) => (row.retry ? [row.retry] : []));
+  const retry = {
+    label: "Retry failed",
+    hidden: (chosen: ServerRow[]) =>
+      !recovery.canChange || !chosen.some((row) => row.retry),
+    description: (chosen: ServerRow[]) =>
+      recovery.unavailable(targets(chosen)) ??
+      "Retry only failed applications for the saved revision",
+    disabled: (chosen: ServerRow[]) =>
+      Boolean(recovery.unavailable(targets(chosen))),
+    onSelect: (chosen: ServerRow[]) =>
+      void recovery.retry(targets(chosen), reload),
+  };
   function reload() {
     void dashboard.loadConfigurationSources(true);
     void dashboard.loadRuntimeConfigApplyStates();
@@ -141,11 +175,10 @@ export function ConfigServers() {
                   onSelect: (chosen) =>
                     openChangeFlow(
                       navigation,
-                      exactServerExpression(
-                        chosen.map((row) => row.id),
-                      ),
+                      exactServerExpression(chosen.map((row) => row.id)),
                     ),
                 },
+                retry,
               ]
             : []
         }
@@ -157,8 +190,7 @@ export function ConfigServers() {
               filter === "all"
                 ? null
                 : {
-                    onShowAll: () =>
-                      navigation.setTab(null, { replace: true }),
+                    onShowAll: () => navigation.setTab(null, { replace: true }),
                     title: unsure
                       ? "The servers could not be compared"
                       : NOTHING[filter],
@@ -170,7 +202,8 @@ export function ConfigServers() {
         getRowId={(row) => row.id}
         itemLabel="servers"
         loading={
-          (!dashboard.fleetCoreEvidenceAvailable && dashboard.apiError === null) ||
+          (!dashboard.fleetCoreEvidenceAvailable &&
+            dashboard.apiError === null) ||
           (unsure && !error)
         }
         onOpenRow={(row) =>
@@ -182,6 +215,7 @@ export function ConfigServers() {
             onSelect: ([row]) =>
               navigation.go("Config", "per_vps", { item: row.id }),
           },
+          retry,
           {
             hidden: ([row]) => !row.job,
             label: "Open failed job",
@@ -192,9 +226,13 @@ export function ConfigServers() {
             onSelect: ([row]) => navigation.openServer(row.id),
           },
         ]}
-        rowHref={(row) => navigation.href("Config", "per_vps", { item: row.id })}
+        rowHref={(row) =>
+          navigation.href("Config", "per_vps", { item: row.id })
+        }
         rows={
-          filter === "all" ? rows : rows.filter((row) => FILTERS[filter](row.look))
+          filter === "all"
+            ? rows
+            : rows.filter((row) => FILTERS[filter](row.look))
         }
         storageKey="vpsman.grid.config.servers"
         title="Servers and their settings"
@@ -257,10 +295,7 @@ const COLUMNS: ConsoleDataGridColumn<ServerRow>[] = [
   },
   {
     cell: (row) => (
-      <Status
-        pulse={row.look.state === "sending"}
-        tone={row.look.tone}
-      >
+      <Status pulse={row.look.state === "sending"} tone={row.look.tone}>
         {row.look.label}
       </Status>
     ),

@@ -7,10 +7,12 @@ import { Button } from "../../ui/controls";
 import { Status, Time } from "../../ui/display";
 import { readAppliedSettings, type AppliedLine } from "../jobs/applyResult";
 import { configErrorText } from "./configErrors";
+import { hasPermission } from "../access/permissions";
 import { JobWaits } from "./JobWaits";
 import { useMayChange } from "./mayChange";
 import { PresetChangeReview } from "./PresetChangeReview";
-import { serverIsConnected, serverSync } from "./syncState";
+import { useRetrySettings } from "./useRetrySettings";
+import { retryTarget, serverIsConnected, serverSync } from "./syncState";
 import { usePresetChange } from "./usePresetChange";
 import { savedNote, type ServerSettings } from "./useServerSettings";
 
@@ -90,19 +92,27 @@ export function ServerSync({
     unreadable,
   });
   // An open terminal, for example, makes everything else wait.
+  const canReadJobs = hasPermission(
+    dashboard.operator?.scopes ?? [],
+    "jobs:read",
+  );
   const waitingJob =
+    canReadJobs &&
     look.state === "sending" &&
     serverIsConnected(status) &&
     applied?.pending_status === "queued"
       ? applied.pending_job_id
       : null;
   const mayChange = useMayChange();
+  const recovery = useRetrySettings();
+  const failed = look.state === "failed" ? retryTarget(applied) : null;
   const again = usePresetChange(onSent);
   const explicit = sources.find(
     (source) => source.selection_origin === "explicit_override",
   );
   const savedDocument = settings.workspace?.saved_override.exists ?? false;
-  const failedJob = look.state === "failed" ? applied?.pending_job_id : null;
+  const failedJob =
+    canReadJobs && look.state === "failed" ? applied?.pending_job_id : null;
   const note = settings.workspace && savedNote(settings.workspace);
   return (
     <div className="cfgSync">
@@ -117,7 +127,20 @@ export function ServerSync({
       )}
       {note && <span className="muted">Note: {note}</span>}
       {failedJob && <JobLink id={failedJob}>Open job</JobLink>}
-      {look.attention &&
+      {failed && recovery.canChange && (
+        <Button
+          disabledReason={
+            settings.changed
+              ? "Save or discard this draft before retrying the saved settings."
+              : recovery.unavailable([failed])
+          }
+          onClick={() => void recovery.retry([failed], onSent)}
+          size="sm"
+        >
+          Retry failed
+        </Button>
+      )}
+      {look.state === "outdated" &&
         mayChange &&
         (explicit || savedDocument) &&
         !settings.changed && (

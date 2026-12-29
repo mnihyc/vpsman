@@ -10,10 +10,11 @@ use crate::{
     job_request::{fixed_target_selection, normalized_target_client_ids},
     model::{
         BulkResolveRequest, RuntimeConfigBulkApplyRequest, RuntimeConfigBulkApplyResponse,
-        RuntimeConfigBulkPreviewRequest, RuntimeConfigBulkPreviewView,
+        RuntimeConfigBulkPreviewRequest, RuntimeConfigBulkPreviewView, RuntimeConfigDispatchView,
         RuntimeConfigOverrideApplyRequest, RuntimeConfigOverrideApplyResponse,
         RuntimeConfigOverridePreviewRequest, RuntimeConfigOverridePreviewView,
-        RuntimeConfigOverrideReplacement, RuntimeConfigWorkspaceView,
+        RuntimeConfigOverrideReplacement, RuntimeConfigWorkspaceView, RuntimeRetryRequest,
+        RuntimeRetryScope,
     },
     privilege::{verify_privilege_intent, DbPrivilegeIntent},
     runtime_config::dispatch_runtime_config_for_clients,
@@ -126,6 +127,73 @@ pub(crate) async fn apply_single_runtime_config_override(
         override_record,
         sync,
     }))
+}
+
+/// Retry an exact set of failed applications. The caller cannot supply a new
+/// document, change a reason or broaden the set of forced network actions.
+pub(crate) async fn retry_runtime_config(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<RuntimeRetryRequest>,
+) -> Result<Json<Vec<RuntimeConfigDispatchView>>, ApiError> {
+    let operator = require_config_editor(&state, &headers).await?;
+    if !request.confirmed {
+        return Err(ApiError::conflict(
+            "runtime_config_retry_confirmation_required",
+        ));
+    }
+    let ids = request
+        .targets
+        .iter()
+        .map(|target| target.client_id.clone())
+        .collect::<Vec<_>>();
+    if normalized_target_client_ids(&ids)? != ids
+        || request
+            .targets
+            .iter()
+            .any(|target| target.revision.parse::<i64>().is_err())
+    {
+        return Err(ApiError::bad_request(
+            "runtime_config_retry_targets_invalid",
+        ));
+    }
+    if request
+        .targets
+        .iter()
+        .any(|target| target.scope != RuntimeRetryScope::Settings)
+        && !operator_has_scope(&operator.operator.scopes, "network:write")
+    {
+        return Err(ApiError::forbidden("operator_scope_insufficient"));
+    }
+    let payload = vpsman_common::payload_hash(
+        &serde_json::to_vec(&request.targets).map_err(anyhow::Error::from)?,
+    );
+    verify_privilege_intent(
+        &state,
+        &DbPrivilegeIntent::new(
+            "runtime_config.retry",
+            "runtime_config",
+            None,
+            &ids,
+            true,
+            Some(&payload),
+        ),
+        request.privilege_assertion,
+    )
+    .await?;
+    let hashes = crate::runtime_config_workspace::retry_content_hashes(&state, &ids).await?;
+    let guard = acquire_runtime_config_desired_state_guard(&state, &ids).await?;
+    let sync = guard
+        .retry_failed(&request.targets, &hashes, &operator)
+        .await
+        .map_err(|error| {
+            if error.to_string() == "runtime_config_retry_stale" {
+                ApiError::conflict("runtime_config_retry_stale")
+            } else {
+                runtime_config_desired_state_guard_error(error)
+            }
+        })?;
+    Ok(Json(sync))
 }
 
 pub(crate) async fn preview_bulk_runtime_config_overrides(
