@@ -42,12 +42,26 @@ export function useServerResolution(expression: string): ServerResolution {
   const [attempt, setAttempt] = useState(0);
   const [answer, setAnswer] = useState<{
     error: string | null;
-    expression: string;
+    selection: string;
     servers: AgentView[];
   } | null>(null);
-  // Counting servers, not comparing them: a status change alone must not ask
-  // again, but a server that was added or removed can change the answer.
-  const fleetSize = agents.length;
+  const local = useMemo(
+    () =>
+      !trimmed || parseError || vpsRuleSearchUnavailable(trimmed, rules)
+        ? []
+        : agentsMatchingExpression(agents, trimmed, rules),
+    [agents, parseError, rules, trimmed],
+  );
+  // A rename, tag edit, health change or new rule can move a server
+  // into or out of a selector without changing the fleet size. A heartbeat
+  // that changes no membership should not trigger another network read.
+  const membership = vpsRuleSearchUnavailable(trimmed, rules) ? agents : local;
+  const selection = JSON.stringify([
+    dashboard.apiToken?.epoch,
+    trimmed,
+    membership.map((server) => server.id).sort(),
+    attempt,
+  ]);
 
   useEffect(() => {
     if (!trimmed || parseError) {
@@ -61,7 +75,7 @@ export function useServerResolution(expression: string): ServerResolution {
           if (!current) return;
           setAnswer({
             error: null,
-            expression: trimmed,
+            selection,
             servers: response.targets,
           });
         })
@@ -69,7 +83,7 @@ export function useServerResolution(expression: string): ServerResolution {
           if (!current) return;
           setAnswer({
             error: errorText(error),
-            expression: trimmed,
+            selection,
             servers: [],
           });
         });
@@ -78,15 +92,8 @@ export function useServerResolution(expression: string): ServerResolution {
       current = false;
       window.clearTimeout(timer);
     };
-  }, [attempt, fleetSize, parseError, resolve, trimmed]);
+  }, [parseError, resolve, selection, trimmed]);
 
-  const local = useMemo(
-    () =>
-      !trimmed || parseError || vpsRuleSearchUnavailable(trimmed, rules)
-        ? []
-        : agentsMatchingExpression(agents, trimmed, rules),
-    [agents, parseError, rules, trimmed],
-  );
   const live = useMemo(
     () => new Map(agents.map((agent) => [agent.id, agent])),
     [agents],
@@ -97,7 +104,7 @@ export function useServerResolution(expression: string): ServerResolution {
   if (parseError) {
     return { error: parseError, retry, servers: [], state: "invalid" };
   }
-  if (!answer || answer.expression !== trimmed) {
+  if (!answer || answer.selection !== selection) {
     return { error: null, retry, servers: local, state: "checking" };
   }
   if (answer.error) {

@@ -204,6 +204,8 @@ test("a script moves from Run into a timed job with its exact text, list and tim
   await expect(review).toContainText("edge-sfo-01");
   expect(await sent(page, "schedules")).toHaveLength(0);
   await review.getByRole("button", { name: "Create and turn on" }).click();
+  // The form is inert while the review is saving.
+  await expect(review).toBeHidden();
   await expect(form).toBeHidden();
   const [submitted] = await sent<Record<string, unknown>>(page, "schedules");
   expect(submitted).toMatchObject({

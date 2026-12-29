@@ -5,6 +5,8 @@ import {
   waitForConsoleShell,
 } from "./support/consoleNavigation";
 import { fleetOf } from "./support/jobFixtures";
+import { fleetSnapshotEvent, sendEvent } from "./support/serverHelpers";
+import type { AgentView } from "../src/types";
 import {
   answeredBodies,
   answerWith,
@@ -146,6 +148,42 @@ test.describe("Run", () => {
         operation: { argv: ["/usr/bin/id"], pty: false, type: "shell" },
       }),
     ]);
+  });
+
+  test("a live tag change rechecks the matching servers even when fleet size is unchanged", async ({
+    page,
+  }) => {
+    await openAt(page, "#/run");
+    await page.getByLabel("Command", { exact: true }).fill("uptime");
+    await chooseServers(page, "tag:country:US");
+    const path = /\/bulk\/resolve$/;
+    await expect.poll(() => requestCount(page, "POST", path)).toBeGreaterThan(0);
+    const picker = page.getByRole("button", { name: "Servers", exact: true });
+    await expect(picker).toContainText("2 servers");
+    const snapshot = await fleetSnapshotEvent(page);
+    const servers = (snapshot.agents as AgentView[]).map((agent) => ({
+      ...agent,
+      tags: agent.id === "agent-nyc-03" ? [] : agent.tags,
+    }));
+    const remaining = servers.filter((agent) =>
+      agent.tags.includes("country:US"),
+    );
+    await answerWith(
+      page,
+      { method: "POST", path, times: 2 },
+      { status: 200, body: { targets: remaining, target_count: 1 } },
+    );
+    await sendEvent(page, { ...snapshot, agents: servers });
+    await expect
+      .poll(() => answeredBodies(page))
+      .toContainEqual({ selector_expression: "tag:country:US" });
+    await expect(picker).toContainText("1 server");
+    await expect(runButton(page)).toHaveText("Review run on 1 server");
+    await runButton(page).click();
+    await fillUnlockDialog(page);
+    const review = page.getByRole("dialog", { name: "Run on 1 server?" });
+    await expect(review).toContainText("edge-sfo-01");
+    await expect(review).not.toContainText("backup-nyc-03");
   });
 
   test("the control plane says which servers match, not the list on screen", async ({
