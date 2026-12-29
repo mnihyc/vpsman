@@ -56,7 +56,17 @@ smoke_fleet_log() {
 
 smoke_fleet_log "starting run_id=$run_id agents=$agent_count long_running_secs=$long_running_secs simulate_api_backlog=$simulate_api_backlog"
 
+history_pid=""
+stop_history_worker() {
+  if [[ -n "$history_pid" ]]; then
+    kill "$history_pid" >/dev/null 2>&1 || true
+    wait "$history_pid" || true
+    history_pid=""
+  fi
+}
+
 cleanup_docker_fleet_smoke() {
+  stop_history_worker
   docker ps -aq --filter "label=$label_key=$run_id" | xargs -r docker rm -f >/dev/null 2>&1 || true
   if [[ -n "${SMOKE_TMPDIR:-}" && -d "$SMOKE_TMPDIR/object-store" ]]; then
     docker run --rm \
@@ -308,25 +318,69 @@ until [[ "$online_count" == "$agent_count" ]]; do
 done
 smoke_fleet_log "all agents online ($online_count/$agent_count)"
 
+# Exercise the broadest interface workload explicitly. Missing/blank rate and
+# traffic rules mean none; only `*` requests every interface admitted by the
+# independently explicit network boundary.
+network_rate_rule_json="$(vpsctl_json vps-rules upsert \
+  --selector 'tag:audit:docker-fleet' \
+  --set 'network.interfaces=*' \
+  --set 'network.rate.interfaces=*' \
+  --set 'traffic.selectors=*' \
+  --confirmed)"
+jq -e --argjson expected "$agent_count" '
+  .matched_vps_count == $expected and
+  .changed_row_count == ($expected * 3) and
+  .invalid_row_count == 0
+' <<<"$network_rate_rule_json" >/dev/null
+
+alert_policy_json="$(vpsctl_json alert-policy upsert \
+  --name docker-edge-resource-alerts \
+  --selector 'tag:role:edge' \
+  --rule-json '{"name":"cpu","enabled":true,"rule_kind":"metric","evidence_source":"telemetry.combined","correlation_mode":"natural_key","trigger_condition_expression":"cpu.utilization_ratio >= 0.75","severity":"warning","category":"resource","title_template":"CPU busy","detail_template":"CPU utilization is high"}' \
+  --notes docker-fleet-live-review \
+  --confirmed)"
+jq -e '
+  .name == "docker-edge-resource-alerts" and
+  .selector_expression == "tag:role:edge" and
+  .enabled == true and
+  (.rules | length) == 1 and
+  .rules[0].trigger_condition_expression == "cpu.utilization_ratio >= 0.75"
+' <<<"$alert_policy_json" >/dev/null
+
+# Every real CPU reading satisfies this fixture rule. A busy host is not
+# needed for a delivery, and the normal rules and their timing stay intact.
+fixture_policy_json="$(vpsctl_json alert-policy upsert \
+  --name docker-telemetry-fixture \
+  --selector "id:$first_client_id" \
+  --rule-json '{"name":"cpu","enabled":true,"rule_kind":"metric","evidence_source":"telemetry.combined","correlation_mode":"natural_key","trigger_condition_expression":"cpu.utilization_ratio >= 0","severity":"warning","category":"resource","title_template":"CPU sample received","detail_template":"CPU telemetry test"}' \
+  --notes docker-fleet-live-review \
+  --confirmed)"
+jq -e '.enabled == true' <<<"$fixture_policy_json" >/dev/null
+
 smoke_fleet_log "waiting for telemetry rollups from all agents"
 deadline=$((SECONDS + 60))
-telemetry_rollup_count=0
+# Current estimates include the projected raw tail before it is compacted
+# into minute rows. Use the same source here as the console and the checks below.
 telemetry_ready_client_count=0
+telemetry_rollups='[]'
 until ((telemetry_ready_client_count == agent_count)); do
   if ((SECONDS >= deadline)); then
     dump_docker_logs "not enough per-minute telemetry summaries arrived"
-    docker exec "$pg_container" psql -U vpsman -d vpsman -c "SELECT client_id, bucket_start, sample_count FROM telemetry_rollups ORDER BY client_id, bucket_start DESC" >&2 || true
+    jq '[.[] | {client_id, bucket_start, sample_count}]' <<<"$telemetry_rollups" >&2
     exit 1
   fi
-  telemetry_rollup_count="$(docker exec "$pg_container" psql -U vpsman -d vpsman -tAc "SELECT count(*) FROM telemetry_rollups WHERE bucket_secs = $rollup_bucket_secs")"
-  telemetry_ready_client_count="$(docker exec "$pg_container" psql -U vpsman -d vpsman -tAc "SELECT count(DISTINCT client_id) FROM telemetry_rollups WHERE bucket_secs = $rollup_bucket_secs AND sample_count >= 2")"
-  sleep 1
+  telemetry_rollups="$(api_get "/api/v1/telemetry/rollups?limit=5000&bucket_secs=$rollup_bucket_secs")"
+  telemetry_ready_client_count="$(jq -r --argjson bucket "$rollup_bucket_secs" '
+    [.[] | select(.bucket_secs == $bucket and .sample_count >= 2) | .client_id] | unique | length
+  ' <<<"$telemetry_rollups")"
+  if ((telemetry_ready_client_count < agent_count)); then sleep 1; fi
 done
-telemetry_rollup_count="$(docker exec "$pg_container" psql -U vpsman -d vpsman -tAc "SELECT count(*) FROM telemetry_rollups WHERE bucket_secs = $rollup_bucket_secs")"
+telemetry_rollup_count="$(jq -r 'length' <<<"$telemetry_rollups")"
 smoke_fleet_log "telemetry rollups ready: clients=$telemetry_ready_client_count rows=$telemetry_rollup_count"
 
 smoke_fleet_log "waiting for network-rate telemetry from all agents"
-deadline=$((SECONDS + 60))
+# A rate requires a baseline and an observation in a subsequent minute.
+deadline=$((SECONDS + rollup_bucket_secs + 60))
 telemetry_network_rate_ready_client_count=0
 until ((telemetry_network_rate_ready_client_count >= agent_count)); do
   if ((SECONDS >= deadline)); then
@@ -369,21 +423,6 @@ api_get "/api/v1/tags" | jq -e \
   any(.[]; .name == "country:US" and (.clients | length) == $us_count) and
   any(.[]; .name == "audit:docker-fleet" and (.clients | length) == $expected)
 ' >/dev/null
-
-# Exercise the broadest interface workload explicitly. Missing/blank rate and
-# traffic rules mean none; only `*` requests every interface admitted by the
-# independently explicit network boundary.
-network_rate_rule_json="$(vpsctl_json vps-rules upsert \
-  --selector 'tag:audit:docker-fleet' \
-  --set 'network.interfaces=*' \
-  --set 'network.rate.interfaces=*' \
-  --set 'traffic.selectors=*' \
-  --confirmed)"
-jq -e --argjson expected "$agent_count" '
-  .matched_vps_count == $expected and
-  .changed_row_count == ($expected * 3) and
-  .invalid_row_count == 0
-' <<<"$network_rate_rule_json" >/dev/null
 
 api_get "/api/v1/telemetry/rollups?limit=5000&bucket_secs=$rollup_bucket_secs" | jq -e --argjson expected "$agent_count" --argjson bucket "$rollup_bucket_secs" '
   ([.[] | select(.bucket_secs == $bucket and .sample_count >= 2) | .client_id] | unique | length) >= $expected and
@@ -443,7 +482,27 @@ api_post "/api/v1/bulk/resolve" '{"selector_expression":"provider:alpha"}' \
 api_post "/api/v1/bulk/resolve" '{"selector_expression":"provider:alpha && country:US"}' \
   | jq -e --argjson alpha_us_count "$provider_alpha_country_us_count" '.target_count == $alpha_us_count' >/dev/null
 
-dashboard_json="$(api_get "/api/v1/dashboard/overview?window=1h&group_by=providers")"
+# Current rates can come directly from the latest projected samples. Curves
+# also need the worker to publish closed UTC minutes. Allow a baseline and
+# its successor to close, plus the same readiness margin used for the API.
+VPSMAN_POSTGRES_URL="$postgres_url" \
+VPSMAN_MIGRATIONS_DIR="$ROOT_DIR/migrations" \
+VPSMAN_BACKUP_OBJECT_STORE_DIR="$object_store_dir" \
+VPSMAN_DEV_ALLOW_LOOPBACK_WEBHOOKS=1 \
+  target/debug/vpsman-worker >"$SMOKE_TMPDIR/history-worker.log" 2>&1 &
+history_pid="$!"
+deadline=$((SECONDS + 2 * rollup_bucket_secs + 60))
+until dashboard_json="$(api_get "/api/v1/dashboard/overview?window=1h&group_by=providers")" &&
+  jq -e '(.network.points | length) > 0 and (.network.traffic_series | length) > 0' <<<"$dashboard_json" >/dev/null; do
+  if ! kill -0 "$history_pid" 2>/dev/null || ((SECONDS >= deadline)); then
+    tail -n 25 "$SMOKE_TMPDIR/history-worker.log" >&2
+    dump_docker_logs "selected network history did not reach the dashboard"
+    exit 1
+  fi
+  sleep 1
+done
+# Pause worker processing before the operator previews and cancels work.
+stop_history_worker
 jq -e \
   --argjson expected "$agent_count" \
   --argjson alpha_count "$provider_alpha_count" '
@@ -498,20 +557,6 @@ api_get "/api/v1/dashboard/overview?window=1h&scope_kind=country&scope_value=US&
 smoke_fleet_log "fleet/dashboard API validation passed"
 
 smoke_fleet_log "validating alert notification, network plan, backup metadata, and preferences workflows"
-alert_policy_json="$(vpsctl_json alert-policy upsert \
-  --name docker-edge-resource-alerts \
-  --selector 'tag:role:edge' \
-  --rule-json '{"name":"cpu","enabled":true,"rule_kind":"metric","evidence_source":"telemetry.combined","correlation_mode":"natural_key","trigger_condition_expression":"cpu.utilization_ratio >= 0.75","severity":"warning","category":"resource","title_template":"CPU busy","detail_template":"CPU utilization is high"}' \
-  --notes docker-fleet-live-review \
-  --confirmed)"
-jq -e '
-  .name == "docker-edge-resource-alerts" and
-  .selector_expression == "tag:role:edge" and
-  .enabled == true and
-  (.rules | length) == 1 and
-  .rules[0].trigger_condition_expression == "cpu.utilization_ratio >= 0.75"
-' <<<"$alert_policy_json" >/dev/null
-
 alert_notification_channel_json="$(vpsctl_json fleet-alert-notification-channel-upsert \
   --name docker-resource-webhook \
   --scope-kind global \
@@ -900,13 +945,15 @@ fi
 smoke_fleet_log "live Docker fleet UI smoke passed"
 
 smoke_fleet_log "running artifact cleanup worker validation"
+# One small file should complete locally. Four lease periods distinguish a
+# lost wake-up from lease recovery without letting a stuck consumer pass.
 cleanup_worker_log="$SMOKE_TMPDIR/artifact-cleanup-worker.log"
 if ! env \
   VPSMAN_POSTGRES_URL="$postgres_url" \
   VPSMAN_MIGRATIONS_DIR="$ROOT_DIR/migrations" \
   VPSMAN_BACKUP_OBJECT_STORE_DIR="$object_store_dir" \
   VPSMAN_DEV_ALLOW_LOOPBACK_WEBHOOKS=1 \
-  target/debug/vpsman-worker --once \
+  timeout 120s target/debug/vpsman-worker --once \
   >"$cleanup_worker_log" 2>&1; then
   echo "artifact cleanup worker failed" >&2
   cat "$cleanup_worker_log" >&2 || true
