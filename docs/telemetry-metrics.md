@@ -554,8 +554,8 @@ targets appear as entered.
 
 ## Fleet Alert Read-Model Bounds
 
-Fleet alerts are two bounded, unified read models rather than one active working
-set or an unbounded export:
+The fleet snapshot prioritizes current incidents and recent history. Larger
+lists can be read in pages.
 
 - `GET /api/v1/fleet-alerts` returns current, unresolved condition and event
   episodes. Triggered and Persisting are active. Unknown conditions remain
@@ -564,6 +564,14 @@ set or an unbounded export:
   lifecycle states, including Resolved episodes. Resolved history remains for
   90 days; endpoint result limits bound each response without shortening that
   stored history. Current and unresolved episodes are not retention candidates.
+- `POST /api/v1/fleet-alerts/search` uses `view` to choose `history`, `current`,
+  `conditions` or `events`. It applies the exact `client_ids` selection, time
+  bounds, category, severity and triage filters before paging. Omit the
+  selection for the whole fleet. An empty list selects no servers. Use
+  `include_muted: true` to include muted incidents. Continue with the returned
+  `next_cursor` while `has_more` is true, keeping the filters fixed. Each
+  response contains up to 1,000 alerts in descending trigger and episode ID
+  order. The cursor distinguishes incidents that started at the same instant.
 - `GET /api/v1/fleet-alert-events` is a dedicated occurrence review feed for
   unresolved occurrence episodes. It orders by
   `triggered_at DESC, episode UUID DESC` and returns
@@ -572,8 +580,7 @@ set or an unbounded export:
 
 Every row is owned by an Alert Policy, regardless of whether its typed evidence
 came from agent state, tunnel health, a terminal job, a backup, a capability
-result, or telemetry. The endpoints apply one policy-independent order and cap.
-Current ordering puts active episodes first. Filtering and the final cap are
+result, or telemetry. The ranked snapshot puts active episodes first. Filtering and the final cap are
 part of the query contract; the UI must not reconstruct current state from
 history or infer a cap merely because the returned array happens to equal a
 familiar page size.

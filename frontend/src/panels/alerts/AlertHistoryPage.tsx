@@ -36,7 +36,7 @@ const HIDDEN_AT_FIRST = { category: false, ended: false, rule: false };
 
 /** What happened, how long it lasted and how it ended. */
 export function AlertHistoryPage() {
-  const { dashboard, scope } = useConsole();
+  const { dashboard } = useConsole();
   const { go, href, route } = useNavigation();
   const { name } = useServers();
   const [range, setRange] = useListState<HistoryRange>(
@@ -46,14 +46,13 @@ export function AlertHistoryPage() {
   const [severity, setSeverity] = useListState("alerts:severity", "");
   const [category, setCategory] = useListState("alerts:category", "");
   const [grouping, setGrouping] = useGrouping("history");
-  const history = useAlertHistory({ category, clientId: null, range, severity });
-  const rows = useMemo(() => {
-    if (!scope.active) return history.alerts;
-    const servers = new Set(scope.agents.map((agent) => agent.id));
-    return history.alerts.filter(
-      (alert) => alert.client_id !== null && servers.has(alert.client_id),
-    );
-  }, [history.alerts, scope.active, scope.agents]);
+  const history = useAlertHistory({
+    category,
+    clientId: null,
+    range,
+    severity,
+  });
+  const rows = history.alerts;
   const groupBy = useMemo(
     () => alertGrouping(grouping, rows, name),
     [grouping, name, rows],
@@ -111,9 +110,7 @@ export function AlertHistoryPage() {
         defaultColumnVisibility={HIDDEN_AT_FIRST}
         empty={
           <Empty
-            title={
-              failed ? "Nothing to show" : "No alerts in this period"
-            }
+            title={failed ? "Nothing to show" : "No alerts in this period"}
           >
             {!failed &&
               "Alerts stay here for as long as the retention settings keep them."}

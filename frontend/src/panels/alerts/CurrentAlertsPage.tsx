@@ -42,8 +42,12 @@ import {
   useGrouping,
   type AlertGrouping,
 } from "./grouping";
-import { useCurrentAlerts } from "./useCurrentAlerts";
-import { alertCount, alertGridActions, useAlertActions } from "./useAlertActions";
+import { useAlertCoverage } from "./useCurrentAlerts";
+import {
+  alertCount,
+  alertGridActions,
+  useAlertActions,
+} from "./useAlertActions";
 import { useListState } from "./useListState";
 import { useOlderAlertSearch } from "./useOlderAlerts";
 
@@ -54,7 +58,7 @@ export function CurrentAlertsPage() {
   const { dashboard, scope } = useConsole();
   const { go, href, route, setTab } = useNavigation();
   const { name } = useServers();
-  const all = useCurrentAlerts();
+  const { alerts: all, complete, eventsPaged: hasOlder } = useAlertCoverage();
   const [severity, setSeverity] = useListState("alerts:severity", "");
   const [category, setCategory] = useListState("alerts:category", "");
   const [grouping, setGrouping] = useGrouping("current");
@@ -71,8 +75,8 @@ export function CurrentAlertsPage() {
     narrow &&
     (narrow.kind === "server"
       ? name(narrow.id)
-      : (dashboard.fleetAlertPolicies.find(({ id }) => id === narrow.id)?.name ??
-        "a deleted rule"));
+      : (dashboard.fleetAlertPolicies.find(({ id }) => id === narrow.id)
+          ?.name ?? "a deleted rule"));
 
   const inScope = useMemo(() => {
     if (!scope.active) return all;
@@ -96,7 +100,10 @@ export function CurrentAlertsPage() {
     () => alertsInView(filtered, view).sort(byImportance),
     [filtered, view],
   );
-  const groupBy = useMemo(() => alertGrouping(grouping, rows, name), [grouping, name, rows]);
+  const groupBy = useMemo(
+    () => alertGrouping(grouping, rows, name),
+    [grouping, name, rows],
+  );
 
   const { allowed, busy, change } = actions;
   const columns = useMemo<ConsoleDataGridColumn<FleetAlertRecord>[]>(
@@ -130,18 +137,18 @@ export function CurrentAlertsPage() {
     ],
     [allowed, busy, change, name],
   );
-  const older = useOlderAlertSearch(columns);
+  const older = useOlderAlertSearch(columns, hasOlder);
   const gridActions = alertGridActions(actions);
 
-  const capped = dashboard.fleetAlertsTruncated;
-  const hasOlder = dashboard.fleetAlertEventReviewHasMore;
+  const capped = !complete;
   const unreadable = inScope.filter(
     (alert) => alertState(alert).key === "unreadable",
   ).length;
   const outOfScope = all.length - inScope.length;
   const withoutServer = scope.active
     ? all.filter(
-        (alert) => alert.client_id === null && presentFleetAlert(alert).actionable,
+        (alert) =>
+          alert.client_id === null && presentFleetAlert(alert).actionable,
       ).length
     : 0;
   const attention = countAlertViews(inScope).attention;
@@ -187,7 +194,9 @@ export function CurrentAlertsPage() {
         groupBy={groupBy}
         itemLabel="alerts"
         loading={!known && !dashboard.apiError}
-        onOpenRow={(alert) => go("Fleet", "alerts", { item: alert.id, tab: route.tab })}
+        onOpenRow={(alert) =>
+          go("Fleet", "alerts", { item: alert.id, tab: route.tab })
+        }
         onSearchStateChange={older.onSearchStateChange}
         onSelectedIdsChange={setSelected}
         pageResetKey={`${route.tab}:${view}:${severity}:${category}`}
@@ -202,7 +211,9 @@ export function CurrentAlertsPage() {
             separatorBefore: true,
           },
         ]}
-        rowHref={(alert) => href("Fleet", "alerts", { item: alert.id, tab: route.tab })}
+        rowHref={(alert) =>
+          href("Fleet", "alerts", { item: alert.id, tab: route.tab })
+        }
         rows={rows}
         rowsTruncated={capped || hasOlder || older.searching}
         selectedIds={selected}
@@ -215,12 +226,13 @@ export function CurrentAlertsPage() {
               onChange={(next) => {
                 setSelected([]);
                 if (narrow) setNarrowView(next);
-                else setTab(next === "attention" ? null : next, { replace: true });
+                else
+                  setTab(next === "attention" ? null : next, { replace: true });
               }}
               options={ALERT_VIEWS.map((option) => ({
                 ...option,
                 // A zero is a claim, so there is none before the alerts are here.
-                count: known ? counts[option.value] : undefined,
+                count: complete ? counts[option.value] : undefined,
               }))}
               value={view}
             />
@@ -243,7 +255,9 @@ export function CurrentAlertsPage() {
             />
             <Select
               aria-label="Group by"
-              onChange={(event) => setGrouping(event.target.value as AlertGrouping)}
+              onChange={(event) =>
+                setGrouping(event.target.value as AlertGrouping)
+              }
               options={GROUP_OPTIONS}
               value={grouping}
             />
@@ -262,7 +276,7 @@ export function CurrentAlertsPage() {
           older.searching
             ? `Searching older alerts, ${older.scanned.toLocaleString("en")} checked`
             : capped && rows.length > 0
-              ? "The 200 most important"
+              ? `${alertCount(rows.length)} loaded`
               : alertCount(rows.length)
         }
       />
@@ -385,12 +399,10 @@ function NothingHere({
   view: AlertView;
 }) {
   const { agents, dashboard } = useConsole();
-  const {
-    fleetAlertPolicies,
-    fleetAlertsEvidenceAvailable,
-    fleetAlertsTruncated,
-    webhookRules,
-  } = dashboard;
+  const { fleetAlertPolicies, fleetAlertsEvidenceAvailable, webhookRules } =
+    dashboard;
+  const { complete, pending } = useAlertCoverage();
+  const fleetAlertsTruncated = !complete;
   if (!fleetAlertsEvidenceAvailable) {
     return <Empty title="Alerts are not available right now" />;
   }
@@ -412,8 +424,9 @@ function NothingHere({
   if (fleetAlertsTruncated) {
     return (
       <Empty actions={showAll} title="None among the loaded alerts">
-        There are more alerts than can be listed at once, so some may be missing
-        here.
+        {pending
+          ? "Checking the remaining open alerts."
+          : "The list is incomplete, so some may be missing here."}
       </Empty>
     );
   }

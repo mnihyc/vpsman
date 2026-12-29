@@ -129,6 +129,34 @@ pub(crate) struct FleetAlertEventQuery {
     pub(crate) include_muted: Option<bool>,
 }
 
+#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum FleetAlertList {
+    /// All retained episodes, including completed incidents.
+    History,
+    /// Unresolved episodes on the selected servers.
+    Current,
+    /// Ongoing checks are distinct from the one-time event review feed.
+    Conditions,
+    Events,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FleetAlertPageRequest {
+    pub(crate) view: FleetAlertList,
+    pub(crate) limit: Option<i64>,
+    pub(crate) cursor: Option<String>,
+    /// None means fleet-wide. An empty selection contains no servers.
+    pub(crate) client_ids: Option<Vec<String>>,
+    pub(crate) severity: Option<String>,
+    pub(crate) category: Option<String>,
+    pub(crate) operator_state: Option<String>,
+    pub(crate) include_muted: Option<bool>,
+    pub(crate) start_unix: Option<u64>,
+    pub(crate) end_unix: Option<u64>,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct FleetAlertEventPage {
     pub(crate) items: Vec<FleetAlertView>,

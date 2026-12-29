@@ -13,8 +13,8 @@ use vpsman_common::{
 
 use crate::{
     model::{
-        AuditLogView, AuthContext, FleetAlertLifecycleView, FleetAlertQuery, FleetAlertView,
-        OperationalAlertEpisodeRecord,
+        AuditLogView, AuthContext, FleetAlertLifecycleView, FleetAlertList, FleetAlertPageRequest,
+        FleetAlertQuery, FleetAlertView, OperationalAlertEpisodeRecord,
     },
     model_alert_notifications::FleetAlertNotificationMatchRule,
     model_alert_policies::AlertPolicyRuleKind,
@@ -237,9 +237,9 @@ impl Repository {
         }
     }
 
-    pub(crate) async fn list_unresolved_operational_alert_events_page(
+    pub(crate) async fn list_operational_alert_page(
         &self,
-        query: &FleetAlertQuery,
+        query: &FleetAlertPageRequest,
         cursor: Option<(DateTime<Utc>, Uuid)>,
         limit: usize,
     ) -> Result<Vec<OperationalAlertEpisodeRecord>> {
@@ -251,9 +251,16 @@ impl Repository {
                     {}
                     LEFT JOIN fleet_alert_states triage
                       ON triage.alert_id = e.public_id
-                    WHERE e.record_kind = 'event'
-                      AND e.resolved_at IS NULL
-                      AND ($1::text IS NULL OR e.client_id = $1)
+                    WHERE ($10::text IS NULL OR e.record_kind=$10)
+                      AND ($11::boolean OR e.resolved_at IS NULL)
+                      AND ($12::double precision IS NULL OR e.triggered_at >= to_timestamp($12))
+                      AND ($13::double precision IS NULL OR e.triggered_at <= to_timestamp($13))
+                      AND ($1::text[] IS NULL OR e.client_id = ANY($1))
+                      -- The live snapshot excludes conditions on suspended or
+                      -- deleted hosts. Their incident history remains readable.
+                      AND ($11 OR e.record_kind='event' OR e.client_id IS NULL OR EXISTS(
+                        SELECT 1 FROM visible_clients c WHERE c.id=e.client_id AND c.status<>'suspended'
+                      ))
                       AND ($2::text IS NULL OR e.severity = $2)
                       AND ($3::text IS NULL OR e.category = $3)
                       AND (
@@ -287,7 +294,7 @@ impl Repository {
                     operational_episode_select_sql("")
                 );
                 let rows = sqlx::query(&sql)
-                    .bind(query.client_id.as_deref())
+                    .bind(query.client_ids.as_deref())
                     .bind(query.severity.as_deref())
                     .bind(query.category.as_deref())
                     .bind(query.operator_state.as_deref())
@@ -296,6 +303,14 @@ impl Repository {
                     .bind(cursor.map(|(time, _)| time))
                     .bind(cursor.map(|(_, id)| id))
                     .bind(limit as i64)
+                    .bind(match query.view {
+                        FleetAlertList::Events => Some("event"),
+                        FleetAlertList::Conditions => Some("condition"),
+                        FleetAlertList::History | FleetAlertList::Current => None,
+                    })
+                    .bind(query.view == FleetAlertList::History)
+                    .bind(query.start_unix.map(|value| value as f64))
+                    .bind(query.end_unix.map(|value| value as f64))
                     .fetch_all(pool)
                     .await?;
                 rows.into_iter().map(operational_episode_from_row).collect()

@@ -4190,6 +4190,7 @@ export async function installConsoleApiMock(
     fileTransfersOverride?: typeof fileTransfers;
     fleetAlertStateFailure?: boolean;
     fleetAlertHistorySaturated?: boolean;
+    ongoingAlertCount?: number;
     fleetAlertEventReviewFailure?: boolean;
     fleetAlertEventReviewRefreshAddsNew?: boolean;
     fleetAlertEventReviewSaturated?: boolean;
@@ -4932,6 +4933,7 @@ export async function installConsoleApiMock(
         fleetAlertNotificationChannels: [] as unknown[],
         fleetAlertPolicies: [] as unknown[],
         fleetAlertEventReviews: [] as unknown[],
+        alertPages: [] as unknown[],
         fleetAlertResolutions: [] as unknown[],
         fleetAlertStates: [] as unknown[],
         fleetSnapshotReads: [] as unknown[],
@@ -7617,7 +7619,7 @@ export async function installConsoleApiMock(
             ? unavailableSnapshotSource(
                 "Simulated current fleet alert source failure.",
               )
-            : availableSnapshotSource(fleetAlertsFixture);
+            : availableSnapshotSource(fleetAlertsFixture.slice(0,200));
           let homeMonitoringCards;
           if (homeSnapshotSourceFailureFixture === "monitoring_cards") {
             homeMonitoringCards = unavailableSnapshotSource(
@@ -7812,14 +7814,14 @@ export async function installConsoleApiMock(
               ? unavailableSnapshotSource(
                   "Simulated current fleet alert source failure.",
                 )
-              : availableSnapshotSource(fleetAlertsFixture);
+              : availableSnapshotSource(fleetAlertsFixture.slice(0,200));
             const fleetAlertHistory = ["history", "both"].includes(
               fleetAlertSourceFailureFixture ?? "",
             )
               ? unavailableSnapshotSource(
                   "Simulated fleet alert history source failure.",
                 )
-              : availableSnapshotSource(fleetAlertHistoryFixture);
+              : availableSnapshotSource(fleetAlertHistoryFixture.slice(0,200));
             Object.assign(snapshot, {
               current_policy_alerts: availableSnapshotSource(
                 currentPolicyAlertsFixture,
@@ -8167,6 +8169,55 @@ export async function installConsoleApiMock(
             );
           }
           return jsonResponse(fleetAlertsFixture);
+        }
+        if (pathname === "/api/v1/fleet-alerts/search" && method === "POST") {
+          const query = (await readJsonBody(input, init)) as {
+            view: "current" | "history" | "conditions";
+            client_ids?: string[];
+            severity?: string;
+            category?: string;
+            start_unix?: number | null;
+            cursor?: string | null;
+            limit: number;
+          };
+          requests.alertPages.push(query);
+          const history = query.view === "history";
+          if (
+            (!history && fleetAlertsTruncatedFixture && !fleetAlertsFixture.length) ||
+            fleetAlertSourceFailureFixture === "both" ||
+            fleetAlertSourceFailureFixture === (history ? "history" : "current")
+          ) {
+            return jsonResponse(
+              { message: "Alerts are unavailable", error: "alerts_unavailable" },
+              503,
+            );
+          }
+          const all = history
+            ? fleetAlertHistoryFixture
+            : [
+                ...fleetAlertsFixture.filter((alert) => alert.record_kind !== "event"),
+                ...(query.view === "conditions" ? [] : fleetAlertEventsFixture),
+              ];
+          const matches = all.filter(
+            (alert) =>
+              (!query.client_ids ||
+                (alert.client_id !== null &&
+                  query.client_ids.includes(alert.client_id))) &&
+              (!query.category || query.category === alert.category) &&
+              (!query.severity || query.severity === alert.severity) &&
+              (!query.start_unix ||
+                Date.parse(alert.lifecycle.triggered_at) >= query.start_unix * 1000),
+          );
+          const start = query.cursor
+            ? matches.findIndex((a) => a.id === query.cursor) + 1
+            : 0;
+          const items = matches.slice(start, start + query.limit);
+          const more = matches.length > start + items.length;
+          return jsonResponse({
+            items,
+            has_more: more,
+            next_cursor: more ? items.at(-1)?.id : null,
+          });
         }
         if (pathname === "/api/v1/fleet-alert-history" && method === "GET") {
           if (
@@ -14334,8 +14385,10 @@ export async function installConsoleApiMock(
         ? realisticRules
         : fleetAlertPolicies,
       fleetAlertHistoryFixture: options.fleetAlertHistorySaturated
-        ? Array.from({ length: 200 }, (_, index) => ({
+        ? Array.from({ length: 403 }, (_, index) => ({
             ...fleetAlertHistory[fleetAlertHistory.length - 1],
+            client_id:index===402 ? "agent-nyc-03" : "agent-fra-02",
+            title:"Simultaneous alert "+index,
             id: `fleet-alert-history-${String(index).padStart(3, "0")}`,
           }))
         : options.realisticAlerts
@@ -14375,6 +14428,7 @@ export async function installConsoleApiMock(
       // The control plane always says whether the list was cut off.
       fleetAlertsTruncatedFixture: Boolean(
         options.fleetAlertEventReviewFailure ||
+          (options.ongoingAlertCount ?? 0)>200 ||
           options.fleetAlertEventReviewSaturated ||
           options.fleetAlertEmptyTruncated ||
           options.recordPagesSaturated,
@@ -14382,7 +14436,14 @@ export async function installConsoleApiMock(
       fleetAlertSourceFailureFixture: options.fleetAlertSourceFailure ?? null,
       fleetAlertStateFailureFixture: options.fleetAlertStateFailure ?? false,
       fleetAlertStatesFixture: fleetAlertStates,
-      fleetAlertsFixture: options.fleetAlertEmptyTruncated
+      fleetAlertsFixture: options.ongoingAlertCount
+        ? Array.from({length:options.ongoingAlertCount},(_,index)=>({
+            ...fleetAlerts[0], id:"ongoing-"+index,
+            record_kind:"condition", operator_state:"open",
+            title:"Ongoing condition "+index, detail:"Condition "+index,
+            client_id:index===options.ongoingAlertCount!-1?"agent-nyc-03":"agent-fra-02",
+          }))
+        : options.fleetAlertEmptyTruncated
         ? []
         : options.fleetAlertEventReviewSaturated
           ? saturatedFleetAlertEvents.slice(0, 200)

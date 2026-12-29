@@ -45,7 +45,7 @@ import {
 import { STARTERS, type Starter } from "./starters";
 import { alertCount } from "./useAlertActions";
 import { Consequences } from "./useRuleActions";
-import { useRuleSave, type CheckedRule } from "./useRuleSave";
+import { asksBefore, useRuleSave, type CheckedRule } from "./useRuleSave";
 
 type EditorProps = {
   onClose: () => void;
@@ -390,10 +390,6 @@ function NotesField({
   );
 }
 
-function asksBefore({ coming, impact }: CheckedRule): boolean {
-  return coming.count > 0 || (impact?.ends.length ?? 0) > 0;
-}
-
 function WhatHappens({ checked }: { checked: CheckedRule }) {
   const { coming, impact, request } = checked;
   return (
@@ -405,7 +401,7 @@ function WhatHappens({ checked }: { checked: CheckedRule }) {
             : `The condition is already true, so ${alertCount(coming.count)} will start unless it goes back to normal first.`}
         </p>
       )}
-      {impact && impact.ends.length > 0 && (
+      {impact && (impact.incomplete || impact.ends.length > 0) && (
         <p>
           <Consequences impact={impact} what="Saving" />
           {request.enabled !== false &&

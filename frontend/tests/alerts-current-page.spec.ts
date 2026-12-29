@@ -611,3 +611,41 @@ test("an empty list that was cut off does not claim that all is well", async ({
     /nothing needs attention/i,
   );
 });
+
+test("ongoing checks beyond both the snapshot and the first page can be handled in place", async ({
+  page,
+}) => {
+  await openConsole(page, "#/alerts/all", { ongoingAlertCount: 1001 });
+  await searchFor(page, CURRENT, "Ongoing condition 1000");
+  const last = row(page, CURRENT, "ongoing-1000");
+  await expect(last).toBeVisible();
+  expect(await sent(page, "alertPages")).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        view: "conditions",
+        cursor: null,
+        limit: 1000,
+      }),
+      expect.objectContaining({ view: "conditions", cursor: "ongoing-999" }),
+    ]),
+  );
+  await button(last, "Acknowledge").click();
+  await expect(last).toContainText("Acknowledged");
+  expect(await changes(page)).toHaveLength(1);
+});
+
+test("a server with a single issue stays visible behind a busy server", async ({
+  page,
+}) => {
+  await openConsole(page, "?show=alerts#/server/agent-nyc-03/activity", {
+    ongoingAlertCount: 230,
+  });
+  await expect(page.getByText("Ongoing condition 229").first()).toBeVisible();
+  expect(await sent(page, "alertPages")).toContainEqual(
+    expect.objectContaining({
+      view: "conditions",
+      client_ids: ["agent-nyc-03"],
+    }),
+  );
+  await expect(page.getByText("Nothing is wrong right now.")).toHaveCount(0);
+});

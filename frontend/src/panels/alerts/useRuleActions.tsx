@@ -5,13 +5,13 @@ import { ReactionWords } from "./ReactionWords";
 import { ruleImpact, type RuleImpact } from "./ruleImpact";
 import { alertCount } from "./useAlertActions";
 import { useConfigurationActions } from "./useConfigurationActions";
-import { useCurrentAlerts } from "./useCurrentAlerts";
+import { useAlertCoverage } from "./useCurrentAlerts";
 
 /** Turning rules on or off and deleting them, with what it sets off. */
 export function useRuleActions() {
   const { dashboard } = useConsole();
   const { byId } = useServers();
-  const alerts = useCurrentAlerts();
+  const { alerts, complete } = useAlertCoverage();
   const { fleetAlertPolicies, schedules, webhookRules } = dashboard;
 
   function impactOf(
@@ -30,6 +30,7 @@ export function useRuleActions() {
       }),
     );
     return {
+      incomplete: !complete,
       ends: impacts.flatMap((impact) => impact.ends),
       schedules: unique(impacts.flatMap((impact) => impact.schedules)),
       webhooks: unique(impacts.flatMap((impact) => impact.webhooks)),
@@ -42,7 +43,7 @@ export function useRuleActions() {
       return (
         <>
           Past alerts stay in the history. This cannot be undone.{" "}
-          {impact.ends.length > 0 && (
+          {(impact.incomplete || impact.ends.length > 0) && (
             <Consequences impact={impact} what="Deleting" />
           )}
         </>
@@ -54,7 +55,7 @@ export function useRuleActions() {
     // Turning off closes what is open; turning on only starts to watch.
     switchDetail: (enabled, rules) => {
       const impact = enabled ? null : impactOf(rules, "policy_disabled");
-      return impact && impact.ends.length > 0 ? (
+      return impact && (impact.incomplete || impact.ends.length > 0) ? (
         <Consequences impact={impact} what="Turning off" />
       ) : null;
     },
@@ -73,8 +74,17 @@ export function Consequences({
 }) {
   return (
     <>
-      Closes {alertCount(impact.ends.length)} that{" "}
-      {impact.ends.length === 1 ? "is" : "are"} open now.{" "}
+      {impact.incomplete ? (
+        <>
+          The full alert list is unavailable. {what} can close open alerts and
+          trigger automation.{" "}
+        </>
+      ) : (
+        <>
+          Closes {alertCount(impact.ends.length)} that{" "}
+          {impact.ends.length === 1 ? "is" : "are"} open now.{" "}
+        </>
+      )}
       <ReactionWords
         schedules={impact.schedules}
         webhooks={impact.webhooks}

@@ -22,11 +22,11 @@ const NO_SEARCH: ConsoleDataGridSearchState = {
  */
 export function useOlderAlertSearch(
   columns: ConsoleDataGridColumn<FleetAlertRecord>[],
+  listHasMore: boolean,
 ) {
   const { dashboard } = useConsole();
   const {
     fleetAlertEventReviewError: feedError,
-    fleetAlertEventReviewHasMore: listHasMore,
     fleetAlertEventReviewLoading: feedLoading,
     fleetAlertEventReviewVerified: feedVerified,
     fleetAlertEventSearchHasMore: searchHasMore,

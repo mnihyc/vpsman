@@ -1,33 +1,29 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { apiGet } from "../../api";
 import { useConsole } from "../../console/ConsoleContext";
+import { useJobTargets } from "../../hooks/useJobTargets";
 import type { FleetAlertRecord } from "../../types";
 import { alertErrorText } from "./alertErrors";
 import { mergeAlerts } from "./alertList";
 import {
-  HISTORY_PAGE,
-  historyPath,
+  alertPage,
   matchesHistory,
   newestFirst,
-  nextEnd,
   rangeStart,
   type HistoryFilter,
 } from "./historyPages";
 
 type Pages = {
-  /** End of the last page that was asked for. */
-  end: number | null;
-  hasMore: boolean;
+  key: string;
+  cursor: string | null;
   rows: FleetAlertRecord[];
   start: number | null;
 };
 
-/**
- * Past alerts. The newest 200 come with the fleet data and stay live; a range,
- * a filter or "Load older" asks the control plane for exactly that part.
- */
+/** A complete recent snapshot needs no extra read. For a limited snapshot,
+ * a date range or a specific scope, take the cursor from the first filtered
+ * page, then follow that chain even as new alerts arrive. */
 export function useAlertHistory(filter: HistoryFilter) {
-  const { dashboard } = useConsole();
+  const { dashboard, scope } = useConsole();
   const {
     apiToken,
     fleetAlertHistory,
@@ -35,90 +31,108 @@ export function useAlertHistory(filter: HistoryFilter) {
     fleetAlertHistoryTruncated,
   } = dashboard;
   const { category, clientId, range, severity } = filter;
+  const targets = useJobTargets(
+    clientId
+      ? [clientId]
+      : scope.active
+        ? scope.agents.map((server) => server.id)
+        : undefined,
+  );
+  const key = JSON.stringify([
+    apiToken?.epoch,
+    category,
+    range,
+    severity,
+    targets.key,
+  ]);
   const live =
-    range === "newest" && !category && !severity && clientId === null;
-  const [pages, setPages] = useState<Pages | null>(null);
-  const [loading, setLoading] = useState(!live);
-  const [error, setError] = useState<string | null>(null);
-  const requestRef = useRef(0);
-
+    range === "newest" &&
+    !category &&
+    !severity &&
+    targets.ids === undefined &&
+    !fleetAlertHistoryTruncated;
+  const [stored, setPages] = useState<Pages | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [failure, setFailure] = useState<{ key: string; text: string } | null>(
+    null,
+  );
+  const pages = stored?.key === key ? stored : null;
+  const error = failure?.key === key ? failure.text : null;
+  const reading = useRef<AbortController | null>(null);
   const load = useCallback(
     async (before: Pages | null) => {
-      const request = (requestRef.current += 1);
-      const asked = { category, clientId, range, severity };
+      if (!apiToken) return;
+      reading.current?.abort();
+      const controller = new AbortController();
+      reading.current = controller;
       const start = before
         ? before.start
         : rangeStart(range, Math.floor(Date.now() / 1000));
-      const end = before ? nextEnd(before.rows, before.end) : null;
       setLoading(true);
-      setError(null);
+      setFailure(null);
       try {
-        const page = await apiGet<FleetAlertRecord[]>(
-          historyPath(asked, start, end),
+        const page = await alertPage(
           apiToken,
+          {
+            view: "history",
+            client_ids: targets.ids,
+            category: category || undefined,
+            severity: severity || undefined,
+            start_unix: start,
+          },
+          before?.cursor ?? null,
+          controller.signal,
         );
-        if (requestRef.current !== request) return;
+        if (controller.signal.aborted) return;
         setPages({
-          end,
-          hasMore: page.length >= HISTORY_PAGE,
-          rows: mergeAlerts(before?.rows ?? [], page),
+          key,
+          cursor: page.next_cursor,
+          rows: mergeAlerts(before?.rows ?? [], page.items),
           start,
         });
-      } catch (failure) {
-        if (requestRef.current === request) setError(alertErrorText(failure));
+      } catch (reason) {
+        if (!controller.signal.aborted)
+          setFailure({ key, text: alertErrorText(reason) });
       } finally {
-        if (requestRef.current === request) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     },
-    [apiToken, category, clientId, range, severity],
+    [apiToken, category, range, severity, targets, key],
   );
-
   useEffect(() => {
     setPages(null);
-    setError(null);
-    if (live) {
-      requestRef.current += 1;
-      setLoading(false);
-    } else {
-      void load(null);
-    }
+    setFailure(null);
+    if (!live) void load(null);
+    else setLoading(false);
+    return () => reading.current?.abort();
   }, [live, load]);
 
   const alerts = useMemo(() => {
     const asked = { category, clientId, range, severity };
-    // Rows that arrived with a later refresh are newer than a loaded page.
+    const owners = targets.ids && new Set(targets.ids);
+    const start = pages
+      ? pages.start
+      : rangeStart(range, Math.floor(Date.now() / 1000));
     return mergeAlerts(
       pages?.rows ?? [],
-      fleetAlertHistory.filter((alert) =>
-        matchesHistory(alert, asked, pages?.start ?? null),
+      fleetAlertHistory.filter(
+        (alert) =>
+          (!owners ||
+            (alert.client_id !== null && owners.has(alert.client_id))) &&
+          matchesHistory(alert, asked, start),
       ),
     ).sort(newestFirst);
-  }, [category, clientId, fleetAlertHistory, pages, range, severity]);
-
-  const loadOlder = useCallback(
-    () =>
-      void load(
-        pages ?? {
-          end: null,
-          hasMore: true,
-          rows: fleetAlertHistory,
-          start: null,
-        },
-      ),
-    [fleetAlertHistory, load, pages],
-  );
-
+  }, [category, clientId, fleetAlertHistory, pages, range, severity, targets]);
   return {
     alerts,
-    /** More alerts match than are loaded. */
-    capped: pages ? pages.hasMore : live && fleetAlertHistoryTruncated,
+    capped: !!pages?.cursor,
     error,
-    /** Nothing to show yet. */
-    firstLoad: loading && pages === null,
-    loadOlder,
+    firstLoad: !live && !pages && !error && !alerts.length,
+    loadOlder: () => {
+      if (pages?.cursor && !loading) void load(pages);
+    },
     loading,
     retry: () => void load(pages),
-    /** The live part could not be refreshed, so newer rows may be missing. */
     stale: !fleetAlertHistoryEvidenceAvailable,
   };
 }

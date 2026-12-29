@@ -20,7 +20,8 @@ use crate::{
     model::{
         BulkResolveFleetAlertsRequest, BulkResolveFleetAlertsResponse, FleetAlertEventPage,
         FleetAlertEventQuery, FleetAlertEventSyncRequest, FleetAlertEventSyncResponse,
-        FleetAlertHistoryQuery, FleetAlertQuery, FleetAlertView, ResolveFleetAlertRequest,
+        FleetAlertHistoryQuery, FleetAlertList, FleetAlertPageRequest, FleetAlertQuery,
+        FleetAlertView, ResolveFleetAlertRequest,
     },
     model_alert_notifications::{
         CreateFleetAlertNotificationChannelRequest, DeleteFleetAlertNotificationChannelRequest,
@@ -164,37 +165,77 @@ pub(crate) async fn list_fleet_alert_events(
     headers: HeaderMap,
     Query(query): Query<FleetAlertEventQuery>,
 ) -> Result<Json<FleetAlertEventPage>, ApiError> {
+    search_fleet_alerts(
+        State(state),
+        headers,
+        Json(FleetAlertPageRequest {
+            view: FleetAlertList::Events,
+            client_ids: query.client_id.map(|id| vec![id]),
+            cursor: query.cursor,
+            limit: query.limit,
+            category: query.category,
+            severity: query.severity,
+            operator_state: query.operator_state,
+            include_muted: query.include_muted,
+            start_unix: None,
+            end_unix: None,
+        }),
+    )
+    .await
+}
+
+/// Keep the same (trigger time, episode ID) cursor for history and current
+/// episodes. A burst can contain more than a page at the same timestamp.
+pub(crate) async fn search_fleet_alerts(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(mut query): Json<FleetAlertPageRequest>,
+) -> Result<Json<FleetAlertEventPage>, ApiError> {
     let operator = state
         .require_operator_scope(&headers, SCOPE_FLEET_READ)
         .await?;
     if !operator_has_scope(&operator.operator.scopes, SCOPE_BACKUPS_READ) {
         return Err(ApiError::forbidden("operator_scope_insufficient"));
     }
-    let fleet_query = FleetAlertQuery {
+    query.client_ids = query
+        .client_ids
+        .take()
+        .map(crate::util::exact_client_ids)
+        .transpose()
+        .map_err(|_| ApiError::bad_request("fleet_alert_client_id_invalid"))?;
+    if query
+        .start_unix
+        .zip(query.end_unix)
+        .is_some_and(|(start, end)| start > end)
+        || [query.start_unix, query.end_unix]
+            .into_iter()
+            .flatten()
+            .any(|time| {
+                i64::try_from(time)
+                    .ok()
+                    .and_then(|secs| DateTime::from_timestamp(secs, 0))
+                    .is_none()
+            })
+    {
+        return Err(ApiError::bad_request("fleet_alert_history_window_invalid"));
+    }
+    validate_alert_event_query(&FleetAlertQuery {
+        client_id: None,
         limit: query.limit,
-        client_id: query.client_id,
-        severity: query.severity,
-        category: query.category,
-        operator_state: query.operator_state,
+        category: query.category.clone(),
+        severity: query.severity.clone(),
+        operator_state: query.operator_state.clone(),
         include_muted: query.include_muted,
-    };
-    validate_alert_event_query(&fleet_query)?;
-    let limit = fleet_query
-        .limit
-        .unwrap_or(50)
-        .clamp(1, FLEET_ALERT_EVENT_PAGE_LIMIT as i64) as usize;
+    })?;
+    let limit = query.limit.unwrap_or(50) as usize;
     let cursor = decode_fleet_alert_event_cursor(query.cursor.as_deref())?;
     let mut episodes = state
         .repo
-        .list_unresolved_operational_alert_events_page(
-            &fleet_query,
-            cursor,
-            limit.saturating_add(1),
-        )
+        .list_operational_alert_page(&query, cursor, limit + 1)
         .await
         .map_err(ApiError::internal_mapper(
             "fleet_alert_events_unavailable",
-            "Fleet alert events could not be loaded.",
+            "The matching alerts could not be loaded.",
         ))?;
     let has_more = episodes.len() > limit;
     if has_more {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { createContext, useContext, useEffect, useMemo } from "react";
 import { useConsole } from "../../console/ConsoleContext";
 import type { FleetAlertRecord } from "../../types";
 import { mergeAlerts } from "./alertList";
@@ -21,7 +21,7 @@ export function useOneTimeAlertFeed(): void {
  * Everything that is wrong right now: ongoing alerts from the fleet snapshot,
  * and one-time alerts only once their feed has verified them.
  */
-export function useCurrentAlerts(): FleetAlertRecord[] {
+export function useSnapshotAlerts(): FleetAlertRecord[] {
   const { dashboard } = useConsole();
   const {
     fleetAlertEventReviewItems,
@@ -43,6 +43,26 @@ export function useCurrentAlerts(): FleetAlertRecord[] {
       fleetAlerts,
     ],
   );
+}
+
+export const AlertCoverage = createContext<{
+  alerts: FleetAlertRecord[];
+  complete: boolean;
+  eventsPaged: boolean;
+  pending: boolean;
+} | null>(null);
+
+export function useAlertCoverage() {
+  const data = useContext(AlertCoverage);
+  if (!data) throw new Error("Missing current alert feed");
+  return data;
+}
+
+/** A linked alert may also be opened from Activity or Notifications. */
+export function useCurrentAlerts() {
+  const source = useContext(AlertCoverage);
+  const snapshot = useSnapshotAlerts();
+  return source?.alerts ?? snapshot;
 }
 
 const NONE: readonly FleetAlertRecord[] = [];

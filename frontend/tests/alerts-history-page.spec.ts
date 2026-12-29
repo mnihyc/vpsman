@@ -8,38 +8,30 @@ import {
   searchFor,
   shownRows,
 } from "./support/alertHelpers";
-import {
-  forgetRequests,
-  goTo,
-  openConsole,
-  readsOf,
-  sent,
-} from "./support/serverHelpers";
+import { goTo, openConsole, sent } from "./support/serverHelpers";
 
 /** Past alerts: how they ended, and how older ones are found. */
 
 const HISTORY = "Alert history";
 
 /** What was asked for each time, without the parts that never change. */
-async function asked(page: Page): Promise<Array<Record<string, string>>> {
-  const reads = await readsOf(page, "/api/v1/fleet-alert-history");
-  return reads.map((read) => {
-    const query = Object.fromEntries(new URLSearchParams(read));
-    expect(query.limit).toBe("200");
-    expect(query.include_muted).toBe("true");
-    delete query.limit;
-    delete query.include_muted;
-    return query;
-  });
+async function asked(page: Page) {
+  const queries = await sent(page, "alertPages");
+  return queries
+    .filter((query) => query.view === "history")
+    .map((query) => {
+      expect(query).toMatchObject({ include_muted: true, limit: 200 });
+      return query;
+    });
 }
 
 test("past alerts say how they ended and how long they lasted", async ({
   page,
 }) => {
   await openConsole(page, "#/alerts/history");
-  await expect(row(page, HISTORY, "fleet-alert-network-recovered")).toContainText(
-    /10 min.*Back to normal/s,
-  );
+  await expect(
+    row(page, HISTORY, "fleet-alert-network-recovered"),
+  ).toContainText(/10 min.*Back to normal/s);
   await expect(
     row(page, HISTORY, "fleet-alert-backup-operator-resolved"),
   ).toContainText(
@@ -73,24 +65,24 @@ test("past alerts say how they ended and how long they lasted", async ({
 
 test("a period and a filter ask for exactly that part", async ({ page }) => {
   await openConsole(page, "#/alerts/history");
-  await expect(row(page, HISTORY, "fleet-alert-network-recovered")).toBeVisible();
+  await expect(
+    row(page, HISTORY, "fleet-alert-network-recovered"),
+  ).toBeVisible();
   // The newest ones come with the other data.
   expect(await asked(page)).toEqual([]);
 
   const now = Math.floor(Date.now() / 1000);
   await list(page, HISTORY).getByLabel("Period").selectOption("30d");
   await expect.poll(async () => (await asked(page)).length).toBe(1);
-  const [{ start_unix: start, ...rest }] = await asked(page);
-  expect(rest).toEqual({});
+  const [{ start_unix: start }] = await asked(page);
   expect(Math.abs(Number(start) - (now - 30 * 86_400))).toBeLessThan(120);
 
   await button(page, "Filter").click();
-  await forgetRequests(page);
   await dialog(page, "Filter alerts")
     .getByLabel("Kind")
     .selectOption("network");
-  await expect.poll(async () => (await asked(page)).length).toBe(1);
-  expect((await asked(page))[0]).toMatchObject({ category: "network" });
+  await expect.poll(async () => (await asked(page)).length).toBe(2);
+  expect((await asked(page))[1]).toMatchObject({ category: "network" });
 });
 
 test("a full page is not the whole history", async ({ page }) => {
@@ -99,11 +91,18 @@ test("a full page is not the whole history", async ({ page }) => {
   });
   await expect(list(page, HISTORY)).toContainText("Newest 200 alerts");
   await button(list(page, HISTORY), "Load older").click();
-  await expect.poll(async () => (await asked(page)).length).toBe(1);
-  // From the start of the oldest one on, that second included.
-  expect((await asked(page))[0]).toEqual({
-    end_unix: String(Date.parse("2026-05-29T08:00:00Z") / 1000),
-  });
+  await expect.poll(async () => (await asked(page)).length).toBe(2);
+  await expect(list(page, HISTORY)).toContainText("Newest 400 alerts");
+  await button(list(page, HISTORY), "Load older").click();
+  await expect(button(list(page, HISTORY), "Load older")).toHaveCount(0);
+  const pages = await asked(page);
+  expect(pages.map((page) => page.cursor)).toEqual([
+    null,
+    "fleet-alert-history-199",
+    "fleet-alert-history-399",
+  ]);
+  await searchFor(page, HISTORY, "Simultaneous alert 402");
+  await expect(row(page, HISTORY, "fleet-alert-history-402")).toBeVisible();
 
   // How much history there is says nothing about what is wrong now.
   await goTo(page, "#/alerts");
@@ -112,7 +111,26 @@ test("a full page is not the whole history", async ({ page }) => {
   );
 });
 
-test("a history that cannot be loaded is not an empty one", async ({ page }) => {
+test("a selected server is found behind two full pages from other servers", async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      "vpsman.fleetViews",
+      JSON.stringify({ query: "id:agent-nyc-03" }),
+    ),
+  );
+  await openConsole(page, "#/alerts/history", {
+    fleetAlertHistorySaturated: true,
+  });
+  await expect(row(page, HISTORY, "fleet-alert-history-402")).toBeVisible();
+  expect((await asked(page)).at(-1)?.client_ids).toEqual(["agent-nyc-03"]);
+  await expect(button(list(page, HISTORY), "Load older")).toHaveCount(0);
+});
+
+test("a history that cannot be loaded is not an empty one", async ({
+  page,
+}) => {
   await openConsole(page, "#/alerts/history", {
     fleetAlertSourceFailure: "history",
   });

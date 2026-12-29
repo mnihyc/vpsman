@@ -26,6 +26,8 @@ import {
  * This works out what will happen, so the person hears it before saving.
  */
 export type RuleImpact = {
+  /** The current feed could not establish the full set of open alerts. */
+  incomplete?: boolean;
   /** Open alerts that will be closed. */
   ends: FleetAlertRecord[];
   /** Schedules that start a job when an alert ends. */

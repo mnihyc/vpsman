@@ -21,7 +21,7 @@ import {
   type ComingAlerts,
   type RuleImpact,
 } from "./ruleImpact";
-import { useCurrentAlerts } from "./useCurrentAlerts";
+import { useAlertCoverage } from "./useCurrentAlerts";
 
 /** A rule as the control plane checked it, and what saving it would set off. */
 export type CheckedRule = {
@@ -31,6 +31,12 @@ export type CheckedRule = {
   request: PolicyDryRunRequest;
   response: PolicyDryRunResponse;
 };
+
+export function asksBefore({ coming, impact }: CheckedRule): boolean {
+  return (
+    coming.count > 0 || !!impact?.incomplete || (impact?.ends.length ?? 0) > 0
+  );
+}
 
 export type RuleSaveStep =
   | "asking"
@@ -54,7 +60,7 @@ export function useRuleSave({
 }) {
   const { dashboard } = useConsole();
   const { byId } = useServers();
-  const alerts = useCurrentAlerts();
+  const { alerts, complete } = useAlertCoverage();
   const generation = useRef(0);
   const saving = useRef(false);
   const [step, setStep] = useState<RuleSaveStep>("idle");
@@ -83,24 +89,27 @@ export function useRuleSave({
         setStep("idle");
         return null;
       }
+      const ending = base && checksThatEnd(base, request);
       const next: CheckedRule = {
         coming: comingAlerts(base, request, response),
-        impact:
-          base &&
-          ruleImpact({
-            alerts,
-            checkIds: checksThatEnd(base, request),
-            reason:
-              base.enabled && request.enabled === false
-                ? "policy_disabled"
-                : base.selector_expression !== request.selector_expression
-                  ? "policy_scope_changed"
-                  : "policy_changed",
-            rule: base,
-            schedules: dashboard.schedules,
-            servers: byId,
-            webhooks: dashboard.webhookRules,
-          }),
+        impact: base &&
+          ending && {
+            incomplete: !complete && ending.size > 0,
+            ...ruleImpact({
+              alerts,
+              checkIds: ending,
+              reason:
+                base.enabled && request.enabled === false
+                  ? "policy_disabled"
+                  : base.selector_expression !== request.selector_expression
+                    ? "policy_scope_changed"
+                    : "policy_changed",
+              rule: base,
+              schedules: dashboard.schedules,
+              servers: byId,
+              webhooks: dashboard.webhookRules,
+            }),
+          },
         request,
         response,
       };
@@ -171,9 +180,7 @@ export function useRuleSave({
       setStep("preparing");
       const next = await check(previewRequest(draft));
       if (!next) return;
-      const surprises =
-        next.coming.count > 0 || (next.impact?.ends.length ?? 0) > 0;
-      if (surprises) setStep("asking");
+      if (asksBefore(next)) setStep("asking");
       else await commit(next);
     },
     /** Leaves the question without saving. */

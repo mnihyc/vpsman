@@ -17,8 +17,9 @@ use crate::{
         list_fleet_alert_notification_channels, list_fleet_alert_notifications,
         list_fleet_alert_policies, list_fleet_alert_states, list_fleet_alerts, list_policy_alerts,
         list_traffic_accounting, list_vps_rules, process_fleet_alert_notifications,
-        resolve_fleet_alert, sync_fleet_alert_events, update_fleet_alert_state,
-        upsert_fleet_alert_notification_channel, upsert_fleet_alert_policy,
+        resolve_fleet_alert, search_fleet_alerts, sync_fleet_alert_events,
+        update_fleet_alert_state, upsert_fleet_alert_notification_channel,
+        upsert_fleet_alert_policy,
     },
     routes_auth::{
         bootstrap_operator, bootstrap_status, bulk_clear_operator_totps,
@@ -270,6 +271,7 @@ pub(crate) fn build_router(state: AppState) -> Router {
         .route("/api/v1/fleet/summary", get(fleet_summary))
         .route("/api/v1/fleet/snapshot", get(fleet_snapshot))
         .route("/api/v1/fleet-alerts", get(list_fleet_alerts))
+        .route("/api/v1/fleet-alerts/search", post(search_fleet_alerts))
         .route("/api/v1/fleet-alerts/{alert_id}", get(get_fleet_alert))
         .route(
             "/api/v1/fleet-alerts/resolve",

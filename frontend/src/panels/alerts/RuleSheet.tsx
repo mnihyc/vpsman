@@ -3,7 +3,11 @@ import { useMemo } from "react";
 import { alertSeverityLabel, alertSeverityTone } from "../../alertPresentation";
 import { ServerChoiceText } from "../../components/ServerChoiceText";
 import { useConsole } from "../../console/ConsoleContext";
-import { RouteButton, RouteLink, useNavigation } from "../../console/navigation";
+import {
+  RouteButton,
+  RouteLink,
+  useNavigation,
+} from "../../console/navigation";
 import type { FleetAlertPolicyRecord, PolicyRuleRecord } from "../../types";
 import { Button, IconButton, Menu, Switch } from "../../ui/controls";
 import {
@@ -24,7 +28,7 @@ import { checkFromRecord, coversAllServers } from "./ruleDraft";
 import { listenersOf, listenerWords, schedulesOf } from "./ruleImpact";
 import { openAlertsByRule, ruleServers } from "./ruleWords";
 import { SheetPart } from "./SheetPart";
-import { useCurrentAlerts } from "./useCurrentAlerts";
+import { useAlertCoverage } from "./useCurrentAlerts";
 import { useMayReadWebhooks } from "./useMayReadWebhooks";
 import type { RuleActions } from "./useRuleActions";
 
@@ -116,7 +120,7 @@ export function RuleSheet({
 }
 
 function RuleDetail({ rule }: { rule: FleetAlertPolicyRecord }) {
-  const alerts = useCurrentAlerts();
+  const { alerts, complete } = useAlertCoverage();
   const open = useMemo(
     () => (openAlertsByRule(alerts).get(rule.id) ?? []).sort(byImportance),
     [alerts, rule.id],
@@ -156,12 +160,20 @@ function RuleDetail({ rule }: { rule: FleetAlertPolicyRecord }) {
             Show in the list
           </RouteLink>
         }
-        title={open.length > 0 ? `Open alerts (${open.length})` : "Open alerts"}
+        title={
+          open.length > 0
+            ? `Open alerts (${open.length}${complete ? "" : "+"})`
+            : "Open alerts"
+        }
       >
         {open.length > 0 ? (
           <AlertRows alerts={open.slice(0, ALERTS_SHOWN)} />
         ) : (
-          <p className="muted">None right now.</p>
+          <p className="muted">
+            {complete
+              ? "None right now."
+              : "No matching alerts in the loaded results."}
+          </p>
         )}
       </SheetPart>
       <Told rule={rule} />
@@ -238,9 +250,7 @@ function Told({ rule }: { rule: FleetAlertPolicyRecord }) {
           Your account cannot see webhooks. This needs the permission jobs:read.
         </p>
       ) : listeners.length === 0 ? (
-        <p>
-          Nobody. Its alerts only show up in this console.
-        </p>
+        <p>Nobody. Its alerts only show up in this console.</p>
       ) : (
         <ul className="alertReactions">
           {listeners.map((listener) => (
@@ -277,7 +287,12 @@ function Told({ rule }: { rule: FleetAlertPolicyRecord }) {
       )}
       {permissions.manageAlertSchedules && jobs.length === 0 && (
         <div className="btnRow">
-          <RouteButton size="sm" subpage="schedules" tab="new" view="Automation">
+          <RouteButton
+            size="sm"
+            subpage="schedules"
+            tab="new"
+            view="Automation"
+          >
             Run a job when this happens
           </RouteButton>
         </div>

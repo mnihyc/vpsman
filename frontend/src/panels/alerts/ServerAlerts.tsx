@@ -11,15 +11,23 @@ import { AlertRows } from "./AlertRows";
 import { AlertSheet } from "./AlertSheet";
 import type { HistoryFilter } from "./historyPages";
 import { useAlertHistory } from "./useAlertHistory";
-import { useCurrentAlerts, useOneTimeAlertFeed } from "./useCurrentAlerts";
+import { useAlertCoverage } from "./useCurrentAlerts";
+import { CurrentAlertFeed } from "./CurrentAlertFeed";
 
 const PAST_AT_FIRST = 10;
 
 /** The alerts of one server: what is wrong now, and what was before. */
 export function ServerAlerts({ clientId }: { clientId: string }) {
-  useOneTimeAlertFeed();
+  return (
+    <CurrentAlertFeed clientId={clientId}>
+      <ServerAlertList clientId={clientId} />
+    </CurrentAlertFeed>
+  );
+}
+
+function ServerAlertList({ clientId }: { clientId: string }) {
   const { dashboard } = useConsole();
-  const all = useCurrentAlerts();
+  const { alerts: all, complete, pending } = useAlertCoverage();
   const filter = useMemo<HistoryFilter>(
     () => ({ category: "", clientId, range: "newest", severity: "" }),
     [clientId],
@@ -46,7 +54,13 @@ export function ServerAlerts({ clientId }: { clientId: string }) {
 
   return (
     <>
-      <Section title={current.length > 0 ? `Open (${current.length})` : "Open"}>
+      <Section
+        title={
+          current.length > 0
+            ? `Open (${current.length}${complete ? "" : "+"})`
+            : "Open"
+        }
+      >
         {problem && (
           <Notice
             action={
@@ -68,10 +82,16 @@ export function ServerAlerts({ clientId }: { clientId: string }) {
         )}
         {current.length > 0 ? (
           <AlertRows alerts={current} onOpen={setOpenId} showServer={false} />
-        ) : !known && !problem ? (
+        ) : (!known || pending) && !problem ? (
           <LoadingRows label="Loading alerts" rows={2} />
         ) : (
-          !problem && <p className="muted">Nothing is wrong right now.</p>
+          !problem && (
+            <p className="muted">
+              {complete
+                ? "Nothing is wrong right now."
+                : "No open alerts in the loaded results."}
+            </p>
+          )
         )}
       </Section>
       <Section title="Past">
@@ -93,7 +113,13 @@ export function ServerAlerts({ clientId }: { clientId: string }) {
         ) : history.firstLoad ? (
           <LoadingRows label="Loading past alerts" rows={3} />
         ) : (
-          !history.error && <p className="muted">No past alerts.</p>
+          !history.error && (
+            <p className="muted">
+              {history.capped
+                ? "No past alerts in this part of history."
+                : "No past alerts."}
+            </p>
+          )
         )}
         {shown.length < past.length ? (
           <Button onClick={() => setAllPast(true)} size="sm" variant="link">

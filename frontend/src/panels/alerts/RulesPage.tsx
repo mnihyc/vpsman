@@ -25,7 +25,7 @@ import {
   ruleWatches,
 } from "./ruleWords";
 import { configurationGridActions } from "./useConfigurationActions";
-import { useCurrentAlerts } from "./useCurrentAlerts";
+import { useAlertCoverage } from "./useCurrentAlerts";
 import { useListState } from "./useListState";
 import { useMayReadWebhooks } from "./useMayReadWebhooks";
 import { useRuleActions } from "./useRuleActions";
@@ -37,7 +37,7 @@ const HIDDEN_AT_FIRST = { notes: false, updated: false };
 export function RulesPage() {
   const { dashboard } = useConsole();
   const { go, href, route } = useNavigation();
-  const alerts = useCurrentAlerts();
+  const { alerts, complete } = useAlertCoverage();
   const mayReadWebhooks = useMayReadWebhooks();
   const actions = useRuleActions();
   const [view, setView] = useListState<RuleView>("alerts:rules", "all");
@@ -56,7 +56,7 @@ export function RulesPage() {
     [rules, view],
   );
   const { allowed, busy, setEnabled } = actions;
-  const alertsKnown = dashboard.fleetAlertsEvidenceAvailable;
+  const alertsKnown = complete;
 
   const columns = useMemo<ConsoleDataGridColumn<FleetAlertPolicyRecord>[]>(
     () => [
@@ -119,8 +119,10 @@ export function RulesPage() {
       },
       {
         cell: (rule) =>
-          alertsKnown && (
+          alertsKnown ? (
             <OpenAlertCounts alerts={open.get(rule.id) ?? []} rule={rule} />
+          ) : (
+            <span className="muted">Unknown</span>
           ),
         header: "Open alerts",
         id: "open",
@@ -207,7 +209,10 @@ export function RulesPage() {
           {!loaded && dashboard.apiError && (
             <Notice
               action={
-                <Button onClick={() => void dashboard.loadFleet(true)} size="sm">
+                <Button
+                  onClick={() => void dashboard.loadFleet(true)}
+                  size="sm"
+                >
                   Try again
                 </Button>
               }
