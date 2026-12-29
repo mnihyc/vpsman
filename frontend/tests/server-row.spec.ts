@@ -3,6 +3,7 @@ import {
   attentionRows,
   buildServerRows,
   elapsed,
+  networkTotal,
   serverCounts,
   type ServerRow,
   type ServerRowSources,
@@ -642,6 +643,15 @@ test("speed is the sum over the chosen interfaces of one moment", () => {
     rxBps: 800,
     txBps: 1600,
   });
+});
+
+test("ranking by network excludes stale data and one-sided measurements", () => {
+  const [online] = rows({ servers: [server("v-1")] });
+  const network = { ...online.network, rxBps: 0, txBps: 120 };
+  expect(networkTotal({ ...online, network })).toBe(120);
+  expect(networkTotal({ ...online, network: { ...network, rxBps: null } })).toBeNull();
+  const [offline] = rows({ servers: [server("v-1", { status: "offline" })] });
+  expect(networkTotal({ ...offline, network })).toBeNull();
 });
 
 test("unknown values stay unknown instead of becoming zero", () => {

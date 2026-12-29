@@ -72,6 +72,10 @@
   text-align: right;
 }
 
+.homeValue[data-tone="warn"] {
+  color: var(--warn-ink);
+}
+
 .homeValue[data-tone="bad"] {
   color: var(--bad-ink);
   font-weight: var(--fw-bold);

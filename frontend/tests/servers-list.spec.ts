@@ -451,6 +451,9 @@ test.describe("on a wide screen", () => {
         values[index]?.replace(/\s+/g, " ").trim(),
       ]),
     );
+    // The label is relative. Check the actual contact time of this server.
+    const contact = row.getByRole("gridcell").nth(headers.findIndex((header) => header.trim() === "Last contact"));
+    await expect(contact.locator("time")).toHaveAttribute("datetime", "2026-06-05T20:35:00Z");
     // What depends on the day is left out: "Renews", "Resets" and "Ping".
     expect(shown).toMatchObject({
       "Agent build": "–",
@@ -464,7 +467,6 @@ test.describe("on a wide screen", () => {
       "First IP address": "198.51.100.9",
       ID: "agent-sfo-01",
       "IP address": "198.51.100.10",
-      "Last contact": "Never",
       Load: "0.71",
       Location: expect.stringMatching(/US$/),
       Memory: "38%",
@@ -476,7 +478,7 @@ test.describe("on a wide screen", () => {
       Quota: "3.0 TB",
       Server: "edge-sfo-01 (fo01)",
       Tags: "role:edge",
-      Traffic: "80%",
+      Traffic: "80.3%",
       "Traffic used": "2.4 of 3.0 TB",
       Uptime: "8d 3h",
     });

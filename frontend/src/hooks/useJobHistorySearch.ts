@@ -8,6 +8,7 @@ import {
   type JobSearchField, type JobSearchPage, type JobSearchValue,
 } from "../jobHistorySearch";
 import { composeJobQuery } from "../panels/jobs/jobQuery";
+import { useJobTargets } from "./useJobTargets";
 import { parseSearchExpression } from "../searchExpression";
 import type { JobDetailsInvalidationSignal, JobHistoryRecord } from "../types";
 
@@ -48,9 +49,8 @@ export function useJobHistorySearch(
   // paging goes on, and an error stays until a read succeeds.
   const asked = useRef<string | null>(null);
   const filter = filterFor(request?.query ?? "");
-  const targetKey = targetClientIds === undefined ? null : JSON.stringify([...targetClientIds].sort());
-  const targetIds = useMemo(() => targetKey===null?undefined:JSON.parse(targetKey) as string[],[targetKey]);
-  const filterKey=JSON.stringify([filter,targetKey]);
+  const { key: targetKey, ids: targetIds } = useJobTargets(targetClientIds);
+  const filterKey = JSON.stringify([filter, targetKey]);
   const selection = JSON.stringify([apiToken?.epoch, enabled, filterKey, request, pageIndex]);
   const desiredSelection = useRef(selection);
   desiredSelection.current = selection;

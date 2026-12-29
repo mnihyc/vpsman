@@ -13920,7 +13920,12 @@ export async function installConsoleApiMock(
       agentDeleteSyncJobIdsFixture: options.agentDeleteSyncJobIds ?? [
         "d1000000-0000-4000-8000-000000000001",
       ],
-      agentsFixture: agents,
+      // Mirror the API's online condition. A connection without its first
+      // heartbeat is tested separately and never supplies a live ranking.
+      agentsFixture: agents.map((agent) => ({
+        ...agent,
+        last_seen_at: agent.status === "online" ? "2026-06-05T20:35:00Z" : null,
+      })),
       agentUpdateReleasesFixture: agentUpdateReleases,
       auditDetailFixture: options.auditDetailOverride ?? null,
       auditLogsFixture: options.auditLogsOverride ?? auditLogs,

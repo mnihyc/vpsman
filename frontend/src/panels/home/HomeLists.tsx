@@ -1,13 +1,21 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { useConsole } from "../../console/ConsoleContext";
 import { RouteLink, useNavigation } from "../../console/navigation";
+import { useRecentJobs } from "../../hooks/useRecentJobs";
 import { jobIsFinal, jobStatusLook, jobTypeLabel } from "../../jobLabels";
-import { useByteCountFormatter, useByteRateFormatter } from "../../panelDisplay";
-import type { ServerRow } from "../../servers/serverRow";
-import { timestampMillis } from "../../utils";
-import { followInApp, Segmented } from "../../ui/controls";
-import { Meter, Status, Time } from "../../ui/display";
-import { isBackgroundStep } from "../jobs/jobQuery";
+import {
+  useByteCountFormatter,
+  useByteRateFormatter,
+} from "../../panelDisplay";
+import { serverCount } from "../../runTargets";
+import { nextRunAt, scheduleState } from "../../schedules/scheduleState";
+import { formatShare, trafficText } from "../../servers/serverWords";
+import { networkTotal, type ServerRow } from "../../servers/serverRow";
+import { timestampMillis, trafficQuotaState } from "../../utils";
+import { Button, followInApp, Segmented } from "../../ui/controls";
+import { Meter, Notice, Status, Time } from "../../ui/display";
+import { hasPermission } from "../access/permissions";
+import { isBackgroundStep, withoutBackgroundSteps } from "../jobs/jobQuery";
 import { HomeBlock, HomeCalm } from "./HomeBlock";
 import { daysUntil, nextRenewal, planCosts, renewalText } from "./renewals";
 
@@ -36,38 +44,80 @@ function EmptyBlock({
   );
 }
 
-/** Running jobs first, then what finished most recently. */
+/** Among the most recently created jobs, show those still active first. */
 export function JobsBlock() {
   const { dashboard, scope } = useConsole();
   const { jobHref, openJob } = useNavigation();
+  // Home's fast snapshot has job totals only. Search the exact targets for
+  // a filtered view, even if none of their jobs made the global first page.
+  const readable = hasPermission(
+    dashboard.operator?.scopes ?? [],
+    "fleet:read",
+  );
+  const selected = useRecentJobs(
+    scope.active && readable ? withoutBackgroundSteps() : null,
+    LINES_SHOWN,
+    scope.active ? scope.agents.map((agent) => agent.id) : undefined,
+  );
+  const source = scope.active
+    ? selected.jobs
+    : dashboard.jobsEvidenceAvailable
+      ? dashboard.jobs
+      : null;
   const jobs = useMemo(
     () =>
-      dashboard.jobs
+      (source ?? [])
         .filter((job) => !isBackgroundStep(job))
         .sort(
           (left, right) =>
-            Number(jobIsFinal(left.status)) - Number(jobIsFinal(right.status)) ||
-            timestampMillis(right.created_at) - timestampMillis(left.created_at),
+            Number(jobIsFinal(left.status)) -
+              Number(jobIsFinal(right.status)) ||
+            timestampMillis(right.created_at) -
+              timestampMillis(left.created_at),
         )
         .slice(0, LINES_SHOWN),
-    [dashboard.jobs],
+    [source],
   );
+  const error = scope.active && selected.error;
+  const loading = scope.active || dashboard.jobsLoading;
   return (
     <HomeBlock
       actions={
         <RouteLink subpage="history" view="Jobs">
-          All jobs
+          {scope.active ? "Matching jobs" : "All jobs"}
         </RouteLink>
       }
-      // The list of jobs does not say which servers each one ran on.
-      title={scope.active ? "Jobs on all servers" : "Jobs"}
+      title={scope.active ? "Jobs on selected servers" : "Jobs"}
     >
-      {!dashboard.jobsEvidenceAvailable ? (
-        <HomeCalm>
-          {dashboard.jobsLoading ? "Loading…" : "Jobs could not be loaded"}
-        </HomeCalm>
+      {error && (
+        <Notice
+          action={
+            <Button onClick={selected.reload} size="sm">
+              Try again
+            </Button>
+          }
+          title={
+            source
+              ? "Could not refresh these jobs"
+              : "Could not load these jobs"
+          }
+          tone="bad"
+        >
+          {error}
+        </Notice>
+      )}
+      {!source ? (
+        !error && (
+          <HomeCalm>
+            {loading ? "Loading…" : "Jobs could not be loaded"}
+          </HomeCalm>
+        )
       ) : jobs.length === 0 ? (
-        <HomeCalm>Nothing has run yet</HomeCalm>
+        <HomeCalm>
+          {scope.active
+            ? "No jobs on these servers yet"
+            : "Nothing has run yet"}
+        </HomeCalm>
       ) : (
         <div className="listRows">
           {jobs.map((job) => {
@@ -82,8 +132,8 @@ export function JobsBlock() {
                 <span className="listRowMain homeLine">
                   <strong>{jobTypeLabel(job.command_type)}</strong>
                   <span className="muted">
-                    {job.target_count}{" "}
-                    {job.target_count === 1 ? "server" : "servers"}
+                    {serverCount(job.target_count)}
+                    {scope.active && job.target_count > 1 && " total"}
                   </span>
                 </span>
                 <Status pulse={look.active} tone={look.tone}>
@@ -111,14 +161,13 @@ export function BusiestBlock({ rows }: { rows: ServerRow[] }) {
   const busiest = useMemo(() => {
     const list = rows
       .flatMap((row) => {
+        if (row.state.key !== "online") return [];
         const value =
           measure === "cpu"
             ? row.metrics.cpuPercent
             : measure === "memory"
               ? (row.metrics.memory?.percent ?? null)
-              : row.network.rxBps === null && row.network.txBps === null
-                ? null
-                : (row.network.rxBps ?? 0) + (row.network.txBps ?? 0);
+              : networkTotal(row);
         return value === null ? [] : [{ row, value }];
       })
       .sort((left, right) => right.value - left.value)
@@ -148,7 +197,11 @@ export function BusiestBlock({ rows }: { rows: ServerRow[] }) {
     >
       {busiest.length === 0 ? (
         <EmptyBlock known={fleetMetricsKnown} what="Metrics">
-          No metrics yet
+          {rows.some((row) => row.state.key === "online")
+            ? measure === "network"
+              ? "No complete network rates yet"
+              : "No metrics yet"
+            : "No servers online"}
         </EmptyBlock>
       ) : (
         <div className="listRows">
@@ -156,12 +209,24 @@ export function BusiestBlock({ rows }: { rows: ServerRow[] }) {
             <ServerLine
               key={row.id}
               meter={share}
-              row={row}
-              tab="metrics"
-              value={
+              meterHint={
                 measure === "network"
-                  ? rate(value)
-                  : `${Math.round(value)}%`
+                  ? "Received and sent, relative to the busiest server"
+                  : undefined
+              }
+              detail={
+                <Time
+                  value={
+                    measure === "network"
+                      ? row.network.observedAt
+                      : row.metrics.observedAt
+                  }
+                />
+              }
+              row={row}
+              destination="metrics"
+              value={
+                measure === "network" ? rate(value) : `${Math.round(value)}%`
               }
             />
           ))}
@@ -171,7 +236,7 @@ export function BusiestBlock({ rows }: { rows: ServerRow[] }) {
   );
 }
 
-/** Servers whose monthly traffic is closest to its quota. */
+/** Rank counted quotas by their most consumed limit. Keep gaps visible. */
 export function TrafficBlock({
   known,
   rows,
@@ -181,6 +246,10 @@ export function TrafficBlock({
   rows: ServerRow[];
 }) {
   const bytes = useByteCountFormatter();
+  const config = hasPermission(
+    useConsole().dashboard.operator?.scopes ?? [],
+    "config:read",
+  );
   const closest = rows
     .flatMap((row) =>
       row.traffic.percent === null
@@ -189,33 +258,72 @@ export function TrafficBlock({
     )
     .sort((left, right) => right.percent - left.percent)
     .slice(0, LINES_SHOWN);
+  const missing = rows.filter(
+    ({ traffic }) =>
+      traffic.record &&
+      trafficQuotaState(traffic.record) === "finite" &&
+      traffic.percent === null,
+  ).length;
+  const empty =
+    rows.length === 0
+      ? "No servers in this selection"
+      : rows.some(({ traffic }) => traffic.state === "unknown")
+        ? "No quota readings available"
+        : rows.some(
+              ({ traffic }) =>
+                traffic.record &&
+                trafficQuotaState(traffic.record) === "unlimited",
+            )
+          ? "No finite traffic limits"
+          : "No server has a traffic quota";
   return (
     <HomeBlock
       actions={
-        <RouteLink subpage="rules" view="Config">
-          Quotas
-        </RouteLink>
+        config && (
+          <RouteLink subpage="rules" view="Config">
+            Quotas
+          </RouteLink>
+        )
       }
       title="Traffic near its limit"
     >
-      {closest.length === 0 ? (
+      {closest.length === 0 && !missing && (
         <EmptyBlock known={known} what="Quotas">
-          No server has a traffic quota
+          {empty}
         </EmptyBlock>
-      ) : (
+      )}
+      {closest.length > 0 && (
         <div className="listRows">
-          {closest.map(({ percent, row }) => (
-            <ServerLine
-              detail={`${bytes(row.traffic.usedBytes)} of ${bytes(row.traffic.quotaBytes)}`}
-              key={row.id}
-              meter={percent}
-              row={row}
-              tab="network"
-              tone={row.traffic.over ? "bad" : undefined}
-              value={`${Math.round(percent)}%`}
-            />
-          ))}
+          {closest.map(({ percent, row }) => {
+            const partial = row.traffic.state === "incomplete";
+            const stale = row.traffic.state === "no_recent_data";
+            const amount = trafficText(row.traffic, bytes);
+            return (
+              <ServerLine
+                detail={[partial && "Partial", stale && "Last count", amount]
+                  .filter(Boolean)
+                  .join(" · ")}
+                key={row.id}
+                meter={percent}
+                row={row}
+                destination="billing"
+                tone={
+                  row.traffic.over
+                    ? "bad"
+                    : partial || stale
+                      ? "warn"
+                      : undefined
+                }
+                value={formatShare(percent)}
+              />
+            );
+          })}
         </div>
+      )}
+      {missing > 0 && (
+        <HomeCalm>
+          {serverCount(missing)} with a quota but no count yet
+        </HomeCalm>
       )}
     </HomeBlock>
   );
@@ -265,6 +373,7 @@ export function RenewalsBlock({
               key={row.id}
               detail={row.billing?.display}
               row={row}
+              destination="billing"
               value={renewalText(days)}
             />
           ))}
@@ -279,19 +388,34 @@ export function SchedulesBlock() {
   const { dashboard, scope } = useConsole();
   const { go, href } = useNavigation();
   const inScope = new Set(scope.agents.map((agent) => agent.id));
-  const next = dashboard.schedules
+  const now = Date.now();
+  const schedules = dashboard.schedules
     .filter(
       (schedule) =>
-        !scope.active ||
-        schedule.target_client_ids.some((id) => inScope.has(id)),
+        !schedule.deleted_at &&
+        (!scope.active ||
+          schedule.target_client_ids.some((id) => inScope.has(id))),
     )
-    .flatMap((schedule) =>
-      schedule.enabled && schedule.next_run_at
-        ? [{ at: schedule.next_run_at, schedule }]
-        : [],
-    )
+    .map((schedule) => ({ schedule, state: scheduleState(schedule, now) }));
+  const next = schedules
+    .flatMap(({ schedule, state }) => {
+      if (schedule.trigger_kind !== "cron") return [];
+      const at =
+        state.code === "overdue"
+          ? schedule.next_run_at
+          : nextRunAt(schedule, now);
+      return at ? [{ at, schedule, state }] : [];
+    })
     .sort((left, right) => timestampMillis(left.at) - timestampMillis(right.at))
     .slice(0, LINES_SHOWN);
+  const events = schedules.filter(
+    ({ schedule }) => schedule.trigger_kind === "event" && schedule.enabled,
+  ).length;
+  const empty = events
+    ? `No timed runs. ${events} alert-triggered ${events === 1 ? "schedule" : "schedules"}.`
+    : schedules.length
+      ? "No timed runs planned"
+      : "Nothing is scheduled";
   return (
     <HomeBlock
       actions={
@@ -304,14 +428,14 @@ export function SchedulesBlock() {
       {next.length === 0 ? (
         <HomeCalm>
           {dashboard.schedulesEvidenceAvailable
-            ? "Nothing is scheduled"
+            ? empty
             : dashboard.schedulesLoading
               ? "Loading…"
               : "Schedules could not be loaded"}
         </HomeCalm>
       ) : (
         <div className="listRows">
-          {next.map(({ at, schedule }) => (
+          {next.map(({ at, schedule, state }) => (
             <a
               className="listRow"
               href={href("Automation", "schedules", { item: schedule.id })}
@@ -325,14 +449,23 @@ export function SchedulesBlock() {
               <span className="listRowMain homeLine">
                 <strong>{schedule.name}</strong>
                 <span className="muted">
-                  {schedule.target_client_ids.length}{" "}
-                  {schedule.target_client_ids.length === 1
-                    ? "server"
-                    : "servers"}
+                  {serverCount(schedule.target_client_ids.length)}
                 </span>
               </span>
               <span className="listRowMeta">
-                <Time value={at} />
+                {state.code === "overdue" ? (
+                  <Status tone={state.tone}>{state.label}</Status>
+                ) : (
+                  <>
+                    {state.code === "retrying" && "Retry "}
+                    {state.code === "paused_until" && "After pause "}
+                    {timestampMillis(at) <= now ? (
+                      "Due now"
+                    ) : (
+                      <Time value={at} />
+                    )}
+                  </>
+                )}
               </span>
             </a>
           ))}
@@ -345,31 +478,53 @@ export function SchedulesBlock() {
 function ServerLine({
   detail,
   meter,
+  meterHint,
   row,
-  tab,
+  destination,
   tone,
   value,
 }: {
-  detail?: string;
+  detail?: ReactNode;
   meter?: number;
+  meterHint?: string;
   row: ServerRow;
-  tab?: string;
+  destination: "metrics" | "billing";
   tone?: "bad" | "warn";
   value: string;
 }) {
-  const { openServer, serverHref } = useNavigation();
+  const { go, href, openServer, serverHref } = useNavigation();
+  const config = hasPermission(
+    useConsole().dashboard.operator?.scopes ?? [],
+    "config:read",
+  );
+  const billing = destination === "billing" && config;
+  const tab = destination === "metrics" ? "metrics" : undefined;
   return (
     <a
       className="listRow"
-      href={serverHref(row.id, tab)}
-      onClick={(event) => followInApp(event, () => openServer(row.id, tab))}
+      href={
+        billing
+          ? href("Config", "rules", { item: row.id })
+          : serverHref(row.id, tab)
+      }
+      onClick={(event) =>
+        followInApp(event, () =>
+          billing
+            ? go("Config", "rules", { item: row.id })
+            : openServer(row.id, tab),
+        )
+      }
     >
       <span className="listRowMain homeLine">
         <strong>{row.name}</strong>
         {detail && <span className="muted">{detail}</span>}
       </span>
       {meter !== undefined && (
-        <Meter label={`${row.name}: ${value}`} tone={tone} value={meter} />
+        <Meter
+          label={`${row.name}: ${value}${meterHint ? ", " + meterHint : ""}`}
+          tone={tone}
+          value={meter}
+        />
       )}
       <span className="homeValue num" data-tone={tone}>
         {value}

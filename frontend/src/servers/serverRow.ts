@@ -131,6 +131,14 @@ const PROJECTION_GRACE_MS = 10_000;
 /** Ping targets are checked every minute; three missed checks are a problem. */
 const PING_OVERDUE_MS = 3 * 60_000;
 
+/** A combined live rate is only meaningful with both directions and a heartbeat. */
+export function networkTotal(row: ServerRow): number | null {
+  const { rxBps, txBps } = row.network;
+  return row.state.key === "online" && rxBps !== null && txBps !== null
+    ? rxBps + txBps
+    : null;
+}
+
 /** One row per server, by name. */
 export function buildServerRows(sources: ServerRowSources): ServerRow[] {
   const now = sources.now ?? Date.now();

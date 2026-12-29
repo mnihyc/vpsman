@@ -1,7 +1,14 @@
-import { useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import {
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+} from "react";
 import { createPortal } from "react-dom";
 import { CountryFlag } from "../../components/CountryFlag";
 import { useNavigation } from "../../console/navigation";
+import { formatShare } from "../../servers/serverWords";
 import type { ServerRow } from "../../servers/serverRow";
 import { followInApp, Select } from "../../ui/controls";
 import { Dot, Meter, type Tone } from "../../ui/display";
@@ -54,7 +61,9 @@ export function FleetBoard({
   const [focused, setFocused] = useState<string | null>(null);
   const named = rows.length <= NAMED_UP_TO;
   const shown = highlight ? rows.find((row) => row.id === highlight) : null;
-  const firstId = groups[0]?.rows[0]?.id;
+  const focusId = rows.some((row) => row.id === focused)
+    ? focused
+    : groups[0]?.rows[0]?.id;
 
   function point(target: EventTarget | null) {
     const cell = (target as HTMLElement | null)?.closest<HTMLElement>(
@@ -111,7 +120,12 @@ export function FleetBoard({
         style={{ "--cell": `${cellSize(rows.length)}px` } as CSSProperties}
       >
         {groups.map((group) => (
-          <div aria-label={group.label} className="boardGroup" key={group.id} role="group">
+          <div
+            aria-label={group.label}
+            className="boardGroup"
+            key={group.id}
+            role="group"
+          >
             {boardGroup !== "none" && (
               <span className="boardGroupLabel">
                 {boardGroup === "country" && (
@@ -129,7 +143,7 @@ export function FleetBoard({
                   key={row.id}
                   named={named}
                   row={row}
-                  tabbable={row.id === (focused ?? firstId)}
+                  tabbable={row.id === focusId}
                 />
               ))}
             </div>
@@ -157,28 +171,36 @@ function BoardCell({
 }) {
   const { openServer, serverHref } = useNavigation();
   const share = color === "state" ? null : shareOf(row, color);
-  const label = `${row.name}: ${row.reasons[0]?.text ?? row.state.label}`;
+  const description =
+    color === "state"
+      ? (row.reasons[0]?.text ?? row.state.label)
+      : `${METRIC_LABEL[color]} ${share === null ? "–" : formatShare(share)} · ${row.state.label}`;
+  const label = `${row.name}: ${description}`;
   return (
     <a
       aria-label={label}
       className="boardCell"
       data-highlighted={highlighted || undefined}
       data-server={row.id}
-      data-shade={color === "state" ? undefined : share === null ? "none" : "share"}
+      data-shade={
+        color === "state" ? undefined : share === null ? "none" : "share"
+      }
       data-tone={color === "state" ? cellTone(row) : undefined}
       href={serverHref(row.id)}
       onClick={(event) => followInApp(event, () => openServer(row.id))}
       style={
         share === null
           ? undefined
-          : ({ "--share": `${Math.round(share)}%` } as CSSProperties)
+          : ({
+              "--share": `${Math.min(100, Math.round(share))}%`,
+            } as CSSProperties)
       }
       tabIndex={tabbable ? 0 : -1}
     >
       {named && (
         <>
           <strong>{row.name}</strong>
-          <small>{row.reasons[0]?.text ?? row.state.label}</small>
+          <small>{description}</small>
         </>
       )}
     </a>
@@ -222,7 +244,7 @@ function BoardCard({ anchor, row }: { anchor: DOMRect; row: ServerRow }) {
                 ) : (
                   <>
                     <Meter label={METRIC_LABEL[metric]} value={share} />
-                    <span className="num">{Math.round(share)}%</span>
+                    <span className="num">{formatShare(share)}</span>
                   </>
                 )}
               </dd>
@@ -307,9 +329,7 @@ function shareOf(
     case "memory":
       return row.metrics.memory?.percent ?? null;
     case "traffic":
-      return row.traffic.percent === null
-        ? null
-        : Math.min(100, row.traffic.percent);
+      return row.traffic.percent;
   }
 }
 
@@ -343,7 +363,10 @@ function groupRows(rows: ServerRow[], by: BoardGroup): BoardGroupRows[] {
 }
 
 /** Arrow keys move between cells the way they look on screen. */
-function moveFocus(event: KeyboardEvent<HTMLElement>, board: HTMLElement | null) {
+function moveFocus(
+  event: KeyboardEvent<HTMLElement>,
+  board: HTMLElement | null,
+) {
   const from = document.activeElement as HTMLElement | null;
   if (!board || !from?.matches("[data-server]")) return;
   const cells = [...board.querySelectorAll<HTMLElement>("[data-server]")];

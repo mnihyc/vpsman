@@ -1,5 +1,6 @@
 import { ArrowDown, ArrowUp, LayoutDashboard, Play, Plus } from "lucide-react";
 import { useState } from "react";
+import { hasPermission } from "../../panels/access/permissions";
 import { AttentionBlock } from "../../panels/home/AttentionBlock";
 import { FleetBoard } from "../../panels/home/FleetBoard";
 import {
@@ -19,14 +20,14 @@ import {
 } from "../../panels/home/HomeLists";
 import { useServerRows } from "../../servers/useServerRows";
 import { Button, Field, Select, IconButton, Popover } from "../../ui/controls";
-import { LoadingRows, Notice } from "../../ui/display";
+import { Empty, LoadingRows, Notice } from "../../ui/display";
 import { PageActions, PageSummary } from "../../ui/page";
 import { useConsole } from "../ConsoleContext";
 import { NoServers } from "../NoServers";
 import "../../ui/pages/home.css";
 
 export default function HomePage() {
-  const { addServer, agents, dashboard, openRun, permissions } = useConsole();
+  const { addServer, dashboard, openRun, permissions, scope } = useConsole();
   const layout = useHomeLayout();
   const [refresh, setRefresh] = useState(homeRefresh);
   const [highlight, setHighlight] = useState<string | null>(null);
@@ -36,6 +37,11 @@ export default function HomePage() {
     seedPending: dashboard.initialHomeSnapshotPending,
   });
   const known = dashboard.fleetCoreEvidenceAvailable;
+  const visible = layout.order.filter(
+    (id) =>
+      !layout.hidden.includes(id) &&
+      (!dashboard.operator || canShow(id, dashboard.operator.scopes)),
+  );
 
   const blocks: Record<HomeBlockId, () => React.ReactNode> = {
     attention: () => (
@@ -62,7 +68,7 @@ export default function HomePage() {
 
   return (
     <>
-      {known && agents.length > 0 && (
+      {known && scope.agents.length > 0 && (
         <PageSummary>
           {counts.total} {counts.total === 1 ? "server" : "servers"}
           {counts.attention > 0
@@ -101,17 +107,35 @@ export default function HomePage() {
       {!known && !dashboard.apiError && (
         <LoadingRows label="Loading your servers" />
       )}
-      {known && agents.length === 0 && <NoServers />}
-      {known && agents.length > 0 && (
-        <div className="home">
-          {layout.order
-            .filter((id) => !layout.hidden.includes(id))
-            .map((id) => (
+      {known && scope.agents.length === 0 && <NoServers />}
+      {known &&
+        scope.agents.length > 0 &&
+        (visible.length ? (
+          <div className="home">
+            {visible.map((id) => (
               <Block key={id} render={blocks[id]} />
             ))}
-        </div>
-      )}
+          </div>
+        ) : (
+          <Empty
+            title="No sections shown"
+            actions={
+              <Button onClick={() => changeHomeLayout({ hidden: [] })}>
+                Show available sections
+              </Button>
+            }
+          >
+            Choose what to see in Customize Home.
+          </Empty>
+        ))}
     </>
+  );
+}
+
+function canShow(id: HomeBlockId, scopes: readonly string[]): boolean {
+  return hasPermission(
+    scopes,
+    id === "schedules" ? "schedules:read" : "fleet:read",
   );
 }
 
@@ -143,6 +167,7 @@ function CustomizeHome({
   onChange: (seconds: number) => void;
 }) {
   const layout = useHomeLayout();
+  const { dashboard } = useConsole();
   function move(id: HomeBlockId, step: -1 | 1) {
     const order = [...layout.order];
     const from = order.indexOf(id);
@@ -178,12 +203,15 @@ function CustomizeHome({
           {layout.order.map((id, index) => {
             const label =
               HOME_BLOCKS.find((block) => block.id === id)?.label ?? id;
+            const permitted =
+              !dashboard.operator || canShow(id, dashboard.operator.scopes);
             const shown = !layout.hidden.includes(id);
             return (
               <li key={id}>
                 <label className="check">
                   <input
-                    checked={shown}
+                    checked={permitted && shown}
+                    disabled={!permitted}
                     onChange={() =>
                       changeHomeLayout({
                         hidden: shown
@@ -193,7 +221,10 @@ function CustomizeHome({
                     }
                     type="checkbox"
                   />
-                  <span>{label}</span>
+                  <span>
+                    {label}
+                    {!permitted && " (no access)"}
+                  </span>
                 </label>
                 <IconButton
                   disabled={index === 0}

@@ -15,12 +15,13 @@ import type { ListSorting } from "./listView";
 import { missingLast, statusSortValue } from "./listView";
 import type { ServerMetric } from "./serverAlerts";
 import { loadPerCore, type Capacity } from "./serverMetrics";
-import type { ServerRow } from "./serverRow";
+import { networkTotal, type ServerRow } from "./serverRow";
 import { ServerStatus } from "./ServerStatus";
 import {
   alertsText,
   capacityText,
   coresText,
+  formatShare,
   networkHint,
   pingHint,
   pingText,
@@ -274,9 +275,10 @@ export function serverColumns({
       headerTitle: "Share of the quota since the last reset",
       hideBelow: 1040,
       id: "traffic",
-      minSize: 92,
+      // Keep room for the fractional share or ">100%" next to the bar.
+      minSize: 108,
       searchValue: notSearched,
-      size: 92,
+      size: 108,
       sortValue: number("traffic", (row) => row.traffic.percent),
       tooltip: (row) => trafficHint(row.traffic, bytes),
     },
@@ -548,11 +550,6 @@ export function serverColumns({
   ];
 }
 
-function networkTotal(row: ServerRow): number | null {
-  const { rxBps, txBps } = row.network;
-  return rxBps === null && txBps === null ? null : (rxBps ?? 0) + (txBps ?? 0);
-}
-
 /** Values of a server that is not connected are the last known ones. */
 function isPast(row: ServerRow): boolean {
   return row.state.key !== "online";
@@ -619,6 +616,7 @@ function TrafficNow({
     return (
       <MeterCell
         label="Share of the traffic quota"
+        text={formatShare(traffic.percent)}
         tone={traffic.over ? "bad" : alerts.tones.traffic}
         value={traffic.percent}
       />
