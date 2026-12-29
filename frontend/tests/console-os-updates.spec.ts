@@ -1,13 +1,18 @@
 import { expect, test, type Page } from "@playwright/test";
-import { installConsoleApiMock } from "./support/consoleLayoutFixtures";
+import { fleetOf, JOB_IDS, jobStories } from "./support/jobFixtures";
+import {
+  hostPackageUpdatePlans,
+  installConsoleApiMock,
+} from "./support/consoleLayoutFixtures";
 import {
   fillUnlockDialog,
+  unlockPrivilegeFromTop,
   openConsoleSubpage,
   waitForConsoleShell,
   waitForPageReady,
 } from "./support/consoleNavigation";
 import { pageProblems } from "./support/pageChecks";
-import { goTo, holdRequests, openAt } from "./support/runHelpers";
+import { answerWith, goTo, holdRequests, openAt } from "./support/runHelpers";
 
 const PLAN_HASH = "a".repeat(64);
 
@@ -125,9 +130,7 @@ test("a refused installation is explained in the review and changes nothing", as
   const review = page.getByRole("dialog", { name: /Install 2 updates on/ });
   await review.getByRole("button", { name: "Install 2 updates" }).click();
   await fillUnlockDialog(page);
-  await expect(review.getByRole("alert")).toContainText(
-    "review the new list",
-  );
+  await expect(review.getByRole("alert")).toContainText("review the new list");
   await review.getByRole("button", { name: "Cancel" }).click();
   await expect(sheet).toContainText("openssl");
   await expect(
@@ -236,3 +239,162 @@ async function refuseJobs(page: Page, body: Record<string, string>) {
     };
   }, body);
 }
+
+test("ten hosts take one review and keep ten distinct package plans across a refresh", async ({
+  page,
+}) => {
+  const agents = fleetOf(10).map((agent) => ({
+    ...agent,
+    status: "online",
+    suspension: null,
+  }));
+  const plans = agents.map((agent, index) => ({
+    ...hostPackageUpdatePlans()[index % 2],
+    client_id: agent.id,
+    plan_hash: index.toString(16).repeat(64),
+  }));
+  await page.clock.install();
+  await openAt(page, "#/automation/os-updates", {
+    agentListOverride: agents as never,
+    hostPackageUpdatePlansOverride: plans,
+  });
+  await unlockPrivilegeFromTop(page);
+  await page.getByRole("button", { name: "Install on 10 servers" }).click();
+  const review = page.getByRole("dialog", {
+    name: "Install 15 updates on 10 servers?",
+  });
+  await expect(review.locator(".autoPlans details")).toHaveCount(10);
+  await expect(review).toContainText("all at once");
+  expect(await pageProblems(page)).toEqual([]);
+  await answerWith(
+    page,
+    { method: "GET", path: /\/os-updates$/ },
+    {
+      status: 200,
+      body: plans.map((plan) => ({ ...plan, plan_hash: "f".repeat(64) })),
+    },
+  );
+  await page.clock.fastForward(121_000);
+  await review
+    .getByRole("button", { name: "Install on 10 servers" })
+    .dblclick();
+  await expect(page).toHaveURL(/#\/job\//);
+  const jobs = await sentJobs(page, "package_update_batch");
+  expect(jobs).toHaveLength(1);
+  expect(jobs[0]).toMatchObject({
+    target_client_ids: agents.map((agent) => agent.id),
+    rollout: null,
+    confirmed: true,
+    privileged: true,
+    privilege_assertion: expect.anything(),
+    operation: {
+      type: "package_update_batch",
+      plans: plans.map((plan) => ({
+        client_id: plan.client_id,
+        plan_hash: plan.plan_hash,
+        provider: plan.capability!.provider,
+      })),
+    },
+  });
+});
+
+test("install excludes unchecked hosts, supports optional stages and binds the first server", async ({
+  page,
+}) => {
+  await openAt(page, "#/automation/os-updates");
+  for (const id of ["agent-sfo-01", "agent-fra-02", "agent-nyc-03"])
+    await page.getByLabel("Select OS updates row " + id).check();
+  await page
+    .getByRole("toolbar", { name: "Selection" })
+    .getByRole("button", { name: "Install selected" })
+    .click();
+  const review = page.getByRole("dialog", {
+    name: "Install 3 updates on 2 servers?",
+  });
+  await expect(review).toContainText("Leaving out 1 server");
+  await expect(review).toContainText("Check for updates first");
+  await review.locator("summary").filter({ hasText: "Options" }).click();
+  await review.getByRole("button", { name: "In stages" }).click();
+  await review
+    .getByLabel("First server", { exact: true })
+    .selectOption("agent-fra-02");
+  await review.getByLabel("Then at a time").fill("1");
+  await review.getByRole("button", { name: "Install on 2 servers" }).click();
+  await fillUnlockDialog(page);
+  await expect(
+    page.getByRole("button", { name: "Continue", exact: true }),
+  ).toBeVisible();
+  expect((await sentJobs(page, "package_update_batch"))[0]).toMatchObject({
+    target_client_ids: ["agent-sfo-01", "agent-fra-02"],
+    rollout: {
+      batch_size: 1,
+      pause_after_canary: true,
+      canary_client_ids: ["agent-fra-02"],
+    },
+  });
+});
+
+test("one package-filtered list offers the matching host and preserves a custom time limit", async ({
+  page,
+}) => {
+  await openAt(page, "#/automation/os-updates");
+  await page
+    .getByPlaceholder("Filter by server, system or package")
+    .fill("openssl");
+  await page.getByRole("button", { name: "Install on 1 server" }).click();
+  const review = page.getByRole("dialog", {
+    name: /Install 2 updates on edge-sfo/,
+  });
+  await review.locator("summary").filter({ hasText: "Options" }).click();
+  await expect(review.getByText("In stages")).toHaveCount(0);
+  await review.getByRole("spinbutton").fill("1");
+  await review.getByRole("combobox").selectOption("minutes");
+  await review.getByRole("button", { name: "Install 2 updates" }).click();
+  await fillUnlockDialog(page);
+  await expect
+    .poll(() => sentJobs(page, "package_update_apply"))
+    .toHaveLength(1);
+  expect((await sentJobs(page, "package_update_apply"))[0]).toMatchObject({
+    target_client_ids: ["agent-sfo-01"],
+    max_timeout_secs: 60,
+    rollout: null,
+  });
+});
+
+test("a failed batch checks only failures and requires a fresh plan before retry", async ({
+  page,
+}) => {
+  const ids = ["agent-sfo-01", "agent-fra-02"];
+  const story = jobStories(ids);
+  const id = JOB_IDS.mixed;
+  const job = story.jobsOverride.find((x) => x.id === id)!;
+  job.command_type = "package_update_batch";
+  job.target_count = 2;
+  story.jobTargetsOverride[id] = story.jobTargetsOverride[id].map(
+    (t, index) => ({
+      ...t,
+      status: index === 0 ? "completed" : "failed",
+      exit_code: index === 0 ? 0 : 1,
+      message: index === 0 ? "completed" : "package_update_confirmation_stale",
+    }),
+  );
+  await openAt(page, "#/job/" + id, story);
+  await page.getByRole("button", { name: "Recheck 1 failed" }).click();
+  const review = page.getByRole("dialog", {
+    name: /Install 1 update on core-fra/,
+  });
+  await expect(review).toBeVisible();
+  expect(await sentJobs(page, "package_update_plan")).toMatchObject([
+    { target_client_ids: [ids[1]], privileged: false },
+  ]);
+  expect(await sentJobs(page, "package_update_apply")).toHaveLength(0);
+  await review.getByRole("button", { name: "Install 1 update" }).click();
+  await fillUnlockDialog(page);
+  await expect
+    .poll(() => sentJobs(page, "package_update_apply"))
+    .toHaveLength(1);
+  expect((await sentJobs(page, "package_update_apply"))[0]).toMatchObject({
+    target_client_ids: [ids[1]],
+    operation: { provider: "pacman", plan_hash: "b".repeat(64) },
+  });
+});

@@ -6,6 +6,8 @@ mod job_downloads;
 mod job_search;
 #[path = "tests_postgres_network_adapter_mutations.rs"]
 mod network_adapter_mutations;
+#[path = "tests_postgres_package_updates.rs"]
+mod package_updates;
 #[path = "tests_postgres_port_forward_bulk.rs"]
 mod port_forward_bulk;
 #[path = "tests_postgres_port_forward_pools.rs"]

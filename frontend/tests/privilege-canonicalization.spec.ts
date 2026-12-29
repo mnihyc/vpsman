@@ -201,6 +201,7 @@ test("frontend operation canonicalization matches Rust-generated golden vectors"
       "network_routing_apply",
       "package_update_plan",
       "package_update_apply",
+      "package_update_batch",
       "service_inventory",
       "service_action",
       "service_logs",

@@ -4,8 +4,7 @@ import {
   ConsoleDataGrid,
   type ConsoleDataGridColumn,
 } from "../../components/ConsoleDataGrid";
-import { LazyDetails, RequestDetails } from "../../components/RequestDetails";
-import { useConfirm } from "../../console/confirm";
+import { LazyDetails } from "../../components/RequestDetails";
 import { useConsole } from "../../console/ConsoleContext";
 import { JobLink, useServers } from "../../console/navigation";
 import {
@@ -39,10 +38,6 @@ import { Sheet } from "../../ui/overlays";
 import { RecentRuns } from "./RecentRuns";
 import type { PackageUpdates, UpdateInstall } from "./usePackageUpdates";
 
-const STILL_LOCKED =
-  "Nothing was installed, because the console is still locked.";
-/** Names in the question before the rest becomes a number. */
-const NAMES_SHOWN = 12;
 /** 32-bit packages beside the usual ones: the same name is listed twice. */
 const FOREIGN = /^(armhf|i386|i686)$/;
 
@@ -55,6 +50,7 @@ export function ServerUpdatesSheet({
   next,
   onClose,
   onOpen,
+  onInstall,
   problem,
   row,
   updates,
@@ -66,14 +62,17 @@ export function ServerUpdatesSheet({
   next: ServerUpdates | null;
   onClose: () => void;
   onOpen: (clientId: string) => void;
+  onInstall: (row: ServerUpdates) => void;
   problem: ReactNode;
   row: Row | null;
   updates: PackageUpdates;
 }) {
   const { name } = useServers();
-  const install = useInstallQuestion(updates);
+  const { permissions } = useConsole();
   const installing = row?.state.code === "installing";
-  const blocked = row && installBlocked(row);
+  const blocked = permissions.runJobs
+    ? row && installBlocked(row)
+    : "Your account cannot install updates";
   const canInstall = row !== null && blocked === null && !installing;
   return (
     <Sheet
@@ -102,7 +101,7 @@ export function ServerUpdatesSheet({
                 disabledReason={
                   installing ? "The installation is still running" : blocked
                 }
-                onClick={() => install(row)}
+                onClick={() => onInstall(row)}
                 variant={canInstall ? "primary" : "default"}
               >
                 Install {updateCount(row.plan.packages.length)}
@@ -121,13 +120,18 @@ export function ServerUpdatesSheet({
           {problem}
           <InstallResult install={updates.installs.get(row.server.id)} />
           <CurrentState row={row} />
+          {row.plan.install_since_check && (
+            <JobLink id={row.plan.install_since_check.job_id}>
+              View installation
+            </JobLink>
+          )}
           {row.plan.packages.length > 0 && <Packages row={row} />}
           <section>
             <h3>Recent jobs</h3>
             <RecentRuns
               empty="No check and no installation yet."
               key={row.server.id}
-              query={`type in [package_update_apply, package_update_plan] && target = "${row.server.id}"`}
+              query={`type in [package_update_apply, package_update_batch, package_update_plan] && target = "${row.server.id}"`}
               showType
             />
           </section>
@@ -160,7 +164,10 @@ function ListAge({ row: { plan } }: { row: Row }) {
 }
 
 function CheckButtons({ row, updates }: { row: Row; updates: PackageUpdates }) {
-  const blocked = checkBlocked(row);
+  const { permissions } = useConsole();
+  const blocked = permissions.runJobs
+    ? checkBlocked(row)
+    : "Your account cannot check for updates";
   const reason =
     row.state.code === "installing"
       ? "Wait until the installation has ended"
@@ -385,52 +392,4 @@ function ListDetails({ row }: { row: Row }) {
       )}
     </LazyDetails>
   );
-}
-
-/** Installing is reviewed: it changes a live server and cannot be undone. */
-function useInstallQuestion(updates: PackageUpdates) {
-  const confirm = useConfirm();
-  const { name } = useServers();
-  return (row: ServerUpdates) => {
-    const job = updates.prepareInstall(row);
-    const { packages } = row.plan;
-    const names = [...new Set(packages.map((item) => item.name))];
-    const what = updateCount(packages.length);
-    void confirm({
-      children: (
-        <>
-          <p className="autoPackageNames">
-            {names.slice(0, NAMES_SHOWN).join(", ")}
-            {names.length > NAMES_SHOWN &&
-              ` and ${names.length - NAMES_SHOWN} more`}
-          </p>
-          <LazyDetails>
-            {() => (
-              <RequestDetails
-                facts={[
-                  {
-                    label: "Package manager",
-                    value: providerLabel(row.plan.capability?.provider),
-                  },
-                  {
-                    label: "Time limit",
-                    value: `${Math.round(job.max_timeout_secs / 60)} min`,
-                  },
-                ]}
-                operation={job.operation}
-              />
-            )}
-          </LazyDetails>
-        </>
-      ),
-      confirmLabel: `Install ${what}`,
-      detail:
-        "The server compares its list with this one first and installs nothing if they differ. It is not restarted, even if the updates need it.",
-      run: async () => {
-        if (!(await updates.install(row, job))) throw new Error(STILL_LOCKED);
-      },
-      title: `Install ${what} on ${name(row.server.id)}?`,
-      tone: "warning",
-    });
-  };
 }

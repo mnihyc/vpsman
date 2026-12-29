@@ -17,6 +17,15 @@ pub enum HostPackageProvider {
     Pacman,
 }
 
+/// One server's package manager and exact candidate list in a reviewed job.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostPackageUpdateTarget {
+    pub client_id: String,
+    pub provider: HostPackageProvider,
+    pub plan_hash: String,
+}
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HostPackageCapabilityStatus {

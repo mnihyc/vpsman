@@ -551,6 +551,9 @@ pub(crate) async fn execute_job_command_with_config_cancel_and_output_sink(
             )
             .await
         }
+        JobCommand::PackageUpdateBatch { .. } => {
+            anyhow::bail!("the control plane must send the package plan for this server")
+        }
         JobCommand::UpdateAgent { .. }
         | JobCommand::AgentUpdateActivate { .. }
         | JobCommand::AgentUpdateRollback { .. }

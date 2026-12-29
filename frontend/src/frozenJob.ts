@@ -37,6 +37,7 @@ export async function signJob(
     privileged: job.privileged,
     privilegeMaterial,
     selectorExpression: job.selector_expression,
+    rollout: job.rollout,
   });
   return { ...job, privilege_assertion: privilegeAssertion };
 }

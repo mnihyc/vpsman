@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import {
   canFetchLists,
   freezeChecks,
-  freezeInstall,
+  freezeInstalls,
   installBlocked,
   readInstallResult,
   serversToUpdate,
@@ -116,7 +116,12 @@ test("each stored list says in words what it means", () => {
   expect(
     updatesState(
       plan({
-        capability: { ...APT, provider: null, reason: "Two", status: "ambiguous" },
+        capability: {
+          ...APT,
+          provider: null,
+          reason: "Two",
+          status: "ambiguous",
+        },
       }),
     ),
   ).toMatchObject({
@@ -167,7 +172,11 @@ test("a check that is still running is not a failed one", () => {
   // The first check of a server has no earlier list to show.
   expect(
     updatesState(
-      plan({ last_attempt: attempt("failed"), observed_at: null, packages: [] }),
+      plan({
+        last_attempt: attempt("failed"),
+        observed_at: null,
+        packages: [],
+      }),
     ).detail,
   ).not.toContain("earlier");
 });
@@ -186,7 +195,12 @@ test("servers with the most updates come first, settled ones last", () => {
     plan({ packages: packages(9) }),
     plan({ packages: packages(2) }),
     plan({ last_attempt: attempt("failed"), packages: [] }),
-    plan({ capability: null, last_attempt: null, observed_at: null, packages: [] }),
+    plan({
+      capability: null,
+      last_attempt: null,
+      observed_at: null,
+      packages: [],
+    }),
     plan({ capability: { ...APT, status: "unsupported" }, packages: [] }),
     plan({ packages: [] }),
   ].map((item) => updatesRank(item, updatesState(item)));
@@ -275,7 +289,10 @@ test("the time limit of a check fits every agent in it", () => {
 
 test("the selector text of a large check stays within what the API accepts", () => {
   const rows = Array.from({ length: 300 }, (_, index) =>
-    row({}, server(`0f0f0f0f-1111-4222-8333-${String(index).padStart(12, "0")}`)),
+    row(
+      {},
+      server(`0f0f0f0f-1111-4222-8333-${String(index).padStart(12, "0")}`),
+    ),
   );
   const [job] = freezeChecks(rows, true);
   expect(job.target_client_ids).toHaveLength(300);
@@ -285,7 +302,7 @@ test("the selector text of a large check stays within what the API accepts", () 
 });
 
 test("an installation is bound to the reviewed list of one server", () => {
-  expect(freezeInstall(row({}, server("a")))).toMatchObject({
+  expect(freezeInstalls([row({}, server("a"))])).toMatchObject({
     command: "package_update_apply",
     confirmed: true,
     destructive: true,
@@ -300,7 +317,7 @@ test("an installation is bound to the reviewed list of one server", () => {
     selector_expression: "id:a",
     target_client_ids: ["a"],
   });
-  expect(() => freezeInstall(row({ plan_hash: null }))).toThrow(/Check/);
+  expect(() => freezeInstalls([row({ plan_hash: null })])).toThrow(/Check/);
 });
 
 test("only a complete report about an installation is accepted", () => {
@@ -324,4 +341,38 @@ test("distributions have their own names", () => {
   expect(systemLabel(plan())).toBe("Debian 12");
   expect(systemLabel(plan({ capability: PACMAN }))).toBe("Arch Linux");
   expect(systemLabel(plan({ capability: null }))).toBeNull();
+});
+
+test("a later installation consumes a list even outside the recent jobs window", () => {
+  for (const [status, code] of [
+    ["running", "installing"],
+    ["completed", "installed"],
+    ["failed", "install_failed"],
+  ] as const) {
+    const [item] = serverUpdates(
+      [server("a")],
+      [
+        plan({
+          install_since_check: {
+            ...attempt(status),
+            reboot_required_after: true,
+          },
+        }),
+      ],
+    );
+    expect(updatesState(item.plan).code).toBe(code);
+    expect(item.plan.reboot_required_before).toBe(true);
+    expect(item.plan.packages).toHaveLength(0);
+    expect(installBlocked(item)).toBeTruthy();
+    expect(updatesSummary([item.plan])).not.toContain("up to date");
+  }
+});
+
+test("install cannot use a different server's plan or exceed the tightest agent deadline", () => {
+  expect(() => freezeInstalls([row({}, server("b"))])).toThrow(/Check/);
+  const a = server("a");
+  a.capabilities.max_job_timeout_secs = 120;
+  const rows = [row({}, a), row({ client_id: "b" }, server("b"))];
+  expect(freezeInstalls(rows).max_timeout_secs).toBe(120);
+  expect(() => freezeInstalls(rows, 121)).toThrow(/120/);
 });

@@ -51,6 +51,7 @@ import {
 } from "./JobActions";
 import { HeldBack, HeldBackLines } from "./HeldBack";
 import { tookText } from "./jobColumns";
+import { RetryPackages } from "../automation/RetryPackages";
 import { JobFacts } from "./JobFacts";
 import { JobResults } from "./JobResults";
 import { ServerResult } from "./ServerResult";
@@ -175,7 +176,9 @@ export function JobPage({ jobId }: { jobId: string }) {
           rollout={rollout}
           targets={targets}
         />
-        <RunAgainButton job={job} repeat={repeat} targets={targets} />
+        {["package_update_apply","package_update_batch"].includes(baseJobType(job.command_type))
+          ? <RetryPackages targets={targets}/>
+          : <RunAgainButton job={job} repeat={repeat} targets={targets} />}
         {hasFilesToCompare(job, targets) && (
           <RouteButton
             subpage="bulk_files"

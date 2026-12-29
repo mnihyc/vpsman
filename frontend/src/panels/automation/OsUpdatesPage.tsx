@@ -34,6 +34,11 @@ import { Notice, Status, Time } from "../../ui/display";
 import { PageActions, PageSummary } from "../../ui/page";
 import "../../ui/pages/automation.css";
 import { LoadProblem } from "../../components/LoadProblem";
+import {
+  InstallReview,
+  installSelection,
+  type InstallSelection,
+} from "./InstallReview";
 import { ServerUpdatesSheet } from "./ServerUpdatesSheet";
 import { usePackageUpdates } from "./usePackageUpdates";
 
@@ -49,7 +54,7 @@ const FILTERS: readonly Filter[] = [
 type Row = ServerUpdates & { state: UpdatesState };
 
 export function OsUpdatesPage() {
-  const { agents, scope } = useConsole();
+  const { agents, scope, permissions } = useConsole();
   const { go, href, route, setTab } = useNavigation();
   const { name } = useServers();
 
@@ -62,17 +67,22 @@ export function OsUpdatesPage() {
   const openId = isFilter ? null : tab;
 
   const updates = usePackageUpdates(openId);
-  const { installs, isInstalling, plans } = updates;
+  const { installs, plans } = updates;
+  const [review, setReview] = useState<InstallSelection | null>(null);
+  const isInstalling = (id: string) => !!installs.get(id)?.running;
+  const denied = permissions.runJobs
+    ? null
+    : "Your account cannot run update jobs";
   // Until the lists are known, a row would claim that nothing was checked.
-  const rows: Row[] = (
-    plans === null ? [] : serverUpdates(agents, plans)
-  ).map((row) => ({
-    ...row,
-    state: updatesState(row.plan, {
-      installFailure: installs.get(row.server.id)?.failure,
-      installing: isInstalling(row.server.id),
+  const rows: Row[] = (plans === null ? [] : serverUpdates(agents, plans)).map(
+    (row) => ({
+      ...row,
+      state: updatesState(row.plan, {
+        installFailure: installs.get(row.server.id)?.failure,
+        installing: isInstalling(row.server.id),
+      }),
     }),
-  }));
+  );
   const inScope = useMemo(
     () => new Set(scope.agents.map((server) => server.id)),
     [scope.agents],
@@ -84,10 +94,14 @@ export function OsUpdatesPage() {
       listed.filter((row) => inFilter(row, value)).length,
     ]),
   ) as Record<Filter, number>;
-  const reachable = listed.filter((row) => checkBlocked(row) === null);
+  const checkable = (row: Row) =>
+    !checkBlocked(row) &&
+    row.state.code !== "installing" &&
+    row.state.code !== "checking";
+  const displayed = listed.filter((row) => inFilter(row, filter));
   const opened = rows.find((row) => row.server.id === openId) ?? null;
   const next =
-    serversToUpdate(listed).find(
+    serversToUpdate(displayed).find(
       ({ server }) => server.id !== openId && !isInstalling(server.id),
     ) ?? null;
 
@@ -95,56 +109,85 @@ export function OsUpdatesPage() {
     go("Automation", "os_updates", {
       tab: id ?? (filter === "all" ? null : filter),
     });
-  const cannotCheck =
-    plans === null
-      ? updates.error && "The lists could not be loaded"
-      : reachable.length === 0 && "None of these servers is online";
   // Which servers can fetch new package lists is only known from their lists.
   // A click before those have arrived counts as soon as they are there.
-  const [asked, setAsked] = useState(false);
+  const [asked, setAsked] = useState<Set<string> | null>(null);
   useEffect(() => {
     if (!asked || plans === null) return;
-    setAsked(false);
-    void updates.check(reachable, true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- everything else is current when the lists arrive
+    setAsked(null);
+    const chosen = displayed.filter(
+      (row) => asked.has(row.server.id) && checkable(row),
+    );
+    if (!denied && chosen.length) void updates.check(chosen, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- resolve the initial click only once
   }, [asked, plans]);
 
+  function showInstall(rows: readonly ServerUpdates[]) {
+    const selection = installSelection(rows, isInstalling);
+    if (!denied && selection.ready.length) setReview(selection);
+  }
+  const installReason = (chosen: Row[]) => {
+    if (denied) return denied;
+    const selection = installSelection(chosen, isInstalling);
+    return selection.ready.length
+      ? null
+      : selection.excluded.length === 1
+        ? selection.excluded[0].reason
+        : "Choose servers with a current package list and available updates";
+  };
   const bulkActions: ConsoleDataGridAction<Row>[] = [
     {
-      disabled: (chosen) =>
-        updates.starting || chosen.every((row) => checkBlocked(row) !== null),
-      label: "Check for updates",
-      onSelect: (chosen) => void updates.check(chosen, true),
+      disabled: (rows) => !!installReason(rows),
+      description: (rows) =>
+        installReason(rows) ?? "Review the selected package lists together",
+      label: "Install selected",
+      onSelect: showInstall,
     },
     {
-      description: () => "Faster, and needs no unlock",
+      description: () => denied ?? "Check selected servers",
       disabled: (chosen) =>
-        updates.starting || chosen.every((row) => checkBlocked(row) !== null),
+        !!denied || updates.starting || !chosen.some(checkable),
+      label: "Check for updates",
+      onSelect: (chosen) => void updates.check(chosen.filter(checkable), true),
+    },
+    {
+      description: () => denied ?? "Faster, and needs no unlock",
+      disabled: (chosen) =>
+        !!denied || updates.starting || !chosen.some(checkable),
       label: "Check without new package lists",
-      onSelect: (chosen) => void updates.check(chosen, false),
+      onSelect: (chosen) => void updates.check(chosen.filter(checkable), false),
     },
   ];
 
-  return (
-    <>
-      <PageSummary>
-        {plans && updatesSummary(listed.map((row) => row.plan))}
-      </PageSummary>
+  function renderActions(matching: Row[], selected: Row[]) {
+    const reachable = (selected.length ? selected : matching).filter(checkable);
+    const selection = installSelection(matching, isInstalling);
+    const cannotCheck =
+      denied ??
+      (plans === null
+        ? updates.error && "The lists could not be loaded"
+        : reachable.length === 0 && "No matching server is ready to check");
+    return (
       <PageActions>
+        {!selected.length && selection.ready.length > 0 && (
+          <Button disabledReason={denied} onClick={() => showInstall(matching)}>
+            Install on {serverCount(selection.ready.length)}
+          </Button>
+        )}
         <ButtonGroup label="Check for updates">
           <Button
-            busy={updates.starting || asked}
+            busy={updates.starting || !!asked}
             disabledReason={cannotCheck}
             icon={RefreshCw}
             onClick={() =>
               plans === null
-                ? setAsked(true)
+                ? setAsked(new Set(inScope))
                 : void updates.check(reachable, true)
             }
             tooltip={plans && `Asks ${serverCount(reachable.length)}`}
             variant="primary"
           >
-            Check for updates
+            {selected.length ? "Check selected" : "Check for updates"}
           </Button>
           <Menu
             items={[
@@ -170,6 +213,13 @@ export function OsUpdatesPage() {
           />
         </ButtonGroup>
       </PageActions>
+    );
+  }
+  return (
+    <>
+      <PageSummary>
+        {plans && updatesSummary(listed.map((row) => row.plan))}
+      </PageSummary>
       <LoadProblem
         available={plans !== null}
         error={updates.error}
@@ -220,11 +270,16 @@ export function OsUpdatesPage() {
           pageResetKey={filter}
           rowActions={[
             {
-              disabled: ([row]) => updates.starting || checkBlocked(row) !== null,
-              description: ([row]) => checkBlocked(row) ?? "",
+              disabled: ([row]) =>
+                !!denied || updates.starting || !checkable(row),
+              description: ([row]) =>
+                denied ??
+                checkBlocked(row) ??
+                (checkable(row) ? "" : "Wait for the current job to finish"),
               hidden: (chosen) => chosen.length !== 1,
               label: "Check for updates",
-              onSelect: (chosen) => void updates.check(chosen, true),
+              onSelect: (chosen) =>
+                void updates.check(chosen.filter(checkable), true),
             },
             {
               hidden: (chosen) => chosen.length !== 1,
@@ -234,8 +289,11 @@ export function OsUpdatesPage() {
               separatorBefore: true,
             },
           ]}
-          rowHref={(row) => href("Automation", "os_updates", { tab: row.server.id })}
-          rows={listed.filter((row) => inFilter(row, filter))}
+          rowHref={(row) =>
+            href("Automation", "os_updates", { tab: row.server.id })
+          }
+          renderMatchingActions={renderActions}
+          rows={displayed}
           searchPlaceholder="Filter by server, system or package"
           storageKey="vpsman.automation.osUpdates"
           title="OS updates"
@@ -253,19 +311,26 @@ export function OsUpdatesPage() {
           }
         />
         <ServerUpdatesSheet
+          onInstall={(row) => showInstall([row])}
           id={openId}
           loading={plans === null}
           next={next}
           onClose={() => open(null)}
           onOpen={open}
           problem={
-            opened &&
-            updates.checkProblem && <CheckProblem updates={updates} />
+            opened && updates.checkProblem && <CheckProblem updates={updates} />
           }
           row={opened}
           updates={updates}
         />
       </LoadProblem>
+      {review && (
+        <InstallReview
+          selection={review}
+          onClose={() => setReview(null)}
+          onInstalled={opened ? updates.followInstall : undefined}
+        />
+      )}
     </>
   );
 }
@@ -364,8 +429,7 @@ function columns(
       width: "fit",
     },
     {
-      cell: ({ plan }) =>
-        systemLabel(plan) ?? <span className="muted">–</span>,
+      cell: ({ plan }) => systemLabel(plan) ?? <span className="muted">–</span>,
       header: "System",
       id: "system",
       sortValue: ({ plan }) => systemLabel(plan) ?? "",

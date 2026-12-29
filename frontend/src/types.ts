@@ -2827,6 +2827,7 @@ export type HostPackageUpdateRecord = {
 };
 
 export type HostPackageUpdatePlanRecord = {
+  install_since_check?: (HostProcessAttemptRecord & { reboot_required_after: boolean | null }) | null;
   client_id: string;
   source_job_id: string | null;
   observed_at: string | null;
@@ -3275,6 +3276,14 @@ export type JobOperation =
       type: "package_update_plan";
       expected_provider?: HostPackageProvider | null;
       refresh_metadata: boolean;
+    }
+  | {
+      type: "package_update_batch";
+      plans: Array<{
+        client_id: string;
+        provider: HostPackageProvider;
+        plan_hash: string;
+      }>;
     }
   | {
       type: "package_update_apply";

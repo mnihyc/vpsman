@@ -171,6 +171,7 @@ export async function buildPrivilegeForJobOperation({
   privilegeMaterial,
   selectorExpression,
   maxTimeoutSecs,
+  rollout,
   ttlSecs = 300,
 }: {
   clientIds: string[];
@@ -181,6 +182,7 @@ export async function buildPrivilegeForJobOperation({
   privilegeMaterial: PrivilegeMaterial;
   selectorExpression: string;
   maxTimeoutSecs: number;
+  rollout?: JobRolloutPolicy | null;
   ttlSecs?: number;
 }): Promise<BuiltJobPrivilege> {
   if (clientIds.length === 0) {
@@ -197,6 +199,7 @@ export async function buildPrivilegeForJobOperation({
     privilegeMaterial,
     selectorExpression,
     maxTimeoutSecs,
+    rollout,
     ttlSecs,
   });
 }
@@ -210,6 +213,7 @@ export async function buildPrivilegeForJobPayloadHash({
   privilegeMaterial,
   selectorExpression,
   maxTimeoutSecs,
+  rollout,
   ttlSecs = 300,
 }: {
   clientIds: string[];
@@ -220,6 +224,7 @@ export async function buildPrivilegeForJobPayloadHash({
   privilegeMaterial: PrivilegeMaterial;
   selectorExpression: string;
   maxTimeoutSecs: number;
+  rollout?: JobRolloutPolicy | null;
   ttlSecs?: number;
 }): Promise<BuiltJobPrivilege> {
   if (clientIds.length === 0) {
@@ -232,6 +237,7 @@ export async function buildPrivilegeForJobPayloadHash({
     operationPayloadHash: normalizedPayloadHashHex,
     privileged,
     resolvedTargets: clientIds,
+    rolloutPolicyHash: await rolloutPolicyHashHex(rollout),
     selectorExpression,
     maxTimeoutSecs,
   });
@@ -868,6 +874,18 @@ function canonicalJobOperation(operation: JobOperation): JsonValue {
         ["type", operation.type],
         ["expected_provider", optional(operation.expected_provider)],
         ["refresh_metadata", operation.refresh_metadata],
+      ]);
+    case "package_update_batch":
+      return ordered([
+        ["type", operation.type],
+        [
+          "plans",
+          operation.plans.map(({ client_id, provider, plan_hash }) => ({
+            client_id,
+            provider,
+            plan_hash,
+          })),
+        ],
       ]);
     case "package_update_apply":
       return ordered([

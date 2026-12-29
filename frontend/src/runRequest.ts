@@ -192,7 +192,7 @@ export function repeatStages(
   };
 }
 
-function rolloutPolicy(
+export function rolloutPolicy(
   stages: Stages | null,
   servers: ReadonlyArray<{ id: string }>,
 ): JobRolloutPolicy | null {

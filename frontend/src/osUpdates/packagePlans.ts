@@ -1,7 +1,7 @@
-import { automaticJobTimeout } from "../jobMaxTimeout";
+import { automaticJobTimeout, jobTimeoutProblem } from "../jobMaxTimeout";
 import type { FrozenJob } from "../frozenJob";
 import { targetIsFinal, targetReason } from "../jobLabels";
-import { selectorNote } from "../runRequest";
+import { rolloutPolicy, selectorNote, type Stages } from "../runRequest";
 import { reachText, serverCount } from "../runTargets";
 import { selectorExpressionForClientIds } from "../searchExpression";
 import type {
@@ -28,9 +28,25 @@ export function serverUpdates(
 ): ServerUpdates[] {
   const byServer = new Map(plans.map((plan) => [plan.client_id, plan]));
   return servers.map((server) => ({
-    plan: byServer.get(server.id) ?? neverChecked(server.id),
+    plan: currentPlan(byServer.get(server.id) ?? neverChecked(server.id)),
     server,
   }));
+}
+
+/** An install consumes a plan. Never count the old candidates as ready
+ * after a completed or partly failed installation. */
+function currentPlan(
+  plan: HostPackageUpdatePlanRecord,
+): HostPackageUpdatePlanRecord {
+  const install = plan.install_since_check;
+  if (!install) return plan;
+  return {
+    ...plan,
+    packages: [],
+    plan_hash: null,
+    truncated: false,
+    reboot_required_before: install.reboot_required_after,
+  };
 }
 
 function neverChecked(clientId: string): HostPackageUpdatePlanRecord {
@@ -58,6 +74,7 @@ export type UpdatesState = {
     | "checking"
     | "current"
     | "install_failed"
+    | "installed"
     | "installing"
     | "too_many"
     | "unchecked"
@@ -86,7 +103,8 @@ export function updatesState(
   plan: HostPackageUpdatePlanRecord,
   { installFailure = null, installing = false }: UpdatesActivity = {},
 ): UpdatesState {
-  if (installing) {
+  const installed = plan.install_since_check;
+  if (installing || (installed && !targetIsFinal(installed.status))) {
     return quick("installing", "Installing", "info");
   }
   if (plan.last_attempt && !targetIsFinal(plan.last_attempt.status)) {
@@ -98,6 +116,18 @@ export function updatesState(
       detail: installFailure,
       label: "Install failed",
       tone: "bad",
+    };
+  }
+  if (installed) {
+    if (installed.status === "completed")
+      return quick("installed", "Installed", "ok");
+    return {
+      code: "install_failed",
+      tone: "bad",
+      label: "Install failed",
+      detail:
+        targetReason({ exit_code: null, ...installed }) ??
+        "Check again before retrying.",
     };
   }
   if (plan.evidence_error) {
@@ -177,13 +207,19 @@ export function updatesSummary(
   const waiting = count((plan) => plan.packages.length > 0 || plan.truncated);
   const current = count(
     (plan) =>
+      !plan.install_since_check &&
       plan.observed_at !== null &&
       plan.evidence_error === null &&
       plan.capability?.status === "supported" &&
       plan.packages.length === 0 &&
       !plan.truncated,
   );
-  const unchecked = count((plan) => plan.observed_at === null);
+  const unchecked = count(
+    (plan) => !plan.install_since_check && plan.observed_at === null,
+  );
+  const installed = count(
+    (plan) => plan.install_since_check?.status === "completed",
+  );
   const restart = count((plan) => plan.reboot_required_before === true);
   const first =
     waiting > 0
@@ -199,6 +235,7 @@ export function updatesSummary(
       (unchecked < plans.length
         ? `${unchecked} not checked`
         : `${unchecked === 1 ? "not" : "none"} checked yet`),
+    installed > 0 && `updates installed on ${installed}`,
     restart > 0 && `${restart} ${restart === 1 ? "needs" : "need"} a restart`,
   ]
     .filter(Boolean)
@@ -251,6 +288,13 @@ export function installBlocked(row: ServerUpdates): string | null {
   const unreachable = checkBlocked(row);
   if (unreachable) return unreachable;
   const { plan } = row;
+  if (plan.install_since_check) {
+    return targetIsFinal(plan.install_since_check.status)
+      ? "Check again to get the current package list"
+      : "An installation is underway";
+  }
+  if (plan.last_attempt && !targetIsFinal(plan.last_attempt.status))
+    return "Checking the package list";
   if (plan.evidence_error || !plan.observed_at) {
     return "Check for updates first";
   }
@@ -259,7 +303,8 @@ export function installBlocked(row: ServerUpdates): string | null {
   }
   if (plan.truncated) return "There are more updates than can be reviewed here";
   if (plan.packages.length === 0) return "There is nothing to install";
-  if (!plan.plan_hash) return "Check for updates first";
+  if (!plan.plan_hash || !plan.capability.provider)
+    return "Check for updates first";
   return null;
 }
 
@@ -301,7 +346,9 @@ function freezeCheck(
     destructive: false,
     force_unprivileged: false,
     job_id: crypto.randomUUID(),
-    max_timeout_secs: automaticJobTimeout(boundedBy(servers, refresh ? REFRESH_SECS : CHECK_SECS)),
+    max_timeout_secs: automaticJobTimeout(
+      boundedBy(servers, refresh ? REFRESH_SECS : CHECK_SECS),
+    ),
     operation: {
       type: "package_update_plan",
       // Several servers can have different package managers.
@@ -329,28 +376,69 @@ export function freezeChecks(
   ];
 }
 
-/** Installs exactly the reviewed list; the agent refuses if it has changed. */
-export function freezeInstall({ plan, server }: ServerUpdates): FrozenJob {
-  const provider = plan.capability?.provider;
-  if (!provider || !plan.plan_hash) {
-    throw new Error("Check for updates first");
-  }
+export function installLimit(rows: readonly ServerUpdates[]): number {
+  return automaticJobTimeout(
+    boundedBy(
+      rows.map((row) => row.server),
+      INSTALL_SECS,
+    ),
+  );
+}
+
+export function installLimitProblem(
+  rows: readonly ServerUpdates[],
+  limit: number | null,
+): string | null {
+  const problem = jobTimeoutProblem(limit);
+  if (limit === null || problem) return problem;
+  const max = boundedBy(
+    rows.map((row) => row.server),
+    limit,
+  );
+  return limit > max
+    ? `The selected agents allow at most ${max} seconds per server`
+    : null;
+}
+
+/** One reviewed command, even when every server has a different package
+ * manager or candidate list. Keep the existing single-server operation. */
+export function freezeInstalls(
+  rows: readonly ServerUpdates[],
+  seconds: number | null = null,
+  stages: Stages | null = null,
+): FrozenJob {
+  if (!rows.length) throw new Error("Choose a server with updates");
+  const limitError = installLimitProblem(rows, seconds);
+  if (limitError) throw new Error(limitError);
+  const plans = rows.map(({ plan, server }) => {
+    const blocked = installBlocked({ plan, server });
+    if (blocked) throw new Error(blocked);
+    const provider = plan.capability?.provider;
+    if (plan.client_id !== server.id || !provider || !plan.plan_hash)
+      throw new Error("Check for updates first");
+    return { client_id: server.id, provider, plan_hash: plan.plan_hash };
+  });
+  const servers = rows.map((row) => row.server);
+  const one = plans.length === 1 ? plans[0] : null;
   return {
     argv: [],
-    command: "package_update_apply",
+    command: one ? "package_update_apply" : "package_update_batch",
     confirmed: true,
     destructive: true,
     force_unprivileged: false,
     job_id: crypto.randomUUID(),
-    max_timeout_secs: automaticJobTimeout(boundedBy([server], INSTALL_SECS)),
-    operation: {
-      type: "package_update_apply",
-      provider,
-      plan_hash: plan.plan_hash,
-    },
+    max_timeout_secs: seconds ?? installLimit(rows),
+    operation: one
+      ? {
+          type: "package_update_apply",
+          provider: one.provider,
+          plan_hash: one.plan_hash,
+        }
+      : { type: "package_update_batch", plans },
     privileged: true,
-    selector_expression: selector([server]),
-    target_client_ids: [server.id],
+    selector_expression: selector(servers),
+    target_client_ids: servers.map((server) => server.id),
+    rollout: rolloutPolicy(stages, servers),
   };
 }
 
@@ -359,7 +447,9 @@ export function readInstallResult(text: string): HostPackageUpdateApplyResult {
   try {
     parsed = JSON.parse(text) as HostPackageUpdateApplyResult;
   } catch {
-    throw new Error("The server's report about the installation cannot be read");
+    throw new Error(
+      "The server's report about the installation cannot be read",
+    );
   }
   if (
     parsed.type !== "package_update_apply" ||

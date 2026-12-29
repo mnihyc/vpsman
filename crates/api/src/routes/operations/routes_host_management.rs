@@ -6,14 +6,15 @@ use axum::{
 use serde::Deserialize;
 use uuid::Uuid;
 use vpsman_common::{
-    HostPackageUpdatePlanSnapshot, HostProcessSnapshot, HostServiceSnapshot, HostStorageSnapshot,
+    HostPackageUpdateApplyResult, HostPackageUpdatePlanSnapshot, HostProcessSnapshot,
+    HostServiceSnapshot, HostStorageSnapshot,
 };
 
 use crate::{
     error::ApiError,
     model_host_management::{
-        HostPackageUpdatePlanView, HostProcessInventoryView, HostServiceInventoryView,
-        HostStorageInventoryView,
+        HostJobAttemptView, HostPackageInstallView, HostPackageUpdatePlanView,
+        HostProcessInventoryView, HostServiceInventoryView, HostStorageInventoryView,
     },
     routes_job_history::materialize_output_bytes,
     security::SCOPE_JOBS_READ,
@@ -234,7 +235,14 @@ pub(crate) async fn get_host_package_update_plan(
             )
         }
     })?;
-    Ok(Json(package_update_plan_view(&state, client_id).await?))
+    let mut installs = state
+        .repo
+        .package_installs_since_check(&[client_id])
+        .await?;
+    let install = latest_install(&state, client_id, installs.remove(client_id)).await;
+    Ok(Json(
+        package_update_plan_view(&state, client_id, install).await?,
+    ))
 }
 
 pub(crate) async fn list_host_package_update_plans(
@@ -257,11 +265,18 @@ pub(crate) async fn list_host_package_update_plans(
             .cmp(&right.display_name)
             .then(left.id.cmp(&right.id))
     });
+    let ids = agents
+        .iter()
+        .map(|agent| agent.id.as_str())
+        .collect::<Vec<_>>();
+    let mut installs = state.repo.package_installs_since_check(&ids).await?;
     let mut views = Vec::with_capacity(agents.len());
     for agent in agents {
-        match package_update_plan_view(&state, &agent.id).await {
+        let install = latest_install(&state, &agent.id, installs.remove(&agent.id)).await;
+        match package_update_plan_view(&state, &agent.id, install.clone()).await {
             Ok(view) => views.push(view),
             Err(error) => views.push(HostPackageUpdatePlanView {
+                install_since_check: install,
                 client_id: agent.id,
                 source_job_id: None,
                 observed_at: None,
@@ -280,9 +295,35 @@ pub(crate) async fn list_host_package_update_plans(
     Ok(Json(views))
 }
 
+async fn latest_install(
+    state: &AppState,
+    client_id: &str,
+    attempt: Option<HostJobAttemptView>,
+) -> Option<HostPackageInstallView> {
+    let attempt = attempt?;
+    // The restart indication belongs to the result, not the pre-install
+    // snapshot. An expired or missing report leaves it unknown.
+    let reboot_required_after = if attempt.completed_at.is_some() {
+        materialize_job_stdout_payload(state, attempt.job_id, client_id)
+            .await
+            .ok()
+            .and_then(|(bytes, _)| {
+                serde_json::from_slice::<HostPackageUpdateApplyResult>(&bytes).ok()
+            })
+            .and_then(|result| result.reboot_required_after)
+    } else {
+        None
+    };
+    Some(HostPackageInstallView {
+        attempt,
+        reboot_required_after,
+    })
+}
+
 async fn package_update_plan_view(
     state: &AppState,
     client_id: &str,
+    install_since_check: Option<HostPackageInstallView>,
 ) -> Result<HostPackageUpdatePlanView, ApiError> {
     let evidence = state
         .repo
@@ -294,6 +335,7 @@ async fn package_update_plan_view(
         ))?;
     let Some(job_id) = evidence.latest_success_job_id else {
         return Ok(HostPackageUpdatePlanView {
+            install_since_check,
             client_id: client_id.to_string(),
             source_job_id: None,
             observed_at: None,
@@ -312,6 +354,7 @@ async fn package_update_plan_view(
     let snapshot = serde_json::from_slice::<HostPackageUpdatePlanSnapshot>(&payload)
         .map_err(|_| ApiError::conflict("host_package_plan_snapshot_invalid"))?;
     Ok(HostPackageUpdatePlanView {
+        install_since_check,
         client_id: client_id.to_string(),
         source_job_id: Some(job_id),
         observed_at,
@@ -334,14 +377,14 @@ async fn materialize_job_stdout_payload(
 ) -> Result<(Vec<u8>, Option<String>), ApiError> {
     let mut outputs = state
         .repo
-        .list_job_outputs(job_id)
+        .list_job_outputs_for_target(job_id, client_id)
         .await
         .map_err(ApiError::internal_mapper(
             "host_inventory_outputs_unavailable",
             "Host inventory output could not be loaded.",
         ))?
         .into_iter()
-        .filter(|output| output.client_id == client_id && output.stream == "stdout")
+        .filter(|output| output.stream == "stdout")
         .collect::<Vec<_>>();
     outputs.sort_by_key(|output| output.seq);
     let observed_at = outputs.last().map(|output| output.created_at.clone());

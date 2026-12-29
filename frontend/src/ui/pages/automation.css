@@ -211,3 +211,92 @@
 .autoPackageNames {
   overflow-wrap: anywhere;
 }
+
+/* Align the candidate count, package manager and age across servers. */
+.autoPlans {
+  border-block: 1px solid var(--line);
+  max-height: 40dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.autoPlans details + details {
+  border-top: 1px solid var(--line);
+}
+
+.autoPlans summary {
+  display: grid;
+  grid-template-columns: 1.4fr 1.25fr 0.7fr 1fr;
+  align-items: baseline;
+  padding: var(--s3) var(--s2);
+  gap: var(--s1) var(--s3);
+  cursor: pointer;
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+fieldset.autoPart {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  margin: 0;
+}
+.autoPlans summary strong {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+}
+.autoPlans summary svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--ink-3);
+}
+.autoPlans details[open] summary svg {
+  transform: rotate(90deg);
+}
+.autoPlans summary:hover {
+  background: var(--hover);
+}
+.autoPlans summary time {
+  color: var(--ink-3);
+}
+.autoPlans .autoReboot {
+  grid-column: 1/-1;
+  color: var(--warn-ink);
+}
+.autoPlan {
+  padding: var(--s2) var(--s3);
+  background: var(--sunken);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+.autoPlan dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: var(--s2);
+  padding-block: var(--s1);
+}
+.autoPlans details:not([open]) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto var(--row);
+}
+@media (max-width: 760px) {
+  .autoPlans summary {
+    grid-template-columns: 1fr auto;
+  }
+  .autoPlans summary > span:nth-child(2) {
+    grid-area: 2/1;
+  }
+  .autoPlans summary > span:nth-child(4) {
+    grid-area: 2/2;
+  }
+  .autoPlans .autoReboot {
+    grid-row: 3;
+  }
+  .autoPlan dl > div {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+}

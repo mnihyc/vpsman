@@ -1597,6 +1597,7 @@ pub fn job_command_variant_names() -> &'static [&'static str] {
         "service_logs",
         "package_update_plan",
         "package_update_apply",
+        "package_update_batch",
         "backup",
         "restore",
         "restore_rollback",
@@ -1615,7 +1616,7 @@ pub const JOB_COMMAND_SAFETY_WRITE: &str = "write";
 pub const JOB_COMMAND_SAFETY_EXEC: &str = "exec";
 pub const JOB_COMMAND_SAFETY_EXCLUSIVE: &str = "exclusive";
 
-pub const JOB_COMMAND_TYPE_LABELS: [&str; 56] = [
+pub const JOB_COMMAND_TYPE_LABELS: [&str; 57] = [
     "shell_argv",
     "shell_pty",
     "shell_script",
@@ -1662,6 +1663,7 @@ pub const JOB_COMMAND_TYPE_LABELS: [&str; 56] = [
     "service_logs",
     "package_update_plan",
     "package_update_apply",
+    "package_update_batch",
     "backup",
     "restore",
     "restore_rollback",
@@ -1674,7 +1676,7 @@ pub const JOB_COMMAND_TYPE_LABELS: [&str; 56] = [
     "network_routing_apply",
 ];
 
-pub const JOB_COMMAND_SAFETY_BY_OPERATION_TYPE: [(&str, &str); 55] = [
+pub const JOB_COMMAND_SAFETY_BY_OPERATION_TYPE: [(&str, &str); 56] = [
     ("shell", JOB_COMMAND_SAFETY_EXEC),
     ("shell_script", JOB_COMMAND_SAFETY_EXEC),
     ("terminal_open", JOB_COMMAND_SAFETY_EXEC),
@@ -1720,6 +1722,7 @@ pub const JOB_COMMAND_SAFETY_BY_OPERATION_TYPE: [(&str, &str); 55] = [
     ("service_logs", JOB_COMMAND_SAFETY_READ),
     ("package_update_plan", JOB_COMMAND_SAFETY_EXEC),
     ("package_update_apply", JOB_COMMAND_SAFETY_EXCLUSIVE),
+    ("package_update_batch", JOB_COMMAND_SAFETY_EXCLUSIVE),
     ("backup", JOB_COMMAND_SAFETY_READ),
     ("restore", JOB_COMMAND_SAFETY_WRITE),
     ("restore_rollback", JOB_COMMAND_SAFETY_WRITE),
@@ -1732,7 +1735,7 @@ pub const JOB_COMMAND_SAFETY_BY_OPERATION_TYPE: [(&str, &str); 55] = [
     ("network_routing_apply", JOB_COMMAND_SAFETY_EXEC),
 ];
 
-pub const JOB_COMMAND_CONFIRMATION_REQUIRED_BY_OPERATION_TYPE: [(&str, bool); 55] = [
+pub const JOB_COMMAND_CONFIRMATION_REQUIRED_BY_OPERATION_TYPE: [(&str, bool); 56] = [
     ("shell", true),
     ("shell_script", true),
     ("terminal_open", true),
@@ -1778,6 +1781,7 @@ pub const JOB_COMMAND_CONFIRMATION_REQUIRED_BY_OPERATION_TYPE: [(&str, bool); 55
     ("service_logs", false),
     ("package_update_plan", false),
     ("package_update_apply", true),
+    ("package_update_batch", true),
     ("backup", true),
     ("restore", true),
     ("restore_rollback", true),
@@ -1790,7 +1794,7 @@ pub const JOB_COMMAND_CONFIRMATION_REQUIRED_BY_OPERATION_TYPE: [(&str, bool); 55
     ("network_routing_apply", true),
 ];
 
-pub const JOB_COMMAND_TYPE_BY_OPERATION_TYPE: [(&str, &str); 55] = [
+pub const JOB_COMMAND_TYPE_BY_OPERATION_TYPE: [(&str, &str); 56] = [
     ("shell", "shell_argv"),
     ("shell_script", "shell_script"),
     ("terminal_open", "terminal_open"),
@@ -1842,6 +1846,7 @@ pub const JOB_COMMAND_TYPE_BY_OPERATION_TYPE: [(&str, &str); 55] = [
     ("service_logs", "service_logs"),
     ("package_update_plan", "package_update_plan"),
     ("package_update_apply", "package_update_apply"),
+    ("package_update_batch", "package_update_batch"),
     ("backup", "backup"),
     ("restore", "restore"),
     ("restore_rollback", "restore_rollback"),
@@ -1857,7 +1862,7 @@ pub const JOB_COMMAND_TYPE_BY_OPERATION_TYPE: [(&str, &str); 55] = [
     ("network_routing_apply", "network_routing_apply"),
 ];
 
-pub const JOB_COMMAND_DISPLAY_GROUP_BY_COMMAND_TYPE: [(&str, &str); 56] = [
+pub const JOB_COMMAND_DISPLAY_GROUP_BY_COMMAND_TYPE: [(&str, &str); 57] = [
     ("shell_argv", "shell"),
     ("shell_pty", "shell"),
     ("shell_script", "shell"),
@@ -1904,6 +1909,7 @@ pub const JOB_COMMAND_DISPLAY_GROUP_BY_COMMAND_TYPE: [(&str, &str); 56] = [
     ("service_logs", "service"),
     ("package_update_plan", "os_update"),
     ("package_update_apply", "os_update"),
+    ("package_update_batch", "os_update"),
     ("backup", "backup"),
     ("restore", "restore"),
     ("restore_rollback", "restore"),
@@ -3230,6 +3236,10 @@ pub enum JobCommand {
         provider: crate::HostPackageProvider,
         plan_hash: String,
     },
+    /// Control plane only. Each agent receives its own PackageUpdateApply.
+    PackageUpdateBatch {
+        plans: Vec<crate::HostPackageUpdateTarget>,
+    },
     Backup {
         paths: Vec<String>,
         include_config: bool,
@@ -3347,9 +3357,9 @@ pub fn job_command_protocol_version(command: &JobCommand) -> u16 {
         JobCommand::ServiceInventory { .. }
         | JobCommand::ServiceAction { .. }
         | JobCommand::ServiceLogs { .. } => HOST_SERVICE_COMMAND_PROTOCOL_VERSION,
-        JobCommand::PackageUpdatePlan { .. } | JobCommand::PackageUpdateApply { .. } => {
-            HOST_PACKAGE_COMMAND_PROTOCOL_VERSION
-        }
+        JobCommand::PackageUpdatePlan { .. }
+        | JobCommand::PackageUpdateApply { .. }
+        | JobCommand::PackageUpdateBatch { .. } => HOST_PACKAGE_COMMAND_PROTOCOL_VERSION,
         JobCommand::Backup { .. } => BACKUP_COMMAND_PROTOCOL_VERSION,
         JobCommand::Restore { .. } | JobCommand::RestoreRollback { .. } => {
             RESTORE_COMMAND_PROTOCOL_VERSION
@@ -3447,9 +3457,9 @@ pub fn job_command_min_supported_protocol_version(command: &JobCommand) -> u16 {
         JobCommand::ServiceInventory { .. }
         | JobCommand::ServiceAction { .. }
         | JobCommand::ServiceLogs { .. } => HOST_SERVICE_COMMAND_PROTOCOL_VERSION,
-        JobCommand::PackageUpdatePlan { .. } | JobCommand::PackageUpdateApply { .. } => {
-            HOST_PACKAGE_COMMAND_PROTOCOL_VERSION
-        }
+        JobCommand::PackageUpdatePlan { .. }
+        | JobCommand::PackageUpdateApply { .. }
+        | JobCommand::PackageUpdateBatch { .. } => HOST_PACKAGE_COMMAND_PROTOCOL_VERSION,
     }
 }
 
@@ -3613,6 +3623,7 @@ pub fn job_command_type_label(command: &JobCommand) -> &'static str {
         JobCommand::ServiceLogs { .. } => "service_logs",
         JobCommand::PackageUpdatePlan { .. } => "package_update_plan",
         JobCommand::PackageUpdateApply { .. } => "package_update_apply",
+        JobCommand::PackageUpdateBatch { .. } => "package_update_batch",
         JobCommand::Backup { .. } => "backup",
         JobCommand::Restore { .. } => "restore",
         JobCommand::RestoreRollback { .. } => "restore_rollback",
@@ -3658,9 +3669,9 @@ pub fn scheduled_command_type_label(command: &JobCommand, fallback: &str) -> Str
         | JobCommand::ServiceAction { .. }
         | JobCommand::ServiceLogs { .. } => job_command_type_label(command).to_string(),
         JobCommand::StorageInventory { .. } => job_command_type_label(command).to_string(),
-        JobCommand::PackageUpdatePlan { .. } | JobCommand::PackageUpdateApply { .. } => {
-            job_command_type_label(command).to_string()
-        }
+        JobCommand::PackageUpdatePlan { .. }
+        | JobCommand::PackageUpdateApply { .. }
+        | JobCommand::PackageUpdateBatch { .. } => job_command_type_label(command).to_string(),
         _ => fallback.to_string(),
     }
 }
@@ -3707,7 +3718,8 @@ pub fn job_command_safety(command: &JobCommand) -> JobCommandSafety {
         | JobCommand::AgentUpdateCheck { .. }
         | JobCommand::AgentStop
         | JobCommand::AgentRestart
-        | JobCommand::PackageUpdateApply { .. } => JobCommandSafety::Exclusive,
+        | JobCommand::PackageUpdateApply { .. }
+        | JobCommand::PackageUpdateBatch { .. } => JobCommandSafety::Exclusive,
         JobCommand::FilePush { .. }
         | JobCommand::FilePushChunked { .. }
         | JobCommand::FileTransferStart { .. }

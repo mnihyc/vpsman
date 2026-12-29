@@ -36,6 +36,53 @@ impl Repository {
             .await
     }
 
+    /// An active installation takes precedence over any earlier result.
+    /// A later successful check supersedes a finished installation, including
+    /// a failed attempt that may have applied only part of its plan.
+    pub(crate) async fn package_installs_since_check(
+        &self,
+        ids: &[&str],
+    ) -> Result<std::collections::HashMap<String, HostJobAttemptView>> {
+        let Self::Postgres(pool) = self;
+        let rows = sqlx::query(
+            r#"
+            SELECT DISTINCT ON (t.client_id)
+                   t.client_id, t.job_id, t.status, t.message,
+                   t.completed_at::text AS completed_at
+            FROM job_targets t
+            JOIN jobs j ON j.id = t.job_id
+            WHERE t.client_id = ANY($1::text[])
+              AND j.command_type IN ('package_update_batch', 'package_update_apply')
+              AND (t.completed_at IS NULL OR NOT EXISTS (
+                SELECT 1 FROM job_targets checked
+                JOIN jobs p ON p.id = checked.job_id
+                WHERE checked.client_id = t.client_id
+                  AND p.command_type = 'package_update_plan'
+                  AND checked.status = 'completed'
+                  AND checked.completed_at > t.completed_at
+              ))
+            ORDER BY t.client_id, (t.completed_at IS NULL) DESC,
+                     COALESCE(t.completed_at, j.created_at) DESC, t.job_id DESC
+            "#,
+        )
+        .bind(ids)
+        .fetch_all(pool)
+        .await?;
+        rows.into_iter()
+            .map(|row| {
+                Ok((
+                    row.try_get("client_id")?,
+                    HostJobAttemptView {
+                        job_id: row.try_get("job_id")?,
+                        status: row.try_get("status")?,
+                        message: row.try_get("message")?,
+                        completed_at: row.try_get("completed_at")?,
+                    },
+                ))
+            })
+            .collect()
+    }
+
     async fn host_job_evidence(
         &self,
         client_id: &str,

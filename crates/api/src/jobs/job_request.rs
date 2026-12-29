@@ -39,6 +39,19 @@ impl CreateJobRequest {
     pub(crate) fn job_command(&self) -> Result<JobCommand, ApiError> {
         if let Some(command) = &self.operation {
             validate_job_command(command)?;
+            if let JobCommand::PackageUpdateBatch { plans } = command {
+                let targets = self.fixed_target_ids()?;
+                // Bind each plan once to its exact reviewed server. Never
+                // select by position when a rollout reorders the targets.
+                let ids: std::collections::HashSet<_> =
+                    plans.iter().map(|plan| plan.client_id.as_str()).collect();
+                if ids.len() != plans.len()
+                    || ids.len() != targets.len()
+                    || targets.iter().any(|id| !ids.contains(id.as_str()))
+                {
+                    return Err(ApiError::bad_request("package_update_target_mismatch"));
+                }
+            }
             return Ok(command.clone());
         }
         let argv = if self.argv.is_empty() {
@@ -63,6 +76,32 @@ impl CreateJobRequest {
             None => "shell_argv",
         }
     }
+}
+
+/// The signed job keeps every reviewed binding. An agent and its replay
+/// ledger only see the operation for that exact ID. Dispatch and reconnect
+/// must therefore agree on the hash of the single-host wire command.
+pub(crate) fn target_command(
+    command: JobCommand,
+    job_hash: String,
+    client_id: &str,
+) -> Result<(JobCommand, String), String> {
+    let JobCommand::PackageUpdateBatch { plans } = command else {
+        return Ok((command, job_hash));
+    };
+    let mut matched = plans.into_iter().filter(|plan| plan.client_id == client_id);
+    let Some(plan) = matched.next() else {
+        return Err("server has no reviewed package plan".to_string());
+    };
+    if matched.next().is_some() {
+        return Err("server has more than one reviewed package plan".to_string());
+    }
+    let apply = JobCommand::PackageUpdateApply {
+        provider: plan.provider,
+        plan_hash: plan.plan_hash,
+    };
+    let bytes = vpsman_common::encode_json(&apply).map_err(|error| error.to_string())?;
+    Ok((apply, vpsman_common::payload_hash(&bytes)))
 }
 
 pub(crate) fn normalized_target_client_ids(raw: &[String]) -> Result<Vec<String>, ApiError> {
@@ -255,6 +294,12 @@ pub(crate) fn validate_job_command(command: &JobCommand) -> Result<(), ApiError>
         JobCommand::PackageUpdatePlan { .. } => Ok(()),
         JobCommand::PackageUpdateApply { plan_hash, .. } => {
             validate_sha256_hex(plan_hash, "package_update_plan_hash_invalid")
+        }
+        JobCommand::PackageUpdateBatch { plans } => {
+            for plan in plans {
+                validate_sha256_hex(&plan.plan_hash, "package_update_plan_hash_invalid")?;
+            }
+            Ok(())
         }
         JobCommand::ConfigRead => Ok(()),
         JobCommand::RuntimeConfigSync {

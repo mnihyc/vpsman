@@ -232,7 +232,23 @@ pub(crate) async fn ingest_command_output(
     let Some(job) = state.repo.get_job(event.job_id).await? else {
         return Err(ApiError::not_found("job_not_found"));
     };
-    if !event.payload_hash.eq_ignore_ascii_case(&job.payload_hash) {
+    let expected_hash = if job.command_type == "package_update_batch" {
+        let context = state
+            .repo
+            .get_job_completion_context(event.job_id)
+            .await?
+            .ok_or_else(|| ApiError::not_found("job_not_found"))?;
+        let (_, target_hash) = crate::job_request::target_command(
+            context.operation,
+            context.payload_hash,
+            &event.client_id,
+        )
+        .map_err(|_| ApiError::not_found("job_target_not_found"))?;
+        target_hash
+    } else {
+        job.payload_hash
+    };
+    if !event.payload_hash.eq_ignore_ascii_case(&expected_hash) {
         return Err(ApiError::conflict("job_output_payload_hash_mismatch"));
     }
     let targets = state.repo.list_job_targets(event.job_id).await?;

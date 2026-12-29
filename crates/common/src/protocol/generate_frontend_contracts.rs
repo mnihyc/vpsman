@@ -1397,6 +1397,23 @@ fn contract_golden_vectors() -> io::Result<Vec<ContractGoldenVector>> {
             },
         ),
         golden_vector(
+            "package_update_batch",
+            JobCommand::PackageUpdateBatch {
+                plans: vec![
+                    vpsman_common::HostPackageUpdateTarget {
+                        client_id: "edge-1".to_string(),
+                        provider: HostPackageProvider::Apt,
+                        plan_hash: "ab".repeat(32),
+                    },
+                    vpsman_common::HostPackageUpdateTarget {
+                        client_id: "EDGE-1".to_string(),
+                        provider: HostPackageProvider::Dnf,
+                        plan_hash: "cd".repeat(32),
+                    },
+                ],
+            },
+        ),
+        golden_vector(
             "backup",
             JobCommand::Backup {
                 paths: vec!["/etc/app.conf".to_string()],

@@ -60,6 +60,7 @@ const JOB_TYPE_LABELS: Record<GeneratedJobCommandType, string> = {
   network_status: "Read network state",
   network_traffic_import_vnstat: "Import vnStat traffic",
   package_update_apply: "Install OS updates",
+  package_update_batch: "Install OS updates",
   package_update_plan: "Check for OS updates",
   process_list: "List processes",
   process_logs: "Read process log",

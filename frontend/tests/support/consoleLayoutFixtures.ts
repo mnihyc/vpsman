@@ -12955,7 +12955,7 @@ export async function installConsoleApiMock(
           }));
           const requestedJobId = (body as { job_id?: unknown } | null)?.job_id;
           const jobId =
-            commandType === "network_speed_test" &&
+            (commandType === "network_speed_test" || commandType === "package_update_batch") &&
             typeof requestedJobId === "string" &&
             requestedJobId.length > 0
               ? requestedJobId
@@ -13152,6 +13152,7 @@ export async function installConsoleApiMock(
                 message: "completed",
                 status: "completed",
               };
+              plan.install_since_check = null;
               plan.metadata_refresh_requested = Boolean(
                 operation?.refresh_metadata,
               );
@@ -13160,10 +13161,10 @@ export async function installConsoleApiMock(
               plan.source_job_id = jobId;
             }
           }
-          if (commandType === "package_update_apply") {
-            const operation = (
+          if (commandType === "package_update_apply" || commandType === "package_update_batch") {
+            const submitted = (
               body as {
-                operation?: { plan_hash?: string; provider?: string };
+                operation?: { plan_hash?: string; provider?: string; plans?: Array<{client_id:string; plan_hash:string;provider:string}> };
               }
             ).operation;
             const outputs: FixtureJobOutput[] = [];
@@ -13172,6 +13173,14 @@ export async function installConsoleApiMock(
               const plan = mutableHostPackageUpdatePlans.find(
                 (item) => item.client_id === target.client_id,
               );
+              const operation = commandType === "package_update_batch" ?
+                submitted?.plans?.find(p=>p.client_id===target.client_id):submitted;
+              if(!operation || operation.plan_hash!==plan?.plan_hash || operation.provider!==plan?.capability?.provider){
+                target.status="failed";
+                target.exit_code=1;
+                target.message="package_update_confirmation_stale";
+                continue;
+              }
               const appliedPackageCount = plan?.packages.length ?? 0;
               if (plan) {
                 plan.packages = [];

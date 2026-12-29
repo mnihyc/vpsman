@@ -1,14 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useConsole } from "../../console/ConsoleContext";
 import { useServers } from "../../console/navigation";
 import { errorText } from "../../errorText";
 import { signJob, type FrozenJob } from "../../frozenJob";
-import { useJobAttempt } from "../../hooks/useJobAttempt";
-import { useRecentJobs } from "../../hooks/useRecentJobs";
 import { useSteadyRefresh } from "../../hooks/useSteadyRefresh";
 import {
   freezeChecks,
-  freezeInstall,
   readInstallResult,
   updateCount,
   type ServerUpdates,
@@ -25,7 +22,6 @@ import { finishServerJob, ServerJobError } from "../remote/serverJob";
 
 const REREAD_MS = 120_000;
 const REREAD_WHILE_CHECKING_MS = 10_000;
-const RUNNING_INSTALLS_SHOWN = 100;
 
 /** A check for updates on some servers, followed until all have answered. */
 type UpdateCheck = {
@@ -162,7 +158,13 @@ export function usePackageUpdates(openServer: string | null) {
 
   useSteadyRefresh(
     reload,
-    checks.length > 0 ? REREAD_WHILE_CHECKING_MS : REREAD_MS,
+    checks.length > 0 ||
+      plans?.some(
+        (plan) =>
+          plan.install_since_check && !plan.install_since_check.completed_at,
+      )
+      ? REREAD_WHILE_CHECKING_MS
+      : REREAD_MS,
   );
 
   /* Installations -------------------------------------------------------------- */
@@ -170,17 +172,10 @@ export function usePackageUpdates(openServer: string | null) {
   const [installs, setInstalls] = useState<ReadonlyMap<string, UpdateInstall>>(
     new Map(),
   );
-  const elsewhere = useRunningInstalls();
   const setInstall = (clientId: string, install: UpdateInstall) =>
     setInstalls((current) => new Map(current).set(clientId, install));
 
-  const attempt = useJobAttempt();
-
-  /** Signs and starts the reviewed installation; it is followed from there. */
-  async function install(row: ServerUpdates, job: FrozenJob): Promise<boolean> {
-    const started = await send(job, `to install updates on ${name(row.server.id)}`);
-    if (!started) return false;
-    attempt.answered();
+  function followInstall(row: ServerUpdates, started: CreateJobResponse) {
     setInstall(row.server.id, {
       failure: null,
       jobId: started.job_id,
@@ -189,7 +184,6 @@ export function usePackageUpdates(openServer: string | null) {
       running: true,
     });
     void follow(row, started);
-    return true;
   }
 
   /** Goes on when the page is left, so that the list is renewed in any case. */
@@ -277,43 +271,10 @@ export function usePackageUpdates(openServer: string | null) {
     dismissCheck,
     dismissCheckProblem: () => setCheckProblem(null),
     error,
-    install,
+    followInstall,
     installs,
-    isInstalling: (clientId: string) =>
-      installs.get(clientId)?.running || elsewhere.has(clientId),
     plans,
-    /** The installation as it is reviewed and sent. */
-    prepareInstall: (row: ServerUpdates) => attempt.of(freezeInstall(row)),
     reload,
     starting,
   };
-}
-
-/** Servers with an installation under way, whoever started it. */
-function useRunningInstalls(): ReadonlySet<string> {
-  const { loadJobTargets } = useConsole().dashboard;
-  const { jobs } = useRecentJobs(
-    "type = package_update_apply && status in [queued, running]",
-    RUNNING_INSTALLS_SHOWN,
-  );
-  const [serverOf, setServerOf] = useState<ReadonlyMap<string, string>>(
-    new Map(),
-  );
-  const asked = useRef(new Set<string>());
-  useEffect(() => {
-    for (const { id } of jobs ?? []) {
-      if (asked.current.has(id)) continue;
-      asked.current.add(id);
-      loadJobTargets(id).then(
-        ([target]) =>
-          target &&
-          setServerOf((current) => new Map(current).set(id, target.client_id)),
-        () => asked.current.delete(id),
-      );
-    }
-  }, [jobs, loadJobTargets]);
-  return useMemo(
-    () => new Set((jobs ?? []).flatMap(({ id }) => serverOf.get(id) ?? [])),
-    [jobs, serverOf],
-  );
 }

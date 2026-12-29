@@ -272,3 +272,45 @@ fn package_update_commands_validate_exact_plan_hashes() {
     });
     request.job_command().unwrap();
 }
+
+#[test]
+fn package_update_batch_binds_one_plan_to_each_exact_target() {
+    use vpsman_common::{job_command_requires_confirmation, HostPackageUpdateTarget};
+    let plan = |id: &str| HostPackageUpdateTarget {
+        client_id: id.into(),
+        provider: HostPackageProvider::Dnf,
+        plan_hash: "d".repeat(64),
+    };
+    let mut request = crate::tests::operation_job_request(
+        JobCommand::PackageUpdateBatch {
+            plans: vec![plan("A"), plan("a")],
+        },
+        &["a", "A"],
+    );
+    let command = request.job_command().unwrap();
+    assert!(job_command_requires_confirmation(&command));
+    assert_eq!(request.command_type_label(), "package_update_batch");
+    for ids in [
+        vec!["a"],
+        vec!["a", "a"],
+        vec!["a", "A", "A"],
+        vec!["b", "a"],
+    ] {
+        request.operation = Some(JobCommand::PackageUpdateBatch {
+            plans: ids.into_iter().map(plan).collect(),
+        });
+        assert_eq!(
+            request.job_command().unwrap_err().code,
+            "package_update_target_mismatch"
+        );
+    }
+    let mut bad = plan("A");
+    bad.plan_hash = "broken".into();
+    request.operation = Some(JobCommand::PackageUpdateBatch {
+        plans: vec![bad, plan("a")],
+    });
+    assert_eq!(
+        request.job_command().unwrap_err().code,
+        "package_update_plan_hash_invalid"
+    );
+}

@@ -3599,15 +3599,19 @@ impl Repository {
                     let process_incarnation_id: Uuid = row.try_get("process_incarnation_id")?;
                     let raw_operation: Option<sqlx::types::Json<Value>> =
                         row.try_get("operation")?;
-                    let operation = match decode_persisted_job_operation(raw_operation) {
-                        Ok(operation) => operation,
-                        Err(decode_error) => {
-                            let message = invalid_job_operation_message(
-                                "stored job operation is invalid; target was not dispatched",
-                                &decode_error,
-                            );
-                            sqlx::query(
-                                r#"
+                    let job_hash = row.try_get("payload_hash")?;
+                    let (operation, target_hash) =
+                        match decode_persisted_job_operation(raw_operation).and_then(|op| {
+                            crate::job_request::target_command(op, job_hash, &client_id)
+                        }) {
+                            Ok(target) => target,
+                            Err(decode_error) => {
+                                let message = invalid_job_operation_message(
+                                    "stored job operation is invalid; target was not dispatched",
+                                    &decode_error,
+                                );
+                                sqlx::query(
+                                    r#"
                                 UPDATE job_targets
                                 SET last_dispatch_error = $3
                                 WHERE job_id = $1
@@ -3615,28 +3619,28 @@ impl Repository {
                                   AND completed_at IS NULL
                                   AND status = 'dispatching'
                                 "#,
-                            )
-                            .bind(job_id)
-                            .bind(&client_id)
-                            .bind(format!("{INVALID_JOB_OPERATION_RETRY_MARKER} {message}"))
-                            .execute(&mut *tx)
-                            .await?;
-                            invalid_operations.push(InvalidJobOperationTarget {
-                                job_id,
-                                client_id,
-                                message,
-                                decode_error,
-                                process_incarnation_id: Some(process_incarnation_id),
-                            });
-                            continue;
-                        }
-                    };
+                                )
+                                .bind(job_id)
+                                .bind(&client_id)
+                                .bind(format!("{INVALID_JOB_OPERATION_RETRY_MARKER} {message}"))
+                                .execute(&mut *tx)
+                                .await?;
+                                invalid_operations.push(InvalidJobOperationTarget {
+                                    job_id,
+                                    client_id,
+                                    message,
+                                    decode_error,
+                                    process_incarnation_id: Some(process_incarnation_id),
+                                });
+                                continue;
+                            }
+                        };
                     let max_timeout_secs = row.try_get::<i64, _>("max_timeout_secs")?.max(1) as u64;
                     claimed.push(ClaimedJobTarget {
                         job_id,
                         client_id,
                         actor_id: row.try_get("actor_id")?,
-                        payload_hash: row.try_get("payload_hash")?,
+                        payload_hash: target_hash,
                         process_incarnation_id,
                         dispatch_attempt: row.try_get("dispatch_attempt")?,
                         resource_owner_token: row.try_get("resource_owner_token")?,
