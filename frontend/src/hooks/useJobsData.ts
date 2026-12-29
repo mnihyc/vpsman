@@ -918,8 +918,8 @@ export function useJobsData(
     }
     const generation = fileTransfersLoadGeneration.current + 1;
     fileTransfersLoadGeneration.current = generation;
-    setProjectionError(jobSourceErrors.current, "fileTransfers", null);
-    publishJobsError();
+    // Keep an existing failure visible during retries. A successful response
+    // below is what tells us the list can be trusted again.
     try {
       const records = await apiGet<FileTransferSessionRecord[]>(
         `/api/v1/file-transfers?limit=${FLEET_DETAIL_LIMIT}`,

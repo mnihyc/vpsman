@@ -94,7 +94,12 @@ export function TransfersPage() {
   // The control plane learns of every step of a transfer; one look at its list
   // after each change of state is enough.
   const states = local.map(({ id, state }) => `${id}:${state}`).join();
+  const previousStates = useRef(states);
   useEffect(() => {
+    // The dashboard already reads this list on entry. Only actual changes
+    // need a follow-up read, including the last local transfer going away.
+    if (states === previousStates.current) return;
+    previousStates.current = states;
     const timer = window.setTimeout(() => refresh.current(), 400);
     return () => window.clearTimeout(timer);
   }, [states]);
