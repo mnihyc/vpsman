@@ -14,7 +14,11 @@ import {
 } from "../../../components/RequestDetails";
 import { useConfirm } from "../../../console/confirm";
 import { useConsole } from "../../../console/ConsoleContext";
-import { JobLink, useNavigation, useServers } from "../../../console/navigation";
+import {
+  JobLink,
+  useNavigation,
+  useServers,
+} from "../../../console/navigation";
 import { normalizePath, pathProblem } from "../../remote/files/paths";
 import { automaticJobTimeout, jobTimeoutProblem } from "../../../jobMaxTimeout";
 import { durationText } from "../../../jobLabels";
@@ -143,7 +147,12 @@ export function RestoreSheet({
         <LoadingRows label="Loading the backup" rows={4} />
       ) : (
         <Empty
-          actions={<>{error&&<Button onClick={retry}>Retry</Button>}<Button onClick={onClose}>Choose another backup</Button></>}
+          actions={
+            <>
+              {error && <Button onClick={retry}>Retry</Button>}
+              <Button onClick={onClose}>Choose another backup</Button>
+            </>
+          }
           title={
             error
               ? "The backup could not be read"
@@ -177,7 +186,7 @@ function RestoreFlow({
   server: AgentView | null;
   serverId: string;
 }) {
-  const { permissions, privilege } = useConsole();
+  const { dashboard, permissions, privilege } = useConsole();
   const { go } = useNavigation();
   const { name } = useServers();
   const confirm = useConfirm();
@@ -235,6 +244,15 @@ function RestoreFlow({
   const restore = useRestore({ backup, file, serverId });
   const known = useKnownReplacement(backup, serverId, folder, prepared?.id);
   const elsewhere = serverId !== backup.client_id;
+  const replacementError = dashboard.backupSourcesError([
+    "restorePlans",
+    "migrationLinks",
+  ]);
+  const canRecord =
+    permissions.manageBackups &&
+    dashboard.restorePlansKnown &&
+    dashboard.migrationLinksKnown &&
+    !replacementError;
   const options: RestoreOptions = {
     afterCommand,
     folder,
@@ -242,7 +260,7 @@ function RestoreFlow({
     withoutRoot,
   };
   const replacement: Replacement | null =
-    elsewhere && (replaces || known.link !== null)
+    elsewhere && canRecord && (replaces || known.link !== null)
       ? {
           folder,
           // A saved note has to be sent again exactly as it is.
@@ -259,22 +277,31 @@ function RestoreFlow({
     limitError ??
     (!permissions.runJobs
       ? "Your account may not run jobs"
-      : !server
-        ? "This server no longer exists"
-        : away
-          ? `${name(serverId)} is ${away.toLowerCase()}`
-          : !asRoot && !withoutRoot
-            ? "The agent there does not run as root"
-            : wrongCommand
-              ? "The command afterwards has a mistake"
-              : null);
+      : !permissions.readJobDetails
+        ? "Reading job results is required to verify the copy on the server"
+        : !server
+          ? "This server no longer exists"
+          : away
+            ? `${name(serverId)} is ${away.toLowerCase()}`
+            : !asRoot && !withoutRoot
+              ? "The agent there does not run as root"
+              : wrongCommand
+                ? "The command afterwards has a mistake"
+                : null);
+  // Do not turn a requested replacement into an ordinary restore when
+  // a refresh or a permission change makes the link unavailable.
+  const restoreBlock =
+    blocked ??
+    (elsewhere && replaces && !canRecord
+      ? "Check the replacement record or clear the replacement choice"
+      : null);
   const busy = restore.busy || savingDraft;
   const tested =
     restore.test?.outcome?.kind === "tested" ? restore.test.outcome : null;
   const done = restore.restored?.outcome?.kind === "restored";
 
   async function askToRestore() {
-    if (blocked || busy) return;
+    if (restoreBlock || busy) return;
     if (!restore.copy && !(await privilege.ensure("to restore this backup")))
       return;
     // A lost submission response must not start another transfer, produce
@@ -303,8 +330,13 @@ function RestoreFlow({
                   </>
                 ),
               },
-              backup.artifact_output_job_id && backup.artifact_output_job_id !== backup.source_job_id
-                ? {label:"File from job",value:<code>{backup.artifact_output_job_id}</code>} : null,
+              backup.artifact_output_job_id &&
+              backup.artifact_output_job_id !== backup.source_job_id
+                ? {
+                    label: "File from job",
+                    value: <code>{backup.artifact_output_job_id}</code>,
+                  }
+                : null,
               { label: "Into", value: <code>{destination}</code> },
               { label: "Contents", value: <PlanContents plan={backup} /> },
               {
@@ -435,7 +467,7 @@ function RestoreFlow({
             </Button>
             <Button
               busy={busy}
-              disabledReason={blocked}
+              disabledReason={restoreBlock}
               onClick={() => void askToRestore()}
               variant="primary"
             >
@@ -451,12 +483,14 @@ function RestoreFlow({
       title={`Restore ${name(backup.client_id)}`}
     >
       <div className="autoSheet">
-        {backup.artifact_output_job_id && backup.artifact_output_job_id !== backup.source_job_id && (
-          <Notice tone="info">
-            Recovered from <JobLink id={backup.artifact_output_job_id}>another job</JobLink>.
-            The date shown is the time of that backup.
-          </Notice>
-        )}
+        {backup.artifact_output_job_id &&
+          backup.artifact_output_job_id !== backup.source_job_id && (
+            <Notice tone="info">
+              Recovered from{" "}
+              <JobLink id={backup.artifact_output_job_id}>another job</JobLink>.
+              The date shown is the time of that backup.
+            </Notice>
+          )}
         {prepared ? (
           <>
             <Facts
@@ -517,13 +551,35 @@ function RestoreFlow({
         )}
         {elsewhere && !done && (
           <div className="bakTarget">
+            {replacementError && (
+              <Notice
+                title="Could not check server replacements"
+                tone="warn"
+                action={
+                  <Button
+                    size="sm"
+                    onClick={() =>
+                      void Promise.all([
+                        dashboard.loadRestorePlans(),
+                        dashboard.loadMigrationLinks(),
+                      ])
+                    }
+                  >
+                    Try again
+                  </Button>
+                }
+              >
+                {replacementError} You can still restore files without recording
+                a replacement.
+              </Notice>
+            )}
             <ReplacementField
               link={known.link}
               note={note}
               onChange={setReplaces}
               onNoteChange={setNote}
               onRecordOnly={
-                permissions.manageBackups && !scopeError && !busy
+                canRecord && !scopeError && !busy
                   ? () => void askToRecord()
                   : null
               }

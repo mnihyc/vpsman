@@ -6,7 +6,7 @@ pub(crate) use vpsman_common::{
     BackupMissingPathPolicy, BackupRequestStatus, MigrationLinkStatus, RestorePlanStatus,
 };
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct BackupRequestView {
     pub(crate) artifact_pruned_at: Option<String>,
     pub(crate) artifact_output_job_id: Option<Uuid>,
@@ -30,7 +30,7 @@ pub(crate) struct BackupRequestView {
     pub(crate) created_at: String,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct BackupArtifactView {
     pub(crate) id: Uuid,
     pub(crate) client_id: String,

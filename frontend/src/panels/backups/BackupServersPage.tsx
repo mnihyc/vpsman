@@ -1,5 +1,6 @@
 import { ChevronDown } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useBackupCoverage } from "../../hooks/useServerBackups";
 import { isBackupPlan } from "../../backups/planSchedule";
 import {
   backupTime,
@@ -51,15 +52,9 @@ export function BackupServersPage() {
   const backUp = useBackUpNow();
   /** The servers a new plan starts with; null while none is being made. */
   const [planning, setPlanning] = useState<string | null>(null);
-  const {
-    backupArtifacts,
-    backupArtifactsTruncated,
-    backupPolicies,
-    backups,
-    backupsTruncated,
-    schedules,
-  } = dashboard;
-  const truncated = backupsTruncated || backupArtifactsTruncated;
+  const { backupPolicies, schedules } = dashboard;
+  const coverage = useBackupCoverage(scope.agents.map((server) => server.id));
+  const { artifacts: backupArtifacts, backups } = coverage;
 
   // The address names a filter, the form or the open server.
   const tab = route.tab ?? "all";
@@ -82,9 +77,7 @@ export function BackupServersPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only the arrival opens the form
   }, [tab]);
 
-  const known =
-    dashboard.backupsEvidenceAvailable &&
-    dashboard.backupPoliciesEvidenceAvailable;
+  const known = coverage.known && dashboard.backupPoliciesEvidenceAvailable;
   // Until the backups are known, a row would claim that a server has none.
   const rows = useMemo<Row[]>(
     () =>
@@ -94,21 +87,12 @@ export function BackupServersPage() {
             backups,
             plans: backupPolicies,
             schedules,
-            truncated,
           }).map((protection, index) => ({
             ...protection,
             server: scope.agents[index],
           }))
         : [],
-    [
-      backupArtifacts,
-      backupPolicies,
-      backups,
-      known,
-      scope.agents,
-      schedules,
-      truncated,
-    ],
+    [backupArtifacts, backupPolicies, backups, known, scope.agents, schedules],
   );
   const summary = summarizeProtection(rows);
   const chosen = (servers: readonly Row[]) =>
@@ -189,12 +173,9 @@ export function BackupServersPage() {
       {backUp.outcome && <div className="pageNotice">{backUp.outcome}</div>}
       <LoadProblem
         available={known}
-        error={dashboard.backupsError}
+        error={coverage.error ?? dashboard.backupSourcesError(["policies"])}
         onRetry={() =>
-          Promise.all([
-            dashboard.loadBackupRequestArtifactProjections(),
-            dashboard.loadBackupPolicies(),
-          ])
+          Promise.all([coverage.reload(), dashboard.loadBackupPolicies()])
         }
         what="backups"
       >
@@ -270,7 +251,7 @@ export function BackupServersPage() {
 }
 
 function needsAttention(row: Row): boolean {
-  return row.code !== "protected" && row.code !== "unknown";
+  return row.code !== "protected";
 }
 
 /** "92 of 104 servers protected, 5 late, 7 without a good backup" */
@@ -288,16 +269,12 @@ function Summary({ summary }: { summary: ProtectionSummary }) {
         counts.late > 0 && `${counts.late} late`,
         without > 0 && `${without} without a good backup`,
         counts.unconfirmed > 0 && `${counts.unconfirmed} not confirmed yet`,
-        counts.unknown > 0 &&
-          `${counts.unknown} not in the newest ${NEWEST_READ} backups`,
       ]
         .filter(Boolean)
         .join(", ")}
     </>
   );
 }
-
-const NEWEST_READ = 1000;
 
 function columns(
   name: (clientId: string) => string,
@@ -332,7 +309,9 @@ function columns(
       width: "fit",
     },
     {
-      cell: (row) => <Time value={row.lastGood ? backupTime(row.lastGood) : undefined} />,
+      cell: (row) => (
+        <Time value={row.lastGood ? backupTime(row.lastGood) : undefined} />
+      ),
       header: "Last good backup",
       id: "last",
       sortValue: (row) =>

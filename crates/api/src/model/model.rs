@@ -1242,7 +1242,7 @@ pub(crate) struct NetworkEvidenceQuery {
 
 #[derive(Clone, Debug, Default, Deserialize)]
 pub(crate) struct ListQuery {
-    /// Schedule and backup plan lists support seeking past an immutable ID.
+    /// Schedules, backup plans, restore drafts and recorded replacements can seek by immutable ID.
     pub(crate) after_id: Option<Uuid>,
     pub(crate) limit: Option<i64>,
     pub(crate) offset: Option<i64>,

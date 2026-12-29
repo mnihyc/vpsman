@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { AuthSession } from "../authSession";
 import { apiPost, ApiResponseError } from "../api";
 import type {
   ConsoleDataGridRemote,
@@ -11,16 +12,39 @@ import { jobSearchCompletion, type JobSearchField } from "../jobHistorySearch";
 import { composeJobQuery } from "../panels/jobs/jobQuery";
 import { useSteadyRefresh } from "./useSteadyRefresh";
 
-type Page<T> = { rows: T[]; total: number; fields: JobSearchField[] };
+type Page<T, Summary> = {
+  rows: T[];
+  total: number;
+  fields: JobSearchField[];
+  summary?: Summary | null;
+};
+
+/** Optional memory for one response, only for the same query, account
+ * and grants. Reopening a list still revalidates it. */
+export type EvidenceCache<T, S> = WeakMap<
+  AuthSession,
+  { key: string; value: Page<T, S>; revision?: number }
+>;
+
+type Options<T, S> = {
+  last?: EvidenceCache<T, S>;
+  /** An explicit server detail owns its scope, even outside the list's filter. */
+  clientId?: string;
+  enabled?: boolean;
+  /** Reread the displayed page after a mutation or a live update. */
+  revision?: number;
+  queryText?: (text: string) => string;
+};
 
 const NO_HINTS = new Map();
 
 /** Filter and sort before taking a page. A late answer from another account,
  * tab, filter or server selection cannot replace the requested records. */
-export function useEvidenceSearch<T>(
+export function useEvidenceSearch<T, Summary = never>(
   endpoint: string,
   help: string,
   condition: string | null = null,
+  options: Options<T, Summary> = {},
 ) {
   const { dashboard, scope } = useConsole();
   const { apiToken, documentVisible, operator } = dashboard;
@@ -29,9 +53,10 @@ export function useEvidenceSearch<T>(
   );
   const [page, setPage] = useState(0);
   const [revision, setRevision] = useState(0);
-  const [result, setResult] = useState<{ key: string; value: Page<T> } | null>(
-    null,
-  );
+  const [result, setResult] = useState<{
+    key: string;
+    value: Page<T, Summary>;
+  } | null>(null);
   const [failure, setFailure] = useState<{
     key: string;
     reason: string;
@@ -42,9 +67,11 @@ export function useEvidenceSearch<T>(
   // Historical records change slowly. Refresh an open, visible list once per minute.
   useSteadyRefresh(refresh, 60_000);
 
-  const members = scope.active
-    ? scope.agents.map((agent) => agent.id).sort()
-    : undefined;
+  const members = options.clientId
+    ? [options.clientId]
+    : scope.active
+      ? scope.agents.map((agent) => agent.id).sort()
+      : undefined;
   const scopeKey = JSON.stringify([
     operator?.id,
     operator?.role,
@@ -54,15 +81,18 @@ export function useEvidenceSearch<T>(
   ]);
   useEffect(() => setPage(0), [scopeKey]);
   const body =
+    options.enabled !== false &&
     request &&
     JSON.stringify({
-      q: composeJobQuery(request.query, [condition]),
+      q: composeJobQuery(options.queryText?.(request.query) ?? request.query, [
+        condition,
+      ]),
       sort: request.sorting,
       limit: request.pageSize,
       offset: page * request.pageSize,
       client_ids: members,
     });
-  const key = JSON.stringify([scopeKey, apiToken?.epoch, body]);
+  const key = JSON.stringify([endpoint, scopeKey, apiToken?.epoch, body]);
   const requested = useRef<string | null>(null);
   const onRequest = useCallback((next: ConsoleDataGridRemoteRequest) => {
     const signature = JSON.stringify(next);
@@ -78,7 +108,7 @@ export function useEvidenceSearch<T>(
     const timer = window.setTimeout(
       async () => {
         try {
-          const value = await apiPost<Page<T>>(
+          const value = await apiPost<Page<T, Summary>>(
             endpoint,
             apiToken,
             JSON.parse(body),
@@ -90,10 +120,22 @@ export function useEvidenceSearch<T>(
             setPage(0);
             return;
           }
+          options.last?.set(apiToken, {
+            key,
+            value,
+            revision: options.revision,
+          });
           setResult({ key, value });
           setFailure(null);
         } catch (error) {
-          if (!controller.signal.aborted)
+          if (!controller.signal.aborted) {
+            if (
+              error instanceof ApiResponseError &&
+              [401, 403].includes(error.status)
+            ) {
+              options.last?.delete(apiToken);
+              setResult(null);
+            }
             setFailure({
               key,
               reason:
@@ -104,6 +146,7 @@ export function useEvidenceSearch<T>(
                 error instanceof ApiResponseError &&
                 error.code === "invalid_evidence_search",
             });
+          }
         } finally {
           if (!controller.signal.aborted) setLoading(false);
         }
@@ -121,11 +164,19 @@ export function useEvidenceSearch<T>(
     key,
     page,
     revision,
+    options.revision,
+    options.last,
     documentVisible,
     request?.query,
   ]);
 
-  const shown = result?.key === key ? result.value : null;
+  const previous = apiToken && options.last?.get(apiToken);
+  const shown =
+    result?.key === key
+      ? result.value
+      : previous?.key === key && previous.revision === options.revision
+        ? previous.value
+        : null;
   const error = failure?.key === key ? failure : null;
   const fields = result?.value.fields;
   const remote = useMemo<ConsoleDataGridRemote>(
@@ -146,5 +197,11 @@ export function useEvidenceSearch<T>(
     }),
     [error, fields, help, loading, onRequest, page, request, shown],
   );
-  return { rows: shown?.rows ?? [], remote, refresh };
+  return {
+    rows: shown?.rows ?? [],
+    available: shown !== null,
+    summary: shown?.summary ?? null,
+    remote,
+    refresh,
+  };
 }

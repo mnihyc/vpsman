@@ -35,7 +35,7 @@ export function ServerBackups({ clientId }: { clientId: string }) {
   const { go } = useNavigation();
   const { byId } = useServers();
   const { plansError, protection, records } = useServerProtection(clientId);
-  const rows = useBackupRows(records.backups, records.artifacts);
+  const { rows, remote, available, refresh } = useBackupRows(null, clientId);
   const [openId, setOpenId] = useState<string | null>(null);
   const [planning, setPlanning] = useState(false);
   const backUp = useBackUpNow();
@@ -101,9 +101,12 @@ export function ServerBackups({ clientId }: { clientId: string }) {
         <Plans plans={protection.plans} />
       )}
       <LoadProblem
-        available={records.known}
-        error={records.error}
-        onRetry={records.reload}
+        available={available}
+        error={records.error ?? (remote.queryError ? null : remote.error)}
+        onRetry={() => {
+          records.reload();
+          refresh();
+        }}
         what="backups of this server"
       >
         <ConsoleDataGrid
@@ -119,11 +122,11 @@ export function ServerBackups({ clientId }: { clientId: string }) {
           }
           getRowId={(row) => row.id}
           itemLabel="backups"
-          loading={!records.known}
+          loading={!available}
           onOpenRow={(row) => setOpenId(row.id)}
           rows={rows}
-          rowsTruncated={records.truncated}
-          searchable={rows.length > 10}
+          remote={remote}
+          searchPlaceholder="Search backups"
           storageKey="vpsman.grid.backups.server"
           title="Backups of this server"
         />
@@ -180,8 +183,6 @@ function ProtectionText({
       ) : (
         <>Its plan has not run yet.</>
       );
-    case "unknown":
-      return <>None of its newest 1000 backups can be restored.</>;
     default:
       return <>No plan includes this server, and nobody has backed it up.</>;
   }

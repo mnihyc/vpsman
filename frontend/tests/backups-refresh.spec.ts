@@ -9,8 +9,13 @@ import {
   plan,
   scheduleOf,
 } from "./support/backupFixtures";
-import { answerWith, goTo, openAt } from "./support/runHelpers";
-import { forgetRequests, readsOf, sendEvent, toast } from "./support/serverHelpers";
+import { requestCount, goTo, openAt } from "./support/runHelpers";
+import {
+  forgetRequests,
+  readsOf,
+  sendEvent,
+  toast,
+} from "./support/serverHelpers";
 
 /** Which lists are read again after a change, and how often. */
 
@@ -23,6 +28,8 @@ async function reads(page: Page) {
   const count = async (path: string) => (await readsOf(page, path)).length;
   return {
     backups: await count("/api/v1/backups"),
+    history: await requestCount(page, "POST", /\/backups\/search$/),
+    coverage: await requestCount(page, "POST", /\/backups\/coverage$/),
     files: await count("/api/v1/backup-artifacts"),
     links: await count("/api/v1/migration-links"),
     plans: await count("/api/v1/backup-policies"),
@@ -35,6 +42,8 @@ async function reads(page: Page) {
 
 const NOTHING = {
   backups: 0,
+  history: 0,
+  coverage: 0,
   files: 0,
   links: 0,
   plans: 0,
@@ -42,7 +51,7 @@ const NOTHING = {
   snapshots: 0,
 };
 
-test("a clean-up reads the backups and their files again, once", async ({
+test("a cleanup invalidates history and the next visit reads one joined page", async ({
   page,
 }) => {
   await openAt(page, `#/backups/plan/${PLAN_ID}`, {
@@ -61,12 +70,14 @@ test("a clean-up reads the backups and their files again, once", async ({
     .getByRole("button", { name: "Delete 3 backups" })
     .click();
   await expect(sheet).toContainText("3 backups removed");
+  expect(await reads(page)).toEqual(NOTHING);
+  await goTo(page, "#/backups/history");
   await expect
     .poll(() => reads(page))
-    .toEqual({ ...NOTHING, backups: 1, files: 1 });
+    .toMatchObject({ backups: 0, files: 0, history: 1 });
 });
 
-test("a recovered file reads the backups again, but not the files", async ({
+test("a recovered file refreshes the request and its archive together", async ({
   page,
 }) => {
   const waiting = backupWithoutFile(1);
@@ -79,21 +90,6 @@ test("a recovered file reads the backups again, but not the files", async ({
   await sheet.getByRole("button", { name: "More" }).click();
   await page.getByRole("menuitem", { name: "Recover the file" }).click();
   await forgetRequests(page);
-  // The answer has the file; only the backup that points to it is missing.
-  await answerWith(
-    page,
-    { method: "GET", path: /\/backups$/ },
-    {
-      body: [
-        {
-          ...waiting,
-          artifact_id: "dddddddd-eeee-4fff-8000-111111111111",
-          status: "artifact_metadata_recorded",
-        },
-      ],
-      status: 200,
-    },
-  );
   await page
     .getByRole("dialog", { name: "Recover the file?" })
     .getByRole("button", { name: "Recover file" })
@@ -101,17 +97,17 @@ test("a recovered file reads the backups again, but not the files", async ({
   await expect(toast(page)).toContainText("File recovered");
   await expect(sheet).toContainText("Ready");
   await expect(sheet.getByRole("button", { name: "Restore" })).toBeVisible();
-  // `answerWith` has taken the one read of the backups.
-  expect(await reads(page)).toEqual(NOTHING);
+  expect(await reads(page)).toEqual({ ...NOTHING, history: 1 });
 });
 
-test("a new backup file reads only the two lists it belongs to", async ({
+test("a new backup file refreshes only the visible page, once", async ({
   page,
 }) => {
   await openAt(page, "#/backups/history", {
     backupArtifactsOverride: [file(1)],
     backupsOverride: [backup(1)],
   });
+  await expect(page.locator("[data-row-id]").first()).toBeVisible();
   await forgetRequests(page);
   await sendEvent(page, {
     artifact_id: fileId(2),
@@ -119,9 +115,7 @@ test("a new backup file reads only the two lists it belongs to", async ({
     client_id: "agent-sfo-01",
     type: "backup_artifact_recorded",
   });
-  await expect
-    .poll(() => reads(page))
-    .toEqual({ ...NOTHING, backups: 1, files: 1 });
+  await expect.poll(() => reads(page)).toEqual({ ...NOTHING, history: 1 });
 });
 
 /** Every list of these two areas, with what it reads. */
@@ -137,10 +131,10 @@ const LISTS = [
     path: /\/agent-update-releases$/,
     view: "#/automation/agent-updates/releases",
   },
-  { list: "backups", path: /\/backups$/, view: "#/backups" },
+  { list: "backups", path: /\/backups\/coverage$/, view: "#/backups" },
   { list: "backup plans", path: /\/backup-policies$/, view: "#/backups/plans" },
-  { list: "backups", path: /\/backups$/, view: "#/backups/history" },
-  { list: "backups", path: /\/backups$/, view: "#/backups/restore" },
+  { list: "backups", path: /\/backups\/search$/, view: "#/backups/history" },
+  { list: "backups", path: /\/backups\/search$/, view: "#/backups/restore" },
 ];
 
 for (const { list, path, view } of LISTS) {
@@ -212,3 +206,24 @@ async function breakReads(page: Page, path: RegExp) {
   }, path.source);
   return () => page.evaluate(() => Object.assign(window, { __mended: true }));
 }
+
+test("an exact backup remains accessible during a history outage", async ({
+  page,
+}) => {
+  await openAt(page, "#/settings/account", {
+    backupArtifactsOverride: [file(1)],
+    backupsOverride: [backup(1)],
+  });
+  const mend = await breakReads(page, /\/backups\/search$/);
+  await goTo(page, `#/backups/run/${backupId(1)}`);
+  const detail = page.getByRole("dialog", { name: /^Backup of/ });
+  await expect(detail).toContainText("Ready");
+  await expect(
+    detail.getByRole("button", { name: "Restore", exact: true }),
+  ).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await expect(page.getByText("Cannot load the backups")).toBeVisible();
+  await mend();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.locator(`[data-row-id="${backupId(1)}"]`)).toHaveCount(1);
+});

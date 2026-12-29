@@ -1,105 +1,108 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { apiGet, buildListPath } from "../api";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { AuthSession } from "../authSession";
+import { apiPost, ApiResponseError } from "../api";
 import {
   serverProtections,
   type ServerProtection,
 } from "../backups/protection";
-import { HISTORY_DETAIL_LIMIT } from "../constants";
+import type { BackupEvidence } from "../backups/backupRows";
+import { useSteadyRefresh } from "./useSteadyRefresh";
+import { useJobTargets } from "./useJobTargets";
 import { useNavigation } from "../console/navigation";
 import { useConsole } from "../console/ConsoleContext";
 import { errorText } from "../errorText";
 import type { BackupArtifactRecord, BackupRequestRecord } from "../types";
 
-type ServerBackupRecords = {
+type Coverage = {
+  key: string;
   artifacts: BackupArtifactRecord[];
   backups: BackupRequestRecord[];
-  /** Why the last read failed. What was read before stays. */
-  error: string | null;
-  /** Something has been read, so an empty list means that there is nothing. */
-  known: boolean;
-  reload: () => Promise<void>;
-  /** The server has more backups than were read. */
-  truncated: boolean;
 };
 
-type Answer = Pick<ServerBackupRecords, "artifacts" | "backups"> & {
-  clientId: string;
-};
+// Retain the last exact roster while the same operator moves between pages.
+const lastCoverage = new WeakMap<
+  AuthSession,
+  Coverage & { revision: number }
+>();
 
-/**
- * Exactly the backups of one server. The shared lists stop at the newest 1000
- * of all servers, which can leave out everything of a quiet one.
- */
-function useServerBackups(clientId: string): ServerBackupRecords {
-  const { apiToken, backupArtifacts, backups } = useConsole().dashboard;
-  const [answer, setAnswer] = useState<Answer | null>(null);
-  const [failure, setFailure] = useState<{
-    clientId: string;
-    text: string;
-  } | null>(null);
-  const reading = useRef(0);
-
-  const reload = useCallback(async () => {
-    if (!apiToken) return;
-    reading.current += 1;
-    const current = reading.current;
-    // The search also matches other columns, so the server is compared below.
-    const query = {
-      limit: HISTORY_DETAIL_LIMIT,
-      sort: "created_at",
-      dir: "desc",
-      q: clientId,
-    } as const;
-    try {
-      const [ownBackups, ownArtifacts] = await Promise.all([
-        apiGet<BackupRequestRecord[]>(
-          buildListPath("/api/v1/backups", query),
-          apiToken,
-        ),
-        apiGet<BackupArtifactRecord[]>(
-          buildListPath("/api/v1/backup-artifacts", query),
-          apiToken,
-        ),
-      ]);
-      if (reading.current !== current) return;
-      setFailure(null);
-      setAnswer({
-        artifacts: ownArtifacts.filter((file) => file.client_id === clientId),
-        backups: ownBackups.filter((backup) => backup.client_id === clientId),
-        clientId,
-      });
-    } catch (error) {
-      if (reading.current === current) {
-        setFailure({ clientId, text: errorText(error) });
-      }
-    }
-  }, [apiToken, clientId]);
-
-  // The shared lists are read again after every change, live events included.
-  useEffect(() => {
-    void reload();
-  }, [backupArtifacts, backups, reload]);
-  useEffect(
-    () => () => {
-      reading.current += 1;
-    },
-    [],
+/** A server's latest attempt and most recent usable capture can be years
+ * apart. Read them for the selected IDs, regardless of fleet history size. */
+export function useBackupCoverage(ids: readonly string[]) {
+  const { apiToken, documentVisible, backupHistoryRevision, operator } =
+    useConsole().dashboard;
+  const targets = useJobTargets(ids);
+  const key = JSON.stringify([apiToken?.epoch, operator?.scopes, targets.key]);
+  const [answer, setAnswer] = useState<Coverage | null>(null);
+  const [failure, setFailure] = useState<{ key: string; text: string } | null>(
+    null,
   );
-
-  const own = answer?.clientId === clientId ? answer : null;
-  const error = failure?.clientId === clientId ? failure.text : null;
+  const [revision, setRevision] = useState(0);
+  const reload = useCallback(() => setRevision((n) => n + 1), []);
+  // Keep the same cadence as the history search when no live event arrives.
+  useSteadyRefresh(reload, 60_000);
+  useEffect(() => {
+    if (!apiToken || !documentVisible || !targets.ids?.length) return;
+    const controller = new AbortController();
+    apiPost<BackupEvidence[]>(
+      "/api/v1/backups/coverage",
+      apiToken,
+      { client_ids: targets.ids },
+      controller.signal,
+    )
+      .then((pairs) => {
+        if (controller.signal.aborted) return;
+        setFailure(null);
+        const value = {
+          key,
+          backups: pairs.flatMap((row) => (row.backup ? [row.backup] : [])),
+          artifacts: pairs.flatMap((row) =>
+            row.artifact ? [row.artifact] : [],
+          ),
+        };
+        lastCoverage.set(apiToken, {
+          ...value,
+          revision: backupHistoryRevision,
+        });
+        setAnswer(value);
+      })
+      .catch((error) => {
+        if (controller.signal.aborted) return;
+        if (
+          error instanceof ApiResponseError &&
+          [401, 403].includes(error.status)
+        ) {
+          lastCoverage.delete(apiToken);
+          setAnswer(null);
+        }
+        setFailure({ key, text: errorText(error) });
+      });
+    return () => controller.abort();
+  }, [
+    apiToken,
+    backupHistoryRevision,
+    documentVisible,
+    key,
+    revision,
+    targets,
+  ]);
+  const previous = apiToken && lastCoverage.get(apiToken);
+  const current =
+    answer?.key === key
+      ? answer
+      : previous?.key === key && previous.revision === backupHistoryRevision
+        ? previous
+        : null;
+  const error = failure?.key === key ? failure.text : null;
+  const empty = ids.length === 0;
   return useMemo(
     () => ({
-      artifacts: own?.artifacts ?? [],
-      backups: own?.backups ?? [],
+      artifacts: current?.artifacts ?? [],
+      backups: current?.backups ?? [],
+      known: empty || current !== null,
       error,
-      known: own !== null,
       reload,
-      truncated:
-        Math.max(own?.backups.length ?? 0, own?.artifacts.length ?? 0) >=
-        HISTORY_DETAIL_LIMIT,
     }),
-    [error, own, reload],
+    [current, empty, error, reload],
   );
 }
 
@@ -111,7 +114,7 @@ export function useServerProtection(clientId: string): {
   plansError: string | null;
   /** Null until everything needed has been read. */
   protection: ServerProtection | null;
-  records: ServerBackupRecords;
+  records: ReturnType<typeof useBackupCoverage>;
 } {
   const { dashboard, permissions } = useConsole();
   const {
@@ -129,7 +132,7 @@ export function useServerProtection(clientId: string): {
     if (route.view === "Fleet" && permissions.readSchedules)
       void loadSchedules();
   }, [loadSchedules, permissions.readSchedules, route.view]);
-  const records = useServerBackups(clientId);
+  const records = useBackupCoverage([clientId]);
   useEffect(() => {
     if (!backupPoliciesEvidenceAvailable) void loadBackupPolicies();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once on arrival; the plans refresh with their own page
@@ -144,7 +147,6 @@ export function useServerProtection(clientId: string): {
             backups: records.backups,
             plans: backupPolicies,
             schedules,
-            truncated: records.truncated,
           })[0]
         : null,
     [backupPolicies, clientId, plansKnown, records, schedules],

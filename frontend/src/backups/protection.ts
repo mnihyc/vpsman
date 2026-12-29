@@ -22,9 +22,7 @@ type ProtectionCode =
   | "no_good_backup"
   | "none"
   | "protected"
-  | "unconfirmed"
-  /** The loaded list was cut off before any good backup of this server. */
-  | "unknown";
+  | "unconfirmed";
 
 export type ServerProtection = {
   clientId: string;
@@ -46,7 +44,6 @@ const LOOKS: Record<ProtectionCode, { label: string; tone: Tone }> = {
   none: { label: "No backup", tone: "bad" },
   protected: { label: "Protected", tone: "ok" },
   unconfirmed: { label: "Not confirmed yet", tone: "warn" },
-  unknown: { label: "Not known", tone: "off" },
 };
 
 /** Worst first, for sorting. */
@@ -55,7 +52,6 @@ export const PROTECTION_ORDER: readonly ProtectionCode[] = [
   "no_good_backup",
   "late",
   "unconfirmed",
-  "unknown",
   "last_failed",
   "protected",
 ];
@@ -70,14 +66,12 @@ type BackupRecords = {
   backups: readonly BackupRequestRecord[];
   plans: readonly BackupPolicyRecord[];
   schedules?: readonly ScheduleRecord[];
-  /** There are more backups than the ones given here. */
-  truncated: boolean;
 };
 
 /** The protection state of every given server, in the same order. */
 export function serverProtections(
   servers: ReadonlyArray<Pick<AgentView, "id">>,
-  { artifacts, backups, plans, schedules = [], truncated }: BackupRecords,
+  { artifacts, backups, plans, schedules = [] }: BackupRecords,
   now = Date.now(),
 ): ServerProtection[] {
   const files = new Map(artifacts.map((file) => [file.id, file]));
@@ -110,7 +104,6 @@ export function serverProtections(
       byServer.get(server.id) ?? [],
       backupsByServer.get(server.id) ?? [],
       files,
-      truncated,
       now,
     ),
   );
@@ -121,7 +114,6 @@ function protectionOf(
   plans: ScheduleRecord[],
   backups: readonly BackupRequestRecord[],
   files: ReadonlyMap<string, BackupArtifactRecord>,
-  truncated: boolean,
   now: number,
 ): ServerProtection {
   const lastAttempt = newest(backups);
@@ -136,14 +128,17 @@ function protectionOf(
       if (now > expectedBy(timestampMillis(backupTime(lastGood)), plans)) {
         return "late";
       }
-      return lastAttempt && backupFailed(lastAttempt)
+      return lastAttempt?.status === "execution_failed"
         ? "last_failed"
         : "protected";
     }
-    // An older one may exist, so nothing bad can be claimed either.
-    if (truncated) return "unknown";
     if (lastAttempt) {
-      return backupFailed(lastAttempt) ? "no_good_backup" : "unconfirmed";
+      // The coverage query checked the full archive. A detached or missing
+      // file cannot be waiting for its first upload.
+      return lastAttempt.status === "requested_metadata_only" &&
+        !lastAttempt.artifact_pruned_at
+        ? "unconfirmed"
+        : "no_good_backup";
     }
     if (plans.length === 0) return "none";
     return plans.some((plan) => plan.last_run_at)
@@ -210,13 +205,6 @@ function backupIsRestorable(
   return backup.status === "artifact_metadata_recorded" && fileIsUsable(file);
 }
 
-function backupFailed(backup: Pick<BackupRequestRecord, "status">): boolean {
-  return (
-    backup.status === "execution_failed" ||
-    backup.status === "execution_canceled"
-  );
-}
-
 /** Recovery from another job can supply a different point in time. The
  * request date still determines when the original attempt took place. */
 export function backupTime(backup: BackupRequestRecord): string {
@@ -269,12 +257,11 @@ export function summarizeProtection(
     none: 0,
     protected: 0,
     unconfirmed: 0,
-    unknown: 0,
   };
   for (const { code } of protections) counts[code] += 1;
   const good = counts.protected + counts.last_failed;
   return {
-    attention: protections.length - counts.protected - counts.unknown,
+    attention: protections.length - counts.protected,
     counts,
     protected: good,
     total: protections.length,

@@ -445,3 +445,49 @@ test("recovery after a cleanup uses the original job, while an older unconfirmed
     { confirmed: true, job_id: removed.source_job_id },
   ]);
 });
+
+test("coverage, history and restore find a quiet server past a thousand recent backups", async ({
+  page,
+}) => {
+  const quiet = backup(72, { paths: ["/srv/site.conf"] });
+  const busy = Array.from({ length: 1001 }, (_, i) =>
+    backupWithoutFile(1, {
+      ...FRA,
+      id: `11111111-2222-4333-8444-${String(i + 1).padStart(12, "0")}`,
+      source_job_id: null,
+      status: i === 0 ? "execution_canceled" : "execution_failed",
+      note: quiet.client_id,
+    }),
+  );
+  await openAt(page, "#/backups", {
+    backupArtifactsOverride: [file(72, { created_at: hoursAgo(1) })],
+    backupsOverride: [...busy, quiet],
+  });
+  const own = page.locator('[data-row-id="agent-sfo-01"]');
+  await expect(own).toContainText("Protected");
+  await own.getByRole("link", { name: /^edge/ }).first().click();
+  const server = page.getByRole("dialog", { name: /edge-sfo/ });
+  await expect(server).toContainText("Ready");
+  await expect(server.locator("[data-row-id]")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await page.getByRole("link", { name: "History", exact: true }).click();
+  const grid = page.getByRole("group", { name: "Backups data grid" });
+  await expect(grid.getByRole("button", { name: /^Failed/ })).toContainText(
+    "1000",
+  );
+  await grid.getByRole("button", { name: /^Stopped/ }).click();
+  await expect(grid.locator("[data-row-id]")).toHaveCount(1);
+  await expect(grid.locator("[data-row-id]").first()).toContainText("Stopped");
+  await grid.getByRole("button", { name: /^Ready/ }).click();
+  await grid
+    .getByPlaceholder("Filter by server, path or plan")
+    .fill("/srv/site.conf");
+  await expect(grid.locator(`[data-row-id="${quiet.id}"]`)).toHaveCount(1);
+  await grid.getByRole("link", { name: /^edge/ }).first().click();
+  const detail = page.getByRole("dialog", { name: /Backup of edge/ });
+  await expect(detail).toContainText("/srv/site.conf");
+  await detail.getByRole("button", { name: "Restore", exact: true }).click();
+  await expect(
+    page.getByRole("dialog", { name: /^Restore edge/ }),
+  ).toContainText("/srv/site.conf");
+});

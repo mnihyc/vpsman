@@ -1,9 +1,5 @@
-import { useMemo, useRef } from "react";
-import {
-  contentsText,
-  storedBytes,
-  type BackupRow,
-} from "../../backups/backupRows";
+import { useRef } from "react";
+import { contentsText, type BackupRow } from "../../backups/backupRows";
 import { scopeFromRecord } from "../../backups/backupScope";
 import {
   ConsoleDataGrid,
@@ -26,44 +22,45 @@ import { LoadProblem } from "../../components/LoadProblem";
 import { BackupSheet, StartedBy, useBackupDownload } from "./BackupSheet";
 import { useBackUpNow } from "./useBackUpNow";
 
-type Filter = "all" | "failed" | "no_file" | "ready";
+type Filter = "all" | "failed" | "stopped" | "no_file" | "ready";
 const FILTERS: ReadonlyArray<{ label: string; value: Filter }> = [
   { label: "All", value: "all" },
   { label: "Ready", value: "ready" },
   { label: "Failed", value: "failed" },
   { label: "No file", value: "no_file" },
+  { label: "Stopped", value: "stopped" },
 ];
 
 /** Every backup that was made, with its stored file. */
 export function BackupHistoryPage() {
-  const { dashboard, permissions, scope } = useConsole();
+  const { permissions } = useConsole();
   const { go, href, route, setTab } = useNavigation();
   const { name } = useServers();
-  const all = useBackupRows(dashboard.backups, dashboard.backupArtifacts);
   const backUp = useBackUpNow();
   const [, copy] = useCopy();
   const download = useBackupDownload();
 
-  const rows = useMemo(() => {
-    if (!scope.active) return all;
-    const servers = new Set(scope.agents.map((server) => server.id));
-    return all.filter((row) => servers.has(row.clientId));
-  }, [all, scope.active, scope.agents]);
   // An open backup takes the filter's place in the address.
   const lastFilter = useRef<string | null>(null);
   if (route.item === null) lastFilter.current = route.tab;
   const filter =
     FILTERS.find(({ value }) => value === lastFilter.current)?.value ?? "all";
-  const count = (value: Filter) =>
-    rows.filter((row) => inFilter(row, value)).length;
-  const listed = all.find((row) => row.id === route.item);
-  const remote = useBackupRow(
-    !listed || (listed.backup?.artifact_id && !listed.file) ? route.item : null,
-  );
-  const opened = remote.row ?? listed ?? null;
-  const available = dashboard.backupsEvidenceAvailable;
-  const truncated =
-    dashboard.backupsTruncated || dashboard.backupArtifactsTruncated;
+  const condition =
+    filter === "all"
+      ? null
+      : filter === "no_file"
+        ? "state in [no_file, file_missing]"
+        : `state = ${filter}`;
+  const { rows, summary, available, remote, refresh } =
+    useBackupRows(condition);
+  const listed = rows.find((row) => row.id === route.item);
+  const lookup = useBackupRow(listed ? null : route.item);
+  const opened = listed ?? lookup.row;
+  const count = (value: Filter) => {
+    if (value === "failed") return summary?.failed;
+    if (value === "stopped") return summary?.stopped;
+    if (value === "no_file") return summary?.missing;
+  };
 
   const open = (id: string | null) =>
     go("Backups", "requests", id ? { item: id } : { tab: lastFilter.current });
@@ -119,12 +116,12 @@ export function BackupHistoryPage() {
   return (
     <>
       <PageSummary>
-        {available && rows.length > 0 && (
+        {summary && (
           <>
-            {truncated && "The newest "}
-            {rows.length} {rows.length === 1 ? "backup" : "backups"},{" "}
-            {formatByteCount(storedBytes(rows))} stored
-            {count("failed") > 0 && `, ${count("failed")} failed`}
+            {remote.total !== summary.total && `${remote.total} of `}
+            {summary.total} {summary.total === 1 ? "backup" : "backups"},{" "}
+            {formatByteCount(summary.stored_bytes)} stored in total
+            {summary.failed > 0 && `, ${summary.failed} failed`}
           </>
         )}
       </PageSummary>
@@ -132,8 +129,8 @@ export function BackupHistoryPage() {
       {backUp.outcome && <div className="pageNotice">{backUp.outcome}</div>}
       <LoadProblem
         available={available}
-        error={dashboard.backupsError}
-        onRetry={dashboard.loadBackupRequestArtifactProjections}
+        error={remote.queryError ? null : remote.error}
+        onRetry={refresh}
         what="backups"
       >
         {download.problem && (
@@ -174,8 +171,8 @@ export function BackupHistoryPage() {
           pageResetKey={filter}
           rowActions={rowActions}
           rowHref={(row) => href("Backups", "requests", { item: row.id })}
-          rows={rows.filter((row) => inFilter(row, filter))}
-          rowsTruncated={truncated}
+          remote={remote}
+          rows={rows}
           searchPlaceholder="Filter by server, path or plan"
           storageKey="vpsman.grid.backups.history"
           title="Backups"
@@ -183,27 +180,29 @@ export function BackupHistoryPage() {
             <Segmented
               label="Show"
               onChange={(value) => setTab(value === "all" ? null : value)}
-              options={FILTERS.map((option) => ({
+              options={FILTERS.filter(
+                ({ value }) =>
+                  value !== "stopped" ||
+                  filter === "stopped" ||
+                  !!summary?.stopped,
+              ).map((option) => ({
                 ...option,
-                count:
-                  option.value === "failed" || option.value === "no_file"
-                    ? count(option.value) || undefined
-                    : undefined,
+                count: count(option.value) || undefined,
               }))}
               value={filter}
             />
           }
         />
-        <BackupSheet
-          lookupError={remote.error}
-          onRetry={remote.retry}
-          loading={remote.loading}
-          onClose={() => open(null)}
-          onRunAgain={backUpAgain}
-          open={route.item !== null}
-          row={opened}
-        />
       </LoadProblem>
+      <BackupSheet
+        lookupError={lookup.error}
+        onRetry={lookup.retry}
+        loading={lookup.loading}
+        onClose={() => open(null)}
+        onRunAgain={backUpAgain}
+        open={route.item !== null}
+        row={opened}
+      />
       {backUp.sheet}
     </>
   );
@@ -211,25 +210,13 @@ export function BackupHistoryPage() {
 
 const EMPTY_FILTER: Record<Exclude<Filter, "all">, string> = {
   failed: "No failed backups",
-  no_file: "Every backup has its file",
+  stopped: "No stopped backups",
+  no_file: "No missing files to review",
   ready: "No backup can be restored",
 };
 
 function isReady(row: BackupRow): boolean {
   return row.state.code === "ready";
-}
-
-function inFilter({ state }: BackupRow, filter: Filter): boolean {
-  switch (filter) {
-    case "all":
-      return true;
-    case "failed":
-      return state.code === "failed" || state.code === "stopped";
-    case "no_file":
-      return state.code === "no_file" || state.code === "file_missing";
-    case "ready":
-      return state.code === "ready";
-  }
 }
 
 /** Also lists the backups to choose from when restoring. */

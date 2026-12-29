@@ -24,7 +24,7 @@ export function useBackUpNow(): {
   outcome: ReactNode;
   sheet: ReactNode;
 } {
-  const { loadBackupRequestArtifactProjections } = useConsole().dashboard;
+  const { refreshBackupHistory } = useConsole().dashboard;
   const [choice, setChoice] = useState<BackupChoice | null>(null);
   const [jobs, setJobs] = useState<CreateJobResponse[]>([]);
 
@@ -33,7 +33,7 @@ export function useBackUpNow(): {
   }
 
   function finished(job: CreateJobResponse, targets: JobTargetRecord[]) {
-    void loadBackupRequestArtifactProjections();
+    refreshBackupHistory();
     if (targets.some((target) => target.status !== "completed")) return;
     dismiss(job.job_id);
     toast({ title: `${serverCount(job.target_count)} backed up` });
@@ -64,7 +64,7 @@ export function useBackUpNow(): {
           setJobs((current) => [...current, job]);
           setChoice(null);
           // The new backups are listed as running from now on.
-          void loadBackupRequestArtifactProjections();
+          refreshBackupHistory();
         }}
       />
     ),

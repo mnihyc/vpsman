@@ -1,6 +1,5 @@
 import type { BackupArtifactRecord, BackupRequestRecord } from "../types";
-import { timestampMillis } from "../utils";
-import { backupTime, fileOf } from "./protection";
+import { backupTime } from "./protection";
 import { backupRunState, type BackupRunState } from "./runState";
 
 /** One backup of one server with its file, as the history lists it. */
@@ -14,59 +13,49 @@ export type BackupRow = {
   state: BackupRunState;
 };
 
-/** Every backup, and every file nobody claims, newest first. */
-export function backupRows(
-  backups: readonly BackupRequestRecord[],
-  artifacts: readonly BackupArtifactRecord[],
-  jobStates: ReadonlyMap<string, string>,
-): BackupRow[] {
-  const files = new Map(artifacts.map((file) => [file.id, file]));
-  const claimed = new Set(backups.map((backup) => backup.artifact_id));
-  const rows: BackupRow[] = backups.map((backup) => {
-    const file = fileOf(backup, files);
+/** Each item comes from one database snapshot, including the state of
+ * the job on this exact server. An unlinked file has no backup order. */
+export type BackupEvidence = {
+  backup: BackupRequestRecord | null;
+  artifact: BackupArtifactRecord | null;
+  target_status: string | null;
+};
+
+export function backupRow({
+  backup,
+  artifact,
+  target_status,
+}: BackupEvidence): BackupRow {
+  if (backup) {
+    const file =
+      artifact?.id === backup.artifact_id &&
+      artifact?.client_id === backup.client_id
+        ? artifact
+        : null;
     return {
       backup,
       clientId: backup.client_id,
       createdAt: backupTime(backup),
       file,
       id: backup.id,
-      state: backupRunState(
-        backup,
-        file,
-        (backup.source_job_id && jobStates.get(backup.source_job_id)) || null,
-      ),
+      state: backupRunState(backup, file, target_status),
     };
-  });
-  for (const file of artifacts) {
-    if (claimed.has(file.id)) continue;
-    rows.push({
-      backup: null,
-      clientId: file.client_id,
-      createdAt: file.created_at,
-      file,
-      id: file.id,
-      state: {
-        code: "file_only",
-        detail:
-          "Its backup is older than the ones loaded here, or was deleted. Without it the file cannot be restored or downloaded.",
-        label: "File only",
-        tone: "off",
-      },
-    });
   }
-  return rows.sort(
-    (left, right) =>
-      timestampMillis(right.createdAt) - timestampMillis(left.createdAt),
-  );
-}
-
-/** Jobs are only needed for backups whose record leaves the end open. */
-export function needsJobState(backup: BackupRequestRecord): boolean {
-  return (
-    backup.status === "requested_metadata_only" &&
-    !backup.artifact_pruned_at &&
-    backup.source_job_id !== null
-  );
+  if (!artifact) throw new Error("Missing backup and file");
+  return {
+    backup: null,
+    clientId: artifact.client_id,
+    createdAt: artifact.created_at,
+    file: artifact,
+    id: artifact.id,
+    state: {
+      code: "file_only",
+      detail:
+        "No backup request links to this file. It cannot be restored or downloaded from this list.",
+      label: "File only",
+      tone: "off",
+    },
+  };
 }
 
 /** What the control plane writes by itself (jobs/job_dispatcher.rs). */
@@ -77,14 +66,6 @@ export function writtenNote({
   note,
 }: Pick<BackupRequestRecord, "note">): string | null {
   return note && !note.startsWith(LINKED_BY_ITSELF) ? note : null;
-}
-
-/** Bytes of all stored files that can be read. */
-export function storedBytes(rows: readonly BackupRow[]): number {
-  return rows.reduce(
-    (sum, { file }) => sum + (file?.content_available ? file.size_bytes : 0),
-    0,
-  );
 }
 
 /** "/etc/nginx and 3 more", "Agent settings". */

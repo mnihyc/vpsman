@@ -48,7 +48,9 @@ use crate::{
         map_schedule_snapshot_error, require_selector_target_snapshot, validate_schedule_request,
         validate_update_schedule_request,
     },
-    security::{operator_has_scope, require_vps_rule_selector_scope, SCOPE_BACKUPS_READ},
+    security::{
+        operator_has_scope, require_vps_rule_selector_scope, SCOPE_BACKUPS_READ, SCOPE_FLEET_READ,
+    },
     selector_expression::{id_selector_expression, parse_selector_expression},
     state::AppState,
     unix_now,
@@ -75,6 +77,7 @@ const RETENTION_DAY_SECS: u64 = 86_400;
 pub(crate) struct BackupRecordView {
     backup: BackupRequestView,
     artifact: Option<BackupArtifactView>,
+    target_status: Option<String>,
 }
 
 pub(crate) async fn get_backup_record(
@@ -82,7 +85,7 @@ pub(crate) async fn get_backup_record(
     headers: HeaderMap,
     Path(id): Path<uuid::Uuid>,
 ) -> Result<Json<BackupRecordView>, ApiError> {
-    state
+    let actor = state
         .require_operator_scope(&headers, SCOPE_BACKUPS_READ)
         .await?;
     let backup = state
@@ -106,7 +109,31 @@ pub(crate) async fn get_backup_record(
             .filter(|file| file.client_id == backup.client_id),
         None => None,
     };
-    Ok(Json(BackupRecordView { backup, artifact }))
+    let target_status = match backup.source_job_id {
+        Some(job)
+            if backup.status == "requested_metadata_only"
+                && backup.artifact_pruned_at.is_none()
+                && operator_has_scope(&actor.operator.scopes, SCOPE_FLEET_READ) =>
+        {
+            state
+                .repo
+                .list_exact_job_target_statuses(&[(job, backup.client_id.clone())])
+                .await
+                .map_err(ApiError::internal_mapper(
+                    "backup_target_unavailable",
+                    "The backup target could not be loaded.",
+                ))?
+                .into_iter()
+                .next()
+                .map(|target| target.status)
+        }
+        _ => None,
+    };
+    Ok(Json(BackupRecordView {
+        backup,
+        artifact,
+        target_status,
+    }))
 }
 
 pub(crate) async fn list_backup_requests(
@@ -157,7 +184,7 @@ pub(crate) async fn list_backup_policies(
     let _operator = state
         .require_operator_scope(&headers, SCOPE_BACKUPS_READ)
         .await?;
-    crate::routes_schedules::validate_schedule_page(&query)?;
+    crate::util::validate_definition_page(&query)?;
     let policies =
         state
             .repo

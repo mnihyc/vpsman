@@ -1,10 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { freezeBackupJob } from "../src/backups/backupJob";
 import {
-  backupRows,
+  backupRow,
   contentsText,
-  needsJobState,
-  storedBytes,
   writtenNote,
 } from "../src/backups/backupRows";
 import {
@@ -373,19 +371,19 @@ test.describe("is a server protected", () => {
   ) =>
     serverProtections(
       [{ id: "agent-a" } as AgentView],
-      { artifacts: [], backups: [], plans: [], truncated: false, ...records },
+      { artifacts: [], backups: [], plans: [], ...records },
       now,
     )[0].code;
 
   test("counts only backups that can be restored", () => {
     const good = { artifacts: [file()], backups: [backup()], plans: [plan()] };
     expect(code(good)).toBe("protected");
-    expect(code({...good,artifacts:[file({client_id:"other"})]})).toBe("unconfirmed");
+    expect(code({...good,artifacts:[file({client_id:"other"})]})).toBe("no_good_backup");
     expect(code({...good,backups:[backup({artifact_output_at:"2026-02-01T04:00:00Z"})]})).toBe("late");
     expect(code({ ...good, artifacts: [file({ status: "missing" })] })).toBe(
-      "unconfirmed",
+      "no_good_backup",
     );
-    expect(code({ ...good, artifacts: [] })).toBe("unconfirmed");
+    expect(code({ ...good, artifacts: [] })).toBe("no_good_backup");
   });
 
   test("lets a plan miss one run before the server is late", () => {
@@ -486,15 +484,14 @@ test.describe("is a server protected", () => {
     ).toBe("none");
   });
 
-  test("claims nothing about a server the list does not reach", () => {
-    const failed = backup({ artifact_id: null, status: "execution_failed" });
-    expect(code({ truncated: true })).toBe("unknown");
-    expect(code({ backups: [failed], truncated: true })).toBe("unknown");
-    const good = { artifacts: [file()], backups: [backup()] };
-    expect(code({ ...good, truncated: true })).toBe("protected");
-    // The list starts with the newest, so an old good backup is the last one.
-    const old = Date.parse("2026-04-10T03:00:00Z");
-    expect(code({ ...good, truncated: true }, old)).toBe("late");
+  test("an intentional stop does not invalidate the newest usable copy", () => {
+    const stopped=backup({
+      id:"stopped",artifact_id:null,status:"execution_canceled",
+      created_at:"2026-03-10T10:00:00Z",
+    });
+    expect(code({artifacts:[file()],backups:[stopped,backup()]})).toBe("protected");
+    expect(code({backups:[stopped]})).toBe("no_good_backup");
+    expect(code({backups:[backup({artifact_pruned_at:"2026-03-10T10:00:00Z",artifact_id:null,status:"requested_metadata_only"})]})).toBe("no_good_backup");
   });
 
   test("adds up for the page summary", () => {
@@ -503,19 +500,12 @@ test.describe("is a server protected", () => {
       artifacts: [file()],
       backups: [backup()],
       plans: [],
-      truncated: false,
     };
     const summary = summarizeProtection(
       serverProtections(servers, records, NOW),
     );
     expect(summary).toMatchObject({ attention: 1, protected: 1, total: 2 });
     expect(summary.counts.none).toBe(1);
-    // What is not known is no reason for alarm.
-    expect(
-      summarizeProtection(
-        serverProtections(servers, { ...records, truncated: true }, NOW),
-      ),
-    ).toMatchObject({ attention: 0, protected: 1, total: 2 });
   });
 });
 
@@ -566,21 +556,13 @@ test.describe("state of one backup", () => {
       artifact_id: null,
       status: "requested_metadata_only",
     } as const;
-    const rows = backupRows(
-      [
-        backup(),
-        backup({ ...open, id: "running", source_job_id: "job-2" }),
-        backup({ ...open, created_at: "2026-01-01T03:00:00Z", id: "expired" }),
-        backup({
-          ...open,
-          created_at: "2026-01-02T03:00:00Z",
-          id: "by-hand",
-          source_schedule_id: null,
-        }),
-      ],
-      [file(), file({ created_at: "2026-01-03T00:00:00Z", id: "orphan" })],
-      new Map([["job-2", "running"]]),
-    );
+    const rows = [
+      {backup:backup(),artifact:file(),target_status:"completed"},
+      {backup:backup({...open,id:"running"}),artifact:null,target_status:"running"},
+      {backup:null,artifact:file({id:"orphan"}),target_status:null},
+      {backup:backup({...open,id:"by-hand",source_schedule_id:null}),artifact:null,target_status:null},
+      {backup:backup({...open,id:"expired",created_at:"2026-01-01T03:00:00Z"}),artifact:null,target_status:"completed"},
+    ].map(backupRow);
     expect(rows.map((row) => [row.id, row.state.code])).toEqual([
       ["aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", "ready"],
       ["running", "running"],
@@ -589,10 +571,8 @@ test.describe("state of one backup", () => {
       ["expired", "no_file"],
     ]);
     expect(rows[2]).toMatchObject({ backup: null, clientId: "agent-a" });
-    expect(storedBytes(rows)).toBe(1024);
-    expect(needsJobState(backup())).toBe(false);
-    expect(needsJobState(backup({ ...open }))).toBe(true);
-    expect(needsJobState(backup({ ...open, source_job_id: null }))).toBe(false);
+    expect(backupRow({backup:backup(),artifact:file({client_id:"other"}),target_status:null}).state.code).toBe("file_missing");
+    expect(backupRow({backup:backup({...open}),artifact:null,target_status:"canceled"}).state.code).toBe("stopped");
   });
 
   test("says what is inside in a few words", () => {

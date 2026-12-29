@@ -207,6 +207,12 @@ struct BackupArtifactUploadSessionRecord {
 }
 
 #[derive(Debug, Deserialize)]
+struct BackupEvidence {
+    backup: BackupRequestRecord,
+    artifact: Option<BackupArtifactRecord>,
+}
+
+#[derive(Debug, Deserialize)]
 struct BackupRequestRecord {
     id: Uuid,
     artifact_id: Option<Uuid>,
@@ -217,6 +223,7 @@ struct BackupRequestRecord {
 #[derive(Debug, Deserialize)]
 struct BackupArtifactRecord {
     id: Uuid,
+    content_available: bool,
     sha256_hex: String,
     size_bytes: u64,
     status: String,
@@ -890,7 +897,7 @@ pub(crate) fn restore_scope_from_backup(
     source_backup_request_id: Uuid,
     target_client_id: &str,
 ) -> Result<RestoreScope> {
-    let backup = find_backup_request(api_url, token, source_backup_request_id)?;
+    let backup = backup_evidence(api_url, token, source_backup_request_id)?.backup;
     anyhow::ensure!(
         backup.include_config || !backup.paths.is_empty(),
         "source backup has no restorable config or paths"
@@ -917,18 +924,22 @@ pub(crate) fn restore_scope_from_backup(
     })
 }
 
-fn find_backup_request(
+fn backup_evidence(
     api_url: &str,
     token: Option<&str>,
     source_backup_request_id: Uuid,
-) -> Result<BackupRequestRecord> {
-    let backups_body = http_get(api_url, "/api/v1/backups?limit=200", token)?;
-    let backups: Vec<BackupRequestRecord> =
-        serde_json::from_str(&backups_body).context("invalid backups JSON")?;
-    backups
-        .into_iter()
-        .find(|backup| backup.id == source_backup_request_id)
-        .context("source backup request was not found in latest 200 backups")
+) -> Result<BackupEvidence> {
+    let body = http_get(
+        api_url,
+        &format!("/api/v1/backups/{source_backup_request_id}"),
+        token,
+    )?;
+    let evidence: BackupEvidence = serde_json::from_str(&body).context("invalid backup JSON")?;
+    ensure!(
+        evidence.backup.id == source_backup_request_id,
+        "unexpected backup ID"
+    );
+    Ok(evidence)
 }
 
 fn generated_restore_destination_root(
@@ -1179,25 +1190,27 @@ fn resolve_restore_archive_transfer(
     target_client_id: &str,
     archive_transfer_session_id: Uuid,
 ) -> Result<RestoreArchiveTransfer> {
-    let backup = find_backup_request(api_url, token, source_backup_request_id)?;
-    let artifact_id = backup
+    let evidence = backup_evidence(api_url, token, source_backup_request_id)?;
+    let artifact_id = evidence
+        .backup
         .artifact_id
         .context("source backup has no artifact record")?;
-
-    let artifacts_body = http_get(api_url, "/api/v1/backup-artifacts?limit=200", token)?;
-    let artifacts: Vec<BackupArtifactRecord> =
-        serde_json::from_str(&artifacts_body).context("invalid backup artifacts JSON")?;
-    let artifact = artifacts
-        .iter()
-        .find(|artifact| artifact.id == artifact_id)
-        .context("source backup artifact metadata was not found in latest 200 artifacts")?;
+    let artifact = evidence
+        .artifact
+        .filter(|artifact| artifact.id == artifact_id)
+        .context("source backup artifact metadata is not available")?;
     ensure!(
-        !matches!(artifact.status.as_str(), "creating" | "deleting"),
+        artifact.content_available,
         "source backup artifact is not downloadable while status is {}",
         artifact.status
     );
 
-    let transfers_body = http_get(api_url, "/api/v1/file-transfers?limit=200", token)?;
+    let transfer_path = crate::commands_file_transfers::file_transfers_path(
+        1,
+        Some(target_client_id),
+        Some(&archive_transfer_session_id.to_string()),
+    )?;
+    let transfers_body = http_get(api_url, &transfer_path, token)?;
     let transfers: Vec<FileTransferSessionRecord> =
         serde_json::from_str(&transfers_body).context("invalid file transfers JSON")?;
     let transfer = transfers

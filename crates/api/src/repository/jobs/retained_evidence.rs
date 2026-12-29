@@ -18,6 +18,10 @@ use serde::{Deserialize, Serialize};
 use sqlx::{postgres::PgRow, Postgres, QueryBuilder, Row};
 use uuid::Uuid;
 
+#[path = "backup_evidence.rs"]
+mod backups;
+pub(crate) use backups::{BackupCoverageRequest, BackupEvidence, BackupHistoryPage};
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct EvidenceRequest {
@@ -297,6 +301,114 @@ pub(super) fn fields(scope: Scope) -> Vec<SearchField> {
                 &["now-24h"],
             );
         }
+        Scope::Backup => {
+            add(
+                "id",
+                "text",
+                "r.id::text",
+                "Backup request ID or unlinked file ID",
+                &["backup"],
+                &[],
+            );
+            add("name", "text", "r.name", "Server name", &[], &[]);
+            add(
+                "file",
+                "text",
+                "r.file_id::text",
+                "File ID",
+                &["artifact_id"],
+                &[],
+            );
+            add(
+                "job",
+                "text",
+                "r.job_id::text",
+                "Job that requested this backup",
+                &["job_id"],
+                &[],
+            );
+            add(
+                "source",
+                "text",
+                "r.file_job_id::text",
+                "Job that supplied the archived bytes",
+                &[],
+                &[],
+            );
+            add(
+                "plan",
+                "text",
+                "r.plan_id::text",
+                "Schedule or backup plan ID",
+                &[],
+                &[],
+            );
+            add(
+                "origin",
+                "text",
+                "r.origin",
+                "How the backup was started",
+                &[],
+                &["By hand"],
+            );
+            add(
+                "contents",
+                "text",
+                "r.contents",
+                "Paths and agent settings",
+                &["path"],
+                &["*/etc/*"],
+            );
+            add(
+                "size",
+                "integer",
+                "r.size_bytes",
+                "Archive size in bytes",
+                &["bytes"],
+                &["1048576"],
+            );
+            add(
+                "object",
+                "text",
+                "r.object_key",
+                "Path in storage",
+                &["object_key"],
+                &[],
+            );
+            add(
+                "hash",
+                "text",
+                "r.sha256_hex",
+                "Archive SHA-256",
+                &["sha256"],
+                &[],
+            );
+            add(
+                "made",
+                "timestamp",
+                "r.made",
+                "Time of the backup or unlinked file",
+                &["created_at"],
+                &["now-7d"],
+            );
+            add("note", "text", "r.note", "Backup request note", &[], &[]);
+            fields
+                .iter_mut()
+                .find(|f| f.name == "state")
+                .unwrap()
+                .values = [
+                "ready",
+                "failed",
+                "stopped",
+                "running",
+                "cleaned_up",
+                "file_missing",
+                "file_only",
+                "no_file",
+            ]
+            .map(String::from)
+            .to_vec();
+        }
         Scope::Artifact => {
             add(
                 "id",
@@ -382,7 +494,7 @@ async fn read_page<T>(
     scope: Scope,
     mut source: QueryBuilder<'static, Postgres>,
     request: EvidenceRequest,
-    map: fn(PgRow) -> Result<T, sqlx::Error>,
+    map: impl FnMut(PgRow) -> Result<T, sqlx::Error>,
 ) -> Result<EvidencePage<T>, ApiError> {
     let Repository::Postgres(pool) = repo;
     let limit = request.limit.unwrap_or(50);
@@ -446,6 +558,7 @@ async fn read_page<T>(
     source.push(match scope {
         Scope::Terminal => "r.observed_stamp DESC, r.client_id, r.session_id",
         Scope::Artifact => "r.created_at DESC, r.kind, r.id",
+        Scope::Backup => "r.made DESC, r.id DESC",
         Scope::Approval => "r.priority, r.requested_stamp DESC, r.id DESC",
         _ => unreachable!(),
     });

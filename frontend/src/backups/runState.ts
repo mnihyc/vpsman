@@ -1,4 +1,4 @@
-import { jobIsFinal, jobStatusLook } from "../jobLabels";
+import { targetIsFinal, targetStatusLook } from "../jobLabels";
 import type { BackupArtifactRecord, BackupRequestRecord } from "../types";
 import type { Tone } from "../ui/display";
 import { formatFullTime } from "../utils";
@@ -58,8 +58,21 @@ export function backupRunState(
       tone: "off",
     };
   }
-  if (jobStatus && !jobIsFinal(jobStatus)) {
-    const look = jobStatusLook(jobStatus);
+  if (jobStatus === "canceled" || jobStatus === "skipped") {
+    const look = targetStatusLook(jobStatus);
+    return {
+      code: "stopped",
+      label: look.label,
+      tone: look.tone,
+      detail: null,
+    };
+  }
+  if (
+    jobStatus &&
+    jobStatus !== "partial_success" &&
+    !targetIsFinal(jobStatus)
+  ) {
+    const look = targetStatusLook(jobStatus);
     return {
       code: "running",
       detail: null,
@@ -73,7 +86,7 @@ export function backupRunState(
     jobStatus !== "completed" &&
     jobStatus !== "partial_success"
   ) {
-    const look = jobStatusLook(jobStatus);
+    const look = targetStatusLook(jobStatus);
     return { code: "failed", detail: null, label: look.label, tone: look.tone };
   }
   return {

@@ -11565,18 +11565,197 @@ export async function installConsoleApiMock(
             target_count: affected.length,
           });
         }
+        if (
+          method === "POST" &&
+          (pathname === "/api/v1/backups/search" ||
+            pathname === "/api/v1/backups/coverage")
+        ) {
+          // SQL filtering, permissions and origin joins have a PostgreSQL
+          // contract test. Here exercise the browser's page and scope requests.
+          const {
+            client_ids,
+            limit = 50,
+            offset = 0,
+            sort,
+            q = "",
+          } = (await readJsonBody(input, init)) as {
+            client_ids?: string[];
+            q?: string;
+            limit?: number;
+            offset?: number;
+            sort?: Array<{ id: string; desc: boolean }>;
+          };
+          const files = new Map(artifactsFixture.map((file) => [file.id, file]));
+          const linked = new Set<string>();
+          const pairs = backupsFixture.map((backup) => {
+            const file = files.get(backup.artifact_id ?? "");
+            const artifact = file?.client_id === backup.client_id ? file : null;
+            if (artifact) linked.add(artifact.id);
+            const target_status =
+              backup.source_job_id && backup.status === "requested_metadata_only"
+                ? (jobsFixture.find((job) => job.id === backup.source_job_id)?.status ??
+                  null)
+                : null;
+            return { backup, artifact, target_status };
+          });
+          const inventory = [
+            ...pairs,
+            ...artifactsFixture
+              .filter((file) => !linked.has(file.id))
+              .map((artifact) => ({ backup: null, artifact, target_status: null })),
+          ]
+            .map((pair) => {
+              const { backup, artifact, target_status: status } = pair;
+              const state = !backup
+                ? "file_only"
+                : backup.status === "artifact_metadata_recorded"
+                  ? artifact?.content_available && artifact.status === "active"
+                    ? "ready"
+                    : "file_missing"
+                  : backup.status === "execution_failed"
+                    ? "failed"
+                    : backup.status === "execution_canceled"
+                      ? "stopped"
+                      : backup.artifact_pruned_at
+                        ? "cleaned_up"
+                        : status === "queued" || status === "running"
+                          ? "running"
+                          : status === "canceled" || status === "skipped"
+                            ? "stopped"
+                            : status && status !== "completed"
+                              ? "failed"
+                              : "no_file";
+              const server = backup?.client_id ?? artifact!.client_id;
+              const name = visibleAgents().find(
+                (agent) => agent.id === server,
+              )?.display_name;
+              const origin = backup?.source_schedule_id
+                ? (backupPoliciesFixture.find(
+                    (plan) => plan.schedule_id === backup.source_schedule_id,
+                  )?.name ?? "Scheduled")
+                : "By hand";
+              const contents = [
+                ...(backup?.paths ?? []),
+                backup?.include_config ? "Agent settings" : "",
+              ].join(" ");
+              const made = Date.parse(
+                backup?.artifact_output_at ??
+                  backup?.created_at ??
+                  artifact!.created_at,
+              );
+              const text = [
+                name,
+                server,
+                origin,
+                contents,
+                state,
+                backup?.id,
+                backup?.source_job_id,
+                backup?.source_schedule_id,
+                backup?.note,
+                artifact?.id,
+                artifact?.object_key,
+                artifact?.sha256_hex,
+              ]
+                .join(" ")
+                .toLowerCase();
+              return {
+                pair,
+                text,
+                state,
+                server,
+                origin,
+                contents,
+                made,
+                size: artifact?.size_bytes ?? 0,
+              };
+            })
+            .filter((row) => !client_ids || client_ids.includes(row.server));
+          if (pathname.endsWith("/coverage")) {
+            return jsonResponse(
+              (client_ids ?? []).flatMap((id) => {
+                const own = inventory.filter(
+                  (row) => row.server === id && row.pair.backup,
+                );
+                const latest = own.sort(
+                  (a, b) =>
+                    Date.parse(b.pair.backup!.created_at) -
+                    Date.parse(a.pair.backup!.created_at),
+                )[0];
+                const usable = own
+                  .filter((row) => row.state === "ready")
+                  .sort((a, b) => b.made - a.made)[0];
+                return [...new Set([latest, usable])].flatMap((row) =>
+                  row ? [row.pair] : [],
+                );
+              }),
+            );
+          }
+          const question = q.match(/state\s*(?:=\s*(\w+)|in\s*\[([^\]]+)\])/);
+          const states = (question?.[1] ?? question?.[2])?.split(/,\s*/);
+          const term = q
+            .replace(question?.[0] ?? "", "")
+            .replace(/\s*&&\s*\(\s*\)\s*$/, "")
+            .trim()
+            .replace(/^\(|\)$/g, "")
+            .trim()
+            .replace(/^"|"$/g, "")
+            .toLowerCase();
+          const found = inventory.filter(
+            (row) =>
+              (!states || states.includes(row.state)) &&
+              (!term || row.text.includes(term)),
+          );
+          const order = sort?.[0];
+          const key =
+            order?.id === "server" ||
+            order?.id === "state" ||
+            order?.id === "size" ||
+            order?.id === "origin" ||
+            order?.id === "contents"
+              ? order.id
+              : "made";
+          found.sort(
+            (a, b) =>
+              (order?.desc === false ? 1 : -1) *
+              (a[key] === b[key] ? 0 : a[key] < b[key] ? -1 : 1),
+          );
+          return jsonResponse({
+            fields: [],
+            total: found.length,
+            rows: found.slice(offset, offset + limit).map((row) => row.pair),
+            summary: found.length
+              ? {
+                  total: inventory.length,
+                  failed: inventory.filter((row) => row.state === "failed").length,
+                  stopped: inventory.filter((row) => row.state === "stopped").length,
+                  missing: inventory.filter(
+                    (row) => row.state === "no_file" || row.state === "file_missing",
+                  ).length,
+                  stored_bytes: inventory.reduce(
+                    (total, row) =>
+                      total + (row.pair.artifact?.content_available ? row.size : 0),
+                    0,
+                  ),
+                }
+              : null,
+          });
+        }
         if (pathname === "/api/v1/backups" && method === "GET") {
           return jsonResponse(backupsFixture);
         }
-        function definitionPage<T>(records: T[], id: (item:T) => string) {
-          const params = new URL(url,window.location.href).searchParams;
+        function definitionPage<T>(records: T[], id: (item: T) => string) {
+          const params = new URL(url, window.location.href).searchParams;
           const after = params.get("after_id");
           const offset = Number(params.get("offset") ?? 0);
           const limit = Number(params.get("limit") ?? 100);
-          const ordered = params.get("sort") === "id"
-            ? records.filter((row) => !after || id(row) > after).sort((a,b) => id(a).localeCompare(id(b)))
-            : records;
-          return ordered.slice(offset, offset+limit);
+          const ordered =
+            params.get("sort") === "id"
+              ? records
+                  .filter((row) => !after || id(row) > after)
+                  .sort((a, b) => id(a).localeCompare(id(b)))
+              : records;
+          return ordered.slice(offset, offset + limit);
         }
         if (pathname === "/api/v1/schedules" && method === "GET") {
           return jsonResponse(definitionPage(
@@ -12153,10 +12332,10 @@ export async function installConsoleApiMock(
           });
         }
         if (pathname === "/api/v1/restore-plans" && method === "GET") {
-          return jsonResponse(restorePlansFixture);
+          return jsonResponse(definitionPage(restorePlansFixture,(row)=>row.id));
         }
         if (pathname === "/api/v1/migration-links" && method === "GET") {
-          return jsonResponse(migrationLinksFixture);
+          return jsonResponse(definitionPage(migrationLinksFixture,(row)=>row.id));
         }
         if (
           pathname === "/api/v1/network/resolve-hostname" &&

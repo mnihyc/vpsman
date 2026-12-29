@@ -18,6 +18,8 @@ use crate::{
 
 fn migration_link_order_by(sort: Option<&str>, descending: bool) -> &'static str {
     match (sort.unwrap_or("created_at"), descending) {
+        ("id", false) => "id ASC",
+        ("id", true) => "id DESC",
         ("destination_root" | "destination", true) => "destination_root DESC NULLS LAST, id DESC",
         ("destination_root" | "destination", false) => "destination_root ASC NULLS LAST, id ASC",
         ("include_config" | "scope", true) => "include_config DESC, id DESC",
@@ -44,7 +46,7 @@ impl Repository {
     ) -> Result<Vec<MigrationLinkView>> {
         let limit = limit_or_default(query.limit);
         let offset = offset_or_default(query.offset);
-        let descending = sort_descending(query.dir.as_deref(), true);
+        let descending = sort_descending(query.dir.as_deref(), query.sort.as_deref() != Some("id"));
         match self {
             Self::Postgres(pool) => {
                 let order_by = migration_link_order_by(query.sort.as_deref(), descending);
@@ -64,7 +66,7 @@ impl Repository {
                         note,
                         created_at::text AS created_at
                     FROM migration_links
-                    WHERE (
+                    WHERE ($4::uuid IS NULL OR id > $4) AND (
                         $3::text IS NULL
                         OR id::text ILIKE $3 ESCAPE '\'
                         OR actor_id::text ILIKE $3 ESCAPE '\'
@@ -85,6 +87,7 @@ impl Repository {
                 .bind(limit)
                 .bind(offset)
                 .bind(search_pattern(&query.q))
+                .bind(query.after_id)
                 .fetch_all(pool)
                 .await?;
                 rows.into_iter().map(migration_link_from_row).collect()

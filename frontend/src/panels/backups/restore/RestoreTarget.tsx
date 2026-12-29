@@ -103,7 +103,7 @@ export function ReplacementField({
     <>
       <Checkbox
         checked={replaces}
-        disabled={onRecordOnly === null}
+        disabled={!replaces && onRecordOnly === null}
         hint="Recorded with the restore, so that others see what happened to the old server"
         label={`${name(serverId)} replaces ${name(sourceId)}`}
         onChange={onChange}

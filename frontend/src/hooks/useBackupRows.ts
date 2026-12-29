@@ -1,31 +1,39 @@
 import { useMemo } from "react";
-import {
-  backupRows,
-  needsJobState,
-  type BackupRow,
-} from "../backups/backupRows";
-import type { BackupArtifactRecord, BackupRequestRecord } from "../types";
-import { useRecentJobs } from "./useRecentJobs";
+import { backupRow, type BackupEvidence } from "../backups/backupRows";
+import { useConsole } from "../console/ConsoleContext";
+import { useEvidenceSearch, type EvidenceCache } from "./useEvidenceSearch";
 
-/** Older jobs are certainly over; the record then says all there is. */
-const JOBS_READ = 200;
+type Summary = {
+  total: number;
+  stored_bytes: number;
+  failed: number;
+  stopped: number;
+  missing: number;
+};
 
-/** Backups with their files and, where it matters, the state of their jobs. */
+const fleet: EvidenceCache<BackupEvidence, Summary> = new WeakMap();
+const server: EvidenceCache<BackupEvidence, Summary> = new WeakMap();
+
+/** Share the retained log between the fleet, one server, and the restore
+ * picker. A path is a literal term even when joined with a state condition. */
 export function useBackupRows(
-  backups: readonly BackupRequestRecord[],
-  artifacts: readonly BackupArtifactRecord[],
-): BackupRow[] {
-  const { jobs } = useRecentJobs(
-    backups.some(needsJobState) ? "type in [backup, scheduled_backup]" : null,
-    JOBS_READ,
+  condition: string | null,
+  clientId?: string,
+  enabled = true,
+) {
+  const { backupHistoryRevision } = useConsole().dashboard;
+  const { rows, ...read } = useEvidenceSearch<BackupEvidence, Summary>(
+    "/api/v1/backups/search",
+    "Search retained backups by name, ID, path or plan. Try state = ready && made >= now-7d, or size > 1048576.",
+    condition,
+    {
+      clientId,
+      enabled,
+      last: clientId ? server : fleet,
+      revision: backupHistoryRevision,
+      queryText: (text) =>
+        text.trim().startsWith("/") ? JSON.stringify(text.trim()) : text,
+    },
   );
-  return useMemo(
-    () =>
-      backupRows(
-        backups,
-        artifacts,
-        new Map((jobs ?? []).map((job) => [job.id, job.status])),
-      ),
-    [artifacts, backups, jobs],
-  );
+  return { ...read, rows: useMemo(() => rows.map(backupRow), [rows]) };
 }

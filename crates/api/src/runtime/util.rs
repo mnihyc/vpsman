@@ -42,6 +42,27 @@ pub(crate) fn validate_delivery_selection(
     Ok(())
 }
 
+/// An advancing cursor cannot use a mutable key such as name or next run.
+/// An offset alongside it would skip part of the next page.
+pub(crate) fn validate_definition_page(
+    query: &crate::model::ListQuery,
+) -> Result<(), crate::ApiError> {
+    if query.after_id.is_some()
+        && (query.sort.as_deref() != Some("id")
+            || query
+                .dir
+                .as_deref()
+                .is_some_and(|dir| !dir.eq_ignore_ascii_case("asc"))
+            || query.offset.unwrap_or_default() != 0)
+    {
+        return Err(crate::ApiError::bad_request_with_message(
+            "list_cursor_invalid",
+            "Use after_id with ascending ID order and no offset.",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn limit_or_default(limit: Option<i64>) -> i64 {
     limit.unwrap_or(100).clamp(1, 1000)
 }

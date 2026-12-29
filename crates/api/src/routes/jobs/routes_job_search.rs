@@ -8,8 +8,8 @@ use crate::{
     error::ApiError,
     model::{AuditLogView, JobApprovalView, ListQuery},
     repository_job_search::evidence::{
-        ApprovalCounts, ApprovalScope, ArtifactAccess, ArtifactEvidence, EvidencePage,
-        EvidenceRequest, TerminalEvidence,
+        ApprovalCounts, ApprovalScope, ArtifactAccess, ArtifactEvidence, BackupCoverageRequest,
+        BackupEvidence, BackupHistoryPage, EvidencePage, EvidenceRequest, TerminalEvidence,
     },
     repository_job_search::{
         search_fields, JobSearch, JobSearchPage, JobSearchRequest, JobSearchValue,
@@ -162,6 +162,41 @@ pub(crate) async fn search_terminals(
     state
         .repo
         .terminal_evidence(request, admin, jobs)
+        .await
+        .map(Json)
+}
+
+pub(crate) async fn search_backups(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<EvidenceRequest>,
+) -> Result<Json<BackupHistoryPage>, ApiError> {
+    let actor = state
+        .require_operator_scope(&headers, SCOPE_BACKUPS_READ)
+        .await?;
+    let scopes = &actor.operator.scopes;
+    state
+        .repo
+        .backup_history(
+            request,
+            operator_has_scope(scopes, SCOPE_FLEET_READ),
+            operator_has_scope(scopes, SCOPE_SCHEDULES_READ),
+        )
+        .await
+        .map(Json)
+}
+
+pub(crate) async fn backup_coverage(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<BackupCoverageRequest>,
+) -> Result<Json<Vec<BackupEvidence>>, ApiError> {
+    state
+        .require_operator_scope(&headers, SCOPE_BACKUPS_READ)
+        .await?;
+    state
+        .repo
+        .backup_coverage(request.client_ids)
         .await
         .map(Json)
 }

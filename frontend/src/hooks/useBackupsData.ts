@@ -11,6 +11,8 @@ import {
 } from "../api";
 import { applyPlanSchedule } from "../backups/planSchedule";
 import { uploadBackupFileInParts } from "../backups/uploadBackupFile";
+import { readDefinitions } from "../readDefinitions";
+import { timestampMillis } from "../utils";
 import { readBackupPlans } from "../schedules/readSchedules";
 import { HISTORY_DETAIL_LIMIT } from "../constants";
 import { errorText } from "../errorText";
@@ -94,14 +96,12 @@ const SOURCES: Record<BackupProjection, Source> = {
   restorePlans: {
     key: "id",
     label: "Prepared restores",
-    limit: HISTORY_DETAIL_LIMIT,
-    path: buildListPath("/api/v1/restore-plans", NEWEST_FIRST),
+    path: "/api/v1/restore-plans",
   },
   migrationLinks: {
     key: "id",
     label: "Server replacements",
-    limit: HISTORY_DETAIL_LIMIT,
-    path: buildListPath("/api/v1/migration-links", NEWEST_FIRST),
+    path: "/api/v1/migration-links",
   },
 };
 const ALL_SOURCES = Object.keys(SOURCES) as BackupProjection[];
@@ -127,8 +127,13 @@ export function useBackupsData(
   const [lists, setLists] = useState<BackupLists>(EMPTY_LISTS);
   const listsRef = useRef(lists);
   listsRef.current = lists;
-  /** Lists that reached their limit, so there may be more on the server. */
-  const [truncated, setTruncated] = useState(() => forEachSource(() => false));
+  // Archive readers own exact server and page queries. A live event
+  // invalidates those queries without downloading two unrelated recent lists.
+  const [backupHistoryRevision, setBackupHistoryRevision] = useState(0);
+  const refreshBackupHistory = useCallback(
+    () => setBackupHistoryRevision((n) => n + 1),
+    [],
+  );
   /** Lists that were read at least once. They stay when a later read fails. */
   const [known, setKnown] = useState(() => forEachSource(() => false));
   const [failures, setFailures] = useState(() =>
@@ -154,10 +159,6 @@ export function useBackupsData(
       listsRef.current = { ...listsRef.current, [source]: records };
       setLists(listsRef.current);
       setKnown((current) => ({ ...current, [source]: true }));
-      setTruncated((current) => ({
-        ...current,
-        [source]: records.length >= (SOURCES[source].limit ?? Infinity),
-      }));
     },
     [],
   );
@@ -182,7 +183,6 @@ export function useBackupsData(
     homeHydration.current = null;
     listsRef.current = EMPTY_LISTS;
     setLists(EMPTY_LISTS);
-    setTruncated(forEachSource(() => false));
     setKnown(forEachSource(() => false));
     setFailures(forEachSource(() => null));
   }, []);
@@ -209,13 +209,26 @@ export function useBackupsData(
       setSignedOut(false);
       const results = await Promise.allSettled(
         sources.map((source, index) =>
-          consumers.current[source].enqueue(() =>
-            source === "policies"
-              ? readBackupPlans(apiToken, () =>
-                  epoch.current === ownEpoch && generations.current[source] === own[index],
-                )
-              : apiGet<BackupLists[typeof source]>(SOURCES[source].path, apiToken),
-          ),
+          consumers.current[source].enqueue(async () => {
+            const current = () =>
+              epoch.current === ownEpoch &&
+              generations.current[source] === own[index];
+            if (source === "policies")
+              return readBackupPlans(apiToken, current);
+            const { path } = SOURCES[source];
+            if (source === "restorePlans" || source === "migrationLinks") {
+              const definitions = await readDefinitions<
+                RestorePlanRecord | MigrationLinkRecord
+              >(apiToken, path, (record) => record.id, current);
+              // A direct restore reuses the most recent matching draft.
+              return definitions.sort(
+                (a, b) =>
+                  timestampMillis(b.created_at) -
+                    timestampMillis(a.created_at) || b.id.localeCompare(a.id),
+              );
+            }
+            return apiGet<BackupLists[typeof source]>(path, apiToken);
+          }),
         ),
       );
       if (epoch.current !== ownEpoch || apiTokenRef.current !== apiToken) {
@@ -334,10 +347,6 @@ export function useBackupsData(
         : [record, ...current].slice(0, limit);
       listsRef.current = { ...listsRef.current, [source]: next };
       setLists(listsRef.current);
-      setTruncated((flags) => ({
-        ...flags,
-        [source]: flags[source] || next.length >= (limit ?? Infinity),
-      }));
     },
     [apiToken, setFailure],
   );
@@ -403,15 +412,11 @@ export function useBackupsData(
       const removedSome =
         !response.dry_run &&
         response.policies.some((policy) => policy.pruned_rows > 0);
-      await Promise.all([
-        removedSome
-          ? loadBackupRequestArtifactProjections()
-          : Promise.resolve(),
-        onAuditChanged(),
-      ]);
+      if (removedSome) refreshBackupHistory();
+      await onAuditChanged();
       return response;
     },
-    [apiToken, loadBackupRequestArtifactProjections, onAuditChanged],
+    [apiToken, refreshBackupHistory, onAuditChanged],
   );
 
   const createRestorePlan = useCallback(
@@ -456,14 +461,15 @@ export function useBackupsData(
     [apiToken, onAuditChanged, store],
   );
 
-  /** The file is stored; its backup now says so too, which has to be read. */
+  /** The file and the request have changed in the same commit. */
   const storeFile = useCallback(
     async (file: BackupArtifactRecord) => {
-      store("artifacts", file);
-      await Promise.all([loadBackupRequests(), onAuditChanged()]);
+      if (apiTokenRef.current !== apiToken) return file;
+      refreshBackupHistory();
+      await onAuditChanged();
       return file;
     },
-    [loadBackupRequests, onAuditChanged, store],
+    [apiToken, refreshBackupHistory, onAuditChanged],
   );
 
   const uploadBackupArtifact = useCallback(
@@ -517,14 +523,12 @@ export function useBackupsData(
   );
 
   return {
-    backupArtifacts: lists.artifacts,
-    backupArtifactsTruncated: truncated.artifacts,
+    backupHistoryRevision,
+    refreshBackupHistory,
     backupPolicies: lists.policies,
     backupPoliciesEvidenceAvailable: known.policies,
     backups: lists.requests,
     backupSourcesError,
-    backupsEvidenceAvailable: known.requests && known.artifacts,
-    backupsTruncated: truncated.requests,
     beginHomeBackupsHydration,
     clearBackups,
     createBackupPolicy,
@@ -541,9 +545,11 @@ export function useBackupsData(
     loadMigrationLinks,
     loadRestorePlans,
     migrationLinks: lists.migrationLinks,
+    migrationLinksKnown: known.migrationLinks,
     pruneBackupPolicies,
     reconcilePlanSchedules,
     restorePlans: lists.restorePlans,
+    restorePlansKnown: known.restorePlans,
     updateBackupPolicy,
     uploadBackupArtifact,
     uploadBackupArtifactChunked,

@@ -5,9 +5,13 @@ import {
   type ConsoleDataGridColumn,
 } from "../../../components/ConsoleDataGrid";
 import { useConsole } from "../../../console/ConsoleContext";
-import { useNavigation, useServers } from "../../../console/navigation";
+import {
+  RouteButton,
+  useNavigation,
+  useServers,
+} from "../../../console/navigation";
 import type { MigrationLinkRecord, RestorePlanRecord } from "../../../types";
-import { Time } from "../../../ui/display";
+import { Empty, Time } from "../../../ui/display";
 import { timestampMillis } from "../../../utils";
 
 type Row = { link: MigrationLinkRecord | null; plan: RestorePlanRecord };
@@ -16,14 +20,21 @@ type Row = { link: MigrationLinkRecord | null; plan: RestorePlanRecord };
  * Restores somebody has written down, and servers that were replaced. Opening
  * one continues the selected plan, including its destination and scope.
  */
-export function PreparedRestores({ toolbar }: { toolbar: ReactNode }) {
-  const { migrationLinks, restorePlans } = useConsole().dashboard;
+export function PreparedRestores({
+  plans,
+  toolbar,
+}: {
+  plans: RestorePlanRecord[];
+  toolbar: ReactNode;
+}) {
+  const { migrationLinks, migrationLinksKnown, restorePlansKnown } =
+    useConsole().dashboard;
   const { go, href } = useNavigation();
   const { name } = useServers();
   const links = new Map(
     migrationLinks.map((link) => [link.restore_plan_id, link]),
   );
-  const rows = restorePlans.map((plan) => ({
+  const rows = plans.map((plan) => ({
     link: links.get(plan.id) ?? null,
     plan,
   }));
@@ -32,7 +43,20 @@ export function PreparedRestores({ toolbar }: { toolbar: ReactNode }) {
   const address = ({ plan }: Row) => ({ item: "prepared", tab: plan.id });
   return (
     <ConsoleDataGrid
-      columns={columns(name)}
+      columns={columns(name, migrationLinksKnown)}
+      loading={!restorePlansKnown}
+      empty={
+        <Empty
+          title="No prepared restores here"
+          actions={
+            <RouteButton subpage="restore" view="Backups">
+              Choose a backup
+            </RouteButton>
+          }
+        >
+          Choose a backup and save the destination and paths as a draft.
+        </Empty>
+      }
       defaultSorting={[{ desc: true, id: "created" }]}
       fill
       getRowId={({ plan }) => plan.id}
@@ -50,6 +74,7 @@ export function PreparedRestores({ toolbar }: { toolbar: ReactNode }) {
 
 function columns(
   name: (clientId: string) => string,
+  linksKnown: boolean,
 ): ConsoleDataGridColumn<Row>[] {
   return [
     {
@@ -77,7 +102,7 @@ function columns(
             Yes, since <Time value={link.created_at} />
           </>
         ) : (
-          <span className="muted">No</span>
+          <span className="muted">{linksKnown ? "No" : "Unknown"}</span>
         ),
       header: "Replaces it",
       id: "replaces",

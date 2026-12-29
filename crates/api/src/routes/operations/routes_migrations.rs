@@ -36,6 +36,7 @@ pub(crate) async fn list_migration_links(
     let _operator = state
         .require_operator_scope(&headers, SCOPE_BACKUPS_READ)
         .await?;
+    crate::util::validate_definition_page(&query)?;
     Ok(Json(
         state
             .repo

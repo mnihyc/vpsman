@@ -96,8 +96,8 @@ use crate::{
         get_job_rollout, list_job_rollouts, pause_job_rollout, resume_job_rollout,
     },
     routes_job_search::{
-        approval_counts, job_search_fields, job_search_values, linked_job_events, search_approvals,
-        search_artifacts, search_jobs, search_terminals,
+        approval_counts, backup_coverage, job_search_fields, job_search_values, linked_job_events,
+        search_approvals, search_artifacts, search_backups, search_jobs, search_terminals,
     },
     routes_jobs::{
         approve_job_approval, cancel_job, create_job, create_job_approval,
@@ -130,7 +130,7 @@ use crate::{
         list_port_forward_rules, reapply_port_forward_rule, resolve_network_hostname,
         update_port_forward_rule,
     },
-    routes_restores::{create_restore_plan, list_restore_plans},
+    routes_restores::{create_restore_plan, get_restore_plan, list_restore_plans},
     routes_runtime_config_workspace::{
         apply_bulk_runtime_config_overrides, apply_single_runtime_config_override,
         get_runtime_config_workspace, preview_bulk_runtime_config_overrides,
@@ -649,6 +649,8 @@ pub(crate) fn build_router(state: AppState) -> Router {
         .route("/api/v1/job-approvals/search", post(search_approvals))
         .route("/api/v1/job-approvals/counts", post(approval_counts))
         .route("/api/v1/job-artifacts/search", post(search_artifacts))
+        .route("/api/v1/backups/search", post(search_backups))
+        .route("/api/v1/backups/coverage", post(backup_coverage))
         .route("/api/v1/jobs/{job_id}/audit", get(linked_job_events))
         .route("/api/v1/jobs/search", post(search_jobs))
         .route("/api/v1/jobs/search/fields", get(job_search_fields))
@@ -954,6 +956,7 @@ pub(crate) fn build_router(state: AppState) -> Router {
             "/api/v1/restore-plans",
             get(list_restore_plans).post(create_restore_plan),
         )
+        .route("/api/v1/restore-plans/{id}", get(get_restore_plan))
         .route(
             "/api/v1/migration-links",
             get(list_migration_links).post(create_migration_link),

@@ -9482,17 +9482,17 @@ async fn postgres_schedule_query_without_limit_returns_all_rows() {
         .await
         .unwrap();
     query.after_id = Some(boundary);
-    crate::routes_schedules::validate_schedule_page(&query).unwrap();
+    crate::util::validate_definition_page(&query).unwrap();
     let rest = db.repo.query_schedules(&query).await.unwrap();
     assert_eq!(rest.len(), 1);
     assert_eq!(rest[0].id, last);
     query.after_id = Some(last);
     assert!(db.repo.query_schedules(&query).await.unwrap().is_empty());
     query.sort = Some("next_run_at".into());
-    assert!(crate::routes_schedules::validate_schedule_page(&query).is_err());
+    assert!(crate::util::validate_definition_page(&query).is_err());
     query.sort = Some("id".into());
     query.offset = Some(1);
-    assert!(crate::routes_schedules::validate_schedule_page(&query).is_err());
+    assert!(crate::util::validate_definition_page(&query).is_err());
     db.cleanup().await;
 }
 

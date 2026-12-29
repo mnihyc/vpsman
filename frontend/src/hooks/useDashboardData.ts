@@ -644,6 +644,8 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
 
   const refreshBackupArtifactProjectionsForRoute = useCallback(
     (view: ActiveView, subpage: string) => {
+      if (view === "Backups" || view === "Fleet") backups.refreshBackupHistory();
+      if (view === "Backups") return;
       const sources = backupArtifactProjectionSourcesForRoute(view, subpage);
       const ownsRequests = sources.includes("requests");
       const ownsArtifacts = sources.includes("artifacts");
@@ -657,6 +659,7 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     },
     [
       backups.loadBackupArtifacts,
+      backups.refreshBackupHistory,
       backups.loadBackupRequestArtifactProjections,
       backups.loadBackupRequests,
     ],
@@ -677,6 +680,7 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
       if (
         ["backup", "scheduled_backup"].includes(job.command_type) &&
         [
+          "completed",
           "partial_success",
           "rejected",
           "failed",
@@ -689,7 +693,8 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
           currentSubpage,
         ).includes("requests")
       ) {
-        void backups.loadBackupRequests();
+        backups.refreshBackupHistory();
+        if (currentView !== "Backups") void backups.loadBackupRequests();
       }
       const shown = networkDataOnPage(
         currentView,
@@ -705,6 +710,7 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     },
     [
       backups.loadBackupRequests,
+      backups.refreshBackupHistory,
       inventory.loadRuntimeConfigApplyStates,
       portForwarding.loadPortForwardRules,
       topology.refreshAfterNetworkJob,
@@ -1204,16 +1210,9 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
         void portForwarding.loadPortForwardRules();
       }
     } else if (activeView === "Backups") {
-      if (activeSubpage !== "policies") {
-        void backups.loadBackupRequestArtifactProjections();
-      }
-      if (activeSubpage === "restore") {
-        void backups.loadRestorePlans();
-        void backups.loadMigrationLinks();
-        void jobs.loadFileTransfers();
-      } else {
-        void backups.loadBackupPolicies();
-      }
+      // Restore requests drafts and transfers only for a destination or
+      // the prepared list. A visit to history needs neither.
+      if (activeSubpage !== "restore") void backups.loadBackupPolicies();
     } else if (activeView === "Observability") {
       if (activeSubpage === "network_metrics") {
         void topology.loadTunnelPlans();
@@ -1255,8 +1254,6 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     backups.loadBackupPolicies,
     backups.loadBackupRequestArtifactProjections,
     backups.loadBackupRequests,
-    backups.loadMigrationLinks,
-    backups.loadRestorePlans,
     inventory.loadTagOrder,
     inventory.loadConfigurationInventory,
     inventory.loadConfigurationPresets,
@@ -1636,17 +1633,17 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     historyRetentionPolicies: audit.historyRetentionPolicies,
     authRequired,
     authRefreshError,
-    backupArtifacts: backups.backupArtifacts,
-    backupArtifactsTruncated: backups.backupArtifactsTruncated,
+    backupHistoryRevision: backups.backupHistoryRevision,
+    refreshBackupHistory: backups.refreshBackupHistory,
     backupPolicies: backups.backupPolicies,
     backupPoliciesEvidenceAvailable: backups.backupPoliciesEvidenceAvailable,
     backups: backups.backups,
-    backupsTruncated: backups.backupsTruncated,
     migrationLinks: backups.migrationLinks,
+    migrationLinksKnown: backups.migrationLinksKnown,
     restorePlans: backups.restorePlans,
+    restorePlansKnown: backups.restorePlansKnown,
     backupsError: activeBackupsError,
     backupSourcesError: backups.backupSourcesError,
-    backupsEvidenceAvailable: backups.backupsEvidenceAvailable,
     clearSession,
     clearTunnelPlanEvidence: topology.clearTunnelPlanEvidence,
     clientKeyRevocations: access.clientKeyRevocations,
@@ -1790,8 +1787,8 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     loadRetentionPolicies: audit.loadRetentionPolicies,
     queryAuditLogs: audit.queryAuditLogs,
     loadBackupPolicies: backups.loadBackupPolicies,
-    loadBackupRequestArtifactProjections:
-      backups.loadBackupRequestArtifactProjections,
+    loadRestorePlans: backups.loadRestorePlans,
+    loadMigrationLinks: backups.loadMigrationLinks,
     loadAccount: access.loadAccount,
     loadServerKeyReport: access.loadServerKeyReport,
     loadServerKeys: access.loadServerKeys,

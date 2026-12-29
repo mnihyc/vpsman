@@ -7,6 +7,7 @@ import {
 import { fleetOf } from "./support/jobFixtures";
 import { pageProblems } from "./support/pageChecks";
 import {
+  openAt,
   answeredBodies,
   answerWith,
   type SubmittedJob,
@@ -182,6 +183,65 @@ test("opening a prepared restore keeps the exact draft when two share a target",
     },
   });
   expect(mock.linkRequests).toHaveLength(0);
+});
+
+test("a prepared restore keeps its destination, paths and replacement beyond the first thousand", async ({
+  page,
+}) => {
+  const plans = Array.from({ length: 1001 }, (_, i) => ({
+    actor_id: null,
+    command_scope: "client:" + OTHER,
+    created_at: new Date().toISOString(),
+    destination_root: "/srv/copy/" + i,
+    id: "d0000000-1111-4222-8333-" + String(i).padStart(12, "0"),
+    include_config: false,
+    note: "Rehearsal " + i,
+    paths: [savedBackup.paths[1]],
+    payload_hash: "0".repeat(64),
+    source_backup_request_id: BACKUP_ID,
+    source_client_id: SOURCE,
+    status: "planned_metadata_only" as const,
+    target_client_id: i === 1000 ? OTHER : "other-target",
+  }));
+  const links = plans.map(({ id, ...plan }, i) => ({
+    ...plan,
+    id: "e" + id.slice(1),
+    restore_plan_id: id,
+    status: "linked_metadata_only" as const,
+    note: "Moved " + i,
+  }));
+  await page.addInitScript(
+    (id) =>
+      window.localStorage.setItem(
+        "vpsman.fleetViews",
+        JSON.stringify({ query: "id:" + id }),
+      ),
+    OTHER,
+  );
+  await openAt(page, "#/backups/restore/prepared/" + plans[1000].id, {
+    backupsOverride: [savedBackup],
+    backupArtifactsOverride: [savedFile],
+    restorePlansOverride: plans,
+    migrationLinksOverride: links,
+  });
+  const sheet = page.getByRole("dialog", { name: /^Restore edge-sfo/ });
+  await expect(sheet).toContainText("Rehearsal 1000");
+  await expect(sheet).toContainText("Moved 1000");
+  await expect(sheet).toContainText("/srv/copy/1000");
+  await expect(sheet).toContainText(savedBackup.paths[1]);
+  await expect(sheet).not.toContainText(savedBackup.paths[0]);
+  await page.keyboard.press("Escape");
+  const grid = page.getByRole("group", { name: "Prepared restores data grid" });
+  await expect(grid.locator("[data-row-id]")).toHaveCount(1);
+  await expect(grid).toContainText("Moved 1000");
+});
+
+test("prepared restores explain the first step before a draft is saved", async ({
+  page,
+}) => {
+  await openAt(page, "#/backups/restore/prepared");
+  await page.getByRole("link", { name: "Choose a backup" }).click();
+  await expect(page).toHaveURL(/#\/backups\/restore$/);
 });
 
 test("moves a backup to a new server and records what it replaces", async ({

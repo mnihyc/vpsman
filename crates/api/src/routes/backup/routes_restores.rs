@@ -1,6 +1,6 @@
 use anyhow::anyhow;
 use axum::{
-    extract::{Query, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
     Json,
 };
@@ -27,12 +27,33 @@ pub(crate) async fn list_restore_plans(
     let _operator = state
         .require_operator_scope(&headers, SCOPE_BACKUPS_READ)
         .await?;
+    crate::util::validate_definition_page(&query)?;
     Ok(Json(state.repo.query_restore_plans(&query).await.map_err(
         ApiError::internal_mapper(
             "restore_plans_unavailable",
             "The restore plans could not be loaded.",
         ),
     )?))
+}
+
+pub(crate) async fn get_restore_plan(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<uuid::Uuid>,
+) -> Result<Json<RestorePlanView>, ApiError> {
+    state
+        .require_operator_scope(&headers, SCOPE_BACKUPS_READ)
+        .await?;
+    let plan = state
+        .repo
+        .find_restore_plan(id)
+        .await
+        .map_err(ApiError::internal_mapper(
+            "restore_plan_unavailable",
+            "The restore plan could not be loaded.",
+        ))?
+        .ok_or_else(|| ApiError::not_found("restore_plan_not_found"))?;
+    Ok(Json(plan))
 }
 
 pub(crate) async fn create_restore_plan(

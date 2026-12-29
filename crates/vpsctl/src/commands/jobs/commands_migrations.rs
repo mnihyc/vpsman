@@ -252,13 +252,15 @@ fn find_restore_plan(
     token: Option<&str>,
     restore_plan_id: Uuid,
 ) -> Result<RestorePlanRecord> {
-    let body = http_get(api_url, "/api/v1/restore-plans?limit=200", token)?;
-    let plans: Vec<RestorePlanRecord> =
-        serde_json::from_str(&body).context("invalid restore plans JSON")?;
-    plans
-        .into_iter()
-        .find(|plan| plan.id == restore_plan_id)
-        .context("restore plan was not found in the latest 200 restore plans")
+    let body = http_get(
+        api_url,
+        &format!("/api/v1/restore-plans/{restore_plan_id}"),
+        token,
+    )?;
+    let plan: RestorePlanRecord =
+        serde_json::from_str(&body).context("invalid restore plan JSON")?;
+    anyhow::ensure!(plan.id == restore_plan_id, "unexpected restore plan ID");
+    Ok(plan)
 }
 
 fn parse_json_or_text(value: &str) -> serde_json::Value {

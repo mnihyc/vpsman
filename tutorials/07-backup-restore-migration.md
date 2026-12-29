@@ -393,9 +393,13 @@ server-side state intact while replacing the VPS.
 2. **Plans** are the backup policies. **New plan** asks what, where, when, and
    how long to keep. **Clean up old backups** counts first and then deletes
    exactly what it has counted.
-3. **History** lists every backup with its file. The file is stored by itself
-   when the job ends. Only when that failed, **More** offers **Recover the
-   file** from the retained job output and **Upload the file** from a copy.
+3. **History** searches retained requests and files before paging. Paste a
+   server name, file path, hash or ID, or use an expression such as
+   `state = ready && made >= now-7d`. Stopped jobs are separate from failures.
+   If a file is missing or has been cleaned up, **More** can offer **Recover
+   the file** from retained output or **Upload the file** from a copy.
+   The coverage view looks up each server’s newest attempt and its newest
+   usable copy separately. The two can be many backups apart.
 4. Under **Restore**, choose a backup and click **Restore**. Confirm the
    destination, paths, optional command and time limit. The console copies
    the archive if needed after confirmation. **Copy and test** is an optional
@@ -406,8 +410,10 @@ server-side state intact while replacing the VPS.
 
 To plan without copying data, choose the original or another VPS, expand
 **Save draft**, and add an optional note. **Save restore draft** records
-only the plan. Reopen that exact plan from **Restore > Prepared**. Recording
-a replacement is a separate decision. Console drafts use a separate folder.
+only the plan. Reopen that exact plan from **Restore > Prepared**. A server
+filter includes drafts that name a matching source or destination. In the CLI
+and VTY, specifying a backup, draft or transfer ID looks up that record
+independently of its age. Recording a replacement is a separate decision. Console drafts use a separate folder.
 A plan created by another client may target a custom folder or original paths.
 Inspect the destination and file list before restoring. Files already at those
 paths may be replaced.
