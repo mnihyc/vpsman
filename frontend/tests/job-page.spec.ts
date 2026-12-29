@@ -27,9 +27,7 @@ test("a job keeps its address through Back, Forward and reload", async ({
   page,
 }) => {
   await openAt(page, "#/jobs", stories());
-  await page
-    .getByRole("link", { exact: true, name: "List processes" })
-    .click();
+  await page.getByRole("link", { exact: true, name: "List processes" }).click();
   const address = new RegExp(`#/job/${JOB_IDS.read}$`);
   const heading = page.getByRole("heading", { level: 1 });
   await expect(page).toHaveURL(address);
@@ -68,20 +66,23 @@ test("failures come first, and equal results share one line", async ({
   await expect(list.getByRole("region", { name: "Failed" })).toContainText(
     /Exit code 127\s*sh: 2: free: not found/,
   );
-  await expect(
-    page.getByRole("region", { name: /^Output of/ }),
-  ).toContainText("free: not found");
+  await expect(page.getByRole("region", { name: /^Output of/ })).toContainText(
+    "free: not found",
+  );
 
   // Equal output stands together once every server is done.
   const succeeded = list.getByRole("region", { name: "Succeeded" });
   await expect(
     succeeded.getByRole("button", { name: /^\d servers.*vda1/ }),
   ).toHaveCount(5);
-  await succeeded.getByRole("button", { name: /-edge-/ }).first().click();
+  await succeeded
+    .getByRole("button", { name: /-edge-/ })
+    .first()
+    .click();
   await expect(page).toHaveURL(new RegExp(`#/job/${JOB_IDS.mixed}/v-\\d+$`));
-  await expect(
-    page.getByRole("region", { name: /^Output of/ }),
-  ).toContainText("/dev/vda1");
+  await expect(page.getByRole("region", { name: /^Output of/ })).toContainText(
+    "/dev/vda1",
+  );
 
   await page.getByRole("button", { name: "How output is compared" }).click();
   await page.getByRole("menuitemcheckbox", { name: /The same text/ }).click();
@@ -157,13 +158,14 @@ test("files from several servers are compared where files are collected", async 
   await openAt(page, `#/job/${JOB_IDS.mixed}`, {
     ...mock,
     jobsOverride: mock.jobsOverride.map((job) =>
-      job.id === JOB_IDS.mixed ? { ...job, command_type: "file_download" } : job,
+      job.id === JOB_IDS.mixed
+        ? { ...job, command_type: "file_download" }
+        : job,
     ),
   });
-  await expect(page.getByRole("link", { name: "Compare files" })).toHaveAttribute(
-    "href",
-    `#/run/files/${JOB_IDS.mixed}`,
-  );
+  await expect(
+    page.getByRole("link", { name: "Compare files" }),
+  ).toHaveAttribute("href", `#/run/files/${JOB_IDS.mixed}`);
 });
 
 test("why it failed is on top, and what was written can be kept", async ({
@@ -174,7 +176,9 @@ test("why it failed is on top, and what was written can be kept", async ({
   await openAt(page, `#/job/${JOB_IDS.failed}`, stories());
   const output = page.getByRole("region", { name: /^Output of/ });
   await expect(output).toContainText("is already in use");
-  await expect(output.getByRole("tab", { selected: true })).toHaveText("Errors");
+  await expect(output.getByRole("tab", { selected: true })).toHaveText(
+    "Errors",
+  );
   const [errors] = await Promise.all([
     page.waitForEvent("download"),
     output.getByRole("button", { name: "Download" }).click(),
@@ -236,7 +240,9 @@ test("stopping is asked once and says who did not confirm", async ({
   );
   await page.getByRole("button", { exact: true, name: "Stop" }).click();
   const question = page.getByRole("dialog", { name: /^Stop this job on/ });
-  await expect(question).toContainText("what it has already changed there stays");
+  await expect(question).toContainText(
+    "what it has already changed there stays",
+  );
   await question.getByRole("button", { name: "Stop job" }).click();
   await expect(question).toBeHidden();
   await expect(page.getByText(/backup cannot be interrupted/)).toBeVisible();
@@ -277,11 +283,13 @@ test("bursts of events cause one read and one more, and one comparison at the en
   await expect(results(page)).toContainText("Failed");
 
   await releaseJobReads(page);
-  await expect.poll(() => jobReads(page)).toMatchObject({
-    atOnce: 1,
-    comparison: 0,
-    targets: 2,
-  });
+  await expect
+    .poll(() => jobReads(page))
+    .toMatchObject({
+      atOnce: 1,
+      comparison: 0,
+      targets: 2,
+    });
   // Output events are no reason to read the list of jobs.
   expect(await requestCount(page, "GET", /^\/api\/v1\/jobs$/)).toBe(1);
 
@@ -497,4 +505,47 @@ test("when a socket misses completion, the parent and results catch up together"
   await expect(
     page.getByRole("button", { name: "Stop", exact: true }),
   ).toHaveCount(0);
+});
+
+test("a fleet reader can investigate a mixed job and download statuses without asking for output", async ({
+  page,
+  isMobile,
+}) => {
+  await openAt(page, `#/job/${JOB_IDS.mixed}`, {
+    ...stories(),
+    operatorRoleOverride: "viewer",
+    operatorScopesOverride: ["fleet:read"],
+  });
+  await expect(
+    results(page).getByRole("region", { name: "Failed" }),
+  ).toContainText("Exit code 127");
+  await expect(page.getByRole("button", { name: "Download all" })).toHaveCount(
+    0,
+  );
+  await expect(
+    page.getByRole("button", { name: "How output is compared" }),
+  ).toHaveCount(0);
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download statuses" }).click();
+  expect((await download).suggestedFilename()).toBe(
+    `job-status-${JOB_IDS.mixed.slice(0, 8)}.tar`,
+  );
+  await page.getByRole("button", { name: "Results table" }).click();
+  const view = page.getByRole("dialog", { name: "Results by server" });
+  await expect(view).toContainText("Exit code 127");
+  await expect(
+    view.getByRole("button", { name: /Load all inline/ }),
+  ).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  if (isMobile)
+    await results(page)
+      .getByRole("region", { name: "Failed" })
+      .getByRole("button")
+      .first()
+      .click();
+  await expect(page.getByText(/Your account can see job status/)).toBeVisible();
+  expect(
+    await requestCount(page, "GET", /job-rollouts|\/outputs|\/schedules/),
+  ).toBe(0);
+  expect(await requestCount(page, "POST", /\/compare/)).toBe(0);
 });

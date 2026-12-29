@@ -19,7 +19,8 @@ role receives the scopes needed for normal daily operation. The default
 ## Read Scopes
 
 - `fleet:read`: fleet metadata, agent inventory, gateway sessions, monitoring
-  cards and per-VPS resource/network/Ping history, job status, target status,
+  cards and per-VPS resource/network/Ping history, job status, the submitted
+  operation, target status including its downloadable status archive,
   fleet and policy alert state, traffic accounting summaries, topology
   summaries, the narrow canonical product-name display projection, and other
   non-payload operational status. It does not expose generic VPS rule records.

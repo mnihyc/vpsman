@@ -1,5 +1,6 @@
 import { ChevronRight, Ellipsis } from "lucide-react";
 import { useMemo, useState, type KeyboardEvent } from "react";
+import { useConsole } from "../../console/ConsoleContext";
 import { useServers } from "../../console/navigation";
 import type { ResultGroup } from "../../jobResults";
 import { serverCount } from "../../runTargets";
@@ -44,6 +45,7 @@ export function JobResults({
   selected: string | null;
 }) {
   const { name } = useServers();
+  const { readJobDetails } = useConsole().permissions;
   const [query, setQuery] = useState("");
   const [table, setTable] = useState(false);
   const targetText = useMemo(() => {
@@ -108,7 +110,11 @@ export function JobResults({
     <div className="jobResults">
       <div className="jobResultsHead">
         <SearchInput
-          label="Find a server or output"
+          label={
+            readJobDetails
+              ? "Find a server or output"
+              : "Find a server or status"
+          }
           onChange={setQuery}
           value={query}
         />

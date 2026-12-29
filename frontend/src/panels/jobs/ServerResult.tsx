@@ -3,7 +3,11 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { OutputViewer } from "../../components/OutputViewer";
 import { LazyDetails } from "../../components/RequestDetails";
 import { useConsole } from "../../console/ConsoleContext";
-import { ServerLink, useNavigation, useServers } from "../../console/navigation";
+import {
+  ServerLink,
+  useNavigation,
+  useServers,
+} from "../../console/navigation";
 import { errorText } from "../../errorText";
 import { parseLatestFileStatus } from "../../fileBrowser";
 import { useServerOutput } from "../../hooks/useServerOutput";
@@ -55,7 +59,10 @@ export function ServerResult({
   target: JobTargetRecord;
 }) {
   const { id: jobId, command_type: command } = job;
-  const { dashboard } = useConsole();
+  const {
+    dashboard,
+    permissions: { readJobDetails },
+  } = useConsole();
   const { openServer } = useNavigation();
   const { byId, name } = useServers();
   const [problem, setProblem] = useState<string | null>(null);
@@ -63,10 +70,14 @@ export function ServerResult({
   const { client_id: clientId, status } = target;
   useEffect(() => setProblem(null), [clientId]);
   const done = targetIsFinal(status);
-  const { error, loading, outputs, retry } = useServerOutput(jobId, clientId, {
-    done,
-    version: target,
-  });
+  const { error, loading, outputs, retry } = useServerOutput(
+    jobId,
+    readJobDetails ? clientId : null,
+    {
+      done,
+      version: target,
+    },
+  );
   const server = byId.get(clientId);
   const offline = server !== undefined && serverReach(server) === "offline";
   const look = targetStatusLook(status, { offline });
@@ -74,7 +85,8 @@ export function ServerResult({
   const streams = useMemo(
     () =>
       outputStreams(outputs).map((stream) => {
-        const update = stream.id === "status" ? readAgentUpdate(command, stream.text) : null;
+        const update =
+          stream.id === "status" ? readAgentUpdate(command, stream.text) : null;
         return {
           ...stream,
           applied: readAppliedSettings(stream.text),
@@ -192,7 +204,9 @@ export function ServerResult({
       ) : (
         <OutputViewer
           empty={
-            done ? (
+            !readJobDetails ? (
+              "Your account can see job status and exit codes. Reading the output requires job details access."
+            ) : done ? (
               "It wrote nothing."
             ) : offline && status === "dispatching" ? (
               "The command is sent as soon as the server connects again."
@@ -211,7 +225,11 @@ export function ServerResult({
               <ResultData result={stream.result}>
                 {stream.update ? (
                   <AgentUpdateResult receipt={stream.update} target={target} />
-                ) : stream.applied && <AppliedSettings settings={stream.applied} />}
+                ) : (
+                  stream.applied && (
+                    <AppliedSettings settings={stream.applied} />
+                  )
+                )}
               </ResultData>
             ),
             id: stream.id,

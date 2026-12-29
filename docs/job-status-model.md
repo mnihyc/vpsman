@@ -54,6 +54,12 @@ An up-to-date check, a download without activation, or a switch with manual
 restart ends with the command result. A successful manual switch or rollback
 describes the file on disk. The operator still has to restart the process.
 
+Fleet readers can review target states, exit codes, the original operation
+and the status archive. Reading output, comparing payloads or seeing stage
+details requires `jobs:read`. Without it, an operator with job write access
+can still start a fresh job. Repeating a multi-server request with unknown
+previous delivery order explicitly shows **All at once** in the review.
+
 ### Approval decisions and dispatch
 
 **Jobs > Approvals** lists requests that still need action first. The badge

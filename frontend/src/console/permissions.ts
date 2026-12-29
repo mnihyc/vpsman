@@ -6,8 +6,8 @@ export type Permissions = {
   manageAlertSchedules: boolean;
   /** Acknowledge, mute, resolve alerts and change rules. */
   manageAlerts: boolean;
-  readNotifications:boolean;
-  manageNotifications:boolean;
+  readNotifications: boolean;
+  manageNotifications: boolean;
   /** Create and change backup plans, which are schedules too. */
   manageBackupPlans: boolean;
   /** Upload, recover and clean up stored backups, save restores. */
@@ -18,6 +18,9 @@ export type Permissions = {
   manageReleases: boolean;
   /** Create, change, pause and delete schedules. */
   manageSchedules: boolean;
+  /** Output, approvals and delivery order. Fleet readers can still inspect target status. */
+  readJobDetails: boolean;
+  readSchedules: boolean;
   /** Run commands and other jobs on servers. */
   runJobs: boolean;
 };
@@ -36,8 +39,9 @@ export function permissionsOf(operator: OperatorView | null): Permissions {
     manageAlertSchedules:
       operates &&
       may("fleet:read", "backups:read", "jobs:write", "schedules:write"),
-    readNotifications:may("integrations:read"),
-    manageNotifications:operates && may("integrations:read","integrations:write"),
+    readNotifications: may("integrations:read"),
+    manageNotifications:
+      operates && may("integrations:read", "integrations:write"),
     manageAlerts:
       operates && may("fleet:read", "backups:read", "integrations:write"),
     manageBackupPlans: operates && may("backups:write", "schedules:write"),
@@ -45,6 +49,8 @@ export function permissionsOf(operator: OperatorView | null): Permissions {
     manageConfiguration: operates && may("config:write"),
     manageReleases: operates && may("config:write"),
     manageSchedules: operates && may("schedules:write"),
+    readJobDetails: may("jobs:read"),
+    readSchedules: may("schedules:read"),
     runJobs: operates && may("jobs:write"),
   };
 }

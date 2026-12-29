@@ -47,7 +47,7 @@ export type RepeatJob = {
  * resolved now, it is signed now, and it is reviewed like any other.
  */
 export function useRepeatJob(): RepeatJob {
-  const { dashboard, openRun } = useConsole();
+  const { dashboard, openRun, permissions } = useConsole();
   const { loadJobTargets, loadJobRollout } = dashboard;
   const { openJob } = useNavigation();
   const load = useLoadJobRequest();
@@ -81,7 +81,7 @@ export function useRepeatJob(): RepeatJob {
           load(job.id, {
             keep: titleNeedsRequest(baseJobType(job.command_type)),
           }),
-          job.target_count > 1 ? loadJobRollout(job.id) : null,
+          permissions.readJobDetails && job.target_count > 1 ? loadJobRollout(job.id) : null,
         ]);
         if (!current.current) return;
         if (!operation) {
@@ -101,7 +101,7 @@ export function useRepeatJob(): RepeatJob {
         if (current.current) setReading(false);
       }
     },
-    [load, loadJobRollout],
+    [load, loadJobRollout, permissions.readJobDetails],
   );
 
   const repeat = useCallback<RepeatJob["repeat"]>(

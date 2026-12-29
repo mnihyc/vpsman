@@ -164,12 +164,16 @@ function RepeatDetail({
   targets: readonly JobTargetRecord[];
 }) {
   const { name } = useServers();
+  const { permissions } = useConsole();
   const { effect } = runWords(run.operation, run.servers.length);
   const again = new Set(run.servers.map(({ id }) => id));
   const unsure = mayHaveRun(targets).filter((id) => again.has(id));
   return (
     <div className="runDetail">
       {effect && <p>{effect}</p>}
+      {!permissions.readJobDetails && run.servers.length > 1 && (
+        <p>Your account cannot see the previous delivery order. This run starts all at once.</p>
+      )}
       <OperationDetail operation={run.operation} />
       {unsure.length > 0 && run.needsConfirmation && (
         <p>
@@ -197,7 +201,7 @@ export function DownloadJobButton({
   onError: (message: string | null) => void;
   targets: readonly JobTargetRecord[];
 }) {
-  const { dashboard } = useConsole();
+  const { dashboard, permissions } = useConsole();
   const [busy, setBusy] = useState(false);
   const once = useOneAtATime();
   const short = job.id.slice(0, 8);
@@ -242,6 +246,12 @@ export function DownloadJobButton({
     }
   }
 
+  if (!permissions.readJobDetails)
+    return (
+      <Button busy={busy} icon={Download} onClick={() => download("status")}>
+        Download statuses
+      </Button>
+    );
   return (
     <ButtonGroup label="Download">
       <Button busy={busy} icon={Download} onClick={() => download("all")}>

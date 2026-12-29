@@ -5,7 +5,6 @@ import { Tabs, type TabItem } from "../../ui/controls";
 import { Empty } from "../../ui/display";
 import { PageActions, PageTabs } from "../../ui/page";
 import "../../ui/pages/jobs.css";
-import { hasPermission } from "../access/permissions";
 import { ArtifactInventory } from "./ArtifactInventory";
 import { ApprovalList } from "./ApprovalList";
 import { jobViewOf, viewCondition, type JobView } from "./jobQuery";
@@ -18,7 +17,7 @@ export function JobsPage() {
   const { operator } = dashboard;
   const { href, route, setTab } = useNavigation();
   const view = jobViewOf(route.tab);
-  const canRead = hasPermission(operator?.scopes ?? [], "jobs:read");
+  const canRead = permissions.readJobDetails;
   const approvals = useApprovalCounts(canRead);
   const tab = (
     id: JobView,

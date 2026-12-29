@@ -41,7 +41,11 @@ export type JobDetail = {
  * from the job shown before.
  */
 export function useJobDetail(jobId: string): JobDetail {
-  const { dashboard, preferences } = useConsole();
+  const {
+    dashboard,
+    permissions: { readJobDetails },
+    preferences,
+  } = useConsole();
   const { documentVisible, jobDetailsInvalidation, jobs, wsState } = dashboard;
   const listed = jobs.find((job) => job.id === jobId) ?? null;
   const [loaded, setLoaded] = useState<JobHistoryRecord | null>(null);
@@ -94,7 +98,7 @@ export function useJobDetail(jobId: string): JobDetail {
           ? Promise.resolve(null)
           : api.loadJob(jobId),
         api.loadJobTargets(jobId),
-        staged.current === true
+        readJobDetails && staged.current === true
           ? api.loadJobRollout(jobId)
           : Promise.resolve(null),
       ]);
@@ -117,7 +121,12 @@ export function useJobDetail(jobId: string): JobDetail {
       } else if (staged.current === true) {
         setRollout(rolloutRead.value);
       }
-      if (staged.current !== null || targetRead.status === "rejected") return;
+      if (
+        !readJobDetails ||
+        staged.current !== null ||
+        targetRead.status === "rejected"
+      )
+        return;
       // Rollouts are fixed at creation. Only a specific absence is definitive,
       // since the recent rollout list is bounded.
       if (targetRead.value.length < 2) {
@@ -133,7 +142,7 @@ export function useJobDetail(jobId: string): JobDetail {
         if (mounted.current) setRefreshError(errorText(failure));
       }
     });
-  }, [jobId]);
+  }, [jobId, readJobDetails]);
   // Reconcile on return even if the outage was shorter than a poll interval.
   useEffect(() => {
     if (documentVisible) refresh();
@@ -148,7 +157,8 @@ export function useJobDetail(jobId: string): JobDetail {
     if (jobDetailsInvalidation.job_ids.includes(jobId)) refresh();
   }, [jobDetailsInvalidation, jobId, refresh]);
 
-  const stagesRunning = rollout !== null && !stagesEnded(rollout);
+  const stagesRunning =
+    readJobDetails && rollout !== null && !stagesEnded(rollout);
   const poll =
     documentVisible &&
     (stagesRunning ||
@@ -162,6 +172,7 @@ export function useJobDetail(jobId: string): JobDetail {
   const comparisonTurn = useRef(0);
   const compare = useCallback(
     async (mode?: JobOutputCompareMode) => {
+      if (!readJobDetails) return;
       const chosen = mode ?? comparisonMode;
       const turn = (comparisonTurn.current += 1);
       setComparisonMode(chosen);
@@ -183,7 +194,7 @@ export function useJobDetail(jobId: string): JobDetail {
         }
       }
     },
-    [comparisonMode, jobId],
+    [comparisonMode, jobId, readJobDetails],
   );
 
   // Comparing reads the complete output of every server, so it happens once:
@@ -191,10 +202,10 @@ export function useJobDetail(jobId: string): JobDetail {
   const compared = useRef(false);
   const several = targets.length > 1;
   useEffect(() => {
-    if (!final || !several || compared.current) return;
+    if (!readJobDetails || !final || !several || compared.current) return;
     compared.current = true;
     void compare();
-  }, [compare, final, several]);
+  }, [compare, final, readJobDetails, several]);
 
   // The last servers report just before the job ends.
   const wasFinal = useRef(final);
@@ -206,14 +217,14 @@ export function useJobDetail(jobId: string): JobDetail {
   return {
     compare,
     comparing,
-    comparison,
-    comparisonError,
+    comparison: readJobDetails ? comparison : null,
+    comparisonError: readJobDetails ? comparisonError : null,
     comparisonMode,
     job,
     jobError,
     refresh,
     refreshError,
-    rollout,
+    rollout: readJobDetails ? rollout : null,
     setRollout,
     targets,
     targetsLoaded,

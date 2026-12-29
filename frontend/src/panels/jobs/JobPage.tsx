@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useConsole } from "../../console/ConsoleContext";
 import { useMediaQuery } from "../../components/dataGrid/gridState";
 import {
   RouteButton,
@@ -67,6 +68,7 @@ const NO_TARGETS: readonly JobTargetRecord[] = [];
 /** One job: what it did on every server, and what to do about it. */
 export function JobPage({ jobId }: { jobId: string }) {
   const { href, route, setTab } = useNavigation();
+  const { readJobDetails } = useConsole().permissions;
   const { byId } = useServers();
   const wide = useMediaQuery("(min-width: 1000px)");
   const detail = useJobDetail(jobId);
@@ -88,7 +90,7 @@ export function JobPage({ jobId }: { jobId: string }) {
     return (clientId: string) => offline.has(clientId);
   }, [byId]);
   const several = targets.length > 1;
-  const errors = useErrorLines(jobId, several ? targets : NO_TARGETS);
+  const errors = useErrorLines(jobId, readJobDetails && several ? targets : NO_TARGETS);
   const groups = useMemo(
     () =>
       groupResults(targets, isOffline, {
@@ -179,7 +181,7 @@ export function JobPage({ jobId }: { jobId: string }) {
         {["package_update_apply","package_update_batch"].includes(baseJobType(job.command_type))
           ? <RetryPackages targets={targets}/>
           : <RunAgainButton job={job} repeat={repeat} targets={targets} />}
-        {hasFilesToCompare(job, targets) && (
+        {readJobDetails && hasFilesToCompare(job, targets) && (
           <RouteButton
             subpage="bulk_files"
             tab={job.id}
@@ -224,7 +226,7 @@ export function JobPage({ jobId }: { jobId: string }) {
               jobId={jobId}
               targets={targets}
               comparison={comparison}
-              compare={jobIsFinal(job.status) ? detail.compare : null}
+              compare={readJobDetails && jobIsFinal(job.status) ? detail.compare : null}
               comparing={detail.comparing}
               comparisonMode={detail.comparisonMode}
               groups={groups}

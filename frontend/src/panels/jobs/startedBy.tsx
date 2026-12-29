@@ -34,7 +34,10 @@ export function StartedBy({
   inSentence?: boolean;
   job: JobOrigin;
 }) {
-  const { operator, operators, schedules } = useConsole().dashboard;
+  const {
+    dashboard: { operator, operators, schedules },
+    permissions,
+  } = useConsole();
   const scheduleName = schedules.find(
     ({ id }) => id === job.source_schedule_id,
   )?.name;
@@ -43,6 +46,9 @@ export function StartedBy({
     operators,
     scheduleName,
   });
+  if (job.source_schedule_id && !permissions.readSchedules) {
+    return <>{inSentence ? "a schedule" : "Schedule"}</>;
+  }
   if (job.source_schedule_id) {
     return (
       <RouteLink

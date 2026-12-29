@@ -42,7 +42,10 @@ export function ResultTable({
   onClose: () => void;
   onOpen: (id: string) => void;
 }) {
-  const { dashboard } = useConsole();
+  const {
+    dashboard,
+    permissions: { readJobDetails },
+  } = useConsole();
   const { name } = useServers();
   const [output, setOutput] = useState<Map<string, string> | null>(null);
   const [loading, setLoading] = useState(false);
@@ -111,28 +114,38 @@ export function ResultTable({
       title="Results by server"
       onClose={onClose}
       description={
-        output
-          ? "Inline output at the time of loading. Choose a server for its files and full details."
-          : "Output previews. Open any server for its full result."
+        !readJobDetails
+          ? "Server status, exit codes and completion times."
+          : output
+            ? "Inline output at the time of loading. Choose a server for its files and full details."
+            : "Output previews. Open any server for its full result."
       }
       actions={
-        <Button busy={loading} onClick={() => void load()}>
-          {output ? "Refresh output" : "Load all inline output"}
-        </Button>
+        readJobDetails && (
+          <Button busy={loading} onClick={() => void load()}>
+            {output ? "Refresh output" : "Load all inline output"}
+          </Button>
+        )
       }
     >
       {error && <Notice tone="bad">{error}</Notice>}
       <ConsoleDataGrid
-        columns={COLUMNS}
+        columns={readJobDetails ? COLUMNS : STATUS_COLUMNS}
         rows={rows}
         getRowId={(row) => row.target.client_id}
         title="Job results"
         itemLabel="servers"
         storageKey="vpsman.jobs.results"
-        defaultSorting={[{ id: "group", desc: false }]}
+        defaultSorting={[
+          { id: readJobDetails ? "group" : "server", desc: false },
+        ]}
         defaultColumnVisibility={{ digest: false }}
         onOpenRow={(row) => onOpen(row.target.client_id)}
-        searchPlaceholder="Server, status, exit code, reason or output"
+        searchPlaceholder={
+          readJobDetails
+            ? "Server, status, exit code, reason or output"
+            : "Server, status, exit code or reason"
+        }
       />
     </Sheet>
   );
@@ -188,7 +201,7 @@ const COLUMNS: ConsoleDataGridColumn<Row>[] = [
     id: "finished",
     header: "Finished",
     width: "fit",
-    cell: (r) => <Time value={r.target.completed_at} />,
+    cell: (r) => <Time empty="–" value={r.target.completed_at} />,
     sortValue: (r) => r.target.completed_at ?? "",
     searchValue: (r) => r.target.completed_at ?? "",
   },
@@ -200,3 +213,7 @@ const COLUMNS: ConsoleDataGridColumn<Row>[] = [
     searchValue: (r) => r.digest,
   },
 ];
+
+const STATUS_COLUMNS = COLUMNS.filter(
+  ({ id }) => !["group", "output", "digest"].includes(id),
+);

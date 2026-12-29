@@ -10,11 +10,13 @@ export function useJobPeople(jobs: readonly JobHistoryRecord[]): void {
   const { dashboard, permissions } = useConsole();
   const { loadSchedules, loadTeam, operator, operators, schedules } = dashboard;
   const asked = useRef({ operators: false, schedules: false });
-  const needsSchedules = jobs.some(
-    ({ source_schedule_id }) =>
-      source_schedule_id !== null &&
-      !schedules.some(({ id }) => id === source_schedule_id),
-  );
+  const needsSchedules =
+    permissions.readSchedules &&
+    jobs.some(
+      ({ source_schedule_id }) =>
+        source_schedule_id !== null &&
+        !schedules.some(({ id }) => id === source_schedule_id),
+    );
   const needsOperators =
     permissions.admin &&
     jobs.some(
