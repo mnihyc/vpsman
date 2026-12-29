@@ -9,9 +9,9 @@ import { useHistoryEntryState } from "../../historyEntryState";
 import { useBrowserFlag } from "../../hooks/useBrowserFlag";
 import { useRunReview, type RunDraft } from "../../hooks/useRunReview";
 import { useServerResolution } from "../../hooks/useServerResolution";
-import { DEFAULT_MAX_JOB_TIMEOUT_SECS } from "../../jobMaxTimeout";
+import { automaticJobTimeout } from "../../jobMaxTimeout";
 import type { FrozenRun } from "../../runRequest";
-import { planRun, serverCount } from "../../runTargets";
+import { fixedTargets, planRun, serverCount } from "../../runTargets";
 import type { CommandTemplateRecord } from "../../types";
 import { Button, IconButton, Menu, Segmented } from "../../ui/controls";
 import { Kbd, Notice } from "../../ui/display";
@@ -21,7 +21,7 @@ import "../../ui/pages/jobs.css";
 import { buildOperation, runFormProblems, type RunKind } from "./runForm";
 import { RunOptions } from "./RunOptions";
 import {
-  chosenTimeLimit,
+  displayedTimeLimit,
   effectiveStages,
   lastServers,
   needOfForm,
@@ -96,7 +96,11 @@ export function RunPage() {
   const pageRef = useRef<HTMLFormElement>(null);
 
   const { form } = state;
-  const resolution = useServerResolution(state.servers);
+  const resolved = useServerResolution(state.servers);
+  const resolution = {
+    ...resolved,
+    servers: fixedTargets(resolved.servers, state.fixedClientIds),
+  };
   const { error: resolveError, retry, servers, state: resolving } = resolution;
   const need = needOfForm(form);
   const plan = useMemo(
@@ -104,7 +108,11 @@ export function RunPage() {
     [leaveOutOffline, need, servers, state.force],
   );
   const stages = effectiveStages(state, plan);
-  const problems = showProblems ? runFormProblems(form) : {};
+  const missingRollback = dashboard.registeredUpdatesRequired &&
+    form.kind === "agent-roll-back" && !form.agentRollBack.sha256.trim();
+  const problems = missingRollback
+    ? { sha256: "Enter the SHA-256 of a registered rollback file" }
+    : showProblems ? runFormProblems(form) : {};
   const serversProblem =
     resolving === "invalid"
       ? resolveError
@@ -113,7 +121,8 @@ export function RunPage() {
         : null;
   const saved =
     commandTemplates.find(({ id }) => id === state.savedId) ?? null;
-  const reads = onlyReads(form);
+  const reads = onlyReads(form) && !state.staged;
+  const limit = displayedTimeLimit(state);
 
   const onAccepted = useCallback(
     (job: { job_id: string }, _run: FrozenRun) => {
@@ -165,10 +174,11 @@ export function RunPage() {
   function submit() {
     if (!permissions.runJobs) return;
     const wrong =
+      !!missingRollback ||
       Object.keys(runFormProblems(form)).length > 0 ||
       resolving === "none" ||
       resolving === "invalid" ||
-      timeLimitProblem(state.timeLimitSecs) !== null ||
+      timeLimitProblem(limit) !== null ||
       (resolving === "ready" && stagesError(stages, plan.submitted) !== null);
     setShowProblems(wrong);
     if (wrong) {
@@ -179,8 +189,10 @@ export function RunPage() {
       buildOperation: () => buildOperation(form),
       forceUnprivileged: state.force && need !== "any",
       leaveOutOffline,
-      maxTimeoutSecs: chosenTimeLimit(state.timeLimitSecs),
+      maxTimeoutSecs: state.timeLimitSecs,
+      suggestedLimit: state.suggestedLimit,
       selectorExpression: state.servers.trim(),
+      fixedClientIds: state.fixedClientIds,
       stages,
       unlockReason: `to run this on ${serverCount(plan.submitted.length)}`,
     };
@@ -302,7 +314,7 @@ export function RunPage() {
         <section aria-label="Where to run it" className="runWhere">
           <ServerPicker
             error={serversProblem}
-            onChange={(value) => change({ servers: value })}
+            onChange={(value) => change({ servers: value, fixedClientIds: undefined })}
             resolution={resolution}
             value={state.servers}
           />
@@ -331,7 +343,8 @@ export function RunPage() {
               onForceChange={(force) => change({ force })}
               onLeaveOutOfflineChange={setLeaveOutOffline}
               servers={servers}
-              waitSecs={state.timeLimitSecs ?? DEFAULT_MAX_JOB_TIMEOUT_SECS}
+              staged={state.staged}
+              waitSecs={limit ?? automaticJobTimeout()}
             />
           )}
           <RunOptions
@@ -342,7 +355,7 @@ export function RunPage() {
                 form: { ...form, command: { ...form.command, terminal } },
               })
             }
-            onTimeLimitChange={(timeLimitSecs) => change({ timeLimitSecs })}
+            onTimeLimitChange={(timeLimitSecs) => change({ timeLimitSecs, suggestedLimit: false })}
             servers={plan.submitted}
             staged={state.staged}
             stages={stages ?? state.stages}
@@ -350,8 +363,8 @@ export function RunPage() {
               showProblems ? stagesError(stages, plan.submitted) : null
             }
             terminal={form.kind === "command" ? form.command.terminal : null}
-            timeLimitProblem={timeLimitProblem(state.timeLimitSecs)}
-            timeLimitSecs={state.timeLimitSecs}
+            timeLimitProblem={timeLimitProblem(limit)}
+            timeLimitSecs={limit}
           />
         </section>
       </div>

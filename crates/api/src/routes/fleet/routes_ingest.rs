@@ -687,7 +687,8 @@ pub(crate) async fn ingest_terminal_output(
         OutputStream::Pty => match state
             .repo
             .record_terminal_stream_chunk(&event.client_id, &event.output)
-            .await?
+            .await
+            .map_err(terminal_output_ingest_error)?
         {
             JobOutputWriteResult::DuplicateConflict => {
                 return Err(ApiError::conflict("terminal_output_sequence_conflict"));
@@ -698,7 +699,8 @@ pub(crate) async fn ingest_terminal_output(
             state
                 .repo
                 .record_terminal_stream_status(&event.client_id, &event.output)
-                .await?;
+                .await
+                .map_err(terminal_output_ingest_error)?;
         }
         OutputStream::Stdout | OutputStream::Stderr => {
             return Err(ApiError::bad_request("invalid_terminal_output_stream"));
@@ -1006,6 +1008,24 @@ fn validate_gateway_remote_ip(remote_ip: Option<&str>) -> Result<(), ApiError> {
     Ok(())
 }
 
+// Replaying the same bytes cannot repair a stale terminal or a malformed
+// status. Keep storage failures retryable, including transaction rollbacks.
+fn terminal_output_ingest_error(error: anyhow::Error) -> ApiError {
+    match error.to_string().as_str() {
+        "terminal_stream_job_not_found" | "terminal_open_job_not_found" => {
+            ApiError::not_found("terminal_stream_job_not_found")
+        }
+        "terminal_open_target_not_found" => ApiError::not_found("job_target_not_found"),
+        "terminal_session_job_conflict" => ApiError::conflict("terminal_session_job_conflict"),
+        "terminal_open_target_terminal_state_conflict"
+        | "terminal_open_job_terminal_state_conflict" => {
+            ApiError::conflict("job_target_not_active")
+        }
+        "invalid_terminal_stream_status" => ApiError::bad_request("invalid_terminal_stream_status"),
+        _ => ApiError::from(error),
+    }
+}
+
 fn validate_command_output_event(event: &GatewayCommandOutputIngest) -> Result<(), ApiError> {
     if event.gateway_id.is_empty()
         || event.gateway_id.len() > 128
@@ -1023,6 +1043,11 @@ fn validate_command_output_event(event: &GatewayCommandOutputIngest) -> Result<(
     {
         return Err(ApiError::bad_request("invalid_command_output_event"));
     }
+    if event.output.stream == OutputStream::Status
+        && event.output.data.len() > vpsman_server_core::STATUS_OUTPUT_MAX_BYTES
+    {
+        return Err(ApiError::bad_request("job_status_output_too_large"));
+    }
     Ok(())
 }
 
@@ -1034,7 +1059,13 @@ fn validate_terminal_output_event(event: &GatewayTerminalOutputIngest) -> Result
         || event.client_id.is_empty()
         || event.client_id.len() > 128
         || event.output.output.job_id != event.output.job_id
+        || event.output.session_id.is_nil()
         || event.output.output_next_seq == 0
+        || event.output.output_next_seq > i64::MAX as u64
+        || event
+            .output
+            .output_retained_first_seq
+            .is_some_and(|seq| seq > i64::MAX as u64)
         || event.output.output.data.len() > vpsman_common::MAX_TERMINAL_FLOW_WINDOW_BYTES as usize
         || event
             .output

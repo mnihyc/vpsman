@@ -32,6 +32,14 @@ export function needOf(operation: JobOperation): RunNeed {
   }
 }
 
+/** A picker expression also matches case variants and globs. A retry already
+ * has literal identities, so use the expression only to refresh their state. */
+export function fixedTargets(servers: AgentView[], ids?: readonly string[]): AgentView[] {
+  if (!ids) return servers;
+  const selected = new Set(ids);
+  return servers.filter(({ id }) => selected.has(id));
+}
+
 export type RunPlan = {
   /** Connected servers: the job starts there at once. */
   now: AgentView[];

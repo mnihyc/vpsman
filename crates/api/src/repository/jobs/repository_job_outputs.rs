@@ -1990,7 +1990,7 @@ async fn contiguous_final_job_output_candidate_in_tx(
     }))
 }
 
-async fn terminalize_job_target_from_output_in_tx(
+pub(crate) async fn terminalize_job_target_from_output_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     job_id: Uuid,
     client_id: &str,

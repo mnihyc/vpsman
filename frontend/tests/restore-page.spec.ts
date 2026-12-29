@@ -141,6 +141,47 @@ test("copies a backup, tests it, restores it and takes it back", async ({
   );
 });
 
+test("opening a prepared restore keeps the exact draft when two share a target", async ({
+  page,
+}) => {
+  const mock = await installRestoreMock(page);
+  for (const note of ["First rehearsal", "Second rehearsal"]) {
+    mock.plans.push({
+      actor_id: null,
+      command_scope: "client:" + OTHER,
+      created_at: new Date().toISOString(),
+      destination_root: "/srv/rehearsal",
+      id: crypto.randomUUID(),
+      include_config: false,
+      note,
+      paths: [savedBackup.paths[mock.plans.length]],
+      payload_hash: "0".repeat(64),
+      source_backup_request_id: BACKUP_ID,
+      source_client_id: SOURCE,
+      status: "planned_metadata_only",
+      target_client_id: OTHER,
+    });
+  }
+  await open(page, "#/backups/restore/prepared");
+  await page.getByText("Second rehearsal").click();
+  const sheet = page.getByRole("dialog", { name: /Restore edge-sfo-01/ });
+  await expect(sheet).toContainText("Second rehearsal");
+  await expect(sheet).not.toContainText("First rehearsal");
+  await expect(sheet).toContainText("/srv/rehearsal");
+  await sheet.getByRole("button", { name: "Copy and test" }).click();
+  await fillUnlockDialog(page);
+  await expect.poll(() => mock.jobs.length, COPYING).toBe(1);
+  expect(mock.jobs[0]).toMatchObject({
+    target_client_ids: [OTHER],
+    operation: {
+      dry_run: true,
+      destination_root: "/srv/rehearsal",
+      paths: mock.plans[1].paths,
+    },
+  });
+  expect(mock.linkRequests).toHaveLength(0);
+});
+
 test("moves a backup to a new server and records what it replaces", async ({
   page,
 }) => {
@@ -156,7 +197,7 @@ test("moves a backup to a new server and records what it replaces", async ({
   await sheet
     .getByRole("checkbox", { name: /core-fra-02 .*replaces edge-sfo-01/ })
     .check();
-  await sheet.getByLabel("Note").fill("moved to Frankfurt");
+  await sheet.getByLabel("Note (optional)", { exact: true }).fill("moved to Frankfurt");
   await sheet.getByRole("button", { name: "Restore without a test" }).click();
   await fillUnlockDialog(page);
   const question = page.getByRole("dialog", {

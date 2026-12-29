@@ -5798,8 +5798,17 @@ async fn postgres_alert_configuration_bulk_mutations_are_ordered_and_atomic() {
         "one stale policy must roll back the complete reviewed lifecycle batch"
     );
 
-    let policy_delete = FleetAlertPolicyBulkRequest {
-        action: FleetAlertPolicyBulkAction::Delete,
+    insert_unprocessed_backup_failure_evidence(
+        &db.pool,
+        "bulk-policy-summary-client",
+        "bulk-before-disable",
+    )
+    .await;
+    crate::repository_policy_lifecycle::evaluate_pending_policy_evidence(&db.pool, 100)
+        .await
+        .unwrap();
+    let policy_disable = FleetAlertPolicyBulkRequest {
+        action: FleetAlertPolicyBulkAction::Disable,
         confirmed: true,
         items: policy_enable
             .items
@@ -5808,6 +5817,49 @@ async fn postgres_alert_configuration_bulk_mutations_are_ordered_and_atomic() {
                 id: item.id,
                 reviewed_name: item.reviewed_name.clone(),
                 expected_updated_at: current_policies[&item.id].updated_at.clone(),
+            })
+            .collect(),
+    };
+    let disabled = db
+        .repo
+        .bulk_mutate_fleet_alert_policies(&policy_disable, &operator, true)
+        .await
+        .unwrap();
+    for outcome in &disabled.outcomes {
+        let current = outcome.record.as_ref().unwrap();
+        let old = &current_policies[&current.id].rules[0];
+        assert!(!current.enabled);
+        assert_eq!(current.rules[0].rule_version, old.rule_version + 1);
+        assert_eq!(current.active_warning_count, 0);
+        let resolutions: Vec<(i32, String)> = sqlx::query_as(
+            r#"
+            SELECT episode.policy_rule_version, episode.resolution_reason
+            FROM alert_episodes episode
+            JOIN alert_lifecycle_events event ON event.episode_id=episode.id
+            WHERE episode.policy_rule_id=$1 AND episode.resolved_at IS NOT NULL
+              AND event.edge_kind='alert.resolved'
+            "#,
+        )
+        .bind(old.id)
+        .fetch_all(&db.pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            resolutions,
+            [(old.rule_version, "policy_disabled".to_string())]
+        );
+    }
+
+    let policy_delete = FleetAlertPolicyBulkRequest {
+        action: FleetAlertPolicyBulkAction::Delete,
+        confirmed: true,
+        items: disabled
+            .outcomes
+            .iter()
+            .map(|outcome| FleetAlertPolicyBulkItem {
+                id: outcome.id,
+                reviewed_name: outcome.name.clone(),
+                expected_updated_at: outcome.record.as_ref().unwrap().updated_at.clone(),
             })
             .collect(),
     };
@@ -8489,6 +8541,14 @@ async fn postgres_job_approval_decisions_preserve_the_frozen_dispatch_fence() {
         .await
         .unwrap();
     assert!(db.repo.get_job(interrupted_job_id).await.unwrap().is_none());
+    let (awaiting, _) = db
+        .repo
+        .get_job_approval_request(interrupted_approval.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(awaiting.status, "approved");
+    assert!(!awaiting.job_recorded);
     let Json(recovered) = crate::routes_jobs::approve_job_approval(
         State(state.clone()),
         headers.clone(),
@@ -8505,6 +8565,15 @@ async fn postgres_job_approval_decisions_preserve_the_frozen_dispatch_fence() {
         Some(interrupted_job_id)
     );
     assert!(db.repo.get_job(interrupted_job_id).await.unwrap().is_some());
+    assert!(recovered.approval.job_recorded);
+    let (recorded, _) = db
+        .repo
+        .get_job_approval_request(interrupted_approval.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(recorded.job_recorded);
+    assert_eq!(recorded.decision_reason, awaiting.decision_reason);
     assert_eq!(
         sqlx::query_scalar::<_, i64>(
             "SELECT count(*) FROM audit_logs WHERE action='job.approval_approved' AND target=$1",
@@ -8991,7 +9060,12 @@ async fn postgres_rollout_mutation_responses_are_the_locked_writer_state() {
 
     let resumed = db
         .repo
-        .resume_job_rollout(job_id, &operator, Some("response resume"))
+        .resume_job_rollout(
+            job_id,
+            &operator,
+            paused.review_hash.as_deref().unwrap(),
+            Some("response resume"),
+        )
         .await
         .unwrap();
     let persisted_resumed = sqlx::query_as::<_, (String, Option<String>, String)>(
@@ -9005,29 +9079,35 @@ async fn postgres_rollout_mutation_responses_are_the_locked_writer_state() {
     assert_eq!(resumed.pause_reason, persisted_resumed.1);
     assert_eq!(resumed.updated_at, persisted_resumed.2);
 
-    for iteration in 0..8 {
-        db.repo
-            .resume_job_rollout(job_id, &operator, Some("race reset"))
-            .await
-            .unwrap();
-        let pause_reason = format!("race pause {iteration}");
-        let (paused, resumed) = tokio::time::timeout(Duration::from_secs(10), async {
-            tokio::join!(
-                db.repo
-                    .pause_job_rollout(job_id, &operator, Some(&pause_reason)),
-                db.repo
-                    .resume_job_rollout(job_id, &operator, Some("race resume")),
-            )
-        })
+    // Two tabs may have reviewed the same pause. Exactly one can
+    // release it, even if the operator pauses again in the same batch.
+    let paused_again = db
+        .repo
+        .pause_job_rollout(job_id, &operator, Some("second pause"))
         .await
-        .expect("opposite rollout mutations should not deadlock");
-        let paused = paused.unwrap();
-        let resumed = resumed.unwrap();
-        assert_eq!(paused.status, "paused");
-        assert_eq!(paused.pause_reason.as_deref(), Some(pause_reason.as_str()));
-        assert_eq!(resumed.status, "running");
-        assert!(resumed.pause_reason.is_none());
-    }
+        .unwrap();
+    let old = paused.review_hash.as_deref().unwrap();
+    let current = paused_again.review_hash.as_deref().unwrap();
+    assert_ne!(old, current);
+    assert_eq!(
+        db.repo
+            .resume_job_rollout(job_id, &operator, old, None)
+            .await
+            .unwrap_err()
+            .to_string(),
+        "job_rollout_review_stale"
+    );
+    let (a, b) = tokio::join!(
+        db.repo.resume_job_rollout(job_id, &operator, current, None),
+        db.repo.resume_job_rollout(job_id, &operator, current, None)
+    );
+    assert_ne!(a.is_ok(), b.is_ok());
+    let (Ok(released), Err(stale)) = (if a.is_ok() { (a, b) } else { (b, a) }) else {
+        unreachable!()
+    };
+    assert_eq!(stale.to_string(), "job_rollout_review_stale");
+    assert_eq!(released.status, "running");
+    assert!(released.review_hash.is_none());
 
     db.cleanup().await;
 }
@@ -9105,7 +9185,12 @@ async fn postgres_rollout_releases_reviewed_batches_and_cancel_fences_unreleased
         .all(|claim| claim.job_id != job_id));
 
     db.repo
-        .resume_job_rollout(job_id, &operator, Some("canary reviewed"))
+        .resume_job_rollout(
+            job_id,
+            &operator,
+            after_canary.review_hash.as_deref().unwrap(),
+            Some("canary reviewed"),
+        )
         .await
         .unwrap();
     let first_batch = db.repo.claim_due_job_targets(32, 30, 0).await.unwrap();
@@ -9135,8 +9220,26 @@ async fn postgres_rollout_releases_reviewed_batches_and_cancel_fences_unreleased
     );
     assert_eq!(failure_pause.current_batch, 2);
 
+    assert_eq!(
+        db.repo
+            .resume_job_rollout(
+                job_id,
+                &operator,
+                after_canary.review_hash.as_deref().unwrap(),
+                None
+            )
+            .await
+            .unwrap_err()
+            .to_string(),
+        "job_rollout_review_stale"
+    );
     db.repo
-        .resume_job_rollout(job_id, &operator, Some("failure reviewed"))
+        .resume_job_rollout(
+            job_id,
+            &operator,
+            failure_pause.review_hash.as_deref().unwrap(),
+            Some("failure reviewed"),
+        )
         .await
         .unwrap();
     let final_batch = db.repo.claim_due_job_targets(32, 30, 0).await.unwrap();
@@ -39265,6 +39368,7 @@ async fn postgres_tunnel_plan_bulk_lifecycle_is_ordered_partial_and_set_owned() 
                     enabled: false,
                 },
             ],
+            false,
             &operator,
         )
         .await
@@ -39327,6 +39431,7 @@ async fn postgres_tunnel_plan_bulk_lifecycle_is_ordered_partial_and_set_owned() 
                     enabled: true,
                 },
             ],
+            false,
             &operator,
         )
         .await
@@ -39346,6 +39451,43 @@ async fn postgres_tunnel_plan_bulk_lifecycle_is_ordered_partial_and_set_owned() 
         (false, first.revision + 1)
     );
 
+    // After both endpoints have settled, a stale review must leave the
+    // queue empty. A reviewed reapply must enqueue both without editing the plan.
+    sqlx::query("DELETE FROM client_runtime_config_reconcile_work")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let resend = |revision| TunnelPlanLifecycleUpdate {
+        plan_id: second.id,
+        expected_revision: revision,
+        enabled: true,
+    };
+    let stale = db
+        .repo
+        .set_tunnel_plans_enabled_bulk(&[resend(second.revision + 1)], true, &operator)
+        .await
+        .unwrap();
+    assert!(matches!(
+        stale[0],
+        TunnelPlanLifecycleUpdateResult::Rejected { .. }
+    ));
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM client_runtime_config_reconcile_work")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap(),
+        0
+    );
+    let result = db
+        .repo
+        .set_tunnel_plans_enabled_bulk(&[resend(second.revision)], true, &operator)
+        .await
+        .unwrap();
+    assert!(
+        matches!(&result[0], TunnelPlanLifecycleUpdateResult::Unchanged(plan) if plan.revision == second.revision)
+    );
+    let queued = sqlx::query_scalar::<_, String>("SELECT client_id FROM client_runtime_config_reconcile_work WHERE reason = 'tunnel_plan_reapply' ORDER BY client_id").fetch_all(&db.pool).await.unwrap();
+    assert_eq!(queued, ["client-a", "client-b"]);
     db.cleanup().await;
 }
 
@@ -43943,10 +44085,23 @@ async fn postgres_artifact_cleanup_job_persists_reviewed_artifact_identity() {
         .await
         .unwrap();
 
+    sqlx::query("UPDATE server_artifacts SET created_at='2026-11-28 23:59:59.999999+00' WHERE object_key='job-output/test-reviewed-artifact'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let newer = db
+        .repo
+        .preview_artifact_cleanup(
+            r#"artifact.created_at >= "2026-11-29T00:00:00Z""#,
+            &["job_output".to_string()],
+        )
+        .await
+        .unwrap();
+    assert_eq!(newer.matched_count, 0);
     let preview = db
         .repo
         .preview_artifact_cleanup(
-            r#"artifact.domain = "job_output""#,
+            r#"artifact.domain = "job_output" && artifact.created_at < "2026-11-29T00:00:00Z""#,
             &["job_output".to_string()],
         )
         .await
@@ -44034,6 +44189,86 @@ async fn postgres_artifact_cleanup_job_persists_reviewed_artifact_identity() {
     .await
     .unwrap();
     assert_eq!(reviewed_target_count, 1);
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn postgres_job_recording_allows_liveness_writes_and_retries_only_deadlock_rollback() {
+    let Some(db) = PgReliabilityTestDb::maybe_new().await else {
+        return;
+    };
+    let client_id = "pg-job-recording";
+    let operator = postgres_network_operator(&db.repo).await;
+    insert_client(&db.pool, client_id, Some(Uuid::new_v4())).await;
+    // Fail at the last insert, after the job, target, metrics and audit have
+    // been written. A sequence survives rollback and counts actual attempts.
+    sqlx::raw_sql(
+        r#"
+        CREATE SEQUENCE recording_attempt;
+        CREATE FUNCTION fail_first_recording() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            CASE nextval('recording_attempt')
+                WHEN 1 THEN RAISE EXCEPTION 'rollback' USING ERRCODE = '40P01';
+                WHEN 3 THEN RAISE EXCEPTION 'other failure';
+                ELSE RETURN NEW;
+            END CASE;
+        END
+        $$;
+        CREATE TRIGGER fail_first_recording BEFORE INSERT ON webhook_events
+        FOR EACH ROW WHEN (NEW.kind = 'job.created') EXECUTE FUNCTION fail_first_recording();
+        "#,
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let mut liveness = db.pool.begin().await.unwrap();
+    sqlx::query("UPDATE clients SET last_seen_at=now() WHERE id=$1")
+        .bind(client_id)
+        .execute(&mut *liveness)
+        .await
+        .unwrap();
+    let record = async |job_id| {
+        let request = postgres_approval_job_request(job_id, client_id);
+        db.repo
+            .record_dispatching_job(
+                job_id,
+                &request,
+                "command-hash",
+                "recording-test",
+                &operator,
+                &request.target_client_ids,
+            )
+            .await
+    };
+    let job_id = Uuid::new_v4();
+    let recorded = tokio::time::timeout(Duration::from_secs(5), record(job_id))
+        .await
+        .expect("recording must not wait for a non-key client update")
+        .unwrap();
+    assert_eq!(recorded, job_id);
+    liveness.rollback().await.unwrap();
+    let other_id = Uuid::new_v4();
+    assert!(record(other_id)
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("other failure"));
+    let counts: (i64, i64, i64, i64, i64) = sqlx::query_as(
+        r#"
+        SELECT (SELECT last_value FROM recording_attempt),
+               (SELECT count(*) FROM jobs WHERE id IN ($1, $2)),
+               (SELECT target_queued FROM system_dashboard_target_metrics WHERE client_id=$3),
+               (SELECT count(*) FROM audit_logs WHERE action='job.dispatch_requested'),
+               (SELECT count(*) FROM webhook_events WHERE kind='job.created')
+        "#,
+    )
+    .bind(job_id)
+    .bind(other_id)
+    .bind(client_id)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(counts, (3, 1, 1, 1, 1));
     db.cleanup().await;
 }
 
@@ -44877,6 +45112,18 @@ async fn postgres_command_output_ingest_rejects_late_new_output_after_terminal_t
         received_unix: Some(100),
         output: final_output,
     };
+    let mut oversized = final_event.clone();
+    oversized.output.data = vec![b'x'; vpsman_server_core::STATUS_OUTPUT_MAX_BYTES + 1];
+    let refusal = crate::routes_ingest::ingest_command_output(
+        State(state.clone()),
+        internal_gateway_headers(),
+        Json(oversized),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refusal.status, StatusCode::BAD_REQUEST);
+    assert_eq!(refusal.code, "job_status_output_too_large");
+    assert_eq!(target_status(&db.pool, job_id, client_id).await, "running");
     let _ = crate::routes_ingest::ingest_command_output(
         axum::extract::State(state.clone()),
         internal_gateway_headers(),
@@ -47139,6 +47386,71 @@ async fn postgres_agent_source_disappearance_closes_policy_episode_and_resets_ga
 }
 
 #[tokio::test]
+async fn postgres_invalid_config_template_and_rendered_values_are_request_errors() {
+    let Some(db) = PgReliabilityTestDb::maybe_new().await else {
+        return;
+    };
+    let (_, headers) = postgres_operator_session(&db.repo, "template-editor").await;
+    let state = postgres_app_state(&db);
+    let mut request = UpsertRuntimeConfigPatchGeneratorRequest {
+        id: None,
+        name: "Template validation".into(),
+        category: "update".into(),
+        domain: "agent_update".into(),
+        description: "Test update".into(),
+        field_schema: json!({"fields":{"enabled":{"default":true}}}),
+        raw_generator_body: "[update]\nunmanaged_enabled = ".into(),
+        docs_metadata: json!({}),
+        confirmed: true,
+    };
+    let invalid = crate::routes_inventory::upsert_runtime_config_patch_generator(
+        State(state.clone()),
+        headers.clone(),
+        Json(request.clone()),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(invalid.status, StatusCode::BAD_REQUEST);
+    assert_eq!(invalid.code, "runtime_config_patch_generator_body_invalid");
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM runtime_config_patch_generators WHERE name=$1"
+        )
+        .bind(&request.name)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap(),
+        0
+    );
+    request.raw_generator_body = "[update]\nunmanaged_enabled = {{enabled}}".into();
+    let saved = crate::routes_inventory::upsert_runtime_config_patch_generator(
+        State(state.clone()),
+        headers.clone(),
+        Json(request),
+    )
+    .await
+    .unwrap()
+    .0;
+    let invalid = crate::routes_inventory::render_runtime_config_patch_generator(
+        State(state.clone()),
+        headers,
+        axum::extract::Path(saved.id),
+        Json(crate::model::RenderRuntimeConfigPatchGeneratorRequest {
+            values: json!({"enabled":null}),
+        }),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(invalid.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        invalid.code,
+        "runtime_config_patch_generator_render_invalid"
+    );
+    drop(state);
+    db.cleanup().await;
+}
+
+#[tokio::test]
 async fn postgres_idless_exact_retries_reuse_generator_webhook_and_channel_identity() {
     let Some(db) = PgReliabilityTestDb::maybe_new().await else {
         return;
@@ -48197,10 +48509,23 @@ async fn postgres_terminal_stream_ingest_persists_status_without_redundant_notif
                 },
             },
         };
+        if done {
+            let mut invalid = event.clone();
+            invalid.output.output.data = b"{}".to_vec();
+            let error = crate::routes_ingest::ingest_terminal_output(
+                State(state.clone()),
+                internal_gateway_headers(),
+                Json(invalid),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(error.status, StatusCode::BAD_REQUEST);
+            assert_eq!(error.code, "invalid_terminal_stream_status");
+        }
         let response = crate::routes_ingest::ingest_terminal_output(
             State(state.clone()),
             internal_gateway_headers(),
-            Json(event),
+            Json(event.clone()),
         )
         .await
         .unwrap();
@@ -48237,6 +48562,21 @@ async fn postgres_terminal_stream_ingest_persists_status_without_redundant_notif
             assert!(matches!(notifications.try_recv().unwrap(),
                 WsEvent::JobFinished { job_id: notified_job, .. } if notified_job == job_id
             ));
+            let mut stale = event;
+            stale.output.output.data = serde_json::to_vec(&json!({
+                "type":"terminal_close", "status":"missing", "session_id":session_id
+            }))
+            .unwrap();
+            let conflict = crate::routes_ingest::ingest_terminal_output(
+                State(state.clone()),
+                internal_gateway_headers(),
+                Json(stale),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(conflict.status, StatusCode::CONFLICT);
+            assert_eq!(conflict.code, "job_target_not_active");
+            assert_eq!(job_status(&db.pool, job_id).await, JOB_STATUS_COMPLETED);
         }
         assert!(matches!(
             notifications.try_recv(),
@@ -48244,6 +48584,121 @@ async fn postgres_terminal_stream_ingest_persists_status_without_redundant_notif
         ));
     }
     drop(state);
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn postgres_terminal_cancel_needs_matching_agent_evidence_and_commits_once() {
+    let Some(db) = PgReliabilityTestDb::maybe_new().await else {
+        return;
+    };
+    let client_id = "pg-terminal-cancel";
+    let job_id = Uuid::new_v4();
+    let operator = postgres_network_operator(&db.repo).await;
+    insert_client(&db.pool, client_id, Some(Uuid::new_v4())).await;
+    insert_terminal_reconcile_job(&db.pool, job_id, client_id).await;
+    let session_id: Uuid =
+        sqlx::query_scalar("SELECT (operation->>'session_id')::uuid FROM jobs WHERE id=$1")
+            .bind(job_id)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    upsert_postgres_terminal_session(
+        &db.pool,
+        &terminal_open_session_view(session_id, job_id, client_id),
+    )
+    .await
+    .unwrap();
+    let event = TerminalStreamOutput {
+        job_id,
+        session_id,
+        terminal_seq: None,
+        output_first_seq: Some(1),
+        output_next_seq: 1,
+        output_retained_first_seq: Some(1),
+        output_retained_bytes: 0,
+        output_dropped_bytes: 0,
+        output_dropped_chunks: 0,
+        output_replay_truncated: false,
+        output: CommandOutput {
+            job_id,
+            stream: OutputStream::Status,
+            data: br#"{"type":"command_canceled","operation_type":"terminal","reason":"operator stop"}"#.to_vec(),
+            exit_code: Some(130),
+            done: true,
+        },
+    };
+    assert!(db
+        .repo
+        .record_terminal_stream_status(client_id, &event)
+        .await
+        .is_err());
+    let plan = db
+        .repo
+        .request_job_cancel(job_id, &operator, Some("operator stop"))
+        .await
+        .unwrap();
+    assert_eq!(plan.cancel_targets, [client_id]);
+    db.repo
+        .record_job_target_cancel_result(job_id, client_id, true, true, false, "requested")
+        .await
+        .unwrap();
+    let mut stale = event.clone();
+    stale.session_id = Uuid::new_v4();
+    assert!(db
+        .repo
+        .record_terminal_stream_status(client_id, &stale)
+        .await
+        .is_err());
+    install_terminal_event_rejection_trigger(&db.pool).await;
+    assert!(db
+        .repo
+        .record_terminal_stream_status(client_id, &event)
+        .await
+        .is_err());
+    remove_terminal_event_rejection_trigger(&db.pool).await;
+    assert_eq!(job_status(&db.pool, job_id).await, "running");
+    assert_eq!(
+        db.repo
+            .list_terminal_sessions(1, Some(client_id), Some(session_id))
+            .await
+            .unwrap()[0]
+            .state,
+        "open"
+    );
+    for _ in 0..2 {
+        db.repo
+            .record_terminal_stream_status(client_id, &event)
+            .await
+            .unwrap();
+    }
+    assert_eq!(job_status(&db.pool, job_id).await, JOB_STATUS_CANCELED);
+    assert_eq!(
+        target_status(&db.pool, job_id, client_id).await,
+        TARGET_STATUS_CANCELED
+    );
+    assert_eq!(
+        db.repo
+            .list_terminal_sessions(1, Some(client_id), Some(session_id))
+            .await
+            .unwrap()[0]
+            .state,
+        "closed"
+    );
+    let outputs: Vec<Vec<u8>> =
+        sqlx::query_scalar("SELECT data FROM job_outputs WHERE job_id=$1 AND done")
+            .bind(job_id)
+            .fetch_all(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(outputs, [event.output.data]);
+    let events: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM job_terminal_events WHERE job_id=$1")
+            .bind(job_id)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(events, 2);
     db.cleanup().await;
 }
 

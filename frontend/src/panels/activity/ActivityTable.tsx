@@ -3,17 +3,9 @@ import {
   ConsoleDataGrid,
   type ConsoleDataGridColumn,
 } from "../../components/ConsoleDataGrid";
-import {
-  Button,
-  SearchInput,
-  Select,
-} from "../../ui/controls";
-import { Empty, Status } from "../../ui/display";
-import {
-  formatClock,
-  formatFullTime,
-  getPreferredTimeZone,
-} from "../../utils";
+import { Button, SearchInput, Select } from "../../ui/controls";
+import { Empty, Status, useCopy } from "../../ui/display";
+import { formatClock, formatFullTime, getPreferredTimeZone } from "../../utils";
 import {
   calendarDay,
   dayLabel,
@@ -51,6 +43,16 @@ export function ActivityTable({
   title: string;
   toolbar: ReactNode;
 }) {
+  const [, copy] = useCopy();
+  const hashes = (rows: ActivityEntry[]) => [
+    ...new Set(
+      rows.flatMap((entry) =>
+        entry.audits.flatMap((audit) =>
+          audit.command_hash ? [audit.command_hash] : [],
+        ),
+      ),
+    ),
+  ];
   const timeZone = getPreferredTimeZone();
   const today = calendarDay(new Date().toISOString(), timeZone);
   const groupBy = useCallback(
@@ -68,6 +70,23 @@ export function ActivityTable({
   return (
     <>
       <ConsoleDataGrid
+        actions={[
+          {
+            label: "Copy event IDs",
+            onSelect: (rows) =>
+              void copy(
+                rows
+                  .flatMap((entry) => entry.audits.map((audit) => audit.id))
+                  .join("\n"),
+              ),
+          },
+          {
+            label: "Copy command hashes",
+            disabled: (rows) => !hashes(rows).length,
+            description: () => "Distinct hashes from the selected entries",
+            onSelect: (rows) => void copy(hashes(rows).join("\n")),
+          },
+        ]}
         columns={COLUMNS}
         empty={loading ? undefined : empty}
         fill
@@ -239,9 +258,7 @@ export function NothingFound({
           {onReset && <Button onClick={onReset}>Clear filters</Button>}
         </>
       }
-      title={
-        hiddenSteps > 0 ? "Only background steps found" : "Nothing found"
-      }
+      title={hiddenSteps > 0 ? "Only background steps found" : "Nothing found"}
     >
       {hiddenSteps > 0
         ? `${hiddenSteps} ${hiddenSteps === 1 ? "is" : "are"} hidden, such as parts of file transfers.`

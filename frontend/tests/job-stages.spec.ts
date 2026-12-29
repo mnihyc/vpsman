@@ -3,6 +3,7 @@ import { unlockPrivilegeFromTop } from "./support/consoleNavigation";
 import {
   answerWith,
   chooseServers,
+  goTo,
   openAt,
   openReview,
   submittedJobs,
@@ -75,7 +76,9 @@ test("a job in stages starts with one server and goes on when told to", async ({
   await expect(stages(page)).toContainText("Look at it, then continue.");
   await stages(page).getByRole("button", { name: "Continue" }).click();
   const question = page.getByRole("dialog", { name: "Continue with stage 1?" });
-  await expect(question).toContainText("Everything so far has succeeded.");
+  await expect(question).toContainText(
+    "No failures have been reported so far.",
+  );
   await question
     .getByRole("button", { name: "Continue on 1 server" })
     .dblclick({ delay: 50 });
@@ -83,7 +86,11 @@ test("a job in stages starts with one server and goes on when told to", async ({
   expect(await decisions(page)).toEqual([
     expect.objectContaining({
       action: "resume",
-      body: { confirmed: true, reason: "operator_reviewed_stage" },
+      body: {
+        confirmed: true,
+        reason: "operator_reviewed_stage",
+        review_hash: "canary-pause",
+      },
     }),
   ]);
 
@@ -155,4 +162,124 @@ test("a refused decision stays where it was made", async ({ page }) => {
   await expect(stages(page)).toContainText(
     "went on after this stage was reviewed",
   );
+});
+
+test("the detail page finds a pause outside the recent rollout list", async ({
+  page,
+}) => {
+  await openAt(page, "#/settings/preferences");
+  await answerWith(
+    page,
+    { method: "GET", path: /\/job-rollouts$/, times: 4 },
+    { status: 200, body: [] },
+  );
+  await goTo(page, "#/job/" + WAITING_JOB_ID);
+  await expect(
+    stages(page).getByRole("button", { name: "Continue" }),
+  ).toBeEnabled();
+});
+
+async function reviewStagedRepeat(page: Page) {
+  const id = "55555555-aaaa-4bbb-8ccc-dddddddddddd";
+  const now = new Date().toISOString();
+  const job = {
+    actor_id: null,
+    id,
+    command_type: "agent_update_check",
+    completed_at: now,
+    created_at: now,
+    max_timeout_secs: 300,
+    payload_hash: "1".repeat(64),
+    privileged: true,
+    status: "completed",
+    target_count: 3,
+  };
+  const operation = {
+    type: "agent_update_check",
+    version_url: "https://example.test/manifest.json",
+    activate: true,
+    restart_agent: true,
+  };
+  const targets = ["agent-sfo-01", "agent-fra-02", "agent-nyc-03"].map(
+    (client_id, batch_index) => ({
+      job_id: id,
+      batch_index,
+      client_id,
+      status: "completed",
+      started_at: now,
+      completed_at: now,
+      exit_code: 0,
+      message: "completed",
+    }),
+  );
+  const rollout = {
+    review_hash: null,
+    job_id: id,
+    batch_delay_secs: 30,
+    batch_size: 1,
+    canary_client_ids: [targets[0].client_id],
+    completed_at: now,
+    created_at: now,
+    current_batch: 2,
+    failure_baseline: 0,
+    max_failures: 1,
+    next_batch_at: now,
+    pause_after_canary: true,
+    pause_reason: null,
+    status: "completed",
+    targets,
+    total_batches: 3,
+    updated_at: now,
+  };
+  await openAt(page, "#/job/" + id, {
+    jobsOverride: [job],
+    jobRolloutsOverride: [rollout],
+    jobTargetsOverride: { [id]: targets },
+    jobRequestsOverride: { [id]: { operation } },
+  });
+  await unlockPrivilegeFromTop(page);
+
+  await expect(stages(page)).toBeVisible();
+  await page.getByRole("button", { name: "Run again", exact: true }).click();
+  const review = page.getByRole("dialog");
+  await expect(review).toContainText("Stages");
+  return { review, id };
+}
+
+test("a repeat can drop the rollout without changing the selected servers", async ({
+  page,
+}) => {
+  const { review } = await reviewStagedRepeat(page);
+  await review.getByRole("button", { name: "Run all at once instead" }).click();
+  await expect(
+    review.getByRole("button", { name: "Run all at once instead" }),
+  ).toHaveCount(0);
+  await review
+    .getByRole("button", { name: "Update the agent on 3 servers" })
+    .click();
+  await expect.poll(() => submittedJobs(page)).toHaveLength(1);
+  const [sent] = await submittedJobs(page);
+  expect(sent.rollout).toBeNull();
+  expect([...sent.target_client_ids!].sort()).toEqual([
+    "agent-fra-02",
+    "agent-nyc-03",
+    "agent-sfo-01",
+  ]);
+});
+
+test("repeating a staged update keeps the canary, pause and failure policy", async ({
+  page,
+}) => {
+  const { review, id } = await reviewStagedRepeat(page);
+  await review
+    .getByRole("button", { name: "Update the agent on 3 servers" })
+    .click();
+  await expect(page).not.toHaveURL(new RegExp(id));
+  expect((await submittedJobs(page))[0].rollout).toEqual({
+    batch_delay_secs: 30,
+    batch_size: 1,
+    canary_client_ids: ["agent-sfo-01"],
+    max_failures: 1,
+    pause_after_canary: true,
+  });
 });

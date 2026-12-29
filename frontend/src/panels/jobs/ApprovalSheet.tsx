@@ -44,10 +44,12 @@ export function ApprovalSheet({
   const [deciding, setDeciding] = useState<"approve" | "reject" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const pending = approval.status === "pending";
+  const retry =
+    approval.status === "approved" && approval.job_recorded === false;
   const look = approvalStatusLook(approval.status);
 
   async function decide(decision: "approve" | "reject") {
-    const reason = note.trim() || null;
+    const reason = retry ? null : note.trim() || null;
     if (decision === "reject" && !reason) {
       setNoteMissing(true);
       return;
@@ -66,12 +68,18 @@ export function ApprovalSheet({
               reason,
             });
       toast({
-        title: decision === "approve" ? "Approved" : "Rejected",
+        title: retry
+          ? "Job submitted"
+          : decision === "approve"
+            ? "Approved"
+            : "Rejected",
         tone: "info",
       });
       onClose();
       if (job) openJob(job.job_id);
     } catch (failure) {
+      // A decision can commit even when dispatch fails or its reply is lost.
+      await dashboard.loadJobApprovals().catch(() => undefined);
       setError(errorText(failure));
       setDeciding(null);
     }
@@ -81,23 +89,25 @@ export function ApprovalSheet({
     <Sheet
       closeDisabled={deciding !== null}
       footer={
-        pending &&
+        (pending || retry) &&
         permissions.runJobs && (
           <>
-            <Button
-              busy={deciding === "reject"}
-              disabled={deciding !== null}
-              onClick={() => void once(() => decide("reject"))}
-            >
-              Reject
-            </Button>
+            {pending && (
+              <Button
+                busy={deciding === "reject"}
+                disabled={deciding !== null}
+                onClick={() => void once(() => decide("reject"))}
+              >
+                Reject
+              </Button>
+            )}
             <Button
               busy={deciding === "approve"}
               disabled={deciding !== null}
               onClick={() => void once(() => decide("approve"))}
               variant={approval.destructive ? "danger" : "primary"}
             >
-              Approve and run
+              {retry ? "Retry dispatch" : "Approve and run"}
             </Button>
           </>
         )
@@ -115,13 +125,19 @@ export function ApprovalSheet({
               label: "Status",
               value: <Status tone={look.tone}>{look.label}</Status>,
             },
-            { label: "Servers", value: <ApprovalServers approval={approval} /> },
+            {
+              label: "Servers",
+              value: <ApprovalServers approval={approval} />,
+            },
             {
               label: "Asked by",
               value: `${approval.requester_username} (${approval.requester_role})`,
             },
             { label: "Asked", value: <Time value={approval.requested_at} /> },
-            { label: "Why", value: approval.request_reason ?? "No reason given" },
+            {
+              label: "Why",
+              value: approval.request_reason ?? "No reason given",
+            },
             { label: "Risk", value: sentence(approval.risk) },
             {
               label: "Time limit",
@@ -141,14 +157,18 @@ export function ApprovalSheet({
                 label: "Note",
                 value: approval.decision_reason,
               },
-            approval.status === "approved" && {
-              label: "Job",
-              value: (
-                <Button onClick={() => openJob(approval.job_id)} variant="link">
-                  Open the job
-                </Button>
-              ),
-            },
+            approval.status === "approved" &&
+              !retry && {
+                label: "Job",
+                value: (
+                  <Button
+                    onClick={() => openJob(approval.job_id)}
+                    variant="link"
+                  >
+                    Open the job
+                  </Button>
+                ),
+              },
           ]}
         />
         <SubmittedRequest
@@ -217,8 +237,19 @@ export function ApprovalSheet({
             />
           </Field>
         )}
+        {retry && (
+          <Notice tone="warn" title="Approved, awaiting dispatch">
+            No job has been recorded for this approval. Retrying uses the same
+            request and job ID. The decision stays on record.
+          </Notice>
+        )}
         {error && (
-          <Notice tone="bad" title="The decision was not recorded">
+          <Notice
+            tone="bad"
+            title={
+              retry ? "Dispatch failed" : "The request could not be confirmed"
+            }
+          >
             {error}
           </Notice>
         )}

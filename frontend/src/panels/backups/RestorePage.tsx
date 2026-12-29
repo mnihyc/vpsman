@@ -8,7 +8,7 @@ import {
 } from "../../console/navigation";
 import { useBackupRows } from "../../hooks/useBackupRows";
 import { Segmented } from "../../ui/controls";
-import { Empty } from "../../ui/display";
+import { Empty, Notice } from "../../ui/display";
 import { PageSummary } from "../../ui/page";
 import "../../ui/pages/automation.css";
 import "../../ui/pages/backups.css";
@@ -44,7 +44,12 @@ export function RestorePage() {
     route.item === "recent" || route.item === "prepared"
       ? route.item
       : "backups";
-  const backupId = view === "backups" ? route.item : null;
+  const preparedId = view === "prepared" ? route.tab : null;
+  const prepared = preparedId
+    ? restorePlans.find((plan) => plan.id === preparedId)
+    : undefined;
+  const backupId =
+    view === "backups" ? route.item : prepared?.source_backup_request_id;
   const show = (next: View) =>
     go("Backups", "restore", { item: next === "backups" ? null : next });
   const views: Array<{ count?: number; label: string; value: View }> = [
@@ -82,7 +87,15 @@ export function RestorePage() {
           what="backups"
         >
           {view === "prepared" ? (
-            <PreparedRestores toolbar={toolbar} />
+            <>
+              {preparedId && !prepared && available && (
+                <Notice tone="warn">
+                  This restore plan is not in the current list. Choose another
+                  plan.
+                </Notice>
+              )}
+              <PreparedRestores toolbar={toolbar} />
+            </>
           ) : (
             <ConsoleDataGrid
               columns={columns}
@@ -116,8 +129,9 @@ export function RestorePage() {
           {backupId && (
             <RestoreSheet
               backupId={backupId}
-              onClose={() => show("backups")}
-              serverId={route.tab}
+              onClose={() => show(view)}
+              prepared={prepared}
+              serverId={prepared?.target_client_id ?? route.tab}
             />
           )}
         </LoadProblem>

@@ -1,3 +1,4 @@
+import { automaticJobTimeout } from "../jobMaxTimeout";
 import { agentDisplayState, type ServerStateKey } from "../agentDisplayState";
 import type { FrozenJob } from "../frozenJob";
 import {
@@ -140,7 +141,7 @@ export function agentOrder(
     destructive: true,
     force_unprivileged: false,
     job_id: crypto.randomUUID(),
-    max_timeout_secs: AGENT_ORDER_TIMEOUT_SECS,
+    max_timeout_secs: automaticJobTimeout(AGENT_ORDER_TIMEOUT_SECS),
     operation,
     privileged: true,
     selector_expression: selectorNote(

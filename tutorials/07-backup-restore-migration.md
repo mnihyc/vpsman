@@ -290,7 +290,15 @@ cargo run -p vpsctl -- restore-run \
 
 ## Roll Back A Restore
 
-Use retained successful restore status output to build the rollback command:
+The rehearsal reports the number of matching files. **Undo restore** and
+`restore-rollback` support at most 64 files per restore. Split larger restores
+into smaller scopes first if you need automatic rollback. A failed post-restore
+command still allows rollback of the files it wrote.
+
+Keep all status rows for the restore job. A large report has numbered
+`restore_report_part` rows followed by a summary with `report_parts` and
+`report_bytes`. The console and CLI check the complete list before undoing
+anything. To undo a restore, run
 
 ```sh
 cargo run -p vpsctl -- restore-rollback \
@@ -355,8 +363,16 @@ server-side state intact while replacing the VPS.
    file to the VPS and tests it there without writing anything. **Restore**
    writes it into `/var/lib/vpsman/restores/<backup>/<vps>` after one more
    question. Nothing in use is overwritten: compare, and move what you need.
-   **Undo restore** puts the files back, also when the command that ran
-   afterwards has failed.
+   **Undo restore** puts up to 64 files back, even when the command that ran
+   afterwards failed.
+
+To plan without copying data, choose the original or another VPS, expand
+**Save draft**, and add an optional note. **Save restore draft** records
+only the plan. Reopen that exact plan from **Restore > Prepared**. Recording
+a replacement is a separate decision. Console drafts use a separate folder.
+A plan created by another client may target a custom folder or original paths.
+Inspect the destination and file list before restoring. Files already at those
+paths may be replaced.
 
 For a rebuilt VPS choose **Another server** there and tick that it replaces the
 old one; the restore then runs as `migration-run`. **Record this without

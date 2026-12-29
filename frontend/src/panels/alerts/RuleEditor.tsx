@@ -5,7 +5,7 @@ import { ConfirmationPrompt } from "../../components/ConfirmationPrompt";
 import { ServerPicker } from "../../components/ServerPicker";
 import type { FleetAlertPolicyRecord } from "../../types";
 import { Button, Checkbox, Field, TextArea, TextInput } from "../../ui/controls";
-import { Empty, LoadingRows, Notice } from "../../ui/display";
+import { Empty, LoadingRows } from "../../ui/display";
 import { Sheet } from "../../ui/overlays";
 import { Disclosure, ListRow } from "../../ui/page";
 import { focusFirstMistake } from "../../ui/firstMistake";
@@ -52,8 +52,7 @@ type EditorProps = {
   onSaved: (rule: FleetAlertPolicyRecord) => void;
 };
 
-/** "turn-off" and "turn-on" are "edit" with the switch already moved. */
-export type RuleEditorMode = "copy" | "edit" | "new" | "turn-off" | "turn-on";
+export type RuleEditorMode = "copy" | "edit" | "new";
 
 /** Creates, copies or changes a rule in a sheet over the list. */
 export function RuleEditor({
@@ -76,9 +75,6 @@ export function RuleEditor({
         copyOf={mode === "copy" ? (opened.current ?? null) : null}
         rule={
           mode === "copy" || mode === "new" ? null : (opened.current ?? null)
-        }
-        switchTo={
-          mode === "turn-on" ? true : mode === "turn-off" ? false : null
         }
       />
     );
@@ -107,12 +103,9 @@ function RuleForm({
   onClose,
   onSaved,
   rule,
-  switchTo,
 }: EditorProps & {
   copyOf: FleetAlertPolicyRecord | null;
   rule: FleetAlertPolicyRecord | null;
-  /** Opened to turn the rule on or off; the person still saves it. */
-  switchTo: boolean | null;
 }) {
   const { dashboard } = useConsole();
   const mayDiscard = useDiscardQuestion();
@@ -130,10 +123,9 @@ function RuleForm({
         ? duplicateDraft(copyOf, otherNames)
         : null,
   );
-  const [draft, setDraft] = useState<RuleDraft>(() => {
-    const first = start ?? newRuleDraft([newCheck("cpu")]);
-    return { ...first, enabled: switchTo ?? first.enabled };
-  });
+  const [draft, setDraft] = useState<RuleDraft>(
+    () => start ?? newRuleDraft([newCheck("cpu")]),
+  );
   const [attempted, setAttempted] = useState(false);
   const [openKey, setOpenKey] = useState<string | null>(null);
   const form = useRef<HTMLFormElement>(null);
@@ -281,13 +273,6 @@ function RuleForm({
         >
           {changedMeanwhile && (
             <ChangedMeanwhile noun="rule" onLoad={() => loadTheirs(stored)} />
-          )}
-          {draft.enabled === switchTo && start.enabled !== switchTo && (
-            <Notice tone="info">
-              {switchTo
-                ? "This rule is still off. Save it to turn it on."
-                : "This rule is still on. Save it to turn it off."}
-            </Notice>
           )}
           <Field error={shown.problems.name} label="Name">
             <TextInput

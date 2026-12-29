@@ -44,7 +44,10 @@ export function jobStages(rollout: JobRolloutRecord): JobStage[] {
 /** Failures since the last time somebody looked and continued. */
 export function newFailures(rollout: JobRolloutRecord): number {
   const all = rollout.targets.filter(
-    ({ status }) => targetIsFinal(status) && status !== "completed",
+    ({ status, batch_index }) =>
+      batch_index <= rollout.current_batch &&
+      targetIsFinal(status) &&
+      status !== "completed",
   ).length;
   return Math.max(0, all - rollout.failure_baseline);
 }
@@ -104,10 +107,12 @@ export function stagePosition(rollout: JobRolloutRecord): string {
   return `stage ${Math.min(rollout.current_batch, numbered)} of ${numbered}`;
 }
 
-/** How many servers get the command when the job continues. */
-export function stageSize(rollout: JobRolloutRecord): number {
+/** Only queued targets wait for Continue. Dispatched work can already retry. */
+export function queuedInCurrentStage(rollout: JobRolloutRecord): number {
   return rollout.targets.filter(
-    (target) => target.batch_index === rollout.current_batch,
+    (target) =>
+      target.batch_index === rollout.current_batch &&
+      target.status === "queued",
   ).length;
 }
 

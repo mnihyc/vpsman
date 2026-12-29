@@ -242,10 +242,12 @@ export function useServerSettings(clientId: string, onSaved: () => void) {
         privilege_assertion: privilegeAssertion,
         reason: note.trim() || null,
       });
-      if (again) {
+      if (again && !response.sync.length) {
+        // Saving the same document wakes the reconciler. It can reuse
+        // earlier evidence when the server already has this content.
         toast({
-          detail: "This usually takes less than a minute.",
-          title: `Settings of ${name(clientId)} are sent again`,
+          detail: "Check the server status for confirmation.",
+          title: `Requested another settings check for ${name(clientId)}`,
         });
       } else announce(response);
       if (!mounted.current) return;
@@ -271,7 +273,7 @@ export function useServerSettings(clientId: string, onSaved: () => void) {
     const server = name(clientId);
     if (changes.length === 0 && !recovery_sync_required) {
       toast({
-        detail: "The server already runs these values, so nothing is sent.",
+        detail: "The effective settings are unchanged.",
         title: `Settings of ${server} saved`,
       });
       return;

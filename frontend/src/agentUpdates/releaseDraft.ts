@@ -1,7 +1,4 @@
-import type {
-  CreateAgentUpdateReleaseRequest,
-  SuiteConfigResponse,
-} from "../types";
+import type { CreateAgentUpdateReleaseRequest } from "../types";
 
 /** The form that registers an agent build. Every field is text as typed. */
 export type ReleaseDraft = {
@@ -128,19 +125,11 @@ export function releaseRequest(
  * Whether servers may install a build that is not registered, in one
  * sentence. Only what the control plane says is stated, never a guess.
  */
-export function registrationRule({
-  admin,
-  config,
-  error,
-}: {
-  admin: boolean;
-  config: SuiteConfigResponse | null;
-  error: string | null;
-}): string | null {
-  if (!admin) {
-    return "Only an admin can see whether other builds are allowed";
-  }
-  switch (config?.effective_require_registered_agent_updates) {
+export function registrationRule(
+  required: boolean | null | undefined,
+  error: string | null,
+): string | null {
+  switch (required) {
     case true:
       return "Servers may only install these";
     case false:

@@ -275,6 +275,11 @@ fn equality_inequality_and_aliases_match_inventory_fields() {
 fn membership_lists_and_regex_values_match() {
     let context = vps();
     assert!(matches("status in [stale, online]", &context));
+    assert!(matches("vps.id in [/^edge-01$/, /^edge-02$/]", &context));
+    assert!(!matches("vps.id in [/^EDGE-01$/]", &context));
+    let dotted = ExpressionContext::for_vps(VpsMetadata::new("edge.01", "Edge", "online", vec![]));
+    assert!(matches(r"vps.id in [/^edge\.01$/]", &dotted));
+    assert!(!matches(r"vps.id in [/^edge\.01$/]", &context));
     assert!(matches(r#"vps.tag in ["edge", /^pr/]"#, &context));
     assert!(matches("vps.tag not in [/^test-.*/]", &context));
     assert!(!matches("vps.tag not in [/^prod$/]", &context));

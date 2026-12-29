@@ -21,7 +21,7 @@ commands=(
   agent-identity-upsert client-key-revocations client-key-revoke key-lifecycle-report compose-secrets
   summary agents fleet-alerts fleet-alert-export fleet-alert-states fleet-alert-state-update vps-rules alert-policies alert-policy fleet-alert-notification-channels fleet-alert-notification-channel-upsert fleet-alert-notifications fleet-alert-notification-dispatch fleet-alert-notification-process gateway-sessions telemetry-rollups telemetry-network-rates telemetry-tunnels tags tag-create agent-tag
   config-presets config-preset-create config-preset-clone config-preset-preview config-preset-update config-preset-delete config-sources config-source-set config-source-reset config-render
-  jobs job-rollouts job-rollout job-rollout-pause job-rollout-resume job-cancel schedules schedule-create schedule-update schedule-enable schedule-disable schedule-defer schedule-apply-now schedule-delete job-create job-shell
+  jobs job-rollouts job-rollout job-rollout-pause job-rollout-resume job-cancel schedules schedule-create schedule-update schedule-refresh-targets schedule-enable schedule-disable schedule-defer schedule-apply-now schedule-delete job-create job-shell
   terminal-open terminal-input terminal-poll terminal-resize terminal-close terminal-sessions terminal-replay terminal-follow
   file-pull file-push file-transfer-upload file-transfer-download file-transfers file-transfer-handoff file-transfer-sources file-transfer-source-upload file-transfer-source-download user-sessions config-patch agent-update agent-update-check agent-update-activate agent-update-rollback agent-update-release-record agent-update-release-latest agent-update-releases
   host-process-refresh host-processes host-service-refresh host-services host-service-logs host-service-action host-storage-refresh host-storage os-update-check os-update-refresh os-update-plans os-update-plan os-update-apply process-start process-stop process-restart process-status process-logs process-supervisor-inventory
@@ -76,7 +76,7 @@ workflow_for_command() {
     jobs|job-rollouts|job-rollout|job-rollout-pause|job-rollout-resume|job-cancel|job-create|job-shell|job-targets|job-target-status-download|job-outputs|job-follow|job-output-download|server-jobs|server-job-cancel|artifact-cleanup-preview|artifact-cleanup-create)
       printf 'job_dispatch_and_history\n'
       ;;
-    schedules|schedule-create|schedule-update|schedule-enable|schedule-disable|schedule-defer|schedule-apply-now|schedule-delete)
+    schedules|schedule-create|schedule-update|schedule-refresh-targets|schedule-enable|schedule-disable|schedule-defer|schedule-apply-now|schedule-delete)
       printf 'schedule_lifecycle\n'
       ;;
     terminal-open|terminal-input|terminal-poll|terminal-resize|terminal-close|terminal-sessions|terminal-replay|terminal-follow)
@@ -118,6 +118,8 @@ for expected in "operators" "operator-create" "operator-update" "operator-disabl
   fi
 done
 
+rollout_resume_help="$("$bin" job-rollout-resume --help)"
+[[ "$rollout_resume_help" == *"--review-hash"* ]] || smoke_fail "job-rollout-resume help missing --review-hash"
 file_transfer_upload_help="$("$bin" file-transfer-upload --help)"
 [[ "$file_transfer_upload_help" == *"--source-artifact-id"* ]] || smoke_fail "file-transfer-upload help missing --source-artifact-id"
 backup_policy_upsert_help="$("$bin" backup-policy-upsert --help)"

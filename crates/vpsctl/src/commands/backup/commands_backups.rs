@@ -185,6 +185,9 @@ struct RestoreStatusRecord {
     #[serde(rename = "type")]
     record_type: String,
     rollback_available: bool,
+    restored_count: Option<usize>,
+    status: Option<String>,
+    #[serde(default)]
     restored_files: Vec<RestoredFileRecord>,
 }
 
@@ -1371,28 +1374,68 @@ fn restore_rollback_operation_from_outputs(
     let output = outputs
         .iter()
         .find(|output| {
-            output.client_id == target_client_id
-                && output.stream == "status"
-                && output.done
-                && output.exit_code == Some(0)
+            output.client_id == target_client_id && output.stream == "status" && output.done
         })
         .context("restore status output was not found for target client")?;
-    let status_bytes = BASE64
-        .decode(&output.data_base64)
-        .context("restore status output is not base64")?;
-    let status = serde_json::from_slice::<RestoreStatusRecord>(&status_bytes)
+    let mut bytes = BASE64.decode(&output.data_base64)?;
+    let summary: serde_json::Value = serde_json::from_slice(&bytes)?;
+    if let Some(count) = summary.get("report_parts") {
+        let mut parts = std::collections::BTreeMap::new();
+        for row in outputs
+            .iter()
+            .filter(|row| row.client_id == target_client_id && row.stream == "status" && !row.done)
+        {
+            let part: serde_json::Value =
+                serde_json::from_slice(&BASE64.decode(&row.data_base64)?)?;
+            if part["type"] != "restore_report_part" {
+                continue;
+            }
+            let index = part["index"]
+                .as_u64()
+                .context("missing restore part number")?;
+            let data = BASE64.decode(part["data"].as_str().context("missing restore part")?)?;
+            ensure!(
+                parts.insert(index, data).is_none(),
+                "duplicate restore part"
+            );
+        }
+        ensure!(
+            count.as_u64() == Some(parts.len() as u64),
+            "incomplete restore report"
+        );
+        bytes.clear();
+        for (i, (index, data)) in parts.into_iter().enumerate() {
+            ensure!(index == i as u64, "missing restore part");
+            bytes.extend_from_slice(&data);
+        }
+        ensure!(
+            summary["report_bytes"].as_u64() == Some(bytes.len() as u64),
+            "incomplete restore report"
+        );
+    }
+    let status = serde_json::from_slice::<RestoreStatusRecord>(&bytes)
         .context("restore status output is not valid restore JSON")?;
-    anyhow::ensure!(
-        status.record_type == "restore",
-        "job output is not a restore status"
+    ensure!(
+        status.record_type == "restore"
+            && (output.exit_code == Some(0)
+                || status.status.as_deref() == Some("post_restore_failed")),
+        "job output is not a completed restore"
     );
-    anyhow::ensure!(
+    ensure!(
+        status.restored_files.len() <= vpsman_common::MAX_RESTORE_ROLLBACK_FILES,
+        "rollback is limited to {} files",
+        vpsman_common::MAX_RESTORE_ROLLBACK_FILES
+    );
+    ensure!(
         status.rollback_available,
         "restore status does not allow rollback"
     );
-    anyhow::ensure!(
-        !status.restored_files.is_empty(),
-        "restore status has no restored files"
+    ensure!(
+        !status.restored_files.is_empty()
+            && status
+                .restored_count
+                .is_none_or(|n| n == status.restored_files.len()),
+        "restore status has no complete file list"
     );
     let restored_files = status
         .restored_files

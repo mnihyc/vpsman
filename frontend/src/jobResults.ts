@@ -50,15 +50,11 @@ export function groupResults(
       offline: isOffline(target.client_id),
     });
     const reason = targetReason(target);
-    // The same error is one problem, whatever else each server wrote. Output
-    // can still grow until a server is done, so only then it counts.
+    // An error line helps explain a failure, but cannot prove two results
+    // are equal. Keep the comparison identity whenever it is available.
     const error = errors.get(target.client_id);
-    const output: ComparedOutput | undefined = error
-      ? { digest: error, preview: error }
-      : targetIsFinal(target.status)
-        ? compared?.get(target.client_id)
-        : undefined;
-    const key = [look.label, reason ?? "", output?.digest ?? ""].join("|");
+    const output = targetIsFinal(target.status) ? compared?.get(target.client_id) : undefined;
+    const key = JSON.stringify([target.status, look.label, target.exit_code, reason, output?.digest ?? error]);
     const group = groups.get(key);
     if (group) {
       group.clientIds.push(target.client_id);
@@ -67,7 +63,7 @@ export function groupResults(
         clientIds: [target.client_id],
         key,
         look,
-        preview: output?.preview ?? null,
+        preview: error ?? output?.preview ?? null,
         reason,
       });
     }
@@ -81,20 +77,17 @@ export function groupResults(
 }
 
 /**
- * The control plane's comparison as something to group by. Structured results
- * that all differ, such as one JSON record per server, are not told apart:
- * a group for each of them would say nothing.
+ * Preserve each distinct result, including structured output with a single
+ * member. Previews only describe a result, never determine its identity.
  */
 export function comparedOutputs(
   comparison: JobOutputComparisonRecord | null,
 ): Map<string, ComparedOutput> {
   const compared = new Map<string, ComparedOutput>();
   for (const group of comparison?.groups ?? []) {
-    const structured = /^\s*[[{]/.test(group.preview);
-    if (structured && group.target_count === 1) continue;
     // Large output was compared by its hash; there is no text to show then.
     const hashed = group.output_compare_basis === "binary_metadata";
-    const preview = structured || hashed ? null : previewLine(group.preview);
+    const preview = hashed ? null : previewLine(group.preview);
     for (const clientId of group.client_ids) {
       compared.set(clientId, { digest: group.output_digest_hex, preview });
     }

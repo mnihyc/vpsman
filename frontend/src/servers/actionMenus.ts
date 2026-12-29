@@ -1,10 +1,10 @@
 import { useMemo, useRef } from "react";
-import { updateAgentsRun } from "../agentUpdates/agentBuilds";
 import type { ConsoleDataGridAction } from "../components/ConsoleDataGrid";
 import { useConsole } from "../console/ConsoleContext";
 import { useNavigation } from "../console/navigation";
 import { openChangeFlow } from "../panels/config/changeFlowStart";
-import { selectorExpressionForClientIds } from "../searchExpression";
+import { quoteSelectorValue } from "../searchExpression";
+import { exactServerExpression } from "../serverChoice";
 import { handServersTo } from "../serverHandover";
 import type { AgentView } from "../types";
 import { toast } from "../ui/display";
@@ -99,6 +99,11 @@ export function useSelectionActions({
         label: "Copy as filter",
         onSelect: (rows) => copyText(expressionOf(rows), "Filter copied"),
       },
+      {
+        label: "Copy tag query",
+        onSelect: (rows) => copyTagQuery(rows),
+        disabled: (rows) => rows.every((row) => !row.server.tags.length),
+      },
       ...lifecycle,
     ];
   }, [
@@ -155,6 +160,11 @@ export function useRowActions(dialogs: OneServerDialogs): Action[] {
         label: "Copy name",
         onSelect: ([row]) => copyText(row.server.display_name, "Name copied"),
         separatorBefore: true,
+      },
+      {
+        label: "Copy tag query",
+        onSelect: copyTagQuery,
+        disabled: ([row]) => !row.server.tags.length,
       },
       { label: "Copy ID", onSelect: ([row]) => copyText(row.id, "ID copied") },
       {
@@ -238,7 +248,7 @@ function useSharedActions(
   const { openRun } = useConsole();
   const { go } = useNavigation();
   const { runReason, writeReason } = useServerAccess();
-  const { backUp, start } = useServerActions();
+  const { backUp, start, updateAgents } = useServerActions();
   const deleted = useRef(onDeleted);
   deleted.current = onDeleted;
   return useMemo(() => {
@@ -290,7 +300,11 @@ function useSharedActions(
       run: {
         ...permitted(runReason),
         label: "Run command",
-        onSelect: (rows) => openRun({ selectorExpression: expressionOf(rows) }),
+        onSelect: (rows) =>
+          openRun({
+            selectorExpression: expressionOf(rows),
+            fixedClientIds: rows.map((row) => row.id),
+          }),
       },
       share: {
         label: "Share…",
@@ -302,10 +316,19 @@ function useSharedActions(
       updateAgents: {
         ...permitted(runReason),
         label: several ? "Update agents…" : "Update agent…",
-        onSelect: (rows) => openRun(updateAgentsRun(rows.map(serverOf))),
+        onSelect: (rows) => updateAgents(rows.map(serverOf)),
       },
     };
-  }, [backUp, go, openRun, runReason, several, start, writeReason]);
+  }, [
+    backUp,
+    go,
+    openRun,
+    runReason,
+    several,
+    start,
+    updateAgents,
+    writeReason,
+  ]);
 }
 
 function permitted(reason: string | null): Partial<Action> {
@@ -323,8 +346,16 @@ function serverOf(row: ServerRow): AgentView {
   return row.server;
 }
 
+function copyTagQuery(rows: readonly ServerRow[]) {
+  const tags = [...new Set(rows.flatMap((row) => row.server.tags))];
+  return copyText(
+    tags.map((tag) => `tag:${quoteSelectorValue(tag)}`).join(" || "),
+    "Tag query copied",
+  );
+}
+
 function expressionOf(rows: readonly ServerRow[]): string {
-  return selectorExpressionForClientIds(rows.map((row) => row.id));
+  return exactServerExpression(rows.map((row) => row.id));
 }
 
 function copy(values: string[], one: string, many: string): void {

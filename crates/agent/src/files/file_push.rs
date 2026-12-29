@@ -448,8 +448,7 @@ fn write_file_push_blocking(
     ownership_plan: &OwnershipPlan,
 ) -> Result<FilePushCommit> {
     let parent = safe_fs::resolve_parent(destination)?;
-    let (mut temp_file, temp_name) =
-        safe_fs::create_private_temp_file(parent.dir(), parent.name(), "upload")?;
+    let (mut temp_file, temp_name) = safe_fs::create_private_temp_file(parent.dir(), "upload")?;
     let result = (|| -> Result<FilePushCommit> {
         temp_file.write_all(data).with_context(|| {
             format!(
@@ -897,8 +896,7 @@ fn read_private_file_no_symlink(path: &Path) -> Result<Vec<u8>> {
 
 fn write_private_file_no_replace(path: &Path, data: &[u8]) -> Result<()> {
     let parent = safe_fs::resolve_parent(path)?;
-    let (mut temp_file, temp_name) =
-        safe_fs::create_private_temp_file(parent.dir(), parent.name(), "metadata")?;
+    let (mut temp_file, temp_name) = safe_fs::create_private_temp_file(parent.dir(), "metadata")?;
     let result = (|| -> Result<()> {
         temp_file
             .write_all(data)

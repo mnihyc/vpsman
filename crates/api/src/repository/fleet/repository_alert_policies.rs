@@ -3261,6 +3261,19 @@ impl Repository {
                         .fetch_one(&mut *tx)
                         .await?;
 
+                    // Episodes and their resolution events belong to the generation
+                    // that triggered them, including evidence drained above.
+                    resolve_policy_alerts_for_rules_in_tx(
+                        &mut tx,
+                        &rule_ids,
+                        if enabled {
+                            "policy_changed"
+                        } else {
+                            "policy_disabled"
+                        },
+                    )
+                    .await?;
+
                     let group_updates = sqlx::query(
                         r#"
                         UPDATE policy_groups
@@ -3328,16 +3341,6 @@ impl Repository {
                         "fleet_alert_policy_bulk_snapshot_stale"
                     );
 
-                    resolve_policy_alerts_for_rules_in_tx(
-                        &mut tx,
-                        &rule_ids,
-                        if enabled {
-                            "policy_changed"
-                        } else {
-                            "policy_disabled"
-                        },
-                    )
-                    .await?;
                     if !rule_ids.is_empty() {
                         sqlx::query(
                             "DELETE FROM alert_policy_evaluation_states WHERE policy_rule_id=ANY($1::uuid[])",

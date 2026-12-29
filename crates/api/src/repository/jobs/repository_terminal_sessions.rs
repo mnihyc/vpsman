@@ -64,6 +64,8 @@ fn terminal_session_state_for_terminal_status(status: &str) -> (&'static str, &'
 
 #[derive(Debug)]
 struct LockedPostgresTerminalJob {
+    session_id: Option<String>,
+    cancel_requested: bool,
     target_status: String,
     target_completed_at: Option<String>,
     exit_code: Option<i32>,
@@ -81,6 +83,7 @@ async fn lock_postgres_terminal_job_in_tx(
         r#"
         SELECT
             status,
+            cancel_requested_at IS NOT NULL AS cancel_requested,
             completed_at::text AS completed_at,
             exit_code,
             result_received_at::text AS result_received_at
@@ -96,7 +99,7 @@ async fn lock_postgres_terminal_job_in_tx(
     .context("terminal_open_target_not_found")?;
     let job_row = sqlx::query(
         r#"
-        SELECT status, completed_at::text AS completed_at
+        SELECT status, completed_at::text AS completed_at, operation->>'session_id' AS session_id
         FROM jobs
         WHERE id = $1 AND command_type = 'terminal_open'
         FOR NO KEY UPDATE
@@ -107,6 +110,8 @@ async fn lock_postgres_terminal_job_in_tx(
     .await?
     .context("terminal_open_job_not_found")?;
     Ok(LockedPostgresTerminalJob {
+        session_id: job_row.try_get("session_id")?,
+        cancel_requested: target_row.try_get("cancel_requested")?,
         target_status: target_row.try_get("status")?,
         target_completed_at: target_row.try_get("completed_at")?,
         exit_code: target_row.try_get("exit_code")?,
@@ -114,6 +119,78 @@ async fn lock_postgres_terminal_job_in_tx(
         job_status: job_row.try_get("status")?,
         job_completed_at: job_row.try_get("completed_at")?,
     })
+}
+
+// A PTY outlives the sequenced command that opened it. Its reliable final
+// stream event carries the agent's cancellation result without a job-output
+// sequence. Append it under the same target lock as other final outputs.
+async fn record_terminal_cancellation(
+    pool: &PgPool,
+    client_id: &str,
+    event: &TerminalStreamOutput,
+) -> Result<()> {
+    let job_id = event.job_id;
+    let output = &event.output;
+    anyhow::ensure!(
+        output.done && output.data.len() <= vpsman_server_core::STATUS_OUTPUT_MAX_BYTES,
+        "invalid_terminal_stream_status"
+    );
+    let mut tx = pool.begin().await?;
+    let locked = lock_postgres_terminal_job_in_tx(&mut tx, job_id, client_id).await?;
+    anyhow::ensure!(
+        locked.session_id.as_deref() == Some(&event.session_id.to_string())
+            && locked.cancel_requested,
+        "terminal_session_job_conflict"
+    );
+    if locked.target_completed_at.is_some() || locked.job_completed_at.is_some() {
+        let identical: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM job_outputs WHERE job_id=$1 AND client_id=$2
+                AND done AND stream='status' AND data=$3 AND exit_code IS NOT DISTINCT FROM $4)",
+        )
+        .bind(job_id)
+        .bind(client_id)
+        .bind(&output.data)
+        .bind(output.exit_code)
+        .fetch_one(&mut *tx)
+        .await?;
+        anyhow::ensure!(
+            locked.target_status == "canceled" && identical,
+            "terminal_open_target_terminal_state_conflict"
+        );
+        tx.commit().await?;
+        return Ok(());
+    }
+    let seq = crate::repository_jobs::append_final_status_in_tx(
+        &mut tx,
+        job_id,
+        client_id,
+        &output.data,
+        output.exit_code,
+    )
+    .await?;
+    let outcome =
+        crate::job_traffic_import::target_outcome_from_done_output(job_id, output, now_rfc3339());
+    sqlx::query(
+        "UPDATE terminal_sessions SET state='closed', last_status='closed', last_event='terminal_close',
+            close_reason='command_canceled', observed_at=now()
+         WHERE client_id=$1 AND session_id=$2 AND job_id=$3 AND state IN ('opening', 'open')",
+    )
+    .bind(client_id)
+    .bind(event.session_id)
+    .bind(job_id)
+    .execute(&mut *tx)
+    .await?;
+    crate::repository_job_outputs::terminalize_job_target_from_output_in_tx(
+        &mut tx,
+        job_id,
+        client_id,
+        seq,
+        &outcome,
+        JobOutputWriteResult::Inserted,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 fn postgres_terminal_reconcile_disposition(
@@ -798,6 +875,10 @@ impl Repository {
         client_id: &str,
         event: &TerminalStreamOutput,
     ) -> Result<()> {
+        if crate::routes_jobs::output_indicates_canceled(&event.output) {
+            let Self::Postgres(pool) = self;
+            return record_terminal_cancellation(pool, client_id, event).await;
+        }
         let envelope_session_id = event.session_id;
         if self
             .terminal_job_command_type(event.job_id)
@@ -817,7 +898,10 @@ impl Repository {
             anyhow::bail!("invalid_terminal_stream_status");
         };
         anyhow::ensure!(
-            event.session_id == envelope_session_id && event.session_id != Uuid::nil(),
+            event.session_id == envelope_session_id
+                && event.session_id != Uuid::nil()
+                && event.state != "unknown"
+                && vpsman_common::terminal_session_statuses().contains(&event.status.as_str()),
             "invalid_terminal_stream_status"
         );
         let job_id = event.job_id;

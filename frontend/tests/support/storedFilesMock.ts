@@ -42,7 +42,7 @@ function storedFiles(): StoredFile[] {
     const id = `5700f11e-0000-4000-8000-${String(index).padStart(12, "0")}`;
     return {
       client: "agent-sfo-01",
-      created_at: databaseTime(created),
+      created_at: created,
       domain,
       id,
       object: `${domain.replaceAll("_", "-")}/${id}`,
@@ -116,8 +116,6 @@ export async function installStoredFilesMock(page: Page) {
     if (parsed.error) {
       throw new Refused(400, "artifact_cleanup_expression_invalid");
     }
-    // The control plane cannot order the time of a file, see databaseTime.
-    if (/artifact\.created_at\s*[<>]/.test(expression)) return [];
     const wanted = domains.flatMap((domain) => DOMAINS[domain]);
     return files.filter(
       (file) =>

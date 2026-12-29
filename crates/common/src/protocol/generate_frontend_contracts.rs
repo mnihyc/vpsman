@@ -121,6 +121,11 @@ fn main() -> io::Result<()> {
     )?;
     writeln!(
         output,
+        "export const MAX_RESTORE_ROLLBACK_FILES = {} as const;",
+        vpsman_common::MAX_RESTORE_ROLLBACK_FILES
+    )?;
+    writeln!(
+        output,
         "export const ALERT_EVENT_ARGV_MAX_ELEMENTS = {} as const;",
         ALERT_EVENT_ARGV_MAX_ELEMENTS
     )?;

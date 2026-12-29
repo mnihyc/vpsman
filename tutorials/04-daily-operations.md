@@ -41,11 +41,25 @@ that list is sent as `target_client_ids`. In the CLI, preview/confirmation
 performs the same freeze. The API stores the selector for audit but dispatches
 only the fixed target list it receives.
 
+Fresh jobs start **All at once**. For a canary, choose **Run > Options >
+In stages** and set the first server, pause, batch size, delay and failure
+allowance. **Run > Files > Order** offers the same choice for writes sent
+as a single job. A speed limit or a file over 8 MiB uses multiple jobs and
+cannot follow a rollout. If you already selected stages, change the file or
+speed limit, or choose **Use all at once**.
+
+A row selection keeps the exact server IDs. A typed selector such as
+`id:edge-a` matches IDs regardless of case. In **Servers**, **Share** uses
+all the current filter and search matches across pages. For a subset, select
+the rows and use the selection toolbar. **Copy tag query** copies a filter
+that other servers can match later.
+
 Schedules also store a fixed target snapshot. Tag changes may show schedules
 that involve the edited VPSs, but this is a maintenance notification, not a
 warning that schedule targets changed automatically. Use **Update servers** in
 the list of schedules when the saved snapshot should be replaced by the
-selector's current resolution.
+selector's current resolution. **Copy fixed target IDs** gives you the
+actual saved targets even when the filter now matches different servers.
 
 For a fleet-wide check, open **Settings > Maintenance > Saved server lists**. It
 lists every schedule (including backup plans), Ping target and active shared page
@@ -86,7 +100,17 @@ In the browser, **Jobs** lists every job. A job's page groups its servers by how
 they ended and by what they wrote, failures first with the error line they
 reported, and shows the output of the selected server. **Run again on … failed**
 repeats the job on those servers only, after the usual review. It does not have
-to wait for servers that are still at work.
+to wait for servers that are still at work. A repeat keeps compatible
+stages. Choose **Run all at once instead** in its review to remove them.
+
+Use **Compare results** to see groups, exit codes, failure reasons and
+completion times together. Search the previews or choose **Load all inline
+output** to search the returned text. Large stored files stay on the
+individual results. **Jobs > Artifacts** brings together saved files,
+backups and agent builds. **Activity > Sessions** links each terminal
+to its opening job, retained output and any matching recent login evidence
+your account can read. In Activity you can copy the selected event IDs or
+command hashes.
 
 **Download all** saves the whole job as one archive. The menu beside it has the
 parts:
@@ -356,13 +380,21 @@ cargo run -p vpsctl -- file-transfer-handoff \
 ```
 
 In the browser, uploads and downloads start under **Remote > Files** and go on
-in the background; **Remote > Transfers** lists them with their progress. A
-transfer in parts can be stopped and continued as long as the browser tab stays
-open. One that was interrupted earlier offers **Start over**, because the resume
-token never leaves the browser that made it. **Save** fetches a finished download
-again without asking the server. Select several to save them together; each gets
-the server and the session in its name. Files above 128 MiB are written straight
-to disk where the browser supports it.
+in the background. **Remote > Transfers** shows progress. A transfer in
+parts can be stopped and continued within its tab. **Save** fetches a
+finished download again from the control plane. When you select several,
+each file name includes the server and session. Files above 128 MiB
+require a browser that can stream to disk.
+
+For recovery after closing the tab, start with **Advanced transfer**, supply
+your own resume token and keep it with the session ID. The console keeps the
+token in memory only. Use **Resume transfer** on the interrupted row with
+that token and the same settings. For an upload, select the original file.
+Multiple servers can resume at their own offsets or require one common
+position. For a download, choose the saved beginning of the file and a
+separate destination. The complete file is verified before it is saved.
+Without a local prefix the download starts at byte zero. If you no longer
+have the token, choose **Start over**.
 
 Completed download sessions remain visible after history retention, but
 handoff is actionable only when `handoff_evidence_status` is

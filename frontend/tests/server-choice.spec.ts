@@ -55,7 +55,7 @@ const CHOICES: Array<[name: string, value: ServerChoice, expression: string]> = 
   [
     "all but one",
     choice({ all: true, except: ["v-2"] }),
-    "id:* && !(id:v-2)",
+    "id:* && !(vps.id in [/^v-2$/])",
   ],
   ["one tag", choice({ tags: ["web"] }), "tag:web"],
   [
@@ -66,17 +66,17 @@ const CHOICES: Array<[name: string, value: ServerChoice, expression: string]> = 
   [
     "both tags and one more server",
     choice({ match: "all", servers: ["v-2"], tags: ["provider:hetzner", "web"] }),
-    "(provider:hetzner && tag:web) || id:v-2",
+    "(provider:hetzner && tag:web) || vps.id in [/^v-2$/]",
   ],
   [
     "tags without two of their servers",
     choice({ except: ["v-1", "v-3"], tags: ["web", "db"] }),
-    "(tag:web || tag:db) && !(id:v-1 || id:v-3)",
+    "(tag:web || tag:db) && !(vps.id in [/^v-1$/, /^v-3$/])",
   ],
   [
     "names that need quotes",
     choice({ servers: ["edge one"], tags: ["role:a b"] }),
-    'tag:"role:a b" || id:"edge one"',
+    'tag:"role:a b" || vps.id in [/^edge one$/]',
   ],
 ];
 

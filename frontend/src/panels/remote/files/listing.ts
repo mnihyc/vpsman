@@ -2,13 +2,12 @@ import type { FileBrowserEntry, FileListStatus } from "../../../fileBrowser";
 import { parentPath } from "./paths";
 
 /**
- * The agent answers a listing with one status message, and the control plane
- * drops status messages above 32 KiB, so a large folder would never arrive.
+ * The agent answers a listing with one status message limited to 32 KiB.
  * Folders are read in pages that stay well below that. An entry takes 200 to
  * 330 bytes, which makes 75 entries at most about 25 KiB.
  */
 export const LISTING_PAGE = 75;
-/** After a page that never arrived: names there may be extremely long. */
+/** A smaller first page for folders with long names. */
 export const CAREFUL_LISTING_PAGE = 20;
 const PAGE_TARGET_BYTES = 24 * 1024;
 /** Loaded without being asked. Anything beyond comes with "Load more". */
@@ -67,7 +66,7 @@ export function hasMoreEntries(listing: FolderListing): boolean {
   );
 }
 
-/** The pages for the next step, sized so that none can exceed the limit. */
+/** Estimate page sizes from the entries already seen. A later page may still need splitting. */
 export function followingPages(
   listing: FolderListing,
   step = LISTING_STEP,

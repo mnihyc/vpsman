@@ -87,8 +87,8 @@ export function ServerSettingsReview({
             !preview.recovery_sync_required && (
               <Notice tone="info">
                 {again
-                  ? "Nothing changes. The control plane sends what is saved once more."
-                  : "The server already runs these values. Only what is saved changes, nothing is sent."}
+                  ? "The control plane checks the saved settings again and retries any failed delivery."
+                  : "Only the saved document changes. The effective settings stay the same."}
               </Notice>
             )
           )}

@@ -131,6 +131,7 @@ pub(super) async fn update_reviewed_adapter(
             .target_client_ids
             .into_iter()
             .map(|client_id| RuntimeConfigDispatchView {
+                desired_revision: None,
                 client_id,
                 status: "queued".to_string(),
                 job_id: None,

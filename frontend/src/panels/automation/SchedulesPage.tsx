@@ -149,6 +149,11 @@ export function SchedulesPage() {
         void copy(chosen.map((schedule) => schedule.id).join("\n")),
     },
     {
+      label: "Copy fixed target IDs",
+      disabled: (rows) => rows.every((row) => !row.target_client_ids.length),
+      onSelect: (rows) => void copy([...new Set(rows.flatMap((row) => row.target_client_ids))].join("\n")),
+    },
+    {
       label: "Copy server filters",
       onSelect: (chosen) =>
         void copy(

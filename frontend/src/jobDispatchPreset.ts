@@ -1,3 +1,4 @@
+import type { Stages } from "./runRequest";
 import type { JobOperation } from "./types";
 
 export const DEFAULT_UPDATE_VERSION_URL =
@@ -11,6 +12,7 @@ export type JobDispatchPreset = {
   /** A saved command. Its operation, servers and time limit are used. */
   commandTemplateId?: string;
   maxTimeoutSecs?: number;
+  suggestedLimit?: boolean;
   /** Opens "Command" instead of the kind that was used last. */
   mode?: "shell";
   /** An operation to show, ready to change. */
@@ -20,6 +22,8 @@ export type JobDispatchPreset = {
   selectorExpression?: string;
   /** Starts with "In stages" switched on. */
   stages?: boolean;
+  stageOptions?: Stages;
+  fixedClientIds?: readonly string[];
 };
 
 export type JobDispatchPresetInput = Omit<JobDispatchPreset, "requestId">;

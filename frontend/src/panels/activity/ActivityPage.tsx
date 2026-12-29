@@ -21,6 +21,7 @@ import {
   type ActivityEntry,
   type ActivityFilters,
 } from "./activityLog";
+import { SessionEvidence } from "./SessionEvidence";
 import { ActivitySheet } from "./ActivitySheet";
 import {
   ActivityQuestion,
@@ -34,6 +35,7 @@ import { useListedEntries } from "./useListedEntries";
 /** Who did what, newest first. */
 export function ActivityPage() {
   const { operator } = useConsole().dashboard;
+  const {route} = useNavigation();
   if (operator && !hasPermission(operator.scopes, "audit:read")) {
     return (
       <Empty title="Your account cannot open the activity log">
@@ -41,7 +43,7 @@ export function ActivityPage() {
       </Empty>
     );
   }
-  return <ActivityLog />;
+  return route.tab === "sessions" ? <SessionEvidence /> : <ActivityLog />;
 }
 
 function ActivityLog() {
@@ -119,6 +121,7 @@ function ActivityLog() {
           }`}
       </PageSummary>
       <PageActions>
+        <Button onClick={() => setTab("sessions")}>Sessions</Button>
         <Menu
           header={
             hidden > 0 &&

@@ -1,7 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
+import { parseServerChoice } from "../src/serverChoice";
 import { DEFAULT_UPDATE_VERSION_URL } from "../src/jobDispatchPreset";
 import type { AgentView, MonitoringCardView } from "../src/types";
 import { problemsAtRest } from "./support/accessHelpers";
+import { fillUnlockDialog } from "./support/consoleNavigation";
 import { manyServers, measuredCard } from "./support/serverFixtures";
 import {
   chooseForSelection,
@@ -574,17 +576,19 @@ test.describe("what can be done from the list", () => {
     await expect(page.locator("main")).toContainText("edge-sfo-01");
   });
 
-  test("updating agents opens a run that is filled in, and changes nothing yet", async ({
+  test("updating a server asks here and canceling leaves the selection alone", async ({
     page,
   }) => {
     await openConsole(page, "#/servers");
     await selectServers(page, [FRA]);
     await chooseForSelection(page, "Update agent…");
-    await expect(page).toHaveURL(/#\/run/);
-    await expect(page.locator("main")).toContainText("core-fra-02");
-    await expect(
-      page.locator(`input[value="${DEFAULT_UPDATE_VERSION_URL}"]`),
-    ).toBeVisible();
+    await fillUnlockDialog(page);
+    const dialog = page.getByRole("dialog", { name: "Update the agent on 1 server?" });
+    await expect(dialog).toContainText("core-fra-02");
+    await expect(dialog).toContainText(DEFAULT_UPDATE_VERSION_URL);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(page).toHaveURL(/#\/servers$/);
+    await expect(serverRow(page, FRA).getByRole("checkbox").first()).toBeChecked();
     expect(await sent(page, "jobs")).toHaveLength(0);
   });
 
@@ -622,10 +626,12 @@ test.describe("what can be done from the list", () => {
     expect((await copied()).split("\n").sort()).toEqual([FRA, SFO]);
     await chooseForSelection(page, "Copy as filter");
     await expect(page.getByText("Filter copied")).toBeVisible();
-    expect((await copied()).split(" || ").sort()).toEqual([
-      `id:${FRA}`,
-      `id:${SFO}`,
-    ]);
+    expect(parseServerChoice(await copied())?.servers.sort()).toEqual([FRA, SFO]);
+    await chooseForSelection(page, "Copy tag query");
+    await expect(page.getByText("Tag query copied")).toBeVisible();
+    const tags = (await copied()).split(" || ");
+    expect(tags).toEqual(expect.arrayContaining(["tag:country:US", "tag:country:DE"]));
+    expect(tags.filter(tag => tag === "tag:provider:alpha")).toHaveLength(1);
     await chooseForSelection(page, "Copy IP addresses");
     await expect(page.getByText("2 IP addresses copied")).toBeVisible();
     expect((await copied()).split("\n").sort()).toEqual([

@@ -13,6 +13,7 @@ import { Button, Segmented } from "../../../ui/controls";
 import { Empty, Status, Time } from "../../../ui/display";
 import { PageActions, PageFill, PageSummary } from "../../../ui/page";
 import { LOOK_ONLY, remotePermissionsOf, serverAccess } from "../access";
+import { useRemoteBackground } from "../background";
 import { parentPath } from "../files/paths";
 import { ToolNotice } from "../ToolNotices";
 import { counted } from "../text";
@@ -25,6 +26,7 @@ import {
   type TransferRow,
   type TransferStage,
 } from "./transferRows";
+import { AdvancedTransfer } from "./AdvancedTransfer";
 import { UploadSheet, type UploadStart } from "./UploadSheet";
 import { useRowActions } from "./useRowActions";
 import { useSaveTransfers } from "./useSaveTransfers";
@@ -44,12 +46,19 @@ export function TransfersPage() {
   const { byId, name } = useServers();
   const formatBytes = useByteCountFormatter();
   const local = useLocalTransfers(null);
+  const { transfers } = useRemoteBackground();
   const { fileTransfers, loadFileTransfers, operator } = dashboard;
   const loadError = dashboard.jobSourcesError(SOURCE);
   const permissions = useMemo(() => remotePermissionsOf(operator), [operator]);
   const [now, setNow] = useState(Date.now);
+  const [advanced, setAdvanced] = useState<TransferRow | "new" | null>(null);
   const [uploading, setUploading] = useState<UploadStart | null>(null);
+  const selectedFile = route.tab?.startsWith("saved:") ? route.tab.slice(6) : null;
   const [showSaved, setShowSaved] = useState(false);
+  function closeSaved() {
+    if (selectedFile) setTab(null, { replace: true });
+    setShowSaved(false);
+  }
   const saving = useSaveTransfers();
 
   const rows = useMemo(() => {
@@ -118,7 +127,7 @@ export function TransfersPage() {
       name(row.clientId),
       permissions,
     );
-  const { menu, problem, clearProblem, quick } = useRowActions({
+  const { menu: basic, problem, clearProblem, quick } = useRowActions({
     accessOf,
     onSave: (row) => void saving.save([row]),
     onUploadAgain: (row) =>
@@ -132,6 +141,17 @@ export function TransfersPage() {
     stageOf,
   });
 
+  const menu: ConsoleDataGridAction<TransferRow>[] = [
+    ...basic,
+    {
+      hidden: ([row]) => !row?.record || stageOf(row) !== "broken" ||
+        (!!row.local && !transfers.canRetrySettings(row.sessionId)),
+      label: "Resume transfer",
+      disabled: ([row]) => !!accessOf(row).blocked,
+      description: ([row]) => accessOf(row).blocked ?? "Use your original file and resume token",
+      onSelect: ([row]) => setAdvanced(row),
+    },
+  ];
   const columns: ConsoleDataGridColumn<TransferRow>[] = [
     {
       cell: (row) => {
@@ -260,6 +280,9 @@ export function TransfersPage() {
           .join(", ")}
       </PageSummary>
       <PageActions>
+        <Button disabledReason={!permissions.operate && LOOK_ONLY} onClick={() => setAdvanced("new")}>
+          Advanced transfer
+        </Button>
         <Button icon={Archive} onClick={() => setShowSaved(true)} variant="quiet">
           Saved files
         </Button>
@@ -403,13 +426,15 @@ export function TransfersPage() {
         truncatedStatus={`The newest ${fileTransfers.length} transfers`}
       />
       <SavedFilesSheet
-        onClose={() => setShowSaved(false)}
+        selectedId={selectedFile}
+        onClose={closeSaved}
         onUpload={(file) => {
-          setShowSaved(false);
+          closeSaved();
           setUploading({ clientId: null, files: [file], folder: null });
         }}
-        open={showSaved}
+        open={showSaved || !!selectedFile}
       />
+      {advanced && <AdvancedTransfer row={advanced === "new" ? null : advanced} onClose={() => setAdvanced(null)} />}
       <UploadSheet onClose={() => setUploading(null)} start={uploading} />
     </PageFill>
   );

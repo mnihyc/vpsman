@@ -78,8 +78,8 @@ export function useJobDetail(jobId: string): JobDetail {
   }, []);
   /** Whether the job runs in stages; null until that is known. */
   const staged = useRef<boolean | null>(null);
-  const isListed = useRef(false);
-  isListed.current = listed !== null;
+  const listedJob = useRef(listed);
+  listedJob.current = listed;
 
   const reads = useRef(new LatestReadConsumer<void>());
   const refresh = useCallback(() => {
@@ -88,9 +88,15 @@ export function useJobDetail(jobId: string): JobDetail {
       if (!mounted.current) return;
       const api = calls.current;
       const [jobRead, targetRead, rolloutRead] = await Promise.allSettled([
-        isListed.current ? Promise.resolve(null) : api.loadJob(jobId),
+        // The list follows socket events. An interrupted connection may
+        // have missed the last event even if the row is still in the list.
+        jobIsFinal(listedJob.current?.status)
+          ? Promise.resolve(null)
+          : api.loadJob(jobId),
         api.loadJobTargets(jobId),
-        staged.current ? api.loadJobRollout(jobId) : Promise.resolve(null),
+        staged.current === true
+          ? api.loadJobRollout(jobId)
+          : Promise.resolve(null),
       ]);
       if (!mounted.current) return;
       if (jobRead.status === "fulfilled") {
@@ -106,28 +112,32 @@ export function useJobDetail(jobId: string): JobDetail {
       } else {
         setRefreshError(errorText(targetRead.reason));
       }
-      if (rolloutRead.status === "fulfilled" && rolloutRead.value) {
+      if (rolloutRead.status === "rejected") {
+        setRefreshError(errorText(rolloutRead.reason));
+      } else if (staged.current === true) {
         setRollout(rolloutRead.value);
       }
       if (staged.current !== null || targetRead.status === "rejected") return;
-      // Stages need two servers. For those the list tells, because asking for
-      // the stages of a job that has none is an error.
+      // Rollouts are fixed at creation. Only a specific absence is definitive,
+      // since the recent rollout list is bounded.
       if (targetRead.value.length < 2) {
         staged.current = false;
         return;
       }
       try {
-        const found = (await api.loadJobRollouts()).find(
-          (rollout) => rollout.job_id === jobId,
-        );
-        staged.current = found !== undefined;
-        if (found && mounted.current) setRollout(found);
-      } catch {
-        // Still unknown, so the next refresh asks again.
+        const found = await api.loadJobRollout(jobId);
+        if (!mounted.current) return;
+        staged.current = found !== null;
+        setRollout(found);
+      } catch (failure) {
+        if (mounted.current) setRefreshError(errorText(failure));
       }
     });
   }, [jobId]);
-  useEffect(refresh, [refresh]);
+  // Reconcile on return even if the outage was shorter than a poll interval.
+  useEffect(() => {
+    if (documentVisible) refresh();
+  }, [documentVisible, refresh, wsState]);
 
   // Live events name the jobs that changed; each one is acted on once.
   const seen = useRef(jobDetailsInvalidation?.generation ?? 0);
@@ -141,7 +151,8 @@ export function useJobDetail(jobId: string): JobDetail {
   const stagesRunning = rollout !== null && !stagesEnded(rollout);
   const poll =
     documentVisible &&
-    (stagesRunning || (!final && wsState !== "connected"));
+    (stagesRunning ||
+      (!final && (wsState !== "connected" || !!jobError || !!refreshError)));
   useEffect(() => {
     if (!poll) return undefined;
     const timer = window.setInterval(refresh, POLL_MS);

@@ -363,11 +363,12 @@ test("the age is asked in a way the control plane can answer", async ({
   const asked = watchFiles(page);
   await openConsoleAt(page, FILES);
   await ask(page).click();
-  // A comparison of the time itself matches nothing there, see fileCleanup.ts.
   await expect(
     page.getByRole("heading", { name: "4 files would be deleted" }),
   ).toBeVisible();
-  expect(asked[0].body?.expression).not.toMatch(/created_at\s*[<>]/);
+  expect(asked[0].body?.expression).toMatch(
+    /artifact\.created_at < "\d{4}-\d{2}-\d{2}T00:00:00Z"/,
+  );
   await page.getByLabel("Older than, in days").fill("1000");
   await ask(page).click();
   await expect(page.getByText("No file matches")).toBeVisible();

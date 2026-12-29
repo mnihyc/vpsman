@@ -14,7 +14,7 @@ type Row = { link: MigrationLinkRecord | null; plan: RestorePlanRecord };
 
 /**
  * Restores somebody has written down, and servers that were replaced. Opening
- * one continues where it was left: same backup, same server.
+ * one continues the selected plan, including its destination and scope.
  */
 export function PreparedRestores({ toolbar }: { toolbar: ReactNode }) {
   const { migrationLinks, restorePlans } = useConsole().dashboard;
@@ -27,13 +27,9 @@ export function PreparedRestores({ toolbar }: { toolbar: ReactNode }) {
     link: links.get(plan.id) ?? null,
     plan,
   }));
-  const address = ({ plan }: Row) => ({
-    item: plan.source_backup_request_id,
-    tab:
-      plan.target_client_id === plan.source_client_id
-        ? null
-        : plan.target_client_id,
-  });
+  // Multiple drafts can share a backup and destination. Each plan has
+  // its own paths, note and optional migration link.
+  const address = ({ plan }: Row) => ({ item: "prepared", tab: plan.id });
   return (
     <ConsoleDataGrid
       columns={columns(name)}
@@ -95,7 +91,8 @@ function columns(
       header: "Note",
       id: "note",
       minSize: 120,
-      searchValue: ({ link, plan }) => `${link?.note ?? ""} ${plan.note ?? ""}`,
+      searchValue: ({ link, plan }) =>
+        `${plan.id} ${link?.note ?? ""} ${plan.note ?? ""}`,
       size: 220,
       width: "grow",
     },

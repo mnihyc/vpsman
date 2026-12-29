@@ -5,6 +5,7 @@ import { quoteSelectorValue, tokenizeSearchExpression } from "../../searchExpres
 export type JobView =
   | "all"
   | "approvals"
+  | "artifacts"
   | "failed"
   | "mine"
   | "running"
@@ -14,6 +15,7 @@ export type JobView =
 const VIEWS: readonly JobView[] = [
   "all",
   "approvals",
+  "artifacts",
   "failed",
   "mine",
   "running",
@@ -42,6 +44,7 @@ export function viewCondition(
     case "staged":
       return jobIdCondition(staged);
     case "all":
+    case "artifacts":
     case "approvals":
       return null;
   }

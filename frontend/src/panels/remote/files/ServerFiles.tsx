@@ -11,7 +11,7 @@ import { useConfirm } from "../../../console/confirm";
 import { useConsole } from "../../../console/ConsoleContext";
 import { useNavigation, useUnsavedGuard } from "../../../console/navigation";
 import type { FileBrowserEntry } from "../../../fileBrowser";
-import { selectorExpressionForClientIds } from "../../../searchExpression";
+import { exactServerExpression } from "../../../serverChoice";
 import { Button, Switch } from "../../../ui/controls";
 import { Empty, LoadingRows, toast } from "../../../ui/display";
 import { PageFill } from "../../../ui/page";
@@ -240,7 +240,7 @@ export function ServerFiles({ clientId }: { clientId: string }) {
   function onManyServers(entry: FileBrowserEntry) {
     requestManyFiles(
       { action: "fetch", path: entry.path },
-      selectorExpressionForClientIds([clientId]),
+      exactServerExpression([clientId]),
     );
     go("Remote Operations", "bulk_files");
   }

@@ -119,7 +119,7 @@ export function useTunnelActions({
             ? `${plans.length === 1 ? both(plans[0]) : "Both servers of each tunnel"} get the settings now.${routed ? " Its routing cost has to be confirmed again before it can change." : ""}`
             : `${plans.length === 1 ? `The tunnel is removed from ${both(plans[0])}` : "The tunnels are removed from their servers"} and traffic through ${plans.length === 1 ? "it" : "them"} stops. The settings stay saved here.${routed ? " The routing cost that is set now stays in the routing daemon." : ""}`,
         run: async () => {
-          const response = await dashboard.setTunnelPlanEnabled(targets, enabled);
+          const response = await dashboard.setTunnelPlanEnabled(targets, enabled, again);
           const refused = response.outcomes.filter(
             (outcome) => outcome.status === "rejected",
           );
@@ -130,7 +130,7 @@ export function useTunnelActions({
             setReport(null);
             toast({
               title: again
-                ? `${what} sent again`
+                ? `${what} queued for another attempt`
                 : `${what} turned ${enabled ? "on" : "off"}`,
             });
             return;

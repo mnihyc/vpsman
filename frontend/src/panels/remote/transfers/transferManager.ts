@@ -30,9 +30,11 @@ import {
 /**
  * All uploads and downloads this browser has started. They run outside the
  * pages, so opening another page does not end them. Tokens and file handles
- * exist only here, in memory: after a reload a transfer can be started over,
- * not continued.
+ * exist only in memory. Advanced recovery after a reload requires the user
+ * to supply the matching session, token and local file again.
  */
+
+export type TransferIdentity = { sessionId: string; resumeToken: string };
 
 export type TransferState =
   | "done"
@@ -126,7 +128,7 @@ export class TransferManager {
    */
   upload(
     request: UploadRequest,
-    { alsoTo = [] }: { alsoTo?: readonly string[] } = {},
+    { alsoTo = [], identity }: { alsoTo?: readonly string[]; identity?: TransferIdentity } = {},
   ): string {
     const clientIds = [request.clientId, ...alsoTo];
     return this.add(
@@ -140,6 +142,8 @@ export class TransferManager {
         path: request.path,
         sizeBytes: request.file.size,
       },
+      null,
+      identity,
     );
   }
 
@@ -148,9 +152,9 @@ export class TransferManager {
    * while it arrives, and the browser asks for the place only after a click.
    * Resolves to null when the person closed that dialog.
    */
-  async download(request: DownloadRequest): Promise<string | null> {
+  async download(request: DownloadRequest, identity?: TransferIdentity): Promise<string | null> {
     const { item, plan } = request;
-    const name = downloadFileName(pathName(item.path), item.path);
+    const name = downloadFileName(request.fileName || pathName(item.path), item.path);
     let sink: DownloadSink | null = null;
     if (plan.kind === "parts") {
       sink = await this.openSink(plan.save, name);
@@ -168,6 +172,7 @@ export class TransferManager {
         sizeBytes: item.is_dir ? null : item.size_bytes,
       },
       sink,
+      identity,
     );
   }
 
@@ -184,6 +189,15 @@ export class TransferManager {
     }
   }
 
+  /** A rejected recovery can be corrected without losing any downloaded data.
+   * Keep live tasks and the only copy of a partial download intact. */
+  canRetrySettings(id: string): boolean {
+    const previous = this.get(id);
+    return previous?.state === "failed" && previous.parted &&
+      (previous.direction === "upload" || !previous.resumable ||
+        this.tasks.get(id)?.partial?.nextOffset === 0);
+  }
+
   private add(
     request: Task["request"],
     about: Pick<
@@ -197,13 +211,19 @@ export class TransferManager {
       | "sizeBytes"
     >,
     sink: DownloadSink | null = null,
+    identity?: TransferIdentity,
   ): string {
-    const sessionId = crypto.randomUUID();
+    const sessionId = identity?.sessionId ?? crypto.randomUUID();
+    if (identity && this.canRetrySettings(sessionId)) this.remove(sessionId);
+    if (this.get(sessionId)) {
+      if (sink) void sink.abort();
+      throw new Error("This transfer is already in this browser. Use Continue on its row.");
+    }
     this.tasks.set(sessionId, {
       controller: new AbortController(),
       partial: sink ? { nextOffset: 0, sink } : null,
       request,
-      resumeToken: randomToken(),
+      resumeToken: identity?.resumeToken || randomToken(),
       samples: [],
       sessionId,
     });
@@ -281,7 +301,7 @@ export class TransferManager {
             { ...request, material },
             { alsoTo: request.clientIds.slice(1) },
           )
-        : await this.download({ ...request, material });
+        : await this.download({ ...request, prefix: undefined, expectedSha256: undefined, material });
     if (next) this.remove(id);
     return next;
   }

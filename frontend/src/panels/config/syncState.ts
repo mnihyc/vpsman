@@ -66,7 +66,8 @@ const WAITS_FOR_SERVER: SyncLook = {
 /** Servers in these states are not sent anything, whatever is saved. */
 const PAUSED: Record<string, { detail: string; label: string }> = {
   never: {
-    detail: "The settings are sent when the server connects for the first time.",
+    detail:
+      "The settings are sent when the server connects for the first time.",
     label: "Never connected",
   },
   revoked: {
@@ -211,34 +212,53 @@ export function applyBaseline(
   return new Map(states.map((state) => [state.client_id, state]));
 }
 
-/**
- * How far one server is after a save. Only a record that changed since the
- * save says something about it; older results belong to earlier changes.
- */
+/** A job belongs to a save only once the reconciler consumed its revision.
+ * A queued job may still fail, or reuse previously confirmed identical content. */
 export function applyProgress({
-  baseline,
+  revision,
   current,
   serverStatus,
 }: {
-  baseline: RuntimeConfigApplyStateRecord | undefined;
+  revision: string | undefined;
   current: RuntimeConfigApplyStateRecord | undefined;
   serverStatus: string | undefined;
 }): SyncLook {
-  const failed =
-    current?.pending_status === "failed" &&
-    (current.pending_job_id !== baseline?.pending_job_id ||
-      baseline?.pending_status !== "failed");
-  const confirmed =
-    Boolean(current?.applied_at) &&
-    !current?.pending_status &&
-    current?.applied_job_id !== baseline?.applied_job_id;
+  if (!revision) {
+    return {
+      attention: true,
+      state: "outdated",
+      tone: "warn",
+      label: "Not verified",
+      detail: "Open the server settings to check the latest configuration.",
+    };
+  }
+  if (
+    current?.source_revision &&
+    BigInt(current.source_revision) > BigInt(revision)
+  ) {
+    return {
+      attention: true,
+      state: "outdated",
+      tone: "warn",
+      label: "Newer settings saved",
+      detail:
+        "A later change replaced this revision. Check the current server settings.",
+    };
+  }
+  const exact =
+    current?.source_revision === revision &&
+    current.reconciled_revision === revision;
+  const state = !exact
+    ? "queued"
+    : current.pending_status === "failed"
+      ? "failed"
+      : current.pending_status || !current.applied_at
+        ? "queued"
+        : "applied";
   return serverSync({
-    applied: current,
+    applied: exact ? current : undefined,
     serverStatus,
-    sync: {
-      reason: current?.pending_error ?? "",
-      state: failed ? "failed" : confirmed ? "applied" : "queued",
-    },
+    sync: { reason: exact ? (current.pending_error ?? "") : "", state },
   });
 }
 

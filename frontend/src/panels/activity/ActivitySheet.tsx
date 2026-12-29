@@ -145,13 +145,14 @@ function useSingleEntry(id: string | null) {
 }
 
 function EntryLinks({ entry }: { entry: ActivityEntry }) {
-  const { permissions } = useConsole();
+  const { dashboard, permissions } = useConsole();
   const { route } = useNavigation();
   const { byId } = useServers();
   const { references } = presentAudit(entry.lead);
   const first = (kind: AuditReference["kind"]) =>
     references.find((reference) => reference.kind === kind)?.id;
   const job = first("job");
+  const terminal = first("terminal") ?? dashboard.terminalSessions.find(record => record.job_id === job)?.session_id;
   const schedule = first("schedule");
   const target = targetLink(entry.lead);
   const server = entry.clientIds.length === 1 ? entry.clientIds[0] : undefined;
@@ -172,8 +173,8 @@ function EntryLinks({ entry }: { entry: ActivityEntry }) {
           {target.label}
         </RouteButton>
       )}
-      {entry.kind === "terminal" && server && (
-        <RouteButton item={server} subpage="terminal" view="Remote Operations">
+      {entry.kind === "terminal" && server && terminal && (
+        <RouteButton item={server} tab={terminal} subpage="terminal" view="Remote Operations">
           Open terminal
         </RouteButton>
       )}

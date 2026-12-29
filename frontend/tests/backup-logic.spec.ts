@@ -879,6 +879,42 @@ test.describe("restoring", () => {
     });
   });
 
+  test("large restore reports are all-or-nothing, with the same undo limit as the API", () => {
+    const manifest = (count: number) => ({
+      type: "restore",
+      status: "restored",
+      restored_count: count,
+      restored_files: Array.from({ length: count }, (_, i) => ({
+        ...restoredFile,
+        destination_path: `/r/${i}/${"文".repeat(75)}`,
+        archive_path: `/src/${i}/${"文".repeat(75)}`,
+      })),
+      rollback_available: true,
+    });
+    const data = Buffer.from(JSON.stringify(manifest(64)));
+    const chunks = data.toString("base64").match(/.{1,20000}/g)!;
+    const rows = [
+      ...report({ type: "restore", status: "restored", restored_count: 64, report_parts: chunks.length, report_bytes: data.length }),
+      ...chunks.map((data, index) => ({
+        ...report({ type: "restore_report_part", data, index })[0],
+        done: false,
+        exit_code: null,
+      })).reverse(),
+    ];
+    expect(restoreOutcome(rows, "agent-b")).toMatchObject({ files: 64, undoable: true });
+    expect(undoOperation("job", "agent-b", rows)).toMatchObject({
+      restored_files: expect.arrayContaining([expect.objectContaining({destination_path: manifest(64).restored_files[63].destination_path})]),
+    });
+    expect(restoreOutcome(rows.slice(0,-1), "agent-b")).toMatchObject({
+      files: 64, undoable: false, incompleteReport: true,
+    });
+    expect(() => undoOperation("job", "agent-b", rows.slice(0,-1))).toThrow("complete restore report");
+    expect(() => undoOperation("job", "agent-b", [...rows, rows[1]])).toThrow();
+    const oldAgent = report(manifest(65));
+    expect(restoreOutcome(oldAgent, "agent-b")).toMatchObject({ files: 65, undoable: false });
+    expect(() => undoOperation("job", "agent-b", oldAgent)).toThrow("64 files");
+  });
+
   test("a test run has nothing to undo", () => {
     expect(() =>
       undoOperation(

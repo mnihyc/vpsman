@@ -1,6 +1,10 @@
 import type { ChartRange } from "../components/charts/range";
-import { parseServerChoice } from "../serverChoice";
-import type { AgentView, DashboardResourceMetric } from "../types";
+import { exactServerExpression, parseServerChoice } from "../serverChoice";
+import type {
+  AgentView,
+  DashboardGroupBy,
+  DashboardResourceMetric,
+} from "../types";
 import { requestPoints } from "./historyQuery";
 
 /** The servers the control plane can add up or rank for us. */
@@ -17,7 +21,7 @@ export const OVERVIEW_MAX_DAYS = 365;
  */
 export function overviewScope(
   expression: string,
-  servers: ReadonlyArray<Pick<AgentView, "tags">>,
+  servers: ReadonlyArray<Pick<AgentView, "tags" | "id" | "display_name">>,
 ): OverviewScope | null {
   if (!expression.trim()) return { kind: "all" };
   const choice = parseServerChoice(expression);
@@ -35,18 +39,35 @@ export function overviewScope(
     return spellings.size === 1 ? { kind: "tag", value } : null;
   }
   if (choice.tags.length === 0 && choice.servers.length === 1) {
-    return { kind: "client", value: choice.servers[0] };
+    // A typed ID ignores case. A checked ID is exact. The overview API
+    // also accepts display names, so decline an ambiguous aggregation.
+    const wanted = choice.servers[0];
+    const exact = expression.trim() === exactServerExpression([wanted]);
+    const matched = servers.filter(({ id }) =>
+      exact ? id === wanted : id.toLowerCase() === wanted.toLowerCase(),
+    );
+    if (matched.length !== 1) return null;
+    const value = matched[0].id;
+    if (
+      servers.some(
+        (server) => server.id !== value && server.display_name === value,
+      )
+    )
+      return null;
+    return { kind: "client", value };
   }
   return null;
 }
 
 /** Path of GET /api/v1/dashboard/overview. */
 export function overviewPath({
+  groupBy = "providers",
   maxPoints,
   metric,
   range,
   scope,
 }: {
+  groupBy?: DashboardGroupBy;
   maxPoints: number;
   metric: DashboardResourceMetric;
   range: ChartRange;
@@ -54,8 +75,7 @@ export function overviewPath({
 }): string {
   const params = new URLSearchParams({
     chart_points: String(requestPoints(range, maxPoints)),
-    // The answer always has groups; providers are the fewest.
-    group_by: "providers",
+    group_by: groupBy,
     resource_metric: metric,
     scope_kind: scope.kind,
   });

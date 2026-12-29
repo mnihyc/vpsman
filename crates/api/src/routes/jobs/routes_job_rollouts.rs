@@ -85,9 +85,14 @@ pub(crate) async fn resume_job_rollout(
         .require_operator_role_and_scope(&headers, "operator", "jobs:write")
         .await?;
     require_rollout_resume_confirmation(request.confirmed)?;
+    let review_hash = request
+        .review_hash
+        .as_deref()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| ApiError::bad_request("job_rollout_review_required"))?;
     let rollout = state
         .repo
-        .resume_job_rollout(job_id, &operator, request.reason.as_deref())
+        .resume_job_rollout(job_id, &operator, review_hash, request.reason.as_deref())
         .await
         .map_err(map_rollout_error)?;
     crate::job_dispatcher::wake_job_dispatcher();
@@ -107,6 +112,12 @@ fn map_rollout_error(error: anyhow::Error) -> ApiError {
     let message = error.to_string();
     if message.contains("job_rollout_not_found") {
         return ApiError::not_found("job_rollout_not_found");
+    }
+    if message == "job_rollout_review_stale" {
+        return ApiError::conflict_with_message(
+            "job_rollout_review_stale",
+            "The pause or its results changed. Close this review and check the current stage before continuing.",
+        );
     }
     if message.contains("job_rollout_terminal") {
         return ApiError::conflict("job_rollout_terminal");

@@ -27,7 +27,6 @@ export function useConfigurationActions<T extends Configured>({
   mutate,
   noun,
   switchDetail,
-  wayOut,
 }: {
   deleteDetail: (chosen: readonly T[]) => ReactNode;
   /** The live list, so that a retry carries the current versions. */
@@ -37,12 +36,6 @@ export function useConfigurationActions<T extends Configured>({
   noun: string;
   /** What to say before switching, or null when nobody has to be asked. */
   switchDetail: (enabled: boolean, chosen: readonly T[]) => ReactNode | null;
-  /** Another way to do what was refused, where trying again cannot help. */
-  wayOut?: (
-    error: unknown,
-    enabled: boolean,
-    chosen: readonly T[],
-  ) => Failure | null;
 }) {
   const { permissions } = useConsole();
   const { route } = useNavigation();
@@ -83,20 +76,18 @@ export function useConfigurationActions<T extends Configured>({
       await run(enabled ? "enable" : "disable", chosen);
       toast({ title: `${named(chosen)} turned ${word}` });
     } catch (error) {
-      setFailed(
-        wayOut?.(error, enabled, chosen) ?? {
-          action: {
-            label: "Try again",
-            onClick: () =>
-              void switchNow(
-                enabled,
-                items.filter(({ id }) => ids.has(id)),
-              ),
-          },
-          text: alertErrorText(error),
-          title: `Could not turn ${word} ${named(chosen)}`,
+      setFailed({
+        action: {
+          label: "Try again",
+          onClick: () =>
+            void switchNow(
+              enabled,
+              items.filter(({ id }) => ids.has(id)),
+            ),
         },
-      );
+        text: alertErrorText(error),
+        title: `Could not turn ${word} ${named(chosen)}`,
+      });
     }
   }
 
@@ -114,15 +105,7 @@ export function useConfigurationActions<T extends Configured>({
       detail,
       run: async () => {
         setFailed(null);
-        try {
-          await run(enabled ? "enable" : "disable", chosen);
-        } catch (error) {
-          const other = wayOut?.(error, enabled, chosen);
-          if (!other) return readable(error);
-          // Asking again would not help, so the question makes way for it.
-          setFailed(other);
-          return;
-        }
+        await run(enabled ? "enable" : "disable", chosen).catch(readable);
         toast({ title: `${named(chosen)} turned ${word}` });
       },
       title: `Turn ${word} ${named(chosen)}?`,

@@ -88,8 +88,8 @@ export function useBulkChange(
       if (summary.unchanged.length === preview.targets.length) {
         throw new Error(
           preview.targets.length === 1
-            ? "This server already has these settings. Nothing would change."
-            : "All of these servers already have these settings. Nothing would change.",
+            ? "These settings are already saved for this server. Nothing would change."
+            : "These settings are already saved for all selected servers. Nothing would change.",
         );
       }
       setApplyError(null);

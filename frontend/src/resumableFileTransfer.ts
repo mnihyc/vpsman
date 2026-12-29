@@ -15,7 +15,8 @@ import {
   sha256Hex,
   FILE_TRANSFER_CHUNK_BYTES,
 } from "./fileTransfer";
-import { clampJobMaxTimeoutSecs } from "./jobMaxTimeout";
+import { selectorNote } from "./runRequest";
+import { automaticJobTimeout } from "./jobMaxTimeout";
 import { JOB_TERMINAL_STATUSES } from "./generated/protocolContracts";
 import { LONG_PATIENCE_MS, sendPatiently } from "./patientRequest";
 import { buildPrivilegeForJobOperation, type PrivilegeMaterial } from "./privilege";
@@ -67,6 +68,9 @@ export type ResumableUploadRequest = {
   loadOutputs: (jobId: string) => Promise<JobOutputRecord[]>;
   modeText: string;
   existingPolicy?: FileExistingPolicy;
+  /** Require matching positions on every active server before sending more. */
+  sharedOffset?: boolean;
+  expectedSha256?: string | null;
   path: string;
   privilegeMaterial: PrivilegeMaterial;
   rateLimitKbps: number;
@@ -76,7 +80,6 @@ export type ResumableUploadRequest = {
   /** Stops the transfer after the part that is on its way. */
   signal?: AbortSignal;
   maxTimeoutSecs: number;
-  maxTimeoutOverrideSecs?: number;
   /** Takes a step back that a server has not started or does not finish. */
   cancelJob?: (jobId: string) => Promise<unknown>;
   onJobAccepted?: (job: CreateJobResponse) => void;
@@ -105,6 +108,9 @@ export type ResumableDownloadRequest = {
   confirmed: boolean;
   createJob: (request: CreateJobRequest) => Promise<CreateJobResponse>;
   downloadName: string;
+  /** An existing local prefix can be supplied again after a reload. */
+  prefix?: File;
+  expectedSha256?: string | null;
   downloadSink?: BrowserDownloadSinkMode;
   downloadOutputChunk: (jobId: string, clientId: string, seq: number) => Promise<Blob>;
   followSymlinks: boolean;
@@ -125,7 +131,6 @@ export type ResumableDownloadRequest = {
   /** Stops the transfer after the part that is on its way. */
   signal?: AbortSignal;
   maxTimeoutSecs: number;
-  maxTimeoutOverrideSecs?: number;
   /** Takes a step back that a server has not started or does not finish. */
   cancelJob?: (jobId: string) => Promise<unknown>;
   onJobAccepted?: (job: CreateJobResponse) => void;
@@ -167,6 +172,9 @@ export async function runBrowserResumableUpload(request: ResumableUploadRequest)
   const resumeToken = request.resumeToken?.trim() || randomHex(32);
   const mode = parseFileMode(request.modeText);
   const sha256HexValue = await sha256FileHex(request.file);
+  if (request.expectedSha256 && sha256HexValue !== request.expectedSha256.toLowerCase()) {
+    throw new Error("Choose the original file. Its SHA-256 differs from the recorded upload.");
+  }
   const resumeTokenHash = await sha256Hex(new TextEncoder().encode(resumeToken));
   const sizeBytes = request.file.size;
   const initialTargetOffsets = Object.fromEntries(request.clientIds.map((clientId) => [clientId, 0]));
@@ -205,6 +213,10 @@ export async function runBrowserResumableUpload(request: ResumableUploadRequest)
   );
   // Without `onServersFailed` this is everybody, or the step has thrown.
   const startedClientIds = startStatuses.map((status) => status.clientId);
+  if (request.sharedOffset) {
+    const active = startStatuses.filter(status => !transferStatusSkipped(status.payload));
+    if (active.length > 1) uniformNextOffset(active, sizeBytes);
+  }
   let targetOffsets = targetOffsetsFromStatuses(startStatuses, sizeBytes);
   let activeClientIds = activeClientIdsFromStatuses(startStatuses);
   skippedClientIds = startedClientIds.filter((clientId) => !activeClientIds.includes(clientId));
@@ -262,6 +274,7 @@ export async function runBrowserResumableUpload(request: ResumableUploadRequest)
         chunkJob.target_count,
         targetClientIds,
       );
+      if (request.sharedOffset) uniformNextOffset(chunkStatuses, sizeBytes);
       const chunkTargetOffsets = targetOffsetsFromStatuses(chunkStatuses, sizeBytes);
       for (const clientId of targetClientIds) {
         const acknowledgedOffset = chunkTargetOffsets[clientId];
@@ -364,6 +377,9 @@ export async function runBrowserResumableDownload(request: ResumableDownloadRequ
     throw new Error(`Stream-to-file download exceeds ${MAX_BROWSER_STREAMING_RESUMABLE_DOWNLOAD_BYTES} bytes`);
   }
   const fileSha256Hex = statusStringExtra(startStatuses[0].payload, "sha256_hex");
+  if (request.expectedSha256 && fileSha256Hex !== request.expectedSha256.toLowerCase()) {
+    throw new Error("The file changed since the original download.");
+  }
   const partial = request.partial;
   const sink =
     partial?.sink ??
@@ -384,6 +400,19 @@ export async function runBrowserResumableDownload(request: ResumableDownloadRequ
   });
 
   try {
+    // Never trust the server's progress counter as evidence of local data.
+    // Feed the prefix through the same sink, including whole-file verification.
+    const prefix = request.prefix;
+    if (prefix) {
+      if (prefix.size > sizeBytes) throw new Error("The partial file is larger than the original.");
+      while (nextOffset < prefix.size) {
+        if (request.signal?.aborted) throw new TransferStopped();
+        const end = Math.min(nextOffset + FILE_TRANSFER_CHUNK_BYTES, prefix.size);
+        await sink.append(await readFileSlice(prefix, nextOffset, end));
+        nextOffset = end;
+        if (partial) partial.nextOffset = end;
+      }
+    }
     while (nextOffset < sizeBytes) {
       const chunkJob = await submitStep("file_transfer_download_chunk", {
         type: "file_transfer_download_chunk",
@@ -451,12 +480,11 @@ async function submitTransferStep(
   operation: JobOperation,
   targetClientIds: string[] = request.clientIds,
 ): Promise<CreateJobResponse> {
-  const selectorExpression = selectorExpressionForClientIds(targetClientIds);
-  const maxTimeoutSecs = clampJobMaxTimeoutSecs(request.maxTimeoutSecs);
-  const maxTimeoutOverrideSecs =
-    request.maxTimeoutOverrideSecs === undefined
-      ? undefined
-      : clampJobMaxTimeoutSecs(request.maxTimeoutOverrideSecs);
+  const selectorExpression = selectorNote(
+    selectorExpressionForClientIds(targetClientIds),
+    targetClientIds.map((id) => ({ id })),
+  );
+  const maxTimeoutSecs = automaticJobTimeout(request.maxTimeoutSecs);
   const jobId = crypto.randomUUID();
   return sendPatiently(async () => {
     if (request.signal?.aborted) throw new TransferStopped();
@@ -477,7 +505,7 @@ async function submitTransferStep(
       command,
       job_id: jobId,
       operation,
-      ...(maxTimeoutOverrideSecs !== undefined ? { max_timeout_secs: maxTimeoutOverrideSecs } : {}),
+      max_timeout_secs: maxTimeoutSecs,
       force_unprivileged: false,
       privileged: true,
       privilege_assertion: built.privilegeAssertion,

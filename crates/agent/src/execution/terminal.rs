@@ -25,6 +25,7 @@ use vpsman_common::{
 
 use crate::{
     child_process,
+    command_worker::{command_canceled_output, CommandCancelToken},
     platform_accounts::{current_effective_uid, AccountIdentity, PlatformAccounts},
     process_cleanup::{terminate_process_group_blocking, ProcessCleanupReport},
     telemetry::unix_now,
@@ -84,7 +85,15 @@ pub(crate) async fn execute_terminal_command(
     command: &JobCommand,
     max_timeout_secs: u64,
 ) -> Result<Vec<CommandOutput>> {
-    execute_terminal_command_with_stream_sink(config, job_id, command, max_timeout_secs, None).await
+    execute_terminal_command_with_stream_sink(
+        config,
+        job_id,
+        command,
+        max_timeout_secs,
+        None,
+        CommandCancelToken::default(),
+    )
+    .await
 }
 
 pub(crate) async fn execute_terminal_command_with_stream_sink(
@@ -93,13 +102,26 @@ pub(crate) async fn execute_terminal_command_with_stream_sink(
     command: &JobCommand,
     max_timeout_secs: u64,
     stream_tx: Option<mpsc::Sender<TerminalStreamOutput>>,
+    cancel_token: CommandCancelToken,
 ) -> Result<Vec<CommandOutput>> {
     time::timeout(
         Duration::from_secs(max_timeout_secs.max(1)),
-        execute_terminal_command_inner(config, job_id, command, stream_tx),
+        execute_terminal_command_inner(config, job_id, command, stream_tx, cancel_token),
     )
     .await
     .context("terminal command timed out")?
+}
+
+// The opener worker finishes after reporting readiness. The PTY keeps its
+// cancellation token for the rest of the session, including across reconnects.
+pub(crate) async fn terminal_cancel_token(job_id: uuid::Uuid) -> Option<CommandCancelToken> {
+    registry()
+        .sessions
+        .lock()
+        .await
+        .values()
+        .find(|entry| entry.handle.open_job_id == job_id)
+        .map(|entry| entry.handle.cancel_token.clone())
 }
 
 pub(crate) async fn mark_gateway_connected() {
@@ -177,7 +199,9 @@ async fn execute_terminal_command_inner(
     job_id: uuid::Uuid,
     command: &JobCommand,
     stream_tx: Option<mpsc::Sender<TerminalStreamOutput>>,
+    cancel_token: CommandCancelToken,
 ) -> Result<Vec<CommandOutput>> {
+    cancel_token.check("terminal")?;
     match command {
         JobCommand::TerminalOpen {
             session_id,
@@ -205,6 +229,7 @@ async fn execute_terminal_command_inner(
                 idle_timeout_secs: *idle_timeout_secs,
                 flow_window_bytes: *flow_window_bytes,
                 stream_tx,
+                cancel_token,
             })
             .await
         }
@@ -226,6 +251,7 @@ struct TerminalOpenInput<'a> {
     idle_timeout_secs: u32,
     flow_window_bytes: u32,
     stream_tx: Option<mpsc::Sender<TerminalStreamOutput>>,
+    cancel_token: CommandCancelToken,
 }
 
 async fn open_terminal_session(input: TerminalOpenInput<'_>) -> Result<Vec<CommandOutput>> {
@@ -331,6 +357,7 @@ async fn open_terminal_session(input: TerminalOpenInput<'_>) -> Result<Vec<Comma
     command.stdout(stdout);
     command.stderr(stderr);
 
+    input.cancel_token.check("terminal")?;
     let child = command
         .spawn()
         .context("failed to spawn terminal command")?;
@@ -342,6 +369,7 @@ async fn open_terminal_session(input: TerminalOpenInput<'_>) -> Result<Vec<Comma
     let handle = TerminalSessionHandle {
         session_id: input.session_id,
         open_job_id: input.job_id,
+        cancel_token: input.cancel_token,
         writer: Arc::new(Mutex::new(writer)),
         output: Arc::new(Mutex::new(TerminalOutputBuffer::new(
             input.flow_window_bytes as usize,
@@ -651,6 +679,7 @@ pub(crate) async fn control_terminal_session(
 struct TerminalSessionHandle {
     session_id: uuid::Uuid,
     open_job_id: uuid::Uuid,
+    cancel_token: CommandCancelToken,
     writer: Arc<Mutex<tokio::fs::File>>,
     output: Arc<Mutex<TerminalOutputBuffer>>,
     exit_code: Arc<Mutex<Option<Option<i32>>>>,
@@ -1194,6 +1223,36 @@ async fn run_terminal_session(
     idle_checks.tick().await;
     loop {
         tokio::select! {
+            reason = handle.cancel_token.cancelled(), if !child_finished => {
+                let Some(mut entry) = registry().remove_if_current(session_id, open_job_id).await else {
+                    // A close or lifecycle shutdown already owns this PTY.
+                    return;
+                };
+                if let Some(owner) = entry._session_owner.as_mut() {
+                    owner.disarm();
+                }
+                // Reap while the process group is being stopped. This task
+                // owns the sole final event, so the resulting exit cannot
+                // race cancellation and report a successful shell exit.
+                let cleanup = terminate_terminal_process_group(handle.process_group_id);
+                tokio::pin!(cleanup);
+                let report = tokio::select! {
+                    result = &mut cleanup => result,
+                    _ = child.wait() => cleanup.await,
+                };
+                if report.as_ref().is_ok_and(|report| !report.final_running) {
+                    let range = handle.output.lock().await.range_from(1);
+                    let output = command_canceled_output(open_job_id, "terminal", &reason)
+                        .expect("terminal cancellation contains only JSON scalars");
+                    handle.emit_stream_output(None, range, output, true).await;
+                } else {
+                    warn!(?report, %session_id, %open_job_id, "terminal cancellation failed");
+                    handle.emit_stream_status_with_reason(
+                        "terminal_stream", "failed", true, None, Some("terminal_cancel_failed"),
+                    ).await;
+                }
+                return;
+            }
             reader_result = &mut reader_owner.0, if !reader_finished => {
                 reader_finished = true;
                 match reader_result {

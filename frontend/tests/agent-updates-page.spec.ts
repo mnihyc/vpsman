@@ -1,5 +1,8 @@
 import { expect, test } from "@playwright/test";
-import { fillUnlockDialog } from "./support/consoleNavigation";
+import {
+  fillUnlockDialog,
+  unlockPrivilegeFromTop,
+} from "./support/consoleNavigation";
 import { fleetOf } from "./support/jobFixtures";
 import { pageProblems } from "./support/pageChecks";
 import {
@@ -37,11 +40,13 @@ test("updates the agents that are behind, and never all by itself", async ({
   }
 
   // Without a selection the Run page asks for the servers.
-  await page.getByRole("button", { exact: true, name: "Update agents" }).click();
+  await page
+    .getByRole("button", { exact: true, name: "Update agents" })
+    .click();
   await expect(page).toHaveURL(/#\/run$/);
   const form = page.getByRole("form", { name: "Run" });
   await expect(form).toContainText("Choose servers");
-  await expect(form).toContainText("in stages");
+  await expect(form).toContainText("all at once");
   await page.goBack();
 
   test.skip(isMobile, "choosing servers does not depend on the width");
@@ -52,14 +57,18 @@ test("updates the agents that are behind, and never all by itself", async ({
     .getByRole("toolbar", { name: "Selection" })
     .getByRole("button", { exact: true, name: "Update agents" })
     .click();
-  await expect(form).toContainText("in stages");
-  await form.getByRole("button", { name: /^Review run on 2 servers/ }).click();
   await fillUnlockDialog(page);
-  await page
-    .getByRole("dialog", { name: /2 servers/ })
-    .getByRole("button", { name: /2 servers/ })
-    .last()
-    .click();
+  const review = page.getByRole("dialog", {
+    name: "Update the agent on 2 servers?",
+  });
+  await expect(page).toHaveURL(/#\/automation\/agent-updates$/);
+  await expect(review).toContainText("All at once");
+  await expect(review).toContainText("sfo-edge-05");
+  await expect(review).toContainText("sin-edge-06");
+  expect(await submittedJobs(page)).toHaveLength(0);
+  await review
+    .getByRole("button", { name: "Update the agent on 2 servers" })
+    .dblclick();
   await expect.poll(() => submittedJobs(page)).toHaveLength(1);
   expect((await submittedJobs(page))[0]).toMatchObject({
     command: "agent_update_check",
@@ -69,9 +78,132 @@ test("updates the agents that are behind, and never all by itself", async ({
       restart_agent: true,
       type: "agent_update_check",
     },
-    rollout: expect.anything(),
+    rollout: null,
     selector_expression: "id:v-105 || id:v-106",
     target_client_ids: ["v-105", "v-106"],
+  });
+});
+
+test("one selected server updates directly, even with a case variant in the fleet", async ({
+  page,
+}) => {
+  const servers = [FLEET[0], { ...FLEET[1], id: "V-101" }];
+  await openAt(page, "#/automation/agent-updates", {
+    agentListOverride: servers as never,
+  });
+  await unlockPrivilegeFromTop(page);
+  await page
+    .getByLabel("Select Agent builds row v-101", { exact: true })
+    .check();
+  await page.getByRole("button", { name: "Update selected" }).click();
+  const review = page.getByRole("dialog", {
+    name: "Update the agent on 1 server?",
+  });
+  await expect(review).toContainText("ams-edge-01");
+  await expect(review).not.toContainText("fra-edge-02");
+  await expect(review).not.toContainText("In stages");
+  await review
+    .getByRole("button", { name: "Update the agent on 1 server" })
+    .click();
+  await expect.poll(() => submittedJobs(page)).toHaveLength(1);
+  expect((await submittedJobs(page))[0]).toMatchObject({
+    command: "agent_update_check",
+    rollout: null,
+    target_client_ids: ["v-101"],
+  });
+});
+
+test("stages are optional and can be set up from a multi-server review", async ({
+  page,
+}) => {
+  await openAt(page, "#/automation/agent-updates", {
+    agentListOverride: FLEET as never,
+  });
+  await unlockPrivilegeFromTop(page);
+  for (const id of ["v-105", "v-106"]) {
+    await page.getByLabel(`Select Agent builds row ${id}`).check();
+  }
+  await page.getByRole("button", { name: "Update selected" }).click();
+  await page.getByRole("button", { name: "Set up stages" }).click();
+  await expect(page).toHaveURL(/#\/run$/);
+  expect(await submittedJobs(page)).toHaveLength(0);
+  const form = page.getByRole("form", { name: "Run" });
+  await expect(form.getByLabel("First server", { exact: true })).toBeVisible();
+  await form.getByRole("button", { name: "All at once" }).click();
+  await expect(form.getByLabel("First server", { exact: true })).toHaveCount(0);
+  await form.getByRole("button", { name: "In stages" }).click();
+  await form.getByLabel("First server", { exact: true }).selectOption("v-106");
+  await form.getByRole("button", { name: "Review run on 2 servers" }).click();
+  const review = page.getByRole("dialog", {
+    name: "Update the agent on 2 servers?",
+  });
+  await expect(review).toContainText(/sin-edge-06.*first, then waits for you/);
+  await expect(review).not.toContainText("start now");
+  await review
+    .getByRole("button", { name: "Update the agent on 2 servers" })
+    .click();
+  await expect.poll(() => submittedJobs(page)).toHaveLength(1);
+  expect((await submittedJobs(page))[0]).toMatchObject({
+    target_client_ids: ["v-105", "v-106"],
+    rollout: { canary_client_ids: ["v-106"], pause_after_canary: true },
+  });
+});
+
+test("a single server can change its source without having to change the order", async ({
+  page,
+}) => {
+  await openAt(page, "#/automation/agent-updates");
+  await unlockPrivilegeFromTop(page);
+  await page.getByLabel("Select Agent builds row agent-sfo-01").check();
+  await page.getByRole("button", { name: "Update selected" }).click();
+  const first = page.getByRole("dialog", {
+    name: "Update the agent on 1 server?",
+  });
+  await expect(
+    first.getByRole("button", { name: "Set up stages" }),
+  ).toHaveCount(0);
+  await first.getByRole("button", { name: "Update options" }).click();
+  const form = page.getByRole("form", { name: "Run" });
+  await expect(form).toContainText("all at once");
+  const url = "https://updates.example.org/version.json";
+  await form.getByLabel("Where to look").fill(url);
+  await form.getByRole("button", { name: "Review run on 1 server" }).click();
+  await expect(first).toContainText(url);
+  await first
+    .getByRole("button", { name: "Update the agent on 1 server" })
+    .click();
+  await expect.poll(() => submittedJobs(page)).toHaveLength(1);
+  expect((await submittedJobs(page))[0]).toMatchObject({
+    operation: { version_url: url, activate: true, restart_agent: true },
+    target_client_ids: ["agent-sfo-01"],
+    rollout: null,
+  });
+});
+
+test("the shortcut never forces an unprivileged agent without an explicit choice", async ({
+  page,
+}) => {
+  await openAt(page, "#/automation/agent-updates");
+  await unlockPrivilegeFromTop(page);
+  await page.getByLabel("Select Agent builds row agent-nyc-03").check();
+  await page.getByRole("button", { name: "Update selected" }).click();
+  const review = page.getByRole("dialog", {
+    name: "Update the agent on 1 server?",
+  });
+  const confirm = review.getByRole("button", {
+    name: "Update the agent on 1 server",
+  });
+  await expect(confirm).toBeDisabled();
+  await review.getByRole("button", { name: "Try anyway" }).click();
+  await expect(review.getByRole("button", { name: "Skip them" })).toBeVisible();
+  await expect(confirm).toBeEnabled();
+  expect(await submittedJobs(page)).toHaveLength(0);
+  await confirm.click();
+  await expect.poll(() => submittedJobs(page)).toHaveLength(1);
+  expect((await submittedJobs(page))[0]).toMatchObject({
+    target_client_ids: ["agent-nyc-03"],
+    force_unprivileged: true,
+    rollout: null,
   });
 });
 

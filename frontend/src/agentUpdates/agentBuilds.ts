@@ -78,26 +78,30 @@ export function buildSummary(groups: readonly BuildGroup[]): string | null {
 const UPDATE_SECS = 300;
 const SWITCH_SECS = 60;
 
-/** Without servers the Run page asks for them; it never means all of them. */
-function chosen(servers: readonly AgentView[]): string {
-  return selectorExpressionForClientIds(servers.map((server) => server.id));
+/** An explicit selection stays fixed. An empty one asks for servers in Run. */
+function agentPreset(servers: readonly AgentView[], seconds: number) {
+  const ids = servers.map(({ id }) => id);
+  return {
+    fixedClientIds: ids.length ? ids : undefined,
+    selectorExpression: selectorExpressionForClientIds(ids),
+    suggestedLimit: true,
+    maxTimeoutSecs: seconds,
+    // A previous Run draft must never opt a new update into a rollout.
+    stages: false,
+  };
 }
 
 /** Each agent looks for a newer build, installs it and restarts. */
-export function updateAgentsRun(
-  servers: readonly AgentView[],
-): JobDispatchPresetInput {
+export function updateAgentsRun(servers: readonly AgentView[]) {
   return {
-    maxTimeoutSecs: UPDATE_SECS,
+    ...agentPreset(servers, UPDATE_SECS),
     operation: {
       type: "agent_update_check",
       version_url: DEFAULT_UPDATE_VERSION_URL,
       activate: true,
       restart_agent: true,
     },
-    selectorExpression: chosen(servers),
-    stages: true,
-  };
+  } satisfies JobDispatchPresetInput;
 }
 
 /** Puts the build back that ran before; a hash pins which one that has to be. */
@@ -106,13 +110,11 @@ export function rollBackRun(
   sha256Hex: string | null,
 ): JobDispatchPresetInput {
   return {
-    maxTimeoutSecs: SWITCH_SECS,
+    ...agentPreset(servers, SWITCH_SECS),
     operation: {
       type: "agent_update_rollback",
       ...(sha256Hex ? { rollback_sha256_hex: sha256Hex } : {}),
     },
-    selectorExpression: chosen(servers),
-    stages: true,
   };
 }
 
@@ -121,13 +123,11 @@ export function switchBuildRun(
   release: AgentUpdateReleaseRecord,
 ): JobDispatchPresetInput {
   return {
-    maxTimeoutSecs: SWITCH_SECS,
+    ...agentPreset([], SWITCH_SECS),
     operation: {
       type: "agent_update_activate",
       staged_sha256_hex: release.artifact_sha256_hex,
       restart_agent: true,
     },
-    selectorExpression: "",
-    stages: true,
   };
 }

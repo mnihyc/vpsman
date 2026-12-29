@@ -134,7 +134,7 @@ test.describe("links to the former dashboards", () => {
       "provider:beta",
     );
     expect(kept("scope_kind=tag&scope_value=edge")?.scope).toBe("tag:edge");
-    expect(kept("scope_kind=tag&scope_value=role:db")?.scope).toBe("role:db");
+    expect(kept("scope_kind=tag&scope_value=role:db")?.scope).toBe("tag:role:db");
     expect(kept("scope_kind=client&scope_value=agent%201")).toEqual({
       home: false,
       patch: { servers: "agent%201" },

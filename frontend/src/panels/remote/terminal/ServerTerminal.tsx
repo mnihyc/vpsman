@@ -7,7 +7,8 @@ import {
 } from "react";
 import { useConfirm } from "../../../console/confirm";
 import { useConsole } from "../../../console/ConsoleContext";
-import { JobLink } from "../../../console/navigation";
+import { loadTerminal } from "../remoteApi";
+import { JobLink, useNavigation } from "../../../console/navigation";
 import type { TerminalSessionRecord } from "../../../typesTerminal";
 import { tokenColor, useResolvedTheme } from "../../../ui/appearance";
 import { Button, type MenuItem } from "../../../ui/controls";
@@ -53,6 +54,62 @@ import {
 
 /** The shells of one server, as tabs that keep running on every other page. */
 export function ServerTerminal({ clientId }: { clientId: string }) {
+  const { route } = useNavigation();
+  const sessionId =
+    route.view === "Remote Operations" && route.subpage === "terminal"
+      ? route.tab
+      : null;
+  return sessionId ? (
+    <LinkedTerminal clientId={clientId} sessionId={sessionId} key={sessionId} />
+  ) : (
+    <Workspace clientId={clientId} />
+  );
+}
+
+/** Resolve an audit link before mounting the live workspace. Falling back to
+ * the first tab could otherwise connect to an unrelated shell. */
+function LinkedTerminal({
+  clientId,
+  sessionId,
+}: {
+  clientId: string;
+  sessionId: string;
+}) {
+  const { dashboard } = useConsole();
+  const { shells } = useRemoteBackground();
+  const { setTab } = useNavigation();
+  const [problem, setProblem] = useState<string | null>(null);
+  const { readTerminals } = useServerAccess(clientId);
+  useEffect(() => {
+    if (!readTerminals) return;
+    let active = true;
+    void loadTerminal(dashboard.apiToken, clientId, sessionId)
+      .then((record) => {
+        if (!active) return;
+        if (!record) {
+          setProblem("This terminal is no longer available.");
+          return;
+        }
+        shells.read(record);
+        setTab(null, { replace: true });
+      })
+      .catch(() => {
+        if (active) setProblem("The terminal could not be loaded.");
+      });
+    return () => {
+      active = false;
+    };
+  }, [clientId, dashboard.apiToken, readTerminals, sessionId, setTab, shells]);
+  if (!readTerminals)
+    return <Empty title="Your account may not read terminals" />;
+  return problem ? (
+    <Empty title={problem} />
+  ) : (
+    <LoadingRows label="Opening this terminal" />
+  );
+}
+
+function Workspace({ clientId }: { clientId: string }) {
   const { dashboard, privilege } = useConsole();
   const access = useServerAccess(clientId);
   const confirm = useConfirm();
@@ -313,7 +370,9 @@ export function ServerTerminal({ clientId }: { clientId: string }) {
             <TerminalList
               allServers={false}
               empty={
-                error ? null : <Empty title="No past terminals on this server" />
+                error ? null : (
+                  <Empty title="No past terminals on this server" />
+                )
               }
               loading={loading && sessions.length === 0}
               past
@@ -387,9 +446,7 @@ export function ServerTerminal({ clientId }: { clientId: string }) {
               title="The terminal did not open"
             >
               {shell.failure.text}{" "}
-              {shell.jobId && (
-                <JobLink id={shell.jobId}>Show the job</JobLink>
-              )}
+              {shell.jobId && <JobLink id={shell.jobId}>Show the job</JobLink>}
             </Empty>
           ) : active && !shell ? (
             <Empty

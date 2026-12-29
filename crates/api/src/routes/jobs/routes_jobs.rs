@@ -267,7 +267,10 @@ pub(crate) async fn approve_job_approval(
     )
     .await?;
     Ok(Json(JobApprovalDecisionResponse {
-        approval,
+        approval: JobApprovalView {
+            job_recorded: true,
+            ..approval
+        },
         job: Some(job),
     }))
 }
@@ -468,6 +471,7 @@ async fn prepare_job_approval(
     let requested_at = unix_now().to_string();
     Ok((
         JobApprovalView {
+            job_recorded: false,
             id: request.approval_id.unwrap_or_else(Uuid::new_v4),
             status: "pending".to_string(),
             job_id,

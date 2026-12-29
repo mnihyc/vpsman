@@ -63,7 +63,13 @@ export type TransferApi = {
   }) => Promise<void>;
 };
 
-export type UploadRequest = {
+type TransferOptions = {
+  chunkSizeBytes?: number;
+  expectedSha256?: string | null;
+};
+
+export type UploadRequest = TransferOptions & {
+  sharedOffset?: boolean;
   clientId: string;
   file: File;
   material: PrivilegeMaterial;
@@ -72,7 +78,9 @@ export type UploadRequest = {
   plan: Exclude<TransferPlan, { kind: "refused" }>;
 };
 
-export type DownloadRequest = {
+export type DownloadRequest = TransferOptions & {
+  fileName?: string;
+  prefix?: File;
   clientId: string;
   item: Pick<FileBrowserEntry, "is_dir" | "is_symlink" | "path" | "size_bytes">;
   material: PrivilegeMaterial;
@@ -147,15 +155,16 @@ async function runUpload(
   const steps = watchSteps(context);
   await runBrowserResumableUpload({
     ...steps.callbacks,
-    chunkSizeBytes: FILE_TRANSFER_CHUNK_BYTES,
+    chunkSizeBytes: request.chunkSizeBytes ?? FILE_TRANSFER_CHUNK_BYTES,
+    expectedSha256: request.expectedSha256,
     clientIds: [...clientIds],
     confirmed: true,
     createJob: api.createJob,
     existingPolicy: options.existingPolicy,
+    sharedOffset: request.sharedOffset,
     file,
     loadJob: api.loadJob,
     loadOutputs: api.loadOutputs,
-    maxTimeoutOverrideSecs: PART_TIMEOUT_SECS,
     maxTimeoutSecs: PART_TIMEOUT_SECS,
     modeText: formatMode(options.mode),
     onProgress: (progress) => {
@@ -163,7 +172,7 @@ async function runUpload(
       if (skipped.length < clientIds.length) onProgress(progress);
     },
     onServersFailed:
-      clientIds.length > 1
+      clientIds.length > 1 && !request.sharedOffset
         ? (reasons) =>
             reasons.forEach((reason, server) =>
               failed.set(server, describeTransferError(new Error(reason)).text),
@@ -251,17 +260,18 @@ async function runDownload(
   const steps = watchSteps(context);
   await runBrowserResumableDownload({
     ...steps.callbacks,
-    chunkSizeBytes: FILE_TRANSFER_CHUNK_BYTES,
+    chunkSizeBytes: request.chunkSizeBytes ?? FILE_TRANSFER_CHUNK_BYTES,
+    expectedSha256: request.expectedSha256,
     clientIds: [clientId],
     confirmed: true,
     createJob: api.createJob,
-    downloadName: pathName(item.path),
+    downloadName: context.fileName,
+    prefix: request.prefix,
     downloadOutputChunk: api.downloadOutputChunk,
     downloadSink: plan.save === "disk" ? "stream-to-file" : "browser-download",
     followSymlinks: item.is_symlink,
     loadJob: api.loadJob,
     loadOutputs: api.loadOutputs,
-    maxTimeoutOverrideSecs: PART_TIMEOUT_SECS,
     maxTimeoutSecs: PART_TIMEOUT_SECS,
     onProgress: (progress) => {
       if (progress.event !== "ready") onProgress(progress);

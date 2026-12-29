@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from "react";
 import { apiGet } from "../api";
 import { useConsole } from "../console/ConsoleContext";
+import { usePanelDisplaySettings } from "../panelDisplay";
 import type { DashboardOverviewRecord } from "../types";
 import type { ReadEntry, ReadRequest } from "./pageReader";
 import { usePageReads } from "./usePageReads";
@@ -31,6 +32,19 @@ export function useFleetOverview(
       ),
     [path],
   );
-  const reads = usePageReads({ parallel: 1, read, refreshMs, requests });
+  // The API applies the operator's saved ranking preferences server-side.
+  const { preferences } = usePanelDisplaySettings();
+  const cacheKey = JSON.stringify([
+    preferences.dashboard_curve_exclusions,
+    preferences.dashboard_resource_top_limit,
+    preferences.dashboard_network_top_limit,
+  ]);
+  const reads = usePageReads({
+    cacheKey,
+    parallel: 1,
+    read,
+    refreshMs,
+    requests,
+  });
   return { busy: reads.busy, entry: reads.entry(KEY), refresh: reads.refresh };
 }

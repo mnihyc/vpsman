@@ -100,7 +100,7 @@ pub(crate) async fn apply_single_runtime_config_override(
         request.reason.as_deref(),
         "operator_runtime_config_override",
     );
-    let overrides = state
+    let (overrides, revisions) = state
         .repo
         .replace_runtime_config_overrides_cas_locked(
             desired_state_guard,
@@ -115,11 +115,12 @@ pub(crate) async fn apply_single_runtime_config_override(
         .await
         .map_err(runtime_config_override_mutation_error)?;
     let override_record = overrides.into_iter().next();
-    let sync = if preview.changes.is_empty() && !preview.recovery_sync_required {
+    let mut sync = if preview.changes.is_empty() && !preview.recovery_sync_required {
         Vec::new()
     } else {
         dispatch_runtime_config_for_clients(&state, &operator, [client_id], &reason).await
     };
+    revisions.attach(&mut sync);
     Ok(Json(RuntimeConfigOverrideApplyResponse {
         preview,
         override_record,
@@ -225,7 +226,7 @@ pub(crate) async fn apply_bulk_runtime_config_overrides(
         request.reason.as_deref(),
         "operator_bulk_runtime_config_override",
     );
-    let overrides = state
+    let (overrides, revisions) = state
         .repo
         .replace_runtime_config_overrides_cas_locked(
             desired_state_guard,
@@ -240,12 +241,13 @@ pub(crate) async fn apply_bulk_runtime_config_overrides(
         .filter(|candidate| !candidate.no_op && !candidate.storage_only)
         .map(|candidate| candidate.client_id.clone())
         .collect::<Vec<_>>();
-    let sync = if runtime_changed_client_ids.is_empty() {
+    let mut sync = if runtime_changed_client_ids.is_empty() {
         Vec::new()
     } else {
         dispatch_runtime_config_for_clients(&state, &operator, runtime_changed_client_ids, &reason)
             .await
     };
+    revisions.attach(&mut sync);
     Ok(Json(RuntimeConfigBulkApplyResponse {
         preview,
         overrides,

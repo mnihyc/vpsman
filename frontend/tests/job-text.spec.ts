@@ -29,7 +29,7 @@ import {
   jobStages,
   newFailures,
   stagePosition,
-  stageSize,
+  queuedInCurrentStage,
   stageText,
 } from "../src/jobStages";
 import {
@@ -195,7 +195,7 @@ test("servers with the same end are one group, problems first", () => {
   expect(allFinal(targets.slice(0, 5), 6)).toBe(false);
 });
 
-test("servers with the same error are one problem, whatever else they wrote", () => {
+test("servers with the same error keep their distinct output groups", () => {
   const targets = [
     target("a", "failed", null, 1),
     target("b", "failed", null, 1),
@@ -247,7 +247,8 @@ test("servers with the same error are one problem, whatever else they wrote", ()
   expect(
     read.map(({ clientIds, preview }) => [clientIds.join(""), preview]),
   ).toEqual([
-    ["ab", "No space left"],
+    ["a", "No space left"],
+    ["b", "No space left"],
     ["c", "first try at 10:02"],
     ["e", null],
     ["d", "done"],
@@ -472,6 +473,7 @@ test("stages count failures since the last look, skipped servers included", () =
     current_batch: 1,
     failure_baseline: 1,
     job_id: "job",
+    review_hash: "review",
     max_failures: 0,
     next_batch_at: "2026-06-01T00:00:00Z",
     pause_after_canary: true,
@@ -503,7 +505,14 @@ test("stages count failures since the last look, skipped servers included", () =
   expect(stageText(rollout)).toBe(
     "Paused after 1 failure. Check them, then continue or stop.",
   );
-  expect(stageSize(rollout)).toBe(2);
+  // Completed and skipped targets are never released a second time.
+  expect(queuedInCurrentStage(rollout)).toBe(0);
+  expect(queuedInCurrentStage({ ...rollout, current_batch: 2 })).toBe(1);
+  const lateSkip = { ...rollout, targets: [
+    ...rollout.targets,
+    { batch_index: 2, client_id: "e", message: null, status: "skipped" as const },
+  ]};
+  expect(newFailures(lateSkip)).toBe(1);
   expect(stagePosition(rollout)).toBe("stage 1 of 2");
   expect(stagePosition({ ...rollout, current_batch: 0 })).toBe("first server");
 });

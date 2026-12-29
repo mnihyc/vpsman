@@ -3,6 +3,42 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 use super::*;
 
 #[test]
+fn large_restore_keeps_the_complete_manifest_in_bounded_status_rows() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let files = (0..60).map(|i| serde_json::json!({
+        "destination_path": format!("/restore/{i}/{}", "文".repeat(75)),
+        "archive_path": format!("/source/{i}/{}", "文".repeat(75)),
+        "rollback_path": format!("/restore/{i}/.vpsman-restore-{}.bak", uuid::Uuid::new_v4()),
+        "sha256_hex": payload_hash(&[i]),
+    })).collect::<Vec<_>>();
+    let report = serde_json::json!({
+        "type":"restore", "restored_count": files.len(), "restored_files": files,
+        "rollback_available": true, "status": "post_restore_failed",
+    });
+    let outputs = restore_report(uuid::Uuid::new_v4(), report.clone(), 1).unwrap();
+    let (last, parts) = outputs.split_last().unwrap();
+    assert!(last.done && last.exit_code == Some(1));
+    assert!(parts.len() > 1);
+    let summary: serde_json::Value = serde_json::from_slice(&last.data).unwrap();
+    assert_eq!(summary["report_parts"], parts.len());
+    assert_eq!(summary["restored_count"], 60);
+    assert_eq!(summary["rollback_available"], true);
+    let mut bytes = vec![];
+    for (i, output) in parts.iter().enumerate() {
+        assert!(!output.done && output.exit_code.is_none());
+        assert!(output.data.len() <= vpsman_common::STATUS_OUTPUT_MAX_BYTES);
+        let part: serde_json::Value = serde_json::from_slice(&output.data).unwrap();
+        assert_eq!(part["index"], i);
+        bytes.extend(STANDARD.decode(part["data"].as_str().unwrap()).unwrap());
+    }
+    assert_eq!(summary["report_bytes"], bytes.len());
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+        report
+    );
+}
+
+#[test]
 fn restore_decoder_accepts_only_the_current_tar_archive() {
     let error = decode_backup_archive(br#"{"not":"a tar archive"}"#).unwrap_err();
     assert!(
@@ -118,7 +154,7 @@ async fn restores_selected_path_and_config_under_destination_root_with_rollback(
     assert!(status["restored_files"][0]["rollback_path"]
         .as_str()
         .unwrap()
-        .contains(".vpsman-restore-source.txt-"));
+        .contains(&format!(".vpsman-restore-{job_id}-")));
 
     let _ = tokio::fs::remove_dir_all(root).await;
 }
@@ -406,6 +442,47 @@ async fn restore_reports_post_restore_failure_as_terminal_failure() {
         .unwrap()
         .contains("post-hook-failed"));
     assert_eq!(status["rollback_available"], true);
+
+    // Replacing an existing long name needs both a staging file and a
+    // snapshot. A hook that cannot start must not hide either outcome.
+    let long_path = format!("/tmp/{}", "a".repeat(240));
+    let destination = destination_root.join(long_path.trim_start_matches('/'));
+    tokio::fs::write(&destination, b"old").await.unwrap();
+    let archive_bytes = backup_archive_bytes(vec![backup_entry(
+        0,
+        &long_path,
+        BackupFileSource::SelectedPath,
+        b"replacement",
+    )]);
+    tokio::fs::write(&archive_path, &archive_bytes)
+        .await
+        .unwrap();
+    let outputs = execute_restore_command(RestoreCommandInput {
+        job_id: uuid::Uuid::new_v4(),
+        source_backup_request_id: uuid::Uuid::new_v4(),
+        paths: &[long_path],
+        include_config: false,
+        destination_root: destination_root.to_str(),
+        archive_path: archive_path.to_str(),
+        archive_size_bytes: Some(archive_bytes.len() as u64),
+        archive_sha256_hex: Some(&payload_hash(&archive_bytes)),
+        max_archive_bytes: archive_bytes.len() as u64,
+        dry_run: false,
+        post_restore_argv: &[root.join("missing-hook").display().to_string()],
+        max_timeout_secs: 5,
+        cancel_token: CommandCancelToken::default(),
+    })
+    .await
+    .unwrap();
+    let status: serde_json::Value = serde_json::from_slice(&outputs[0].data).unwrap();
+    assert_eq!(outputs[0].exit_code, Some(1));
+    assert_eq!(status["status"], "post_restore_failed");
+    assert_eq!(status["rollback_available"], true);
+    assert_eq!(tokio::fs::read(destination).await.unwrap(), b"replacement");
+    let snapshot = status["restored_files"][0]["rollback_path"]
+        .as_str()
+        .unwrap();
+    assert_eq!(tokio::fs::read(snapshot).await.unwrap(), b"old");
 
     let _ = tokio::fs::remove_dir_all(root).await;
 }

@@ -104,59 +104,44 @@ impl Repository {
         &self,
         job_id: Uuid,
         operator: &AuthContext,
+        review_hash: &str,
         reason: Option<&str>,
     ) -> Result<JobRolloutView> {
         let reason = normalized_reason(reason, "operator_confirmed");
         match self {
             Self::Postgres(pool) => {
                 let mut tx = pool.begin().await?;
-                let row = sqlx::query(
-                    "SELECT status, current_batch FROM job_rollouts WHERE job_id = $1 FOR UPDATE",
+                // Serialize decisions on the rollout. Count failures from the
+                // same snapshot we compare, so a later result cannot be
+                // acknowledged on behalf of an operator who never saw it.
+                let current = postgres_rollout_view_in_tx(&mut tx, job_id)
+                    .await?
+                    .ok_or_else(|| anyhow::anyhow!("job_rollout_not_found"))?;
+                ensure!(
+                    current.review_hash.as_deref() == Some(review_hash),
+                    "job_rollout_review_stale"
+                );
+                let failure_count = current
+                    .targets
+                    .iter()
+                    .filter(|target| {
+                        target.batch_index <= current.current_batch
+                            && !vpsman_server_core::target_status_is_active(&target.status)
+                            && target.status != "completed"
+                    })
+                    .count();
+                sqlx::query(
+                    r#"
+                    UPDATE job_rollouts
+                    SET status = 'running', failure_baseline = $2,
+                        pause_reason = NULL, next_batch_at = now(), updated_at = now()
+                    WHERE job_id = $1
+                    "#,
                 )
                 .bind(job_id)
-                .fetch_optional(&mut *tx)
+                .bind(i32::try_from(failure_count)?)
+                .execute(&mut *tx)
                 .await?;
-                let row = row.ok_or_else(|| anyhow::anyhow!("job_rollout_not_found"))?;
-                let status: String = row.try_get("status")?;
-                if is_rollout_terminal(&status) {
-                    bail!("job_rollout_terminal");
-                }
-                if status == ROLLOUT_STATUS_PAUSED {
-                    let current_batch: i32 = row.try_get("current_batch")?;
-                    let failure_count: i64 = sqlx::query_scalar(
-                        r#"
-                        SELECT count(*)
-                        FROM job_rollout_targets assignment
-                        JOIN job_targets target
-                          ON target.job_id = assignment.job_id
-                         AND target.client_id = assignment.client_id
-                        WHERE assignment.job_id = $1
-                          AND assignment.batch_index <= $2
-                          AND target.completed_at IS NOT NULL
-                          AND target.status <> 'completed'
-                        "#,
-                    )
-                    .bind(job_id)
-                    .bind(current_batch)
-                    .fetch_one(&mut *tx)
-                    .await?;
-                    sqlx::query(
-                        r#"
-                        UPDATE job_rollouts
-                        SET
-                            status = 'running',
-                            failure_baseline = $2,
-                            pause_reason = NULL,
-                            next_batch_at = now(),
-                            updated_at = now()
-                        WHERE job_id = $1
-                        "#,
-                    )
-                    .bind(job_id)
-                    .bind(i32::try_from(failure_count)?)
-                    .execute(&mut *tx)
-                    .await?;
-                }
                 insert_postgres_rollout_audit(
                     &mut tx,
                     operator,
@@ -430,7 +415,7 @@ async fn postgres_rollout_view_in_tx(
     job_id: Uuid,
 ) -> Result<Option<JobRolloutView>> {
     let row = sqlx::query(&format!(
-        "{} WHERE rollout.job_id = $1",
+        "{} WHERE rollout.job_id = $1 FOR UPDATE",
         postgres_rollout_select()
     ))
     .bind(job_id)
@@ -477,21 +462,40 @@ fn postgres_rollout_view_from_rows(row: PgRow, target_rows: Vec<PgRow>) -> Resul
         !targets.is_empty(),
         "job_rollout_target_evidence_incomplete"
     );
+    let status: String = row.try_get("status")?;
+    let updated_at: String = row.try_get("updated_at")?;
+    let current_batch = u16::try_from(row.try_get::<i32, _>("current_batch")?)?;
+    let review_hash = if status == ROLLOUT_STATUS_PAUSED {
+        // updated_at distinguishes successive manual pauses in the same batch.
+        let assignments = targets
+            .iter()
+            .map(|t| (&t.client_id, t.batch_index, &t.status))
+            .collect::<Vec<_>>();
+        Some(vpsman_common::payload_hash(&serde_json::to_vec(&(
+            job_id,
+            &updated_at,
+            current_batch,
+            assignments,
+        ))?))
+    } else {
+        None
+    };
     Ok(JobRolloutView {
+        review_hash,
         job_id,
-        status: row.try_get("status")?,
+        status,
         canary_client_ids: row.try_get("canary_client_ids")?,
         batch_size: u16::try_from(row.try_get::<i32, _>("batch_size")?)?,
         max_failures: u16::try_from(row.try_get::<i32, _>("max_failures")?)?,
         pause_after_canary: row.try_get("pause_after_canary")?,
         batch_delay_secs: u32::try_from(row.try_get::<i64, _>("batch_delay_secs")?)?,
-        current_batch: u16::try_from(row.try_get::<i32, _>("current_batch")?)?,
+        current_batch,
         total_batches: u16::try_from(row.try_get::<i32, _>("total_batches")?)?,
         failure_baseline: u16::try_from(row.try_get::<i32, _>("failure_baseline")?)?,
         pause_reason: row.try_get("pause_reason")?,
         next_batch_at: row.try_get("next_batch_at")?,
         created_at: row.try_get("created_at")?,
-        updated_at: row.try_get("updated_at")?,
+        updated_at,
         completed_at: row.try_get("completed_at")?,
         targets,
     })

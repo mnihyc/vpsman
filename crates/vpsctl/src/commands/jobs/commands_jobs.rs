@@ -55,6 +55,7 @@ pub(crate) fn job_rollout_update(
     action: &str,
     confirmed: bool,
     reason: Option<String>,
+    review_hash: Option<String>,
 ) -> Result<()> {
     anyhow::ensure!(
         matches!(action, "pause" | "resume"),
@@ -72,6 +73,7 @@ pub(crate) fn job_rollout_update(
             token,
             &serde_json::json!({
                 "confirmed": confirmed,
+                "review_hash": review_hash,
                 "reason": reason,
             }),
         )?

@@ -15,14 +15,20 @@ import { TargetSummary } from "./ServerPicker";
  * Everything in it, the caller's words included, comes from the signed copy.
  */
 export function RunReviewDialog({
+  children,
+  confirmDisabled,
   confirmLabel = (run) => `Run on ${serverCount(run.servers.length)}`,
   detail,
+  onForceChange,
   review: { close, confirm, review, step },
   title = (run) => `Run on ${serverCount(run.servers.length)}?`,
 }: {
+  children?: ReactNode;
+  confirmDisabled?: boolean;
   confirmLabel?: (run: FrozenRun) => string;
   /** What will happen there, in a line or a code block. */
   detail: (run: FrozenRun) => ReactNode;
+  onForceChange?: (force: boolean) => void;
   review: RunReview;
   title?: (run: FrozenRun) => string;
 }) {
@@ -33,8 +39,11 @@ export function RunReviewDialog({
   if (!shown) return null;
   const { draft, problem, run, servers } = shown;
   const stale = problem?.kind === "expired" || problem?.kind === "refused";
+  // An unanswered submission can only be retried under the existing job ID.
+  const editable = step === "idle" && problem?.kind !== "unanswered";
   return (
     <ConfirmationPrompt
+      confirmDisabled={!problem && confirmDisabled}
       confirmLabel={
         stale ? "Check again" : problem ? "Try again" : confirmLabel(run)
       }
@@ -65,23 +74,32 @@ export function RunReviewDialog({
                 force={draft.forceUnprivileged}
                 leaveOutOffline={draft.leaveOutOffline}
                 need={needOf(run.operation)}
+                onForceChange={editable ? onForceChange : undefined}
                 servers={servers}
+                staged={!!run.rollout}
                 waitSecs={run.maxTimeoutSecs}
               />
             ),
           },
-          run.rollout && {
-            label: "Stages",
-            value: <StagesText policy={run.rollout} />,
-          },
+          run.rollout
+            ? { label: "Stages", value: <StagesText policy={run.rollout} /> }
+            : run.servers.length > 1 &&
+              run.operation.type === "agent_update_check" && {
+                label: "Order",
+                value: "All at once",
+              },
           { label: "Time limit", value: durationText(run.maxTimeoutSecs) },
         ]}
       />
+      {editable && children}
       <LazyDetails>
         {() => (
           <RequestDetails
             facts={[
-              { label: "Selector", value: <code>{run.selectorExpression}</code> },
+              {
+                label: "Selector",
+                value: <code>{run.selectorExpression}</code>,
+              },
               {
                 label: "Job ID",
                 value: <CopyValue label="job ID" value={run.jobId} />,

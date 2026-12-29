@@ -62,7 +62,7 @@ export function TerminalList({
         cell: (session) => terminalCommandText(session),
         header: "Terminal",
         id: "command",
-        searchValue: (session) => session.argv.join(" "),
+        searchValue: (session) => [session.session_id, session.job_id, ...session.argv].join(" "),
         size: 100,
         width: "fit",
       },

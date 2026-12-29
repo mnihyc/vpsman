@@ -20,6 +20,24 @@ import {
 
 const JOB_ID = "11111111-2222-4333-8444-555555555555";
 
+test("the reviewed and submitted default fits the installation", async ({ page }) => {
+  await openAt(page, "#/run");
+  await unlockPrivilegeFromTop(page);
+  const [server] = fleetOf(1);
+  await answerWith(page, { method: "POST", path: /\/bulk\/resolve$/, times: 3 }, {
+    status: 200, body: {targets:[server], target_count:1, max_job_timeout_secs:120},
+  });
+  await page.getByLabel("Command", {exact:true}).fill("uptime");
+  await chooseServers(page, "id:" + server.id);
+  await expect(runButton(page)).toHaveText("Review run on 1 server");
+  await runButton(page).click();
+  const review = page.getByRole("dialog",{name:"Run on 1 server?"});
+  await expect(review).toContainText("2 min");
+  await review.getByRole("button",{name:"Run on 1 server"}).click();
+  await expect(page).toHaveURL(new RegExp(`#/job/${JOB_ID}$`));
+  expect((await submittedJobs(page))[0].max_timeout_secs).toBe(120);
+});
+
 test.describe("Run", () => {
   test.beforeEach(({ isMobile }) => {
     test.skip(isMobile, "the rules of a run do not depend on the width");
@@ -58,7 +76,7 @@ test.describe("Run", () => {
       selector_expression: "id:agent-sfo-01",
       target_client_ids: ["agent-sfo-01"],
     });
-    expect(job).not.toHaveProperty("max_timeout_secs");
+    expect(job.max_timeout_secs).toBe(3600);
     expect(job.privilege_assertion.assertion_hex).toMatch(/^[0-9a-f]+$/);
     expect(JSON.stringify(job)).not.toContain("local-super-password");
 

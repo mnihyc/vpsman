@@ -218,6 +218,9 @@ export function JobPage({ jobId }: { jobId: string }) {
         <div className="jobPanes">
           <div className="jobPanesList">
             <JobResults
+              jobId={jobId}
+              targets={targets}
+              comparison={comparison}
               compare={jobIsFinal(job.status) ? detail.compare : null}
               comparing={detail.comparing}
               comparisonMode={detail.comparisonMode}

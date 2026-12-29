@@ -351,6 +351,10 @@ function ScheduleDetails({ schedule }: { schedule: ScheduleRecord }) {
       label: "Schedule ID",
       value: <CopyValue label="schedule ID" value={schedule.id} />,
     },
+    schedule.target_client_ids.length > 0 && {
+      label: "Fixed target IDs",
+      value: <CodeBlock copyLabel="Copy fixed target IDs" wrap>{schedule.target_client_ids.join("\n")}</CodeBlock>,
+    },
     schedule.cron_expr !== null && {
       label: "Cron, UTC",
       value: <CopyValue label="cron expression" value={schedule.cron_expr} />,

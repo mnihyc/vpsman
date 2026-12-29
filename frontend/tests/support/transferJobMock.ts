@@ -755,6 +755,9 @@ export async function installTransferJobApiMock(page: Page) {
       }
       if (pathname === "/api/v1/jobs" && method === "POST") {
         const body = await readJsonBody(input, init);
+        // The console fixture owns staged dispatch and its subsequent batch
+        // controls. The file fixture only models immediate execution.
+        if ((body as { rollout?: unknown } | null)?.rollout) return previousFetch(input, init);
         const operationType = (body as { operation?: { type?: string } } | null)?.operation?.type;
         if (
           operationType &&

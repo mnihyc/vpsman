@@ -39,7 +39,9 @@ export function useSyncLooks(): (clientId: string) => SyncLook {
     () => applyBaseline(runtimeConfigApplyStates),
     [runtimeConfigApplyStates],
   );
-  const baselineRef = useRef<{ at: string; states: ApplyBaseline } | null>(null);
+  const baselineRef = useRef<{ at: string; states: ApplyBaseline } | null>(
+    null,
+  );
   if (
     comparedAt &&
     runtimeConfigApplyEvidenceAvailable &&
@@ -92,8 +94,16 @@ function currentSync({
   unreadable?: boolean;
 }): SyncLook {
   const reportedSince =
-    comparable && applied && applied.updated_at !== baseline?.updated_at;
+    comparable &&
+    applied &&
+    (applied.updated_at !== baseline?.updated_at ||
+      applied.source_revision !== baseline?.source_revision ||
+      applied.reconciled_revision !== baseline?.reconciled_revision);
   return reportedSince
-    ? applyProgress({ baseline, current: applied, serverStatus })
+    ? applyProgress({
+        revision: applied.source_revision ?? undefined,
+        current: applied,
+        serverStatus,
+      })
     : serverSync({ applied, serverStatus, sync, unreadable });
 }

@@ -11,9 +11,12 @@ export const SERIES_COLORS = [
   "--c6",
   "--c7",
   "--c8",
+  // Additional server lines are contrast-adjusted against the active theme.
+  "#007c91", "#a45519", "#ad4077", "#508029",
+  "#7449b9", "#4164a1", "#877013", "#bd4531",
 ] as const;
 
-/** Lines beyond the eight that can be told apart. They gain ink on hover. */
+/** Lines beyond the palette that can be told apart. They gain ink on hover. */
 export const MUTED_COLOR = "--line-strong";
 
 /** The same thing has the same color in every chart. */

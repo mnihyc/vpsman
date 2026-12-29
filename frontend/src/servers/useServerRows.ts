@@ -37,16 +37,18 @@ export type ServerRows = {
  */
 export function useServerRows({
   history = false,
+  refreshMs,
   seed,
   seedPending = false,
 }: {
   /** Also reads the short metrics history behind the sparklines. */
   history?: boolean;
+  refreshMs?: number;
   seed?: SnapshotSource<MonitoringCardView[]> | null;
   seedPending?: boolean;
 } = {}): ServerRows {
   const { dashboard, scope } = useConsole();
-  const cards = useServerCards({ history, seed, seedPending });
+  const cards = useServerCards({ history, refreshMs, seed, seedPending });
   const rows = useRows(scope.agents, cards);
   // They come with the cards, which is all that Home reads, or as rules.
   const limitsKnown =
@@ -119,10 +121,12 @@ export function useRows(
 
 function useServerCards({
   history,
+  refreshMs,
   seed,
   seedPending,
 }: {
   history: boolean;
+  refreshMs?: number;
   seed: SnapshotSource<MonitoringCardView[]> | null | undefined;
   seedPending: boolean;
 }): ServerCards {
@@ -133,8 +137,8 @@ function useServerCards({
   );
   const watch = useCallback(() => {
     if (!apiToken) return undefined;
-    return watchServerCards({ history, seed, seedPending }, apiToken);
-  }, [apiToken, history, seed, seedPending]);
+    return watchServerCards({ history, refreshMs, seed, seedPending }, apiToken);
+  }, [apiToken, history, refreshMs, seed, seedPending]);
   useEffect(watch, [watch]);
   // Never show the cards of the account that was signed in before.
   return serverCardsSession() === apiToken ? current : NO_CARDS;

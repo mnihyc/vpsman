@@ -3,12 +3,15 @@ import { useMemo, useState, type KeyboardEvent } from "react";
 import { useServers } from "../../console/navigation";
 import type { ResultGroup } from "../../jobResults";
 import { serverCount } from "../../runTargets";
-import type { JobOutputCompareMode } from "../../types";
-import { IconButton, Menu, SearchInput } from "../../ui/controls";
+import { ResultTable } from "./ResultTable";
+import type {
+  JobTargetRecord,
+  JobOutputComparisonRecord,
+  JobOutputCompareMode,
+} from "../../types";
+import { Button, IconButton, Menu, SearchInput } from "../../ui/controls";
 import { Dot } from "../../ui/display";
 
-/** Fewer servers than this are quicker to read than to search. */
-const SEARCH_FROM = 13;
 /** Groups up to this size are open, so the common case needs no click. */
 const OPEN_UP_TO = 5;
 /** A page of names; more are shown on request. */
@@ -19,6 +22,9 @@ const NAMES_SHOWN = 200;
  * "90 the same, 2 different, 1 failed" is visible without opening anything.
  */
 export function JobResults({
+  jobId,
+  targets,
+  comparison,
   compare,
   comparing,
   comparisonMode,
@@ -26,6 +32,9 @@ export function JobResults({
   onSelect,
   selected,
 }: {
+  jobId: string;
+  targets: JobTargetRecord[];
+  comparison: JobOutputComparisonRecord | null;
   /** Null while the output cannot be compared yet. */
   compare: ((mode: JobOutputCompareMode) => void) | null;
   comparing: boolean;
@@ -36,20 +45,49 @@ export function JobResults({
 }) {
   const { name } = useServers();
   const [query, setQuery] = useState("");
-  const total = groups.reduce((sum, group) => sum + group.clientIds.length, 0);
+  const [table, setTable] = useState(false);
+  const targetText = useMemo(() => {
+    const previews = new Map<string, string>();
+    for (const group of comparison?.groups ?? []) {
+      for (const id of group.client_ids)
+        previews.set(id, group.preview + " " + group.output_digest_hex);
+    }
+    return new Map(
+      targets.map((target) => [
+        target.client_id,
+        [
+          target.status,
+          target.message,
+          target.exit_code,
+          target.started_at,
+          target.completed_at,
+          previews.get(target.client_id),
+        ].join(" "),
+      ]),
+    );
+  }, [comparison, targets]);
   const words = query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
   const shown = useMemo(() => {
     if (words.length === 0) return groups;
     return groups.flatMap((group) => {
       const clientIds = group.clientIds.filter((id) => {
-        const text = `${name(id)} ${id} ${group.preview ?? ""}`.toLocaleLowerCase();
+        const text = [
+          name(id),
+          id,
+          group.look.label,
+          group.reason,
+          group.preview,
+          targetText.get(id),
+        ]
+          .join(" ")
+          .toLocaleLowerCase();
         return words.every((word) => text.includes(word));
       });
       return clientIds.length > 0 ? [{ ...group, clientIds }] : [];
     });
     // `words` is derived from the query on every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [groups, name, query]);
+  }, [groups, name, query, targetText]);
 
   function moveBy(event: KeyboardEvent<HTMLElement>) {
     const step =
@@ -68,51 +106,60 @@ export function JobResults({
 
   return (
     <div className="jobResults">
-      {(total >= SEARCH_FROM || compare) && (
-        <div className="jobResultsHead">
-          {total >= SEARCH_FROM ? (
-            <SearchInput
-              label="Find a server or output"
-              onChange={setQuery}
-              value={query}
-            />
-          ) : (
-            <span className="muted">
-              {comparing ? "Comparing output" : serverCount(total)}
-            </span>
-          )}
-          {compare && (
-            <Menu
-              header="Group servers whose output is"
-              items={[
-                {
-                  checked: comparisonMode === "binary",
-                  label: "Exactly the same",
-                  onSelect: () => compare("binary"),
-                },
-                {
-                  checked: comparisonMode === "text",
-                  description: "Ignores line endings and spaces at the end",
-                  label: "The same text",
-                  onSelect: () => compare("text"),
-                },
-                {
-                  label: "Compare again",
-                  onSelect: () => compare(comparisonMode),
-                  separatorBefore: true,
-                },
-              ]}
-              label="How output is compared"
-              trigger={
-                <IconButton
-                  busy={comparing}
-                  icon={Ellipsis}
-                  label="How output is compared"
-                />
-              }
-            />
-          )}
-        </div>
+      <div className="jobResultsHead">
+        <SearchInput
+          label="Find a server or output"
+          onChange={setQuery}
+          value={query}
+        />
+        {compare && (
+          <Menu
+            header="Group servers whose output is"
+            items={[
+              {
+                checked: comparisonMode === "binary",
+                label: "Exactly the same",
+                onSelect: () => compare("binary"),
+              },
+              {
+                checked: comparisonMode === "text",
+                description: "Ignores line endings and spaces at the end",
+                label: "The same text",
+                onSelect: () => compare("text"),
+              },
+              {
+                label: "Compare again",
+                onSelect: () => compare(comparisonMode),
+                separatorBefore: true,
+              },
+            ]}
+            label="How output is compared"
+            trigger={
+              <IconButton
+                busy={comparing}
+                icon={Ellipsis}
+                label="How output is compared"
+              />
+            }
+          />
+        )}
+      </div>
+      <Button size="sm" variant="link" onClick={() => setTable(true)}>
+        {comparison
+          ? `Compare results · ${comparison.group_count} ${comparison.group_count === 1 ? "group" : "groups"}`
+          : "Results table"}
+      </Button>
+      {table && (
+        <ResultTable
+          jobId={jobId}
+          targets={targets}
+          comparison={comparison}
+          onClose={() => setTable(false)}
+          onOpen={(id) => {
+            setTable(false);
+            onSelect(id);
+          }}
+        />
       )}
       <div
         aria-label="Results by server"
@@ -152,7 +199,11 @@ export function JobResults({
   );
 }
 
-type Section = { count: number; groups: ResultGroup[]; look: ResultGroup["look"] };
+type Section = {
+  count: number;
+  groups: ResultGroup[];
+  look: ResultGroup["look"];
+};
 
 /** The groups come sorted, so those with the same outcome stand together. */
 function sectionsOf(groups: readonly ResultGroup[]): Section[] {
@@ -248,7 +299,11 @@ function ResultRows({
 }
 
 /** What went wrong gets a line of its own, the rest stays on one line. */
-function ResultText({ group: { look, preview, reason } }: { group: ResultGroup }) {
+function ResultText({
+  group: { look, preview, reason },
+}: {
+  group: ResultGroup;
+}) {
   const problem = look.tone === "bad";
   return (
     <>

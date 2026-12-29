@@ -1961,6 +1961,7 @@ export type JobSubmittedRequestRecord = {
 export type JobApprovalStatus = "pending" | "approved" | "rejected";
 
 export type JobApprovalRecord = {
+  job_recorded: boolean;
   id: string;
   status: JobApprovalStatus;
   job_id: string;
@@ -2482,6 +2483,7 @@ export type TunnelPlanEndpointRuntimeConfig = {
 };
 
 export type RuntimeConfigDispatchRecord = {
+  desired_revision?: string;
   client_id: string;
   status: "queued" | "not_queued" | "queue_failed" | string;
   job_id: string | null;
@@ -3397,6 +3399,7 @@ export type JobRolloutTargetRecord = {
 };
 
 export type JobRolloutRecord = {
+  review_hash: string | null;
   job_id: string;
   status: "running" | "paused" | "completed" | "aborted";
   canary_client_ids: string[];
@@ -3416,6 +3419,7 @@ export type JobRolloutRecord = {
 };
 
 export type UpdateJobRolloutRequest = {
+  review_hash?: string;
   confirmed?: boolean;
   reason?: string | null;
 };
@@ -4331,6 +4335,8 @@ export type ApplyRuntimeConfigBulkOverrideResponse = {
 };
 
 export type RuntimeConfigApplyStateRecord = {
+  source_revision?: string | null;
+  reconciled_revision?: string | null;
   client_id: string;
   applied_version?: number | null;
   applied_content_hash?: string | null;
@@ -4393,6 +4399,7 @@ export type RuntimeConfigPatchGeneratorRenderResponse = {
 };
 
 export type BulkResolveResponse = {
+  max_job_timeout_secs?: number;
   targets: AgentView[];
   target_count: number;
 };

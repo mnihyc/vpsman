@@ -7,6 +7,7 @@ import { Button, Tabs, type TabItem } from "../../ui/controls";
 import { Empty, LoadingRows, Notice } from "../../ui/display";
 import { PageActions, PageTabs } from "../../ui/page";
 import "../../ui/pages/jobs.css";
+import { ArtifactInventory } from "./ArtifactInventory";
 import { ApprovalList } from "./ApprovalList";
 import { jobViewOf, viewCondition, type JobView } from "./jobQuery";
 import { JobTable } from "./JobTable";
@@ -41,6 +42,7 @@ export function JobsPage() {
     tab("mine", "Mine"),
     tab("scheduled", "Scheduled"),
     tab("staged", "In stages"),
+    tab("artifacts", "Artifacts"),
     // Most control planes never ask for an approval.
     ...(jobApprovals.length > 0 || view === "approvals"
       ? [tab("approvals", "Approvals", { count: waiting, countTone: "warn" })]
@@ -68,7 +70,9 @@ export function JobsPage() {
           </RouteButton>
         </PageActions>
       )}
-      {view === "approvals" ? (
+      {view === "artifacts" ? (
+        <ArtifactInventory />
+      ) : view === "approvals" ? (
         <ApprovalList loaded={approvalsLoaded} />
       ) : view === "staged" ? (
         <StagedJobs />
@@ -88,7 +92,7 @@ export function JobsPage() {
   );
 }
 
-const EMPTY: Record<Exclude<JobView, "approvals" | "staged">, string> = {
+const EMPTY: Record<Exclude<JobView, "approvals" | "staged" | "artifacts">, string> = {
   all: "Nothing has run yet",
   failed: "No job has failed",
   mine: "You have not started a job yet",

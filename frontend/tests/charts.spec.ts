@@ -292,9 +292,9 @@ test.describe("series colors", () => {
     expect(second.get("d")).toBe(1);
   });
 
-  test("only as many colors as can be told apart are given out", () => {
-    const ids = Array.from({ length: 12 }, (_, index) => `s${index}`);
-    expect(assignColorSlots(new Map(), ids).size).toBe(8);
+  test("the largest configurable chart has sixteen distinct slots", () => {
+    const ids = Array.from({ length: 17 }, (_, index) => `s${index}`);
+    expect(new Set(assignColorSlots(new Map(), ids).values()).size).toBe(16);
   });
 
   test("a chosen color is only moved when it would not be visible", () => {

@@ -235,6 +235,7 @@ mod tests {
             },
             5,
             Some(stream_tx),
+            Default::default(),
         )
         .await
         .unwrap();
@@ -427,6 +428,7 @@ mod tests {
             },
             5,
             Some(stream_tx),
+            Default::default(),
         )
         .await
         .unwrap();

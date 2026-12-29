@@ -477,7 +477,7 @@ fn validate_restore_rollback_operation(
     if restored_files.is_empty() {
         return Err(ApiError::bad_request("restore_rollback_files_required"));
     }
-    if restored_files.len() > MAX_RESTORE_PATHS {
+    if restored_files.len() > vpsman_common::MAX_RESTORE_ROLLBACK_FILES {
         return Err(ApiError::bad_request(
             "restore_rollback_file_limit_exceeded",
         ));

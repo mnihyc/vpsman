@@ -113,6 +113,27 @@ const main = (page: Page) => page.getByRole("main");
 const line = (page: Page, name: RegExp | string) =>
   main(page).getByRole("link", { name });
 
+test("copies the exact command hashes and event IDs from the selection", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const hash = "ab".repeat(32);
+  await openActivity(page, "#/activity", {
+    auditLogsOverride: [{ ...LOG[1], command_hash: hash }, LOG[0]],
+  });
+  const selected = page
+    .locator("[data-row-id]")
+    .filter({ hasText: "noc-operator" });
+  await selected.getByRole("checkbox").first().check();
+  const bar = page.getByRole("toolbar", { name: "Selection" });
+  const copied = () => page.evaluate(() => navigator.clipboard.readText());
+  await bar.getByRole("button", { name: "Copy command hashes" }).click();
+  await expect.poll(copied).toBe(hash);
+  await bar.getByRole("button", { name: "Copy event IDs" }).click();
+  await expect.poll(copied).toBe("requested");
+});
+
 test("the log says who did what, day by day, and what went wrong", async ({
   page,
 }) => {
@@ -131,7 +152,7 @@ test("the log says who did what, day by day, and what went wrong", async ({
   // Reading never changes anything.
   await expect(
     main(page).getByRole("button", {
-      name: /delete|revoke|create|dispatch|approve/i,
+      name: /^(delete|revoke|create|dispatch|approve)\b/i,
     }),
   ).toHaveCount(0);
   expect(await problemsAtRest(page)).toEqual([]);

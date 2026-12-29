@@ -724,6 +724,7 @@ export function TargetSummary({
   onForceChange,
   onLeaveOutOfflineChange,
   servers,
+  staged = false,
   waitSecs,
 }: {
   /** Try even where the agent says it may not do this. */
@@ -733,6 +734,7 @@ export function TargetSummary({
   onForceChange?: (force: boolean) => void;
   onLeaveOutOfflineChange?: (leaveOut: boolean) => void;
   servers: readonly AgentView[];
+  staged?: boolean;
   /** The time limit, which is also how long the job waits for a server. */
   waitSecs: number;
 }) {
@@ -745,7 +747,7 @@ export function TargetSummary({
     <ul aria-label="What will happen" className="targetSummary">
       <SummaryRow
         servers={plan.now}
-        text={plan.now.length === 1 ? "starts now" : "start now"}
+        text={staged ? "ready for their stage" : plan.now.length === 1 ? "starts now" : "start now"}
       />
       <SummaryRow
         action={

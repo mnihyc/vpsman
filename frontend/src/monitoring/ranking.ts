@@ -193,8 +193,8 @@ function weightedMean(
 
 /* Charted servers ---------------------------------------------------------------- */
 
-/** Eight colors can be told apart, so eight servers can be compared. */
-export const MOST_COMPARED = 8;
+/** Matches the largest ranking the overview API accepts. */
+export const MOST_COMPARED = 16;
 
 /**
  * Whether an operator left this server out of charts. Mirrors
@@ -204,8 +204,11 @@ export function isLeftOut(
   server: AgentView,
   exclusions: readonly string[],
 ): boolean {
+  if (exclusions.includes(`keep:${server.id}`)) return false;
   return exclusions.some((entry) => {
     const selector = entry.trim();
+    if (selector.startsWith("exact:")) return selector.slice(6) === server.id;
+    if (selector.startsWith("keep:")) return false;
     if (!selector) return false;
     const split = selector.indexOf(":");
     if (split < 0) {
@@ -235,6 +238,19 @@ export function isLeftOut(
         return hasTag(selector);
     }
   });
+}
+
+/** Preserve prefix and tag rules, including their effect on future servers. */
+export function setChartExclusion(
+  server: AgentView,
+  rules: readonly string[],
+  exclude: boolean,
+): string[] {
+  const others = rules.filter(
+    (rule) => rule !== `exact:${server.id}` && rule !== `keep:${server.id}`,
+  );
+  if (isLeftOut(server, others) === exclude) return others;
+  return [...others, `${exclude ? "exact" : "keep"}:${server.id}`];
 }
 
 function sameText(left: string, right: string): boolean {

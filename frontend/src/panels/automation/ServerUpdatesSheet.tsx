@@ -268,6 +268,7 @@ function CurrentState({ row }: { row: Row }) {
                   type: "shell",
                 },
                 selectorExpression: `id:${row.server.id}`,
+                fixedClientIds: [row.server.id],
               })
             }
             size="sm"

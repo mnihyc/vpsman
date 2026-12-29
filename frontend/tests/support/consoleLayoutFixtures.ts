@@ -3392,6 +3392,7 @@ const jobRollouts: JobRolloutRecord[] = [
     current_batch: 1,
     failure_baseline: 0,
     job_id: rolloutJobId,
+    review_hash: "canary-pause",
     max_failures: 0,
     next_batch_at: "2026-06-02T10:01:00Z",
     pause_after_canary: true,
@@ -3424,6 +3425,7 @@ const jobRollouts: JobRolloutRecord[] = [
 
 const jobApprovals = [
   {
+    job_recorded: false,
     id: "abababab-1111-4222-8333-444444444444",
     status: "pending",
     job_id: "abababab-2222-4333-8444-555555555555",
@@ -4193,6 +4195,7 @@ export async function installConsoleApiMock(
     realisticAlerts?: boolean;
     fleetAlertSourceFailure?: "current" | "history" | "both";
     fleetAlertNotificationChannelsOverride?: FleetAlertNotificationChannelRecord[];
+    requireRegisteredUpdates?: boolean;
     fleetSnapshotAfterDeleteDelayMs?: number;
     holdInitialFleetSnapshots?: boolean;
     holdInitialHomeSnapshot?: boolean;
@@ -4383,6 +4386,7 @@ export async function installConsoleApiMock(
       fleetAlertStateFailureFixture,
       fleetAlertStatesFixture,
       fleetAlertsFixture,
+      requireRegisteredUpdates,
       fleetSnapshotAfterDeleteDelayMsFixture,
       holdInitialFleetSnapshotsFixture,
       holdInitialHomeSnapshotFixture,
@@ -5231,6 +5235,8 @@ export async function installConsoleApiMock(
           }
           const now = new Date().toISOString();
           Object.assign(state, {
+            source_revision: String(runtimeSyncCount),
+            reconciled_revision: String(runtimeSyncCount),
             pending_content_hash: String(runtimeSyncCount % 10).repeat(64),
             pending_error: null,
             pending_job_id: `98989898-9898-4989-8989-${String(runtimeSyncCount).padStart(12, "0")}`,
@@ -5244,6 +5250,7 @@ export async function installConsoleApiMock(
         // The outcome of a save never names a job; the apply state does later.
         return clientIds.map((clientId) => ({
           client_id: clientId,
+          desired_revision: String(runtimeApplyStates.find(entry => entry.client_id === clientId)?.source_revision),
           error: null,
           job_id: null,
           status: "queued",
@@ -5535,7 +5542,8 @@ export async function installConsoleApiMock(
         const ids = new Set<string>();
         for (const agent of visibleAgents()) {
           const tags = Array.isArray(agent.tags) ? agent.tags : [];
-          const matchesId = expression.includes(`id:${agent.id}`);
+          const matchesId = expression.includes(`id:${agent.id}`) ||
+            (expression.includes("vps.id in [") && expressionMatchesAgent(agent, expression));
           const matchesTag = tags.some(
             (tag) =>
               expression.includes(`tag:${tag}`) || expression.includes(tag),
@@ -5989,7 +5997,8 @@ export async function installConsoleApiMock(
       const parseSelectorExpression = (
         expression: string,
       ): SelectorExpr | null => {
-        const tokens = tokenizeSelectorExpression(expression);
+        const tokens = tokenizeSelectorExpression(expression.replace(/vps\.id in \[([^\]]+)\]/g,
+          (_, patterns: string) => "literal-id:" + patterns.replace(/\s/g, "")));
         if (tokens.length === 0) {
           return null;
         }
@@ -6051,6 +6060,9 @@ export async function installConsoleApiMock(
           const value = term.slice(separator + 1);
           if (!value) {
             return false;
+          }
+          if (namespace === "literal-id") {
+            return value.split(",").some((pattern) => new RegExp(pattern.slice(1,-1)).test(agent.id));
           }
           if (namespace === "id") {
             return valueMatches(agent.id, value, false);
@@ -7624,7 +7636,8 @@ export async function installConsoleApiMock(
             await new Promise((resolve) =>
               window.setTimeout(
                 resolve,
-                fleetSnapshotAfterDeleteDelayMsFixture,
+                requireRegisteredUpdates,
+      fleetSnapshotAfterDeleteDelayMsFixture,
               ),
             );
           }
@@ -7656,6 +7669,7 @@ export async function installConsoleApiMock(
               ? unavailableSnapshotSource("telemetry_tunnels_unavailable")
               : availableSnapshotSource(telemetryTunnelsPayload());
           const snapshot: Record<string, unknown> = {
+            require_registered_agent_updates: requireRegisteredUpdates,
             agents,
             generated_at: "2026-06-02T10:02:00Z",
             mode,
@@ -10359,6 +10373,11 @@ export async function installConsoleApiMock(
               409,
             );
           }
+          if (action === "resume" && (rollout.status !== "paused" ||
+            (body as { review_hash?: string })?.review_hash !== rollout.review_hash)) {
+            return jsonResponse({ error: "job_rollout_review_stale" }, 409);
+          }
+          rollout.review_hash = action === "pause" ? crypto.randomUUID() : null;
           rollout.status = action === "pause" ? "paused" : "running";
           rollout.pause_reason =
             action === "pause" ? (body?.reason ?? "operator_requested") : null;
@@ -10471,6 +10490,7 @@ export async function installConsoleApiMock(
           if (decision === "reject") {
             return approvalDecisionResponse(approval, null);
           }
+          approval.job_recorded = true;
           const jobId = String(approval.job_id);
           const targetClientIds = Array.isArray(approval.target_client_ids)
             ? (approval.target_client_ids as string[])
@@ -12109,6 +12129,7 @@ export async function installConsoleApiMock(
         ) {
           const body = (await readJsonBody(input, init)) as {
             enabled?: boolean;
+            reapply?: boolean;
             items?: Array<{
               expected_revision?: number;
               plan_id?: string;
@@ -12116,7 +12137,7 @@ export async function installConsoleApiMock(
           };
           const enabled = body.enabled === true;
           const items = body.items ?? [];
-          requests.tunnelPlanEnabledMutations.push({ enabled, items });
+          requests.tunnelPlanEnabledMutations.push({ enabled, items, ...(body.reapply ? { reapply: true } : {}) });
           const syncByClient = new Map<string, unknown>();
           const outcomes = items.map((item) => {
             const plan = tunnelPlansFixture.find(
@@ -12138,7 +12159,7 @@ export async function installConsoleApiMock(
               };
             }
             if (plan.enabled === enabled) {
-              for (const dispatch of setRuntimeTunnelConfig(
+              if (body.reapply) for (const dispatch of setRuntimeTunnelConfig(
                 plan as unknown as Record<string, unknown>,
                 enabled,
               )) {
@@ -13033,6 +13054,7 @@ export async function installConsoleApiMock(
               completed_at: null,
               created_at: "2026-05-31T10:08:55Z",
               current_batch: currentBatch,
+              review_hash: rolloutPolicy.pause_after_canary ? "canary-pause" : null,
               failure_baseline: 0,
               job_id: jobId,
               next_batch_at: "2026-05-31T10:09:00Z",
@@ -13714,6 +13736,7 @@ export async function installConsoleApiMock(
       fleetAlertNotificationChannelsFixture:
         options.fleetAlertNotificationChannelsOverride ??
         fleetAlertNotificationChannels,
+      requireRegisteredUpdates: options.requireRegisteredUpdates,
       fleetSnapshotAfterDeleteDelayMsFixture:
         options.fleetSnapshotAfterDeleteDelayMs ?? 0,
       holdInitialFleetSnapshotsFixture:

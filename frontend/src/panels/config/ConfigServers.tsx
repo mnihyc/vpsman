@@ -6,7 +6,7 @@ import {
 import { useConsole } from "../../console/ConsoleContext";
 import { NoServers } from "../../console/NoServers";
 import { useNavigation, useServers } from "../../console/navigation";
-import { selectorExpressionForClientIds } from "../../searchExpression";
+import { exactServerExpression } from "../../serverChoice";
 import { serverCount } from "../../runTargets";
 import type { ConfigurationSourceView } from "../../types";
 import { Button, Segmented } from "../../ui/controls";
@@ -141,7 +141,7 @@ export function ConfigServers() {
                   onSelect: (chosen) =>
                     openChangeFlow(
                       navigation,
-                      selectorExpressionForClientIds(
+                      exactServerExpression(
                         chosen.map((row) => row.id),
                       ),
                     ),

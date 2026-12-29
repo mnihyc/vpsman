@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 import { useServers } from "../../console/navigation";
 import { errorText } from "../../errorText";
-import { isLeftOut } from "../../monitoring/ranking";
+import { isLeftOut, setChartExclusion } from "../../monitoring/ranking";
 import { usePanelDisplaySettings } from "../../panelDisplay";
 import { toast } from "../../ui/display";
 
@@ -23,13 +23,10 @@ export function useLeftOut(): {
 
   async function leaveOut(id: string, left: boolean) {
     const server = byId.get(id);
+    if (!server) return;
     try {
       await updatePreferences(({ dashboard_curve_exclusions: stored }) => ({
-        dashboard_curve_exclusions: left
-          ? [...new Set([...stored, `id:${id}`])]
-          : stored.filter(
-              (selector) => !server || !isLeftOut(server, [selector]),
-            ),
+        dashboard_curve_exclusions: setChartExclusion(server, stored, left),
       }));
       toast({
         title: left ? "Left out of charts" : "Included in charts again",

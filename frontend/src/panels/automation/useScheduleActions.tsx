@@ -68,16 +68,17 @@ export function useScheduleActions(noun: ScheduleNoun = "schedule") {
     return denied ?? (pending ? BUSY : changeBlocked(schedule, type));
   }
 
-  /** The current record: "Undo" and "Try again" come after a change. */
-  function current(schedule: ScheduleRecord): ScheduleRecord {
-    return latest.current.find((item) => item.id === schedule.id) ?? schedule;
-  }
-
   async function send(
     schedule: ScheduleRecord,
     change: ScheduleChange,
     material: PrivilegeMaterial,
-  ): Promise<CreateJobResponse | void> {
+  ): Promise<{ job?: CreateJobResponse; paused?: ScheduleRecord }> {
+    // A refresh may replace the list while a review or unlock is open.
+    // The operator authorized the displayed revision only.
+    const live = latest.current.find((item) => item.id === schedule.id);
+    if (live && live.definition_revision !== schedule.definition_revision) {
+      throw new Error(`The ${noun} changed. Close this and review the current command and servers.`);
+    }
     const request = {
       expected_definition_revision: schedule.definition_revision,
       confirmed: true,
@@ -85,20 +86,24 @@ export function useScheduleActions(noun: ScheduleNoun = "schedule") {
     };
     switch (change.type) {
       case "delete":
-        return dashboard.deleteSchedule(schedule.id, request);
+        await dashboard.deleteSchedule(schedule.id, request);
+        break;
       case "pause":
-        return dashboard.disableSchedule(schedule.id, request);
+        return { paused: await dashboard.disableSchedule(schedule.id, request) };
       case "pause_until":
-        return dashboard.deferSchedule(schedule.id, {
+        await dashboard.deferSchedule(schedule.id, {
           deferred_until: change.until,
           reason: change.reason.trim() || null,
           ...request,
         });
+        break;
       case "resume":
-        return dashboard.enableSchedule(schedule.id, request);
+        await dashboard.enableSchedule(schedule.id, request);
+        break;
       case "run":
-        return dashboard.applyScheduleNow(schedule.id, request);
+        return { job: await dashboard.applyScheduleNow(schedule.id, request) };
     }
+    return {};
   }
 
   /** One change at a time; another one has to wait until it is saved. */
@@ -120,7 +125,7 @@ export function useScheduleActions(noun: ScheduleNoun = "schedule") {
     change: ScheduleChange,
     { failedTitle, onDone, reason }: {
       failedTitle: string;
-      onDone: () => void;
+      onDone: (updated?: ScheduleRecord) => void;
       reason: string;
     },
   ) {
@@ -128,8 +133,8 @@ export function useScheduleActions(noun: ScheduleNoun = "schedule") {
     const material = await privilege.ensure(reason);
     if (!material) return;
     try {
-      await exclusively(() => send(current(schedule), change, material));
-      onDone();
+      const saved = await exclusively(() => send(schedule, change, material));
+      onDone(saved.paused);
     } catch (error) {
       setFailed({
         retry: () =>
@@ -143,9 +148,9 @@ export function useScheduleActions(noun: ScheduleNoun = "schedule") {
   function pause(schedule: ScheduleRecord) {
     void act(schedule, { type: "pause" }, {
       failedTitle: `${schedule.name} could not be paused`,
-      onDone: () =>
+      onDone: (paused) =>
         toast({
-          action: { label: "Undo", onClick: () => resume(schedule) },
+          action: paused ? { label: "Undo", onClick: () => resume(paused) } : undefined,
           detail:
             schedule.trigger_kind === "event"
               ? "Alerts are ignored until you resume it."
@@ -157,8 +162,7 @@ export function useScheduleActions(noun: ScheduleNoun = "schedule") {
   }
 
   /** Ends a pause of either kind. Asks first when that starts a run at once. */
-  function resume(schedule: ScheduleRecord) {
-    const record = current(schedule);
+  function resume(record: ScheduleRecord) {
     const until = scheduleState(record).code === "paused_until";
     const change = (): ScheduleChange =>
       until
@@ -198,7 +202,7 @@ export function useScheduleActions(noun: ScheduleNoun = "schedule") {
       run: async () => {
         const material = await privilege.ensure(reason);
         if (!material) throw new Error(STILL_LOCKED);
-        await exclusively(() => send(current(record), change(), material));
+        await exclusively(() => send(record, change(), material));
         done();
       },
       title: `Resume ${record.name}?`,
@@ -213,8 +217,8 @@ export function useScheduleActions(noun: ScheduleNoun = "schedule") {
       run: async () => {
         const material = await privilege.ensure(`to run ${schedule.name}`);
         if (!material) throw new Error(STILL_LOCKED);
-        const job = await exclusively(() =>
-          send(current(schedule), { type: "run" }, material),
+        const { job } = await exclusively(() =>
+          send(schedule, { type: "run" }, material),
         ).catch((error: unknown) => {
           // The control plane gives this job its id, so asking twice runs twice.
           throw error instanceof ApiTransportError
@@ -245,7 +249,7 @@ export function useScheduleActions(noun: ScheduleNoun = "schedule") {
         const material = await privilege.ensure(`to delete ${schedule.name}`);
         if (!material) throw new Error(STILL_LOCKED);
         await exclusively(() =>
-          send(current(schedule), { type: "delete" }, material),
+          send(schedule, { type: "delete" }, material),
         );
         toast({ title: noun === "plan" ? "Plan deleted" : "Schedule deleted" });
         onDeleted?.();
@@ -264,7 +268,7 @@ export function useScheduleActions(noun: ScheduleNoun = "schedule") {
     if (!material) return false;
     await exclusively(() =>
       send(
-        current(schedule),
+        schedule,
         { reason, type: "pause_until", until },
         material,
       ),

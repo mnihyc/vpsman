@@ -20,7 +20,7 @@ import {
   useServers,
 } from "../../console/navigation";
 import { nextRunAt, scheduleState } from "../../schedules/scheduleState";
-import { selectorExpressionForClientIds } from "../../searchExpression";
+import { exactServerExpression } from "../../serverChoice";
 import { serverCount } from "../../runTargets";
 import type { AgentView, ScheduleRecord } from "../../types";
 import {
@@ -118,7 +118,7 @@ export function BackupServersPage() {
     [schedules],
   );
   const chosen = (servers: readonly Row[]) =>
-    selectorExpressionForClientIds(servers.map((row) => row.clientId));
+    exactServerExpression(servers.map((row) => row.clientId));
 
   const bulkActions: ConsoleDataGridAction<Row>[] = [
     {

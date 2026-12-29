@@ -8,6 +8,7 @@ import {
 import { useConsole } from "../console/ConsoleContext";
 import { useNavigation } from "../console/navigation";
 import { errorText } from "../errorText";
+import { automaticJobTimeout } from "../jobMaxTimeout";
 import { sendPatiently, SHORT_PATIENCE_MS } from "../patientRequest";
 import type { PrivilegeMaterial } from "../privilege";
 import {
@@ -18,7 +19,13 @@ import {
   type FrozenRun,
   type Stages,
 } from "../runRequest";
-import { needOf, nothingToRunText, planRun, serverCount } from "../runTargets";
+import {
+  fixedTargets,
+  needOf,
+  nothingToRunText,
+  planRun,
+  serverCount,
+} from "../runTargets";
 import type { AgentView, CreateJobResponse, JobOperation } from "../types";
 import { toast } from "../ui/display";
 import {
@@ -32,9 +39,12 @@ export type RunDraft = {
   buildOperation: () => JobOperation | Promise<JobOperation>;
   forceUnprivileged: boolean;
   leaveOutOffline: boolean;
-  /** Null leaves the time limit to the control plane. */
+  /** Null uses the installation default at review. */
   maxTimeoutSecs: number | null;
+  /** Automatic suggestions follow the limit returned with the fresh targets. */
+  suggestedLimit?: boolean;
   selectorExpression: string;
+  fixedClientIds?: readonly string[];
   stages: Stages | null;
   /** Completes "Needed ..." when the console has to be unlocked first. */
   unlockReason: string;
@@ -181,9 +191,18 @@ export function useRunReview(
         }
         signedWith.current = material.superKeyHex;
         await waitForReviewRender();
-        const { targets } = await resolveJobTargets({
+        const resolved = await resolveJobTargets({
           selector_expression: draft.selectorExpression,
         });
+        const targets = fixedTargets(resolved.targets, draft.fixedClientIds);
+        if (
+          draft.fixedClientIds &&
+          targets.length !== new Set(draft.fixedClientIds).size
+        ) {
+          throw new Error(
+            "Some selected servers are no longer available. Review the selection before running.",
+          );
+        }
         if (!isReviewGenerationCurrent(generation)) return;
         const operation = await draft.buildOperation();
         const plan = planRun(targets, {
@@ -195,7 +214,10 @@ export function useRunReview(
         if (nothing) throw new Error(nothing);
         const run = await freezeRun({
           forceUnprivileged: draft.forceUnprivileged,
-          maxTimeoutSecs: draft.maxTimeoutSecs,
+          maxTimeoutSecs:
+            draft.suggestedLimit && draft.maxTimeoutSecs !== null
+              ? automaticJobTimeout(draft.maxTimeoutSecs)
+              : draft.maxTimeoutSecs,
           operation,
           privilegeMaterial: material,
           selectorExpression: draft.selectorExpression,
@@ -204,7 +226,7 @@ export function useRunReview(
         });
         if (!isReviewGenerationCurrent(generation)) return;
         const review = { draft, problem: null, run, servers: targets };
-        if (run.needsConfirmation) {
+        if (run.needsConfirmation || run.rollout) {
           setState({ error: null, review, step: "idle" });
         } else {
           await send(review, material, false);
@@ -262,13 +284,16 @@ export function useRunReview(
     if (!review || review.problem || step !== "idle") return undefined;
     const remaining =
       review.run.privilegeAssertion.expires_unix * 1000 - Date.now();
-    const timer = window.setTimeout(() => {
-      setState((current) =>
-        current.review === review
-          ? { ...current, review: { ...review, problem: EXPIRED } }
-          : current,
-      );
-    }, Math.max(0, remaining));
+    const timer = window.setTimeout(
+      () => {
+        setState((current) =>
+          current.review === review
+            ? { ...current, review: { ...review, problem: EXPIRED } }
+            : current,
+        );
+      },
+      Math.max(0, remaining),
+    );
     return () => window.clearTimeout(timer);
   }, [review, step]);
 

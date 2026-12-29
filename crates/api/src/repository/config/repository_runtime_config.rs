@@ -87,7 +87,8 @@ impl ClaimedRuntimeConfigReconciliation {
         // changed. A previously applied/queued hash cannot prove that repair.
         if matches!(
             self.reason.as_str(),
-            "port_forward_table_reapply"
+            "tunnel_plan_reapply"
+                | "port_forward_table_reapply"
                 | "port_forward_bulk_reapply"
                 | "agent_reconnect_authoritative_sync"
                 | "agent_reconnect_authoritative_port_forwarding_sync"
@@ -232,6 +233,7 @@ pub(crate) async fn queue_runtime_config_apply_postgres_in_tx(
     config: &AgentRuntimeConfig,
     job_id: Uuid,
     reason: &str,
+    skipped_reason: Option<&str>,
     claim_token: Uuid,
 ) -> Result<()> {
     let reason = reason.chars().take(4096).collect::<String>();
@@ -306,7 +308,7 @@ pub(crate) async fn queue_runtime_config_apply_postgres_in_tx(
             pending_updated_at,
             updated_at
         )
-        VALUES ($1, $2, $3, $4, $5, $6, 'queued', NULL, now(), now())
+        VALUES ($1, $2, $3, $4, $5, $6, CASE WHEN $7::text IS NULL THEN 'queued' ELSE 'failed' END, $7, now(), now())
         ON CONFLICT (client_id)
         DO UPDATE SET
             pending_version = EXCLUDED.pending_version,
@@ -314,8 +316,8 @@ pub(crate) async fn queue_runtime_config_apply_postgres_in_tx(
             pending_config = EXCLUDED.pending_config,
             pending_job_id = EXCLUDED.pending_job_id,
             pending_reason = EXCLUDED.pending_reason,
-            pending_status = 'queued',
-            pending_error = NULL,
+            pending_status = EXCLUDED.pending_status,
+            pending_error = EXCLUDED.pending_error,
             pending_updated_at = now(),
             updated_at = now()
         WHERE EXCLUDED.pending_version > GREATEST(
@@ -330,9 +332,33 @@ pub(crate) async fn queue_runtime_config_apply_postgres_in_tx(
     .bind(sqlx::types::Json(config.clone()))
     .bind(job_id)
     .bind(reason)
+    .bind(skipped_reason.map(|message| message.chars().take(4096).collect::<String>()))
     .execute(&mut **tx)
     .await?;
     Ok(())
+}
+
+/// Capture trigger-generated revisions before releasing the mutation locks.
+/// A later SELECT could instead describe a different operator's save.
+#[derive(Debug)]
+pub(crate) struct RuntimeRevisions(HashMap<String, String>);
+
+pub(crate) async fn runtime_revisions_in_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    client_ids: &[String],
+) -> Result<RuntimeRevisions> {
+    let rows = sqlx::query_as::<_, (String, String)>(
+        "SELECT client_id, source_revision::text FROM client_runtime_config_owners WHERE client_id = ANY($1)",
+    ).bind(client_ids).fetch_all(&mut **tx).await?;
+    Ok(RuntimeRevisions(rows.into_iter().collect()))
+}
+
+impl RuntimeRevisions {
+    pub(crate) fn attach(self, outcomes: &mut [crate::model::RuntimeConfigDispatchView]) {
+        for outcome in outcomes {
+            outcome.desired_revision = self.0.get(&outcome.client_id).cloned();
+        }
+    }
 }
 
 impl Repository {
@@ -480,8 +506,11 @@ impl Repository {
                         pending_status,
                         pending_error,
                         pending_updated_at::text AS pending_updated_at,
-                        updated_at::text AS updated_at
+                        state.updated_at::text AS updated_at,
+                        owner.source_revision::text AS source_revision,
+                        owner.reconciled_revision::text AS reconciled_revision
                     FROM client_runtime_config_apply_state state
+                    LEFT JOIN client_runtime_config_owners owner ON owner.client_id = state.client_id
                     JOIN visible_clients client ON client.id = state.client_id
                     WHERE ($1::text IS NULL OR state.client_id = $1)
                     ORDER BY state.client_id
@@ -499,6 +528,8 @@ impl Repository {
                         let pending_config: Option<sqlx::types::Json<AgentRuntimeConfig>> =
                             row.try_get("pending_config")?;
                         Ok(RuntimeConfigApplyStateRecord {
+                            source_revision: row.try_get("source_revision")?,
+                            reconciled_revision: row.try_get("reconciled_revision")?,
                             client_id: row.try_get("client_id")?,
                             applied_version: applied_version.map(|value| value as u64),
                             applied_content_hash: row.try_get("applied_content_hash")?,
@@ -811,6 +842,7 @@ impl Repository {
         let guard = self.lock_runtime_config_desired_state(&client_ids).await?;
         self.replace_runtime_config_overrides_cas_locked(guard, replacements, reason, operator)
             .await
+            .map(|(records, _)| records)
     }
 
     /// Commits against the exact desired-state snapshot protected by `guard`.
@@ -822,7 +854,7 @@ impl Repository {
         replacements: &[RuntimeConfigOverrideReplacement],
         reason: &str,
         operator: &AuthContext,
-    ) -> Result<Vec<RuntimeConfigOverrideView>> {
+    ) -> Result<(Vec<RuntimeConfigOverrideView>, RuntimeRevisions)> {
         let mut replacements = replacements.to_vec();
         replacements.sort_by(|left, right| left.client_id.cmp(&right.client_id));
         replacements.dedup_by(|left, right| left.client_id == right.client_id);
@@ -948,8 +980,9 @@ impl Repository {
                 .await;
                 match mutation {
                     Ok(selected) => {
+                        let revisions = runtime_revisions_in_tx(&mut tx, &client_ids).await?;
                         tx.commit().await?;
-                        Ok(selected)
+                        Ok((selected, revisions))
                     }
                     Err(error) => {
                         tx.rollback().await?;

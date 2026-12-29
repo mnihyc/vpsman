@@ -15,7 +15,7 @@ import {
 import { useBackupRows } from "../../hooks/useBackupRows";
 import { useServerProtection } from "../../hooks/useServerBackups";
 import { describeCron } from "../../schedules/cadence";
-import { selectorExpressionForClientIds } from "../../searchExpression";
+import { exactServerExpression } from "../../serverChoice";
 import { formatByteCount } from "../../telemetryMetrics";
 import type { BackupPolicyRecord } from "../../types";
 import { Button } from "../../ui/controls";
@@ -42,7 +42,7 @@ export function ServerBackups({ clientId }: { clientId: string }) {
   const [planning, setPlanning] = useState(false);
   const backUp = useBackUpNow();
   const itself = useMemo(
-    () => selectorExpressionForClientIds([clientId]),
+    () => exactServerExpression([clientId]),
     [clientId],
   );
   const newest = protection?.lastGood ?? null;

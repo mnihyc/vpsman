@@ -35,6 +35,10 @@ pub fn valid_network_traffic_import_selector(selector: &str) -> bool {
 pub const NETWORK_TRAFFIC_IMPORT_MAX_BUCKETS_PER_INTERFACE: usize = 20_000;
 pub const NETWORK_TRAFFIC_IMPORT_BUCKETS_PER_OUTPUT: usize = 128;
 pub const MAX_SHELL_SCRIPT_BYTES: usize = 16 * 1024;
+/// Structured status records are consumed whole and stored inline.
+pub const STATUS_OUTPUT_MAX_BYTES: usize = 32 * 1024;
+/// One rollback request revalidates the complete destination set before writing.
+pub const MAX_RESTORE_ROLLBACK_FILES: usize = 64;
 pub const MAX_TERMINAL_INPUT_BYTES: usize = 8 * 1024;
 pub const MAX_TERMINAL_REASON_BYTES: usize = 240;
 pub const MIN_TERMINAL_COLS: u16 = 20;
@@ -1039,7 +1043,8 @@ pub fn runtime_config_reconcile_scope_from_reason(reason: &str) -> RuntimeConfig
                 .resources
                 .insert(RuntimeConfigReconcileResource::PortForwarding);
         }
-        "tunnel_plan_saved_enabled"
+        "tunnel_plan_reapply"
+        | "tunnel_plan_saved_enabled"
         | "tunnel_plan_updated"
         | "tunnel_plan_enabled"
         | "tunnel_plan_disabled"
@@ -2596,7 +2601,7 @@ pub fn terminal_session_state(
         ("terminal_close", "closed") => "closed",
         ("terminal_close", "missing") | (_, "missing") => "missing",
         ("terminal_open", "rejected") => "rejected",
-        ("terminal_open", "failed") => "failed",
+        ("terminal_open" | "terminal_stream", "failed") => "failed",
         _ if session_exited => "exited",
         ("terminal_open", "opened" | "attached") => "open",
         ("terminal_input", "accepted") => "open",

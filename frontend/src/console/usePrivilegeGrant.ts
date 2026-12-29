@@ -1,3 +1,4 @@
+import { observeJobLimit } from "../jobMaxTimeout";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AuthRenewalUnavailableError,
@@ -34,6 +35,7 @@ type StoredPrivilegeGrant = PrivilegeGrant & {
 };
 
 type PrivilegeVerificationResponse = {
+  max_job_timeout_secs?: number;
   verified: boolean;
 };
 
@@ -144,6 +146,7 @@ async function verifyPrivilegeMaterial(
           "The gateway did not approve the unlock.",
         );
       }
+      observeJobLimit(response.max_job_timeout_secs);
       return derivedMaterial;
     } catch (error) {
       if (error instanceof ApiAuthRecoveredError && attempt === 0) continue;

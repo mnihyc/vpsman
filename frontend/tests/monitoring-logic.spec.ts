@@ -791,8 +791,8 @@ test.describe("comparing servers", () => {
 
 test.describe("asking the control plane about all servers", () => {
   const servers = [
-    { tags: ["provider:Hetzner", "edge"] },
-    { tags: ["Edge", "eu"] },
+    { id: "abc", display_name: "one", tags: ["provider:Hetzner", "edge"] },
+    { id: "def", display_name: "two", tags: ["Edge", "eu"] },
   ];
 
   test("only scopes it knows are passed on, with the tag as it is written", () => {
@@ -814,6 +814,14 @@ test.describe("asking the control plane about all servers", () => {
     ]) {
       expect(overviewScope(expression, servers), expression).toBeNull();
     }
+  });
+
+  test("a single-server snapshot never includes a similarly named neighbor", () => {
+    const mixed = [...servers, {...servers[0], id: "ABC"}];
+    expect(overviewScope("id:abc", mixed)).toBeNull();
+    expect(overviewScope("vps.id in [/^abc$/]", mixed)).toEqual({kind:"client", value:"abc"});
+    expect(overviewScope("id:ABC", servers)).toEqual({kind:"client", value:"abc"});
+    expect(overviewScope("id:abc", [...servers, {...servers[1], display_name:"abc"}])).toBeNull();
   });
 
   test("a custom range sends its bounds instead of a window", () => {

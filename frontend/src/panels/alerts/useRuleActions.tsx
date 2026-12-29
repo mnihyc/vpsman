@@ -1,10 +1,8 @@
-import { ApiResponseError } from "../../api";
 import { useConsole } from "../../console/ConsoleContext";
-import { useNavigation, useServers } from "../../console/navigation";
+import { useServers } from "../../console/navigation";
 import type { FleetAlertPolicyRecord } from "../../types";
 import { ReactionWords } from "./ReactionWords";
 import { ruleImpact, type RuleImpact } from "./ruleImpact";
-import { openAlertsByRule, switchRefused } from "./ruleWords";
 import { alertCount } from "./useAlertActions";
 import { useConfigurationActions } from "./useConfigurationActions";
 import { useCurrentAlerts } from "./useCurrentAlerts";
@@ -13,7 +11,6 @@ import { useCurrentAlerts } from "./useCurrentAlerts";
 export function useRuleActions() {
   const { dashboard } = useConsole();
   const { byId } = useServers();
-  const { go } = useNavigation();
   const alerts = useCurrentAlerts();
   const { fleetAlertPolicies, schedules, webhookRules } = dashboard;
 
@@ -61,34 +58,7 @@ export function useRuleActions() {
         <Consequences impact={impact} what="Turning off" />
       ) : null;
     },
-    // The control plane cannot close alerts in this request (v0.5.44), but it
-    // can when the rule is saved as turned on or off.
-    wayOut: (error, enabled, rules) => {
-      const open = openAlertsByRule(alerts);
-      const busy = rules.filter(({ id }) => open.has(id));
-      if (busy.length === 0 || !failedInside(error)) return null;
-      const [{ id: item }] = busy;
-      const tab = enabled ? "turn-on" : "turn-off";
-      return {
-        action:
-          busy.length === 1
-            ? {
-                label: `Turn ${enabled ? "on" : "off"} in the editor`,
-                onClick: () => go("Observability", "alerts", { item, tab }),
-              }
-            : null,
-        ...switchRefused(enabled, rules, busy),
-      };
-    },
   });
-}
-
-/** The control plane broke down over the request instead of refusing it. */
-function failedInside(error: unknown): boolean {
-  return (
-    error instanceof ApiResponseError &&
-    error.code === "fleet_alert_policy_mutation_failed"
-  );
 }
 
 export type RuleActions = ReturnType<typeof useRuleActions>;

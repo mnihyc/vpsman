@@ -47,7 +47,7 @@ test.describe("the values of one server", () => {
           confirmed: true,
           keys: ["product.name"],
           preview_hash: HASH,
-          selector_expression: "id:agent-sfo-01",
+          selector_expression: "vps.id in [/^agent-sfo-01$/]",
         }),
         pathname: "/api/v1/vps-rules/bulk-unset",
       },
@@ -55,7 +55,7 @@ test.describe("the values of one server", () => {
         body: expect.objectContaining({
           confirmed: true,
           preview_hash: HASH,
-          selector_expression: "id:agent-sfo-01",
+          selector_expression: "vps.id in [/^agent-sfo-01$/]",
           values: { "traffic.quota.total": "4TB" },
         }),
         pathname: "/api/v1/vps-rules/bulk-upsert",

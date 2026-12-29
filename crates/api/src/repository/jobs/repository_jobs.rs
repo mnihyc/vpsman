@@ -59,8 +59,7 @@ use crate::model_webhook_rules::WebhookEventCandidate;
 use crate::repository::Repository;
 use crate::repository_job_outputs::append_lock_keys;
 use crate::repository_key_lifecycle::{
-    lock_postgres_client_lifecycles_in_tx, require_visible_postgres_clients_in_tx,
-    try_lock_postgres_client_lifecycles_in_tx,
+    lock_postgres_client_lifecycles_in_tx, try_lock_postgres_client_lifecycles_in_tx,
 };
 use crate::repository_runtime_config::queue_runtime_config_apply_postgres_in_tx;
 use crate::runtime_config::redact_runtime_tunnel_credentials;
@@ -814,6 +813,17 @@ pub(crate) async fn append_synthetic_status_output_in_tx(
     exit_code: Option<i32>,
 ) -> Result<()> {
     let data = serde_json::to_vec(&value)?;
+    append_final_status_in_tx(tx, job_id, client_id, &data, exit_code).await?;
+    Ok(())
+}
+
+pub(crate) async fn append_final_status_in_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    job_id: Uuid,
+    client_id: &str,
+    data: &[u8],
+    exit_code: Option<i32>,
+) -> Result<i32> {
     let (lock_a, lock_b) = append_lock_keys(job_id, client_id);
     sqlx::query("SELECT pg_advisory_xact_lock($1, $2)")
         .bind(lock_a)
@@ -856,14 +866,14 @@ pub(crate) async fn append_synthetic_status_output_in_tx(
         .bind(job_id)
         .bind(client_id)
         .bind(next_seq)
-        .bind(&data)
-        .bind(payload_hash(&data))
+        .bind(data)
+        .bind(payload_hash(data))
         .bind(data.len() as i64)
         .bind(exit_code)
         .execute(&mut **tx)
         .await?;
         if inserted.rows_affected() > 0 {
-            return Ok(());
+            return Ok(next_seq);
         }
     }
     bail!("agent_lost_output_sequence_conflict:{job_id}:{client_id}")
@@ -1662,6 +1672,7 @@ fn job_actor_id(operator: &AuthContext) -> Option<Uuid> {
 
 fn job_approval_from_row(row: PgRow) -> Result<JobApprovalView> {
     Ok(JobApprovalView {
+        job_recorded: row.try_get("job_recorded")?,
         id: row.try_get("id")?,
         status: row.try_get("status")?,
         job_id: row.try_get("job_id")?,
@@ -1890,6 +1901,9 @@ impl Repository {
                     SELECT
                         id,
                         status,
+                        EXISTS (SELECT 1 FROM jobs j
+                                WHERE j.id = job_approvals.job_id AND j.approval_id = job_approvals.id)
+                            AS job_recorded,
                         job_id,
                         command_type,
                         selector_expression,
@@ -1950,6 +1964,9 @@ impl Repository {
                     SELECT
                         id,
                         status,
+                        EXISTS (SELECT 1 FROM jobs j
+                                WHERE j.id = job_approvals.job_id AND j.approval_id = job_approvals.id)
+                            AS job_recorded,
                         job_id,
                         command_type,
                         selector_expression,
@@ -2101,6 +2118,9 @@ impl Repository {
                     RETURNING
                         id,
                         status,
+                        EXISTS (SELECT 1 FROM jobs j
+                                WHERE j.id = job_approvals.job_id AND j.approval_id = job_approvals.id)
+                            AS job_recorded,
                         job_id,
                         command_type,
                         selector_expression,
@@ -2859,30 +2879,33 @@ impl Repository {
             .collect::<HashMap<_, _>>();
         let pending_runtime_config = pending_runtime_config_apply(&operation, resolved_targets)?;
         let prepared_rollout = prepare_job_rollout(request.rollout.as_ref(), resolved_targets)?;
-        match self {
-            Self::Postgres(pool) => {
-                let target_write_order = canonical_target_write_order(resolved_targets);
+        let Self::Postgres(pool) = self;
+        let target_write_order = canonical_target_write_order(resolved_targets);
+        let mut retried = false;
+        loop {
+            let attempt: Result<Uuid> = async {
                 let mut tx = pool.begin().await?;
-                require_visible_postgres_clients_in_tx(
-                    &mut tx,
-                    &required_live_targets,
-                    "job_target_no_longer_available",
-                )
-                .await?;
-                let unavailable_target_exists = sqlx::query_scalar::<_, bool>(
+                // Suspension, revocation and deletion take these same lifecycle
+                // locks. We only need stable keys while inserting targets. An
+                // exclusive row lock here can deadlock with a concurrent client
+                // write that already owns the target metrics row.
+                lock_postgres_client_lifecycles_in_tx(&mut tx, &required_live_targets).await?;
+                let available = sqlx::query_scalar::<_, String>(
                     r#"
-                    SELECT EXISTS (
-                        SELECT 1
-                        FROM visible_clients
-                        WHERE id = ANY($1::text[])
-                          AND status IN ('suspended', 'revoked', 'deleted')
-                    )
+                    SELECT id FROM visible_clients
+                    WHERE id = ANY($1::text[])
+                      AND status NOT IN ('suspended', 'revoked', 'deleted')
+                    ORDER BY id COLLATE "C"
+                    FOR KEY SHARE
                     "#,
                 )
                 .bind(&required_live_targets)
-                .fetch_one(&mut *tx)
+                .fetch_all(&mut *tx)
                 .await?;
-                anyhow::ensure!(!unavailable_target_exists, "job_target_no_longer_available");
+                anyhow::ensure!(
+                    available.len() == required_live_targets.len(),
+                    "job_target_no_longer_available"
+                );
                 sqlx::query(
                     r#"
                     INSERT INTO jobs (
@@ -2907,9 +2930,9 @@ impl Repository {
                 .bind(approval_id)
                 .execute(&mut *tx)
                 .await?;
-                if let Some(pending) = pending_runtime_config.as_ref().filter(|pending| {
-                    !precompleted_by_client.contains_key(pending.client_id.as_str())
-                }) {
+                // A capability skip is a finished attempt at this exact
+                // revision. It must consume the claim just like a queued job.
+                if let Some(pending) = pending_runtime_config.as_ref() {
                     queue_runtime_config_apply_postgres_in_tx(
                         &mut tx,
                         &pending.client_id,
@@ -2920,12 +2943,13 @@ impl Repository {
                         &pending.config,
                         job_id,
                         &pending.reason,
+                        precompleted_by_client.get(pending.client_id.as_str()).map(|result| result.message.as_str()),
                         runtime_config_claim_token
                             .context("runtime_config_reconcile_claim_token_required")?,
                     )
                     .await?;
                 }
-                for client_id in target_write_order {
+                for &client_id in &target_write_order {
                     if let Some(outcome) = precompleted_by_client.get(client_id) {
                         let capability_degraded = capability_degraded_by_client.get(client_id);
                         sqlx::query(
@@ -3047,7 +3071,7 @@ impl Repository {
                 .bind("job.dispatch_requested")
                 .bind("api:/api/v1/jobs")
                 .bind(command_hash)
-                .bind(metadata)
+                .bind(&metadata)
                 .execute(&mut *tx)
                 .await?;
                 let finished_status =
@@ -3073,9 +3097,23 @@ impl Repository {
                 )
                 .await?;
                 tx.commit().await?;
+                Ok(job_id)
+            }.await;
+            // PostgreSQL explicitly aborts the deadlock victim. Retry once
+            // against fresh target state, keeping the reviewed job identity.
+            // Never replay an ambiguous commit or resubmit the API request.
+            if !retried
+                && attempt.as_ref().is_err_and(|error| {
+                    matches!(error.downcast_ref::<sqlx::Error>(),
+                    Some(sqlx::Error::Database(db)) if db.code().as_deref() == Some("40P01"))
+                })
+            {
+                warn!(%job_id, "retrying job recording after PostgreSQL deadlock rollback");
+                retried = true;
+                continue;
             }
+            return attempt;
         }
-        Ok(job_id)
     }
 
     pub(crate) async fn claim_due_job_targets(

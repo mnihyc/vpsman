@@ -126,7 +126,7 @@ test.describe("the settings of one server", () => {
     expect(requests.at(-1)?.body.candidate).toEqual({ type: "reset" });
   });
 
-  test("may be saved without anything being sent to the server", async ({
+  test("distinguish a saved document from live server evidence", async ({
     page,
   }) => {
     await openConsoleAt(page, FRA);
@@ -134,10 +134,10 @@ test.describe("the settings of one server", () => {
     await text.fill("telemetry_interval_secs = 15");
     await review(page).click();
     const dialog = page.getByRole("dialog", { name: /^Save the settings/ });
-    await expect(dialog).toContainText("nothing is sent");
+    await expect(dialog).toContainText("Only the saved document changes");
     await confirmAndUnlock(page, dialog, "Save");
     await expect(
-      page.getByText("so nothing is sent", { exact: false }),
+      page.getByText("The effective settings are unchanged.", { exact: false }),
     ).toBeVisible();
     await expect(page.getByText("could not be sent")).toHaveCount(0);
   });

@@ -1752,6 +1752,8 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     fleetAlertPolicies: fleet.fleetAlertPolicies,
     vpsRuleEvidenceAvailable: fleet.vpsRuleEvidenceAvailable,
     fleetCoreEvidenceAvailable: fleet.fleetCoreEvidenceAvailable,
+    registeredUpdatesRequired: fleet.registeredUpdatesRequired ??
+      system.suiteConfig?.effective_require_registered_agent_updates,
     fleetMetricsKnown: fleet.fleetMetricsKnown,
     vpsRuleValues: fleet.vpsRuleValues,
     trafficAccounting: fleet.trafficAccounting,

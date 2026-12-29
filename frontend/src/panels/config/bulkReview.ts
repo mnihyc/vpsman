@@ -12,7 +12,7 @@ export type BulkReview = {
   /** Servers where at least one setting gets another value. */
   changing: string[];
   groups: SettingChangeGroup[];
-  /** The saved document changes, but the server already runs these values. */
+  /** Only the stored override changes. The effective settings stay the same. */
   savedOnly: string[];
   /** Nothing changes at all, neither saved nor on the server. */
   unchanged: string[];

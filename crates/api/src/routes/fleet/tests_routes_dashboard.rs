@@ -374,3 +374,32 @@ fn dashboard_query(
         chart_points: None,
     }
 }
+
+#[test]
+fn chart_row_overrides_preserve_prefix_rules_and_other_servers() {
+    let mut agent = AgentView {
+        id: "node-1".into(),
+        display_name: "First".into(),
+        status: "online".into(),
+        tags: vec![],
+        registration_ip: None,
+        last_ip: None,
+        last_seen_at: None,
+        arch: None,
+        internal_build_number: 1,
+        process_incarnation_id: None,
+        stale_since: None,
+        stale_reason: None,
+        capabilities: Default::default(),
+    };
+    let single = ["exact:node-1".to_string()];
+    assert!(curve_excluded(&agent, &single));
+    agent.id = "node-10".into();
+    assert!(!curve_excluded(&agent, &single));
+    let exceptions = ["id:node-1".to_string(), "keep:node-10".to_string()];
+    assert!(!curve_excluded(&agent, &exceptions));
+    agent.id = "node-11".into();
+    assert!(curve_excluded(&agent, &exceptions));
+    agent.id = "NODE-1".into();
+    assert!(!curve_excluded(&agent, &single));
+}

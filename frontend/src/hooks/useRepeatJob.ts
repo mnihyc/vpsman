@@ -6,11 +6,13 @@ import { baseJobType } from "../jobLabels";
 import { DEFAULT_MAX_JOB_TIMEOUT_SECS } from "../jobMaxTimeout";
 import { titleNeedsRequest } from "../operationText";
 import { canRepeat } from "../repeatJob";
+import { repeatStages } from "../runRequest";
 import { serverCount } from "../runTargets";
 import { selectorExpressionForClientIds } from "../searchExpression";
 import type {
   JobHistoryRecord,
   JobOperation,
+  JobRolloutRecord,
   JobTargetRecord,
 } from "../types";
 import { useLoadJobRequest } from "./useJobRequest";
@@ -46,7 +48,7 @@ export type RepeatJob = {
  */
 export function useRepeatJob(): RepeatJob {
   const { dashboard, openRun } = useConsole();
-  const { loadJobTargets } = dashboard;
+  const { loadJobTargets, loadJobRollout } = dashboard;
   const { openJob } = useNavigation();
   const load = useLoadJobRequest();
   const [reading, setReading] = useState(false);
@@ -67,14 +69,20 @@ export function useRepeatJob(): RepeatJob {
   const withRequest = useCallback(
     async (
       job: JobHistoryRecord,
-      use: (operation: JobOperation) => Promise<void> | void,
+      use: (
+        operation: JobOperation,
+        rollout: JobRolloutRecord | null,
+      ) => Promise<void> | void,
     ): Promise<void> => {
       setReading(true);
       setError(null);
       try {
-        const operation = await load(job.id, {
-          keep: titleNeedsRequest(baseJobType(job.command_type)),
-        });
+        const [operation, rollout] = await Promise.all([
+          load(job.id, {
+            keep: titleNeedsRequest(baseJobType(job.command_type)),
+          }),
+          job.target_count > 1 ? loadJobRollout(job.id) : null,
+        ]);
         if (!current.current) return;
         if (!operation) {
           throw new Error(
@@ -86,19 +94,22 @@ export function useRepeatJob(): RepeatJob {
             "This kind of job cannot be repeated from here. Start it again on the page it came from.",
           );
         }
-        await use(operation);
+        await use(operation, rollout);
       } catch (failure) {
         if (current.current) setError(errorText(failure));
       } finally {
         if (current.current) setReading(false);
       }
     },
-    [load],
+    [load, loadJobRollout],
   );
 
   const repeat = useCallback<RepeatJob["repeat"]>(
     (job, known, clientIds) =>
-      void withRequest(job, async (operation) => {
+      void withRequest(job, async (operation, rollout) => {
+        if (dashboard.registeredUpdatesRequired && operation.type === "agent_update_rollback" && !operation.rollback_sha256_hex) {
+          throw new Error("Choose Change it first and enter a registered rollback hash.");
+        }
         const from = known ?? (await loadJobTargets(job.id));
         if (!current.current) return;
         const ids = clientIds ?? from.map((target) => target.client_id);
@@ -109,24 +120,29 @@ export function useRepeatJob(): RepeatJob {
           leaveOutOffline: false,
           maxTimeoutSecs: chosenLimit(job),
           selectorExpression: selectorExpressionForClientIds([...ids]),
-          stages: null,
+          fixedClientIds: ids,
+          stages: repeatStages(rollout, ids),
           unlockReason: `to run this again on ${serverCount(ids.length)}`,
         });
       }),
-    [loadJobTargets, prepare, withRequest],
+    [dashboard.registeredUpdatesRequired, loadJobTargets, prepare, withRequest],
   );
 
   const change = useCallback<RepeatJob["change"]>(
     (job, clientIds) =>
-      void withRequest(job, async (operation) => {
+      void withRequest(job, async (operation, rollout) => {
         const ids =
           clientIds ??
           (await loadJobTargets(job.id)).map((target) => target.client_id);
         if (!current.current) return;
+        const stages = repeatStages(rollout, ids);
         openRun({
+          stages: !!stages,
+          stageOptions: stages ?? undefined,
           maxTimeoutSecs: job.max_timeout_secs,
           operation,
           selectorExpression: selectorExpressionForClientIds([...ids]),
+          fixedClientIds: ids,
         });
       }),
     [loadJobTargets, openRun, withRequest],

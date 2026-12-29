@@ -131,11 +131,21 @@ job without staging.
 
 ## Dispatch A Direct Update Job
 
-In the console, **Automation > Agent updates** lists the VPSs by the build they
-run. Choose some and use **Update agents**; the **Servers** list offers the same.
-Both open **Run** with the chosen VPSs, the default GitHub manifest URL, and
-delivery in stages. Without a choice Run asks for the VPSs and never takes all
-of them by itself.
+Select one or more servers in **Automation > Agent updates** or **Servers**.
+Choose **Update agent** or **Update agents**, unlock if prompted, then check
+the servers and confirm. The default checks the latest GitHub release,
+installs a newer build when available and restarts the agent. Restarting
+interrupts work and terminals on that server. With no selection, the console
+opens **Run** and asks you to choose servers.
+
+Fresh updates, build switches and rollbacks default to **All at once**.
+For a gradual update, choose **Set up stages** in the multi-server review,
+then select the first server, batch size and pause policy. **Update options**
+opens the same selected servers in **Run** for a different manifest, restart
+choice or time limit. You can change the order under **Options** before
+confirming. **Run again** keeps the original order when the selection still
+supports it. Choose **Run all at once instead** to drop the stages, or
+**Change it first** to edit the order.
 
 Manifest-check jobs are privileged mutating jobs when activation is enabled. They
 read the supplied external `version.json`, use the explicit release asset URLs in
@@ -191,6 +201,11 @@ Activation and rollback are explicit privileged jobs. Dispatch them to the
 operator-reviewed targets just like any other mutating job. In the console,
 **Roll back agents** is in the selection bar of **Automation > Agent updates**,
 and a build under **Registered builds** offers both with **Use on servers**.
+
+The server selection uses the previous binary kept on each agent. When
+registration is required, choose the matching registered rollback hash.
+The console fills it in when the registry has one unambiguous choice.
+You can also enter the hash directly under **Run**.
 
 Activate a staged binary:
 

@@ -6,9 +6,7 @@ use std::{
 
 use anyhow::{Context, Result};
 use tokio::time::{self, Duration};
-use vpsman_common::{
-    validate_absolute_file_path, CommandOutput, OutputStream, RestoreRollbackFile,
-};
+use vpsman_common::{validate_absolute_file_path, CommandOutput, RestoreRollbackFile};
 
 use crate::{
     command_worker::{run_cancelable, CommandCancelToken},
@@ -85,13 +83,7 @@ async fn rollback_successful_restore(
         "failed_count": failures.len(),
         "failures": failures,
     });
-    Ok(vec![CommandOutput {
-        job_id,
-        stream: OutputStream::Status,
-        data: serde_json::to_vec(&status)?,
-        exit_code: Some(exit_code),
-        done: true,
-    }])
+    crate::restore::restore_report(job_id, status, exit_code)
 }
 
 async fn validate_restore_rollback_files(
@@ -220,11 +212,8 @@ fn copy_snapshot_into_destination(
     let mut source = snapshot_parent.open_child_file_read(false)?;
     let snapshot_identity_before = safe_file::FileIdentity::from_metadata(&source.metadata()?);
     let destination_parent = safe_fs::resolve_parent(destination)?;
-    let (mut temp_file, temp_name) = safe_fs::create_private_temp_file(
-        destination_parent.dir(),
-        destination_parent.name(),
-        "restore-rollback",
-    )?;
+    let (mut temp_file, temp_name) =
+        safe_fs::create_private_temp_file(destination_parent.dir(), "restore-rollback")?;
     let result = (|| -> Result<()> {
         copy_open_file(&mut source, &mut temp_file)?;
         let snapshot_identity_after = safe_file::FileIdentity::from_metadata(&source.metadata()?);

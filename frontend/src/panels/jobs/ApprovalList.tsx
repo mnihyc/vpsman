@@ -102,6 +102,9 @@ function approvalColumns(): ConsoleDataGridColumn<JobApprovalRecord>[] {
     },
     {
       cell: (approval) => {
+        if (approval.status === "approved" && approval.job_recorded === false) {
+          return <Status tone="warn">Awaiting dispatch</Status>;
+        }
         const look = approvalStatusLook(approval.status);
         return <Status tone={look.tone}>{look.label}</Status>;
       },

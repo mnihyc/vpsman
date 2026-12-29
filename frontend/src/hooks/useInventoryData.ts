@@ -1,3 +1,4 @@
+import { observeJobLimit } from "../jobMaxTimeout";
 import type { AuthSession } from "../authSession";
 import { useCallback, useRef, useState } from "react";
 import {
@@ -704,22 +705,23 @@ export function useInventoryData(
     [apiToken, loadRuntimeConfigPatchGenerators],
   );
 
-  const resolveBulkPreview = useCallback(
-    async (selectorExpression: string) =>
-      apiPostPreview<BulkResolveResponse>("/api/v1/bulk/resolve", apiToken, {
-        selector_expression: selectorExpression,
-      }),
-    [apiToken],
-  );
-
   const resolveJobTargets = useCallback(
-    async (selection: JobTargetSelection) =>
-      apiPostPreview<BulkResolveResponse>(
+    async (selection: JobTargetSelection) => {
+      const result = await apiPostPreview<BulkResolveResponse>(
         "/api/v1/bulk/resolve",
         apiToken,
         selection,
-      ),
+      );
+      observeJobLimit(result.max_job_timeout_secs);
+      return result;
+    },
     [apiToken],
+  );
+
+  const resolveBulkPreview = useCallback(
+    (selectorExpression: string) =>
+      resolveJobTargets({ selector_expression: selectorExpression }),
+    [resolveJobTargets],
   );
 
   const resolveManyJobTargets = useCallback(

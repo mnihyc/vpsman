@@ -78,6 +78,7 @@ pub(crate) async fn dispatch_runtime_config_for_clients(
             return clients
                 .into_iter()
                 .map(|client_id| RuntimeConfigDispatchView {
+                    desired_revision: None,
                     client_id,
                     status: "queue_failed".to_string(),
                     job_id: None,
@@ -102,6 +103,7 @@ pub(crate) async fn dispatch_runtime_config_for_clients(
         return clients
             .into_iter()
             .map(|client_id| RuntimeConfigDispatchView {
+                desired_revision: None,
                 client_id,
                 status: "queue_failed".to_string(),
                 job_id: None,
@@ -118,6 +120,7 @@ pub(crate) async fn dispatch_runtime_config_for_clients(
                 // This response path only reports the queued handoff; the sole
                 // reconciler claims, composes, and creates any runtime job.
                 RuntimeConfigDispatchView {
+                    desired_revision: None,
                     client_id,
                     status: "queued".to_string(),
                     job_id: None,
@@ -125,6 +128,7 @@ pub(crate) async fn dispatch_runtime_config_for_clients(
                 }
             } else {
                 RuntimeConfigDispatchView {
+                    desired_revision: None,
                     client_id,
                     status: "not_queued".to_string(),
                     job_id: None,
@@ -619,7 +623,7 @@ async fn push_runtime_config_job(
             reason: reason.to_string(),
             config: Box::new(config.clone()),
         }),
-        max_timeout_secs: Some(300),
+        max_timeout_secs: Some(300.min(state.max_job_timeout_secs())),
         force_unprivileged: false,
         privileged: true,
         privilege_assertion: None,

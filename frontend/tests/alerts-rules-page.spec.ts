@@ -193,55 +193,33 @@ test("switching several things on or off is one request each", async ({
   }
 });
 
-test("where the control plane cannot turn a rule off, its editor can", async ({
+test("a server error leaves the toggle unconfirmed, without blaming open alerts", async ({
   page,
 }) => {
-  await openConsole(page, "#/alerts/rules");
-  // What v0.5.44 answers as long as one of the rules has open alerts.
-  const refuse = () =>
-    refuseOnce(page, `${POLICIES}/bulk-mutate`, "fleetAlertPolicies", {
-      error: "fleet_alert_policy_mutation_failed",
-      message: "The fleet alert policy change could not be completed.",
-      status: 500,
-    });
-  await refuse();
-  await selectRows(page, RULES, [RULE.traffic, RULE.offline]);
-  await chooseForSelection(page, "Turn off");
-  await button(dialog(page, "Turn off 2 rules?"), "Turn off 2 rules").click();
-  const notice = page.locator(".pageNotice");
-  await expect(notice).toContainText("Could not turn off 2 rules");
-  await expect(notice).toContainText(
-    '"edge-resource-policy" has open alerts. Nothing was changed.',
-  );
-  await expect(button(notice, "Turn off in the editor")).toBeVisible();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-
-  // The sheet explains it itself: the page behind it cannot be seen.
-  await goTo(page, `#/alerts/rule/${RULE.traffic}`);
+  await openConsole(page, `#/alerts/rule/${RULE.traffic}`);
   const sheet = dialog(page, "edge-resource-policy");
-  await expect(sheet).toBeVisible();
-  await expect(page.getByText(/^Could not turn off/)).toHaveCount(0);
-  await refuse();
   await sheet.getByRole("switch").click();
-  await button(
-    dialog(page, 'Turn off "edge-resource-policy"?'),
-    "Turn off rule",
-  ).click();
-  await expect(sheet).toContainText(
-    'Could not turn off "edge-resource-policy"',
-  );
-  await expect(sheet.getByRole("switch")).toHaveAttribute(
-    "aria-checked",
-    "true",
-  );
+  const question = dialog(page, 'Turn off "edge-resource-policy"?');
+  await expect(question).toContainText("Closes 1 alert that is open now.");
+  await refuseOnce(page, `${POLICIES}/bulk-mutate`, "fleetAlertPolicies", {
+    error: "fleet_alert_policy_mutation_failed",
+    message: "The fleet alert policy change could not be completed.",
+    status: 500,
+  });
+  await button(question, "Turn off rule").click();
+  await expect(question).toContainText("Refresh the list before trying again");
+  await page.keyboard.press("Escape");
+  await expect(sheet.getByRole("switch")).toHaveAttribute("aria-checked", "true");
+  expect(await requestsTo(page, `${POLICIES}/bulk-mutate`)).toEqual(["POST"]);
+  expect(await requestsTo(page, POLICIES)).not.toContain("POST");
+});
 
-  // The editor opens with the switch off; the person still reviews and saves.
-  await button(sheet, "Turn off in the editor").click();
+test("disabling a rule from its editor reviews the same open alerts", async ({
+  page,
+}) => {
+  await openConsole(page, `#/alerts/rule/${RULE.traffic}/edit`);
   const editor = dialog(page, "Edit edge-resource-policy");
-  await expect(editor.getByRole("checkbox", { name: "On" })).not.toBeChecked();
-  await expect(editor).toContainText(
-    "This rule is still on. Save it to turn it off.",
-  );
+  await editor.getByRole("checkbox", { name: "On" }).uncheck();
   await forgetRequests(page);
   await button(editor, "Save rule").click();
   const question = dialog(page, 'Save "edge-resource-policy"?');
@@ -249,10 +227,9 @@ test("where the control plane cannot turn a rule off, its editor can", async ({
   await expect(question).not.toContainText("a new alert starts");
   await button(question, "Save rule").click();
   await expect(toast(page)).toContainText("Rule saved");
-  await expect(sheet.getByRole("switch")).toHaveAttribute(
-    "aria-checked",
-    "false",
-  );
+  await expect(
+    dialog(page, "edge-resource-policy").getByRole("switch"),
+  ).toHaveAttribute("aria-checked", "false");
   expect(await requestsTo(page, POLICIES)).toEqual(["POST"]);
   expect((await sent(page, "fleetAlertPolicies")).at(-1)).toMatchObject({
     enabled: false,
@@ -260,12 +237,6 @@ test("where the control plane cannot turn a rule off, its editor can", async ({
     name: "edge-resource-policy",
     selector_expression: "tag:edge",
   });
-
-  // An alert that is still open then has nothing left that could end it.
-  await goTo(page, "#/alert/policy-alert:policy-alert-fixture-01");
-  await expect(page.getByRole("dialog")).toContainText(
-    "Not by itself, because its rule is turned off",
-  );
 });
 
 test("a changed rule is checked, says what it ends, and is saved once", async ({

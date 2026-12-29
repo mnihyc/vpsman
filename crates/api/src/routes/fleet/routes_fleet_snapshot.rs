@@ -55,6 +55,8 @@ async fn build_fleet_snapshot(
     );
 
     let mut response = FleetSnapshotResponse {
+        max_job_timeout_secs: state.max_job_timeout_secs(),
+        require_registered_agent_updates: state.require_registered_agent_updates(),
         mode: mode.to_string(),
         generated_at: unix_now().to_string(),
         summary: live.summary,

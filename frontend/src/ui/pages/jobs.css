@@ -773,3 +773,11 @@
     border-right: 0;
   }
 }
+
+.jobTableOutput {
+  display: block;
+  max-height: 12em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

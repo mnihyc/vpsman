@@ -507,6 +507,19 @@ bandwidth as evidence, not as automatic discovery of link capacity.
 - **Export CSV** contains only the visible series of the chosen range, in the
   units the API stores.
 
+**Monitoring > Servers > Chart settings** has independent line counts for
+resource and network rankings, up to 16. A row exclusion uses `exact:ID`.
+An exception to a broader exclusion uses `keep:ID`. Both respect case.
+Older `id:` prefixes, name fragments, provider, country and tag exclusions
+still apply to other matches. Exclusions affect automatic ranking. They
+leave totals and accounting intact.
+
+**Snapshot** shows grouped health, active alerts, running jobs and backups
+for the selected range. **Export JSON** saves that response. Use all servers,
+one unambiguous server or one tag. Complex scopes cannot be summarized by the
+overview API. **Customize Home** sets a separate card refresh interval in
+the current browser.
+
 Shared pages reuse these definitions but expose only what the page currently
 includes. Price and system information are separate, opt-in groups. A group that
 was not shared is absent. A shared current fact remains in its established place

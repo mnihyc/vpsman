@@ -91,21 +91,6 @@ export function cutoffDate(days: number, nowMs: number): string {
 }
 
 /**
- * A pattern for every day before this one. The control plane knows the time of
- * a file only as text: a comparison such as `created_at <= "2026-11-29"` never
- * matches there, whatever the date. Text with a fixed width sorts like the days
- * do, so a file is older when one digit is smaller and all before it are equal.
- */
-export function earlierDates(date: string): string {
-  const smaller = [...date].flatMap((digit, index) =>
-    digit === "-" || digit === "0"
-      ? []
-      : [`${date.slice(0, index)}[0-${Number(digit) - 1}]`],
-  );
-  return `/^(${smaller.join("|")})/`;
-}
-
-/**
  * The question to the control plane. The age becomes a fixed day here, so the
  * answer and the deletion are about the very same files.
  */
@@ -115,7 +100,7 @@ export function cleanupExpression(
 ): string {
   return [
     days !== null && days > 0
-      ? `artifact.created_at in [${earlierDates(cutoffDate(days, nowMs))}]`
+      ? `artifact.created_at < "${cutoffDate(days, nowMs)}T00:00:00Z"`
       : null,
     STATE_QUESTION[state],
     path.trim() ? `artifact.object = "${quoted(path.trim())}*"` : null,

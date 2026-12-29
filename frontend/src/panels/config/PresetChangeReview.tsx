@@ -48,13 +48,12 @@ export function PresetChangeReview({ flow }: { flow: PresetChangeFlow }) {
           {unchanged.length > 0 && !review.again && (
             <Notice tone="info">
               <ServerCount ids={unchanged.map((target) => target.client_id)} />{" "}
-              {unchanged.length === 1 ? "already uses" : "already use"} it and{" "}
-              {unchanged.length === 1 ? "gets" : "get"} the same settings again.
+              {unchanged.length === 1 ? "already uses" : "already use"} it as the saved preset.
             </Notice>
           )}
           {review.again && (
             <Notice tone="info">
-              Nothing changes. The control plane sends what is saved once more.
+              The control plane checks the saved settings again and retries any failed delivery.
             </Notice>
           )}
           <Disclosure label="Technical details">

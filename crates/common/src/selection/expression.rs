@@ -83,10 +83,22 @@ pub enum ScalarValue {
     Literal(String),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub enum ListValue {
     Literal(String),
-    Regex(String),
+    // A selector is applied to the whole fleet. Reuse the regex compiled
+    // during validation for every server, including IDs with escaped dots.
+    Regex(Regex),
+}
+
+impl PartialEq for ListValue {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Literal(a), Self::Literal(b)) => a == b,
+            (Self::Regex(a), Self::Regex(b)) => a.as_str() == b.as_str(),
+            _ => false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -807,9 +819,9 @@ impl Parser {
                     values.push(ListValue::Literal(value));
                 }
                 Some(TokenKind::Regex(pattern)) => {
-                    Regex::new(&pattern)
+                    let compiled = Regex::new(&pattern)
                         .map_err(|error| format!("invalid regex list value: {error}"))?;
-                    values.push(ListValue::Regex(pattern));
+                    values.push(ListValue::Regex(compiled));
                 }
                 Some(TokenKind::RightBracket) if values.is_empty() => {
                     return Err("membership list must not be empty".to_string());
@@ -1444,9 +1456,7 @@ fn vps_rule_membership_matches(
         return false;
     };
     let matched = values.iter().any(|expected| match expected {
-        ListValue::Regex(pattern) => {
-            Regex::new(pattern).is_ok_and(|regex| regex.is_match(&rule.value_raw))
-        }
+        ListValue::Regex(pattern) => pattern.is_match(&rule.value_raw),
         ListValue::Literal(pattern) if pattern.contains('*') || pattern.contains('?') => {
             literal_matches(&rule.value_raw, pattern, false)
         }
@@ -1620,7 +1630,7 @@ fn parse_timestamp(value: &str) -> Option<i64> {
 fn list_values_match(actual: &str, expected_values: &[ListValue]) -> bool {
     expected_values.iter().any(|expected| match expected {
         ListValue::Literal(expected) => literal_matches(actual, expected, false),
-        ListValue::Regex(pattern) => Regex::new(pattern).is_ok_and(|regex| regex.is_match(actual)),
+        ListValue::Regex(pattern) => pattern.is_match(actual),
     })
 }
 

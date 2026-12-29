@@ -194,6 +194,7 @@ function ProcessDetails({
                 pty: false,
               },
               selectorExpression: `id:${clientId}`,
+              fixedClientIds: [clientId],
             })
           }
           tooltip={`Opens Run with kill ${process.pid} filled in. Nothing is sent yet.`}

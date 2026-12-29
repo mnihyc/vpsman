@@ -21,6 +21,7 @@ export type ServerCards = {
 };
 
 type CardsViewer = {
+  refreshMs?: number;
   /** Needs the short metrics history behind the sparklines. */
   history: boolean;
   /**
@@ -32,7 +33,9 @@ type CardsViewer = {
   seedPending: boolean;
 };
 
-const REFRESH_MS = 15_000;
+function refreshMs() {
+  return Math.min(...[...viewers].map((viewer) => viewer.refreshMs ?? 15_000));
+}
 const PAGE_SIZE = 1_000;
 
 export const NO_CARDS: ServerCards = {
@@ -170,7 +173,7 @@ function schedule() {
   if (viewers.size === 0 || document.hidden || isWaitingForSeed()) return;
   const age =
     state.readAt === null || state.error ? 0 : Date.now() - state.readAt;
-  timer = window.setTimeout(read, Math.max(0, REFRESH_MS - age));
+  timer = window.setTimeout(read, Math.max(0, refreshMs() - age));
 }
 
 function stopTimer() {
@@ -211,7 +214,7 @@ function isFresh(): boolean {
   return (
     state.readAt !== null &&
     state.error === null &&
-    Date.now() - state.readAt < REFRESH_MS &&
+    Date.now() - state.readAt < refreshMs() &&
     (stateHasHistory || !wantsHistory())
   );
 }

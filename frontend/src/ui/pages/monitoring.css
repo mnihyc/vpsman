@@ -683,3 +683,13 @@
   gap: var(--s3);
   align-content: start;
 }
+
+.fleetSnapshot {
+  display: grid;
+  gap: var(--s4);
+  grid-template-columns: minmax(0, 1fr);
+}
+.snapshotTable { overflow: auto; }
+.snapshotTable table { width: 100%; text-align: left; border-collapse: collapse; }
+.snapshotTable :is(th, td) { padding: var(--s2); border-bottom: 1px solid var(--line); }
+.snapshotTable td { font-variant-numeric: tabular-nums; white-space: nowrap; }

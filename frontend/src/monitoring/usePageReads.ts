@@ -19,11 +19,14 @@ export type PageReads<T> = {
  * previous data stays until the new one is there, so nothing goes blank.
  */
 export function usePageReads<T>({
+  cacheKey,
   parallel,
   read,
   refreshMs,
   requests,
 }: {
+  /** Invalidate previous answers when settings outside the URL change. */
+  cacheKey?: string;
   /** Requests at a time. */
   parallel: number;
   /** Must change with the session, so that no answer outlives its reader. */
@@ -41,7 +44,7 @@ export function usePageReads<T>({
         () => setVersion((version) => version + 1),
         parallel,
       ),
-    [parallel, read],
+    [cacheKey, parallel, read],
   );
   useEffect(() => () => reader.close(), [reader]);
 

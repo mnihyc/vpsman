@@ -290,6 +290,21 @@ test.describe("files of one server", () => {
     expect(limits.slice(0, 3)).toEqual([75, 75, 20]);
   });
 
+  test("later oversized pages are split without skipping names", async ({page}) => {
+    const { server, servers } = await openFiles(page, "?path=/tmp");
+    await expect(page.getByText("This folder is empty")).toBeVisible();
+    for (let index = 0; index < 150; index += 1) {
+      const suffix = index < 75 ? "" : "文".repeat(75);
+      server.file(`/tmp/${String(index).padStart(3, "0")}-${suffix}`);
+    }
+    await page.getByRole("button", { exact: true, name: "Refresh" }).click();
+    await expect(page.getByText("1–100 of 150")).toBeVisible({ timeout: 25_000 });
+    const pages = sent(servers, "file_list_dir").slice(1);
+    expect(pages).toContainEqual(expect.objectContaining({ offset: 75, limit: 75 }));
+    expect(pages.filter(({offset}) => offset === 75)).toHaveLength(2);
+    await expectNoProblems(page);
+  });
+
   test("a link is opened where it leads, because saving through links is refused", async ({
     page,
   }) => {

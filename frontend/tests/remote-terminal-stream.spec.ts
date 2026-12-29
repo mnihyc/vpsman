@@ -21,7 +21,7 @@ import {
   type TerminalSource,
 } from "../src/panels/remote/terminal/terminalStream";
 import type { TerminalStreamEnvironment } from "../src/panels/remote/terminal/terminalEnvironment";
-import type { Shell } from "../src/panels/remote/terminal/shellHost";
+import { ShellHost, type Shell } from "../src/panels/remote/terminal/shellHost";
 import { TerminalRecording } from "../src/panels/remote/terminal/terminalRecording";
 import { terminalTabs } from "../src/panels/remote/terminal/terminalTabs";
 import type {
@@ -30,6 +30,30 @@ import type {
 } from "../src/typesTerminal";
 
 const session = { epoch: "test" } as AuthSession;
+
+test("closing a tab while its opening read is in flight cancels the job", async () => {
+  const host = new ShellHost();
+  const reading = Promise.withResolvers<void>();
+  const ready = Promise.withResolvers<TerminalSessionRecord>();
+  const canceled: string[] = [];
+  host.connect(session, {
+    createJob: async (body) => ({job_id:body.job_id} as import("../src/types").CreateJobResponse),
+    cancelJob: async (_id, reason) => { canceled.push(reason); },
+    loadJobTargets: async () => [],
+    loadOutput: async () => { throw new Error("unexpected replay"); },
+    loadTerminal: async () => { reading.resolve(); return ready.promise; },
+  });
+  try {
+    const key = host.open("agent", DEFAULT_TERMINAL_OPTIONS, { rows: 22, cols: 100 }, {superKeyHex: "0".repeat(64)});
+    await reading.promise;
+    host.forget(key);
+    ready.resolve(record({state: "open"}));
+    await expect.poll(() => canceled).toEqual(["terminal_tab_closed"]);
+    expect(host.getSnapshot()).toHaveLength(0);
+  } finally {
+    host.dispose();
+  }
+});
 
 function record(
   overrides: Partial<TerminalSessionRecord> = {},

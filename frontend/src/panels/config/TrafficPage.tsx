@@ -9,7 +9,7 @@ import { useNavigation, useServers } from "../../console/navigation";
 import { useDiscard } from "../../hooks/useDiscard";
 import { useByteCountFormatter } from "../../panelDisplay";
 import { serverCount } from "../../runTargets";
-import { selectorExpressionForClientIds } from "../../searchExpression";
+import { exactServerExpression } from "../../serverChoice";
 import { serverTraffic, type ServerTraffic } from "../../servers/serverTraffic";
 import { Button, Segmented } from "../../ui/controls";
 import { MeterCell, Notice, Status, Time } from "../../ui/display";
@@ -263,7 +263,7 @@ function SeveralServersSheet({
       <FootProvider value={foot}>
         <div className="cfgStep">
           <TrafficManyForm
-            expression={selectorExpressionForClientIds([...clientIds])}
+            expression={exactServerExpression([...clientIds])}
             onDraft={setDraft}
             onSaved={onClose}
             servers={clientIds.length}

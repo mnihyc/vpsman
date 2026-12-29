@@ -343,6 +343,8 @@ pub(crate) struct LifecycleOutcomeView {
 
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct RuntimeConfigDispatchView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) desired_revision: Option<String>,
     pub(crate) client_id: String,
     pub(crate) status: String,
     pub(crate) job_id: Option<Uuid>,
@@ -948,6 +950,8 @@ pub(crate) struct BulkTunnelPlanLifecycleItemRequest {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct BulkTunnelPlanLifecycleRequest {
+    #[serde(default)]
+    pub(crate) reapply: bool,
     pub(crate) items: Vec<BulkTunnelPlanLifecycleItemRequest>,
     pub(crate) enabled: bool,
     #[serde(default)]
@@ -1748,6 +1752,7 @@ pub(crate) struct JobRolloutTargetView {
 
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct JobRolloutView {
+    pub(crate) review_hash: Option<String>,
     pub(crate) job_id: Uuid,
     pub(crate) status: String,
     pub(crate) canary_client_ids: Vec<String>,
@@ -1769,6 +1774,7 @@ pub(crate) struct JobRolloutView {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct UpdateJobRolloutRequest {
+    pub(crate) review_hash: Option<String>,
     #[serde(default)]
     pub(crate) confirmed: bool,
     pub(crate) reason: Option<String>,
@@ -1809,6 +1815,7 @@ pub(crate) struct CreateJobResponse {
 
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct JobApprovalView {
+    pub(crate) job_recorded: bool,
     pub(crate) id: Uuid,
     pub(crate) status: String,
     pub(crate) job_id: Uuid,

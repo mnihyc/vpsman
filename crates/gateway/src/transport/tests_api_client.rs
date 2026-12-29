@@ -306,6 +306,93 @@ async fn inactive_durable_head_persist_failure_records_once_without_artifact() {
 }
 
 #[tokio::test]
+async fn refused_outputs_release_the_same_client_queue_but_transient_failures_retry_in_order() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api_url = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        let mut bodies = Vec::new();
+        for (status, body) in [
+            ("409 Conflict", r#"{"error":"job_target_not_active"}"#),
+            (
+                "400 Bad Request",
+                r#"{"error":"job_status_output_too_large"}"#,
+            ),
+            (
+                "503 Service Unavailable",
+                r#"{"error":"internal_server_error"}"#,
+            ),
+            ("200 OK", r#"{"accepted":true}"#),
+        ] {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            bodies.push(read_http_body(&mut socket).await);
+            let response = format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+        }
+        bodies
+    });
+    let forwarder = Arc::new(GatewayEventForwarder::default());
+    let consumer = forwarder.start_forward_consumers(test_timeouts());
+    for (path, body) in [
+        ("terminal-output", "stale"),
+        ("command-output", "oversize"),
+        ("command-output", "later"),
+    ] {
+        let mut event = test_event(&format!("/internal/v1/gateway/{path}"), body.as_bytes());
+        event.api_url = api_url.clone();
+        forwarder
+            .enqueue("client-a".into(), event, test_timeouts())
+            .await
+            .unwrap();
+    }
+    let bodies = time::timeout(Duration::from_secs(5), server)
+        .await
+        .unwrap()
+        .unwrap();
+    forwarder.shutdown_flush(Duration::from_secs(2)).await;
+    consumer.await.unwrap();
+    assert_eq!(
+        bodies,
+        ["stale", "oversize", "later", "later"].map(|s| s.as_bytes())
+    );
+    let snapshot = forwarder.metrics.snapshot();
+    assert_eq!(snapshot.dropped_by_reason.protocol_conflict, 2);
+    assert_eq!(snapshot.delivered_events, 1);
+    assert_eq!(snapshot.current_queue_depth, 0);
+}
+
+#[test]
+fn output_rejections_require_a_permanent_status_or_exact_api_code() {
+    let event = test_event("/internal/v1/gateway/terminal-output", b"{}");
+    for (status_code, body, permanent) in [
+        (404, r#"{"error":"job_target_not_found"}"#, true),
+        (404, "proxy route missing", false),
+        (
+            409,
+            r#"{"error":"terminal_output_sequence_conflict"}"#,
+            true,
+        ),
+        (409, r#"{"message":"job_target_not_active"}"#, false),
+        (413, "body too large", true),
+        (422, "invalid body", true),
+        (429, "busy", false),
+        (500, r#"{"error":"job_target_not_active"}"#, false),
+    ] {
+        let error = GatewayHttpStatusError {
+            status: status_code.to_string(),
+            status_code,
+            body: body.into(),
+        };
+        assert_eq!(
+            gateway_event_error_is_non_retryable(&event, &error.into(), false),
+            permanent
+        );
+    }
+}
+
+#[tokio::test]
 async fn inactive_durable_head_retries_before_later_target_fifo_items() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let api_url = format!("http://{}", listener.local_addr().unwrap());

@@ -1761,7 +1761,17 @@ fn validate_runtime_config_patch_generator(
 
 fn runtime_config_patch_generator_error(error: anyhow::Error) -> ApiError {
     let message = error.to_string();
-    if message.contains("not_found") {
+    if message == "runtime_config_patch_generator_body_invalid" {
+        ApiError::bad_request_with_message(
+            "runtime_config_patch_generator_body_invalid",
+            "The template must produce a valid configuration change with its default values. Check the TOML, field paths and defaults.",
+        )
+    } else if message == "runtime_config_patch_generator_render_invalid" {
+        ApiError::bad_request_with_message(
+            "runtime_config_patch_generator_render_invalid",
+            "The supplied values do not produce a valid configuration change. Check the template fields and their types.",
+        )
+    } else if message.contains("not_found") {
         ApiError::not_found("runtime_config_patch_generator_not_found")
     } else if message.contains("runtime_config_patch_generator_builtin_immutable") {
         ApiError::conflict("runtime_config_patch_generator_builtin_immutable")
@@ -1848,26 +1858,34 @@ pub(crate) async fn assign_agent_tag(
     ))
 }
 
+/// Return the current installation limit with the selection used for signing.
+/// Per-agent capability limits do not determine the control plane's default.
+#[derive(serde::Serialize)]
+pub(crate) struct JobTargetSelection {
+    #[serde(flatten)]
+    selection: BulkResolveResponse,
+    max_job_timeout_secs: u64,
+}
+
 pub(crate) async fn resolve_bulk_targets(
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(request): Json<BulkResolveRequest>,
-) -> Result<Json<BulkResolveResponse>, ApiError> {
+) -> Result<Json<JobTargetSelection>, ApiError> {
     let operator = state
         .require_operator_scope(&headers, SCOPE_FLEET_READ)
         .await?;
     let expression = validate_bulk_selector_expression(&request.selector_expression)?;
     require_vps_rule_selector_scope(&operator.operator.scopes, &expression)?;
-    Ok(Json(
-        state
-            .repo
-            .resolve_bulk_targets(&request)
-            .await
-            .map_err(ApiError::internal_mapper(
+    Ok(Json(JobTargetSelection {
+        max_job_timeout_secs: state.max_job_timeout_secs(),
+        selection: state.repo.resolve_bulk_targets(&request).await.map_err(
+            ApiError::internal_mapper(
                 "selector_targets_unavailable",
                 "Selector targets could not be resolved.",
-            ))?,
-    ))
+            ),
+        )?,
+    }))
 }
 
 pub(crate) async fn resolve_many_bulk_targets(

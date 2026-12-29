@@ -120,6 +120,8 @@ export type ConsoleDataGridProps<T> = {
   renderCard?: (row: T, state: GridCardState) => ReactNode;
   /** Details of one row. Opens in a side sheet with next and previous. */
   renderExpandedRow?: (row: T) => ReactNode;
+  /** Page controls acting on all search matches, across pages. */
+  renderMatchingActions?: (rows: T[]) => ReactNode;
   renderSelectionPanel?: (rows: T[]) => ReactNode;
   /** Actions on one row: its "…" menu and its right-click menu. */
   rowActions?: ConsoleDataGridAction<T>[];
@@ -593,6 +595,7 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
       ref={rootRef}
       role="group"
     >
+      {props.renderMatchingActions?.(found.items)}
       {(searchable || toolbarActions || selecting) && (
         <GridToolbar
           columnMenu={

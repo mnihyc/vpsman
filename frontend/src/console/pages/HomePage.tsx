@@ -18,7 +18,7 @@ import {
   TrafficBlock,
 } from "../../panels/home/HomeLists";
 import { useServerRows } from "../../servers/useServerRows";
-import { Button, IconButton, Popover } from "../../ui/controls";
+import { Button, Field, Select, IconButton, Popover } from "../../ui/controls";
 import { LoadingRows, Notice } from "../../ui/display";
 import { PageActions, PageSummary } from "../../ui/page";
 import { useConsole } from "../ConsoleContext";
@@ -28,8 +28,10 @@ import "../../ui/pages/home.css";
 export default function HomePage() {
   const { addServer, agents, dashboard, openRun, permissions } = useConsole();
   const layout = useHomeLayout();
+  const [refresh, setRefresh] = useState(homeRefresh);
   const [highlight, setHighlight] = useState<string | null>(null);
   const { attention, complete, counts, limitsKnown, rows } = useServerRows({
+    refreshMs: refresh * 1000,
     seed: dashboard.initialHomeMonitoringCards,
     seedPending: dashboard.initialHomeSnapshotPending,
   });
@@ -69,7 +71,17 @@ export default function HomePage() {
         </PageSummary>
       )}
       <PageActions>
-        <CustomizeHome />
+        <CustomizeHome
+          refresh={refresh}
+          onChange={(value) => {
+            setRefresh(value);
+            try {
+              localStorage.setItem("vpsman.home.refresh", String(value));
+            } catch {
+              /* Browser storage is optional. */
+            }
+          }}
+        />
         {permissions.admin && (
           <Button icon={Plus} onClick={addServer}>
             Add server
@@ -108,7 +120,28 @@ function Block({ render }: { render: () => React.ReactNode }) {
 }
 
 /** Which blocks Home shows and in which order. */
-function CustomizeHome() {
+const INTERVALS = [5, 15, 30, 60];
+function homeRefresh(): number {
+  try {
+    const seconds = Number(
+      localStorage.getItem("vpsman.home.refresh") ??
+        JSON.parse(localStorage.getItem("vpsman.dashboardPreferences") ?? "{}")
+          .refreshIntervalSecs,
+    );
+    if (INTERVALS.includes(seconds)) return seconds;
+  } catch {
+    /* An unreadable preference falls back to the standard interval. */
+  }
+  return 15;
+}
+
+function CustomizeHome({
+  refresh,
+  onChange,
+}: {
+  refresh: number;
+  onChange: (seconds: number) => void;
+}) {
   const layout = useHomeLayout();
   function move(id: HomeBlockId, step: -1 | 1) {
     const order = [...layout.order];
@@ -130,6 +163,16 @@ function CustomizeHome() {
       }
     >
       <div className="columnChooser">
+        <Field label="Refresh server metrics">
+          <Select
+            value={String(refresh)}
+            onChange={(event) => onChange(Number(event.target.value))}
+            options={INTERVALS.map((value) => ({
+              label: value === 60 ? "Every minute" : `Every ${value} seconds`,
+              value: String(value),
+            }))}
+          />
+        </Field>
         <strong>Show on Home</strong>
         <ul>
           {layout.order.map((id, index) => {
@@ -171,8 +214,11 @@ function CustomizeHome() {
           })}
         </ul>
         <Button
-          disabled={isDefaultHomeLayout(layout)}
-          onClick={resetHomeLayout}
+          disabled={isDefaultHomeLayout(layout) && refresh === 15}
+          onClick={() => {
+            resetHomeLayout();
+            onChange(15);
+          }}
           size="sm"
           variant="quiet"
         >

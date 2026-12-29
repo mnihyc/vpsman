@@ -826,6 +826,7 @@ impl Repository {
                     expected_revision,
                     enabled,
                 }],
+                false,
                 operator,
             )
             .await?
@@ -845,6 +846,7 @@ impl Repository {
     pub(crate) async fn set_tunnel_plans_enabled_bulk(
         &self,
         updates: &[TunnelPlanLifecycleUpdate],
+        reapply: bool,
         operator: &AuthContext,
     ) -> Result<Vec<TunnelPlanLifecycleUpdateResult>> {
         anyhow::ensure!(
@@ -910,10 +912,12 @@ impl Repository {
                     let Some(plan) = plans.get(&update.plan_id) else {
                         continue;
                     };
-                    if plan.revision != update.expected_revision {
+                    if plan.revision != update.expected_revision
+                        || (reapply && plan.enabled != enabled)
+                    {
                         continue;
                     }
-                    if enabled || plan.enabled != enabled {
+                    if reapply || enabled || plan.enabled != enabled {
                         anyhow::ensure!(
                             plan.left_client_id != plan.right_client_id,
                             "tunnel_plan_endpoints_must_differ"
@@ -956,7 +960,9 @@ impl Repository {
                         );
                         continue;
                     };
-                    if plan.revision != update.expected_revision {
+                    if plan.revision != update.expected_revision
+                        || (reapply && plan.enabled != enabled)
+                    {
                         results.insert(
                             update.plan_id,
                             TunnelPlanLifecycleUpdateResult::Rejected {
@@ -966,7 +972,7 @@ impl Repository {
                         );
                         continue;
                     }
-                    if (enabled || plan.enabled != enabled)
+                    if (reapply || enabled || plan.enabled != enabled)
                         && (!visible_client_ids.contains(&plan.left_client_id)
                             || !visible_client_ids.contains(&plan.right_client_id))
                     {
@@ -1136,6 +1142,27 @@ impl Repository {
                     }
                 }
 
+                if reapply {
+                    // There is no plan UPDATE to trigger a handoff. Enqueue
+                    // once per endpoint while this revision is still locked.
+                    let clients = results
+                        .values()
+                        .filter_map(|outcome| match outcome {
+                            TunnelPlanLifecycleUpdateResult::Unchanged(plan) => Some(plan),
+                            _ => None,
+                        })
+                        .flat_map(|plan| [&plan.left_client_id, &plan.right_client_id])
+                        .cloned()
+                        .collect::<BTreeSet<_>>()
+                        .into_iter()
+                        .collect::<Vec<_>>();
+                    if !clients.is_empty() {
+                        sqlx::query("SELECT enqueue_runtime_config_reconcile($1, 'tunnel_plan_reapply', $2)")
+                            .bind(&clients)
+                            .bind(persisted_actor_id(operator))
+                            .execute(&mut *tx).await?;
+                    }
+                }
                 tx.commit().await?;
                 updates
                     .iter()

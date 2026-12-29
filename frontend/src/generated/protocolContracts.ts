@@ -48,6 +48,7 @@ export const FOU_TUNNEL_KIND_DETAILS = {
 export const MIN_TERMINAL_COLS = 20 as const;
 export const MIN_TERMINAL_ROWS = 5 as const;
 export const MAX_TERMINAL_INPUT_BYTES = 8192 as const;
+export const MAX_RESTORE_ROLLBACK_FILES = 64 as const;
 export const ALERT_EVENT_ARGV_MAX_ELEMENTS = 128 as const;
 export const ALERT_EVENT_ARGV_MAX_ELEMENT_BYTES = 16384 as const;
 export const ALERT_EVENT_ARGV_MAX_BYTES = 65536 as const;

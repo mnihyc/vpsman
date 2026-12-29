@@ -12,7 +12,7 @@ import { useHistoryEntryState } from "../historyEntryState";
 import { useQueryParams } from "../monitoring/queryState";
 import { useByteCountFormatter, useByteRateFormatter } from "../panelDisplay";
 import { serverCount } from "../runTargets";
-import { selectorExpressionForClientIds } from "../searchExpression";
+import { exactServerExpression } from "../serverChoice";
 import { handServersTo } from "../serverHandover";
 import { buildTagDisplayOrder } from "../tagDisplay";
 import type { AgentView } from "../types";
@@ -148,14 +148,6 @@ function ServerList() {
           <ListSummary complete={complete} counts={counts} rows={rows} />
         </PageSummary>
       )}
-      <PageActions>
-        <ShareButton rows={shown} />
-        {permissions.admin && (
-          <Button icon={Plus} onClick={addServer} variant="primary">
-            Add server
-          </Button>
-        )}
-      </PageActions>
       <RefreshProblem />
       {cards && cardsRead.error && !failed && (
         <div className="pageNotice">
@@ -168,6 +160,19 @@ function ServerList() {
       <div className="fill" {...listeners}>
         <ConsoleDataGrid
           actions={selectionActions}
+          renderMatchingActions={(matching) => (
+            <PageActions>
+              <ShareButton
+                rows={matching}
+                wholeFleet={!scope.active && filter === "all" && !params.get("q")?.trim()}
+              />
+              {permissions.admin && (
+                <Button icon={Plus} onClick={addServer} variant="primary">
+                  Add server
+                </Button>
+              )}
+            </PageActions>
+          )}
           columns={columns}
           defaultColumnVisibility={hidden}
           defaultPageSize={PAGE_SIZE}
@@ -385,7 +390,7 @@ function ListSummary({
   );
 }
 
-function ShareButton({ rows }: { rows: readonly ServerRow[] }) {
+function ShareButton({ rows, wholeFleet }: { rows: readonly ServerRow[]; wholeFleet: boolean }) {
   const { agents } = useConsole();
   const { go } = useNavigation();
   if (rows.length === 0) return null;
@@ -397,9 +402,9 @@ function ShareButton({ rows }: { rows: readonly ServerRow[] }) {
         handServersTo(
           "monitoring.shared",
           // The whole list stays the whole list when a server is added later.
-          rows.length === agents.length
+          wholeFleet && rows.length === agents.length
             ? "*"
-            : selectorExpressionForClientIds(rows.map((row) => row.id)),
+            : exactServerExpression(rows.map((row) => row.id)),
         );
         go("Observability", "shared_views", { tab: "new" });
       }}

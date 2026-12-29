@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import { durationText } from "../../jobLabels";
-import { DEFAULT_MAX_JOB_TIMEOUT_SECS } from "../../jobMaxTimeout";
+import { automaticJobTimeout } from "../../jobMaxTimeout";
 import { usePanelDisplaySettings } from "../../panelDisplay";
 import { STAGE_LIMITS, type Stages } from "../../runRequest";
 import type { AgentView } from "../../types";
@@ -43,7 +43,7 @@ export function RunOptions({
   timeLimitProblem: string | null;
   timeLimitSecs: number | null;
 }) {
-  const limit = durationText(timeLimitSecs ?? DEFAULT_MAX_JOB_TIMEOUT_SECS);
+  const limit = durationText(timeLimitSecs ?? automaticJobTimeout());
   return (
     <Disclosure
       label="Options"
@@ -58,26 +58,16 @@ export function RunOptions({
         >
           <DurationInput onChange={onTimeLimitChange} value={timeLimitSecs} />
         </Field>
-        <div className="field">
-          <span className="fieldLabel">Order</span>
-          <Segmented
-            label="Order"
-            onChange={(order) => onStagedChange(order === "stages")}
-            options={[
-              { label: "All at once", value: "once" },
-              { label: "In stages", value: "stages" },
-            ]}
-            value={staged ? "stages" : "once"}
-          />
-        </div>
-        {staged && (
-          <StageFields
-            onChange={onStagesChange}
-            problem={stagesProblem}
-            servers={servers}
-            stages={stages}
-          />
-        )}
+        <DeliveryOrder
+          {...{
+            servers,
+            staged,
+            stages,
+            stagesProblem,
+            onStagedChange,
+            onStagesChange,
+          }}
+        />
         {terminal !== null && (
           <Checkbox
             checked={terminal}
@@ -106,14 +96,34 @@ function StageFields({
   const known = servers.some(({ id }) => id === stages.firstServer);
   return (
     <>
-      <Field error={problem} label="First server">
+      <Field
+        error={problem}
+        label={
+          stages.additionalFirstServers?.length ? "First group" : "First server"
+        }
+      >
         <Select
           onChange={(event) =>
-            onChange({ ...stages, firstServer: event.target.value })
+            onChange({
+              ...stages,
+              firstServer: event.target.value,
+              additionalFirstServers: [],
+            })
           }
-          value={known ? stages.firstServer : ""}
+          value={
+            known && !stages.additionalFirstServers?.length
+              ? stages.firstServer
+              : ""
+          }
         >
-          {!known && (
+          {!!stages.additionalFirstServers?.length && (
+            <option disabled value="">
+              {[stages.firstServer, ...stages.additionalFirstServers].join(
+                ", ",
+              )}
+            </option>
+          )}
+          {!known && !stages.additionalFirstServers?.length && (
             <option disabled value="">
               Choose a server
             </option>
@@ -128,7 +138,11 @@ function StageFields({
       <Checkbox
         checked={stages.pauseAfterFirst}
         hint="Look at the result, then continue on the job's page"
-        label="Wait for me after the first server"
+        label={
+          stages.additionalFirstServers?.length
+            ? "Wait for me after the first group"
+            : "Wait for me after the first server"
+        }
         onChange={(pauseAfterFirst) => onChange({ ...stages, pauseAfterFirst })}
       />
       <div className="runStageNumbers">
@@ -166,4 +180,46 @@ function StageFields({
 
 function numberOrNull(value: number): number | null {
   return Number.isNaN(value) ? null : value;
+}
+
+export function DeliveryOrder({
+  servers,
+  staged,
+  stages,
+  stagesProblem,
+  onStagedChange,
+  onStagesChange,
+}: Pick<
+  Parameters<typeof RunOptions>[0],
+  | "servers"
+  | "staged"
+  | "stages"
+  | "stagesProblem"
+  | "onStagedChange"
+  | "onStagesChange"
+>) {
+  return (
+    <>
+      <div className="field">
+        <span className="fieldLabel">Order</span>
+        <Segmented
+          label="Order"
+          onChange={(order) => onStagedChange(order === "stages")}
+          options={[
+            { label: "All at once", value: "once" },
+            { label: "In stages", value: "stages" },
+          ]}
+          value={staged ? "stages" : "once"}
+        />
+      </div>
+      {staged && (
+        <StageFields
+          onChange={onStagesChange}
+          problem={stagesProblem}
+          servers={servers}
+          stages={stages}
+        />
+      )}
+    </>
+  );
 }

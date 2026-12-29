@@ -326,7 +326,7 @@ function usePaletteItems(): PaletteItem[] {
         keywords,
         label: `Run a command on ${name}`,
         run: () =>
-          app.openRun({ mode: "shell", selectorExpression: `id:${agent.id}` }),
+          app.openRun({ mode: "shell", selectorExpression: `id:${agent.id}`, fixedClientIds: [agent.id] }),
       });
     }
 

@@ -69,10 +69,8 @@ impl Repository {
             created_at: now.clone(),
             updated_at: now,
         };
-        validate_patch_generator_renderable(
-            &generator.raw_generator_body,
-            &generator.field_schema,
-        )?;
+        validate_patch_generator_renderable(&generator.raw_generator_body, &generator.field_schema)
+            .context("runtime_config_patch_generator_body_invalid")?;
         match self {
             Self::Postgres(pool) => {
                 let mut tx = pool.begin().await?;
@@ -245,8 +243,10 @@ impl Repository {
             &generator.raw_generator_body,
             &request.values,
             &generator.field_schema,
-        )?;
-        let (operations, affected_sections) = validate_runtime_config_bulk_patch(&rendered)?;
+        )
+        .context("runtime_config_patch_generator_render_invalid")?;
+        let (operations, affected_sections) = validate_runtime_config_bulk_patch(&rendered)
+            .context("runtime_config_patch_generator_render_invalid")?;
         Ok(RuntimeConfigPatchGeneratorRenderView {
             generator_id: generator.id,
             name: generator.name,

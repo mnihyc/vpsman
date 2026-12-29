@@ -516,24 +516,14 @@ async fn build_dashboard_overview(
     let chart_step_secs = dashboard_chart_step_secs(&telemetry_range, chart_points);
     let mut resource_curve_clients = scoped_agents
         .iter()
-        .filter(|agent| {
-            !preferences
-                .dashboard_curve_exclusions
-                .iter()
-                .any(|selector| agent_matches_curve_exclusion(agent, selector))
-        })
+        .filter(|agent| !curve_excluded(agent, &preferences.dashboard_curve_exclusions))
         .collect::<Vec<_>>();
     resource_curve_clients.sort_by(|left, right| left.display_name.cmp(&right.display_name));
     let resource_curve_client_ids = resource_curve_clients
         .into_iter()
         .map(|agent| agent.id.clone())
         .collect::<Vec<_>>();
-    let mut network_clients = scoped_agents.iter().collect::<Vec<_>>();
-    network_clients.sort_by(|left, right| left.display_name.cmp(&right.display_name));
-    let network_client_ids_in_label_order = network_clients
-        .into_iter()
-        .map(|agent| agent.id.clone())
-        .collect::<Vec<_>>();
+    // Rank eligible lines only. Fleet totals still use the full scope.
     let (rollups, network_rates, traffic, running_jobs, backup_requests) = tokio::join!(
         load_dashboard_rollups(
             state,
@@ -558,7 +548,7 @@ async fn build_dashboard_overview(
             chart_step_secs,
             chart_points,
             &scoped_client_id_list,
-            &network_client_ids_in_label_order,
+            &resource_curve_client_ids,
             preferences.dashboard_network_top_limit as usize,
         ),
         async {
@@ -1290,11 +1280,7 @@ fn build_resource_curve(
     let exclusions = &preferences.dashboard_curve_exclusions;
     let excluded_clients = agents
         .iter()
-        .filter(|agent| {
-            exclusions
-                .iter()
-                .any(|selector| agent_matches_curve_exclusion(agent, selector))
-        })
+        .filter(|agent| curve_excluded(agent, exclusions))
         .count();
     let mut rollups_by_client = HashMap::<String, Vec<&TelemetryRollupView>>::new();
     for rollup in rollups {
@@ -1306,10 +1292,7 @@ fn build_resource_curve(
     let mut candidates = Vec::new();
 
     for agent in agents {
-        if exclusions
-            .iter()
-            .any(|selector| agent_matches_curve_exclusion(agent, selector))
-        {
+        if curve_excluded(agent, exclusions) {
             continue;
         }
         let Some(client_rollups) = rollups_by_client.get(&agent.id) else {
@@ -2138,7 +2121,27 @@ fn normalized_namespaced_value(namespace: &str, value: &str) -> String {
     }
 }
 
+// id: is an established prefix rule. An individual row can override a
+// group rule without deleting that rule or changing its other members.
+fn curve_excluded(agent: &AgentView, rules: &[String]) -> bool {
+    if rules
+        .iter()
+        .any(|rule| rule.strip_prefix("keep:") == Some(agent.id.as_str()))
+    {
+        return false;
+    }
+    rules
+        .iter()
+        .any(|selector| agent_matches_curve_exclusion(agent, selector))
+}
+
 fn agent_matches_curve_exclusion(agent: &AgentView, selector: &str) -> bool {
+    if let Some(id) = selector.strip_prefix("exact:") {
+        return agent.id == id;
+    }
+    if selector.starts_with("keep:") {
+        return false;
+    }
     let selector = selector.trim();
     if selector.is_empty() {
         return false;

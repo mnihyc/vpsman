@@ -36,7 +36,6 @@ import {
   type SettingSpec,
 } from "../src/panels/config/settingValues";
 import {
-  applyBaseline,
   applyFailure,
   applyProgress,
   serverSync,
@@ -605,34 +604,20 @@ test.describe("sync state", () => {
     );
   });
 
-  test("after a save only new results count", () => {
-    const before = applyBaseline([
-      applied({ pending_job_id: "job-2", pending_status: "failed" }),
-    ]).get("a");
-    const same = applyProgress({
-      baseline: before,
-      current: before,
-      serverStatus: "online",
-    });
-    expect(same.state).toBe("sending");
-    expect(
+  test("the previous job finishing cannot confirm a newer change", () => {
+    const look = (extra: Partial<RuntimeConfigApplyStateRecord>) =>
       applyProgress({
-        baseline: before,
-        current: applied({
-          pending_error: "bad value",
-          pending_job_id: "job-3",
-          pending_status: "failed",
-        }),
+        revision: "3",
+        current: applied({ applied_job_id: "job-B", source_revision: "3", reconciled_revision: "2", ...extra }),
         serverStatus: "online",
-      }),
-    ).toMatchObject({ detail: "Bad value.", state: "failed" });
-    expect(
-      applyProgress({
-        baseline: before,
-        current: applied({ applied_job_id: "job-3" }),
-        serverStatus: "online",
-      }).state,
-    ).toBe("synced");
+      });
+    expect(look({}).state).toBe("sending");
+    expect(look({ source_revision: "2" }).state).toBe("sending");
+    expect(look({ reconciled_revision: "3", pending_status: "queued" }).state).toBe("sending");
+    expect(look({ reconciled_revision: "3", pending_status: "failed", pending_error: "bad value" }))
+      .toMatchObject({ state: "failed", detail: "Bad value." });
+    expect(look({ reconciled_revision: "3" }).state).toBe("synced");
+    expect(look({ source_revision: "4", reconciled_revision: "4" }).state).toBe("outdated");
   });
 
   test("servers without an answer are reported, not assumed", () => {
@@ -908,7 +893,7 @@ test.describe("traffic and billing", () => {
         {
           keys: [],
           operation: "upsert",
-          selector_expression: "id:a",
+          selector_expression: "vps.id in [/^a$/]",
           values: { "billing.price": "-1" },
         },
       ],
@@ -917,7 +902,7 @@ test.describe("traffic and billing", () => {
         {
           confirmed: true,
           preview_hash: "set-2",
-          selector_expression: "id:a",
+          selector_expression: "vps.id in [/^a$/]",
           values: { "billing.price": "-1" },
         },
       ],

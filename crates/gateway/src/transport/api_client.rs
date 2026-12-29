@@ -710,6 +710,16 @@ impl fmt::Display for GatewayHttpStatusError {
 
 impl std::error::Error for GatewayHttpStatusError {}
 
+impl GatewayHttpStatusError {
+    fn has_error_code(&self, codes: &[&str]) -> bool {
+        serde_json::from_str::<serde_json::Value>(&self.body).is_ok_and(|body| {
+            body.get("error")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|code| codes.contains(&code))
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum GatewayForwardEventKind {
@@ -3813,16 +3823,33 @@ fn gateway_event_error_is_non_retryable(
     let Some(http_error) = error.downcast_ref::<GatewayHttpStatusError>() else {
         return false;
     };
-    if http_error.status_code != 409 {
-        return false;
-    }
     if session_not_active {
         return !event_spools_under_pressure(event) || event_marked_spooled_replay(event);
     }
-    event.kind == GatewayForwardEventKind::CommandOutput
-        && (http_error.body.contains("job_output_sequence_conflict")
-            || http_error.body.contains("job_target_not_active")
-            || http_error.body.contains("job_output_payload_hash_mismatch"))
+    if !matches!(
+        event.kind,
+        GatewayForwardEventKind::CommandOutput | GatewayForwardEventKind::TerminalOutput
+    ) {
+        return false;
+    }
+    // The queued request is immutable. Payload validation cannot recover on
+    // retry, and the HTTP extractor can reject it before producing JSON.
+    match http_error.status_code {
+        400 | 413 | 422 => true,
+        404 => http_error.has_error_code(&[
+            "job_not_found",
+            "job_target_not_found",
+            "terminal_stream_job_not_found",
+        ]),
+        409 => http_error.has_error_code(&[
+            "job_output_sequence_conflict",
+            "job_target_not_active",
+            "job_output_payload_hash_mismatch",
+            "terminal_output_sequence_conflict",
+            "terminal_session_job_conflict",
+        ]),
+        _ => false,
+    }
 }
 
 async fn post_json<T: serde::Serialize>(
@@ -4000,11 +4027,7 @@ fn error_is_gateway_session_not_active(error: &anyhow::Error) -> bool {
     let Some(error) = error.downcast_ref::<GatewayHttpStatusError>() else {
         return false;
     };
-    error.status_code == 409
-        && serde_json::from_str::<serde_json::Value>(&error.body).is_ok_and(|body| {
-            body.get("error").and_then(serde_json::Value::as_str)
-                == Some("gateway_session_not_active")
-        })
+    error.status_code == 409 && error.has_error_code(&["gateway_session_not_active"])
 }
 
 impl GatewayForwardEvent {

@@ -97,33 +97,6 @@ export function ruleSearchText(rule: FleetAlertPolicyRecord): string {
     .join(" ");
 }
 
-type Named = Pick<FleetAlertPolicyRecord, "name">;
-
-/** Why rules could not be turned on or off, and how it works instead. */
-export function switchRefused(
-  enabled: boolean,
-  chosen: readonly Named[],
-  /** Those among them with open alerts. */
-  busy: readonly Named[],
-): { text: string; title: string } {
-  const word = enabled ? "on" : "off";
-  const why = "The control plane could not do it while";
-  const names = busy.map(({ name }) => `"${name}"`);
-  if (chosen.length === 1) {
-    return {
-      text: `${why} the rule has open alerts. Nothing was changed. Turn it ${word} in the editor instead.`,
-      title: `Could not turn ${word} ${names[0]}`,
-    };
-  }
-  return {
-    text:
-      busy.length === 1
-        ? `${why} ${names[0]} has open alerts. Nothing was changed. Turn that one ${word} in the editor first.`
-        : `${why} ${list(names, "and")} have open alerts. Nothing was changed. Turn these ${word} in their editors first.`,
-    title: `Could not turn ${word} ${chosen.length} rules`,
-  };
-}
-
 /** Open alerts per rule, from the loaded lists. */
 export function openAlertsByRule(
   alerts: readonly FleetAlertRecord[],

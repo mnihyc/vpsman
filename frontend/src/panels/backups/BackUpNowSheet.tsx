@@ -12,7 +12,7 @@ import { signJob } from "../../frozenJob";
 import { useDiscard } from "../../hooks/useDiscard";
 import { useJobAttempt } from "../../hooks/useJobAttempt";
 import { useServerResolution } from "../../hooks/useServerResolution";
-import { DEFAULT_MAX_JOB_TIMEOUT_SECS } from "../../jobMaxTimeout";
+import { automaticJobTimeout } from "../../jobMaxTimeout";
 import {
   nothingToRunText,
   planRun,
@@ -148,7 +148,7 @@ export function BackUpNowSheet({
             leaveOutOffline={leaveOutOffline}
             onLeaveOutOfflineChange={setLeaveOutOffline}
             servers={resolution.servers}
-            waitSecs={DEFAULT_MAX_JOB_TIMEOUT_SECS}
+            waitSecs={automaticJobTimeout()}
           />
         )}
         <FormPart title="What to back up">

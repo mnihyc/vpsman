@@ -82,7 +82,7 @@ const KNOWN: Record<string, KnownError> = {
   },
   fleet_alert_policy_delete_review_stale: { text: LIST_CHANGED },
   fleet_alert_policy_mutation_failed: {
-    text: "The control plane failed to do this, so nothing was changed. Its log says why",
+    text: "The rule change could not be confirmed. Refresh the list before trying again",
   },
   fleet_alert_policy_name_conflict: NAME_TAKEN,
   fleet_alert_policy_not_found: { text: "This rule no longer exists" },

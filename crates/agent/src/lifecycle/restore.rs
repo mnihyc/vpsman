@@ -81,8 +81,7 @@ pub(crate) async fn execute_restore_command(
     input: RestoreCommandInput<'_>,
 ) -> Result<Vec<CommandOutput>> {
     let deadline = time::Instant::now() + Duration::from_secs(input.max_timeout_secs.max(1));
-    let cancel_token = input.cancel_token.clone();
-    run_cancelable("restore", cancel_token, restore_archive(input, deadline)).await
+    restore_archive(input, deadline).await
 }
 
 async fn restore_archive(
@@ -109,11 +108,15 @@ async fn restore_archive(
     validate_post_restore_argv(post_restore_argv)?;
     ensure_restore_deadline(deadline)?;
     cancel_token.check("restore")?;
-    let archive_bytes = archive_bytes_from_source(
-        archive_path,
-        archive_size_bytes,
-        archive_sha256_hex,
-        max_archive_bytes,
+    let archive_bytes = run_cancelable(
+        "restore",
+        cancel_token.clone(),
+        archive_bytes_from_source(
+            archive_path,
+            archive_size_bytes,
+            archive_sha256_hex,
+            max_archive_bytes,
+        ),
     )
     .await?;
     cancel_token.check("restore")?;
@@ -122,54 +125,39 @@ async fn restore_archive(
 
     let mut restored = Vec::new();
     let mut matched_count = 0_usize;
-    for entry in archive.files {
+    // A blocking filesystem worker may finish after its future is dropped.
+    // Wait for each write, then handle cancellation, deadline and write errors
+    // through the same reverse-order rollback before returning to the job.
+    let write_result: Result<()> = async {
+        for entry in archive.files {
+            cancel_token.check("restore")?;
+            ensure_restore_deadline(deadline)?;
+            if !entry_requested(&entry.entry, paths, include_config) {
+                continue;
+            }
+            matched_count += 1;
+            if dry_run {
+                validate_restore_entry(&entry.entry, &entry.data, destination_root)?;
+            } else {
+                restored.push(restore_entry(job_id, &entry, destination_root).await?);
+            }
+        }
         cancel_token.check("restore")?;
-        ensure_restore_deadline(deadline)?;
-        if !entry_requested(&entry.entry, paths, include_config) {
-            continue;
+        ensure_restore_deadline(deadline)
+    }
+    .await;
+    if let Err(error) = write_result {
+        if restored.is_empty() {
+            return Err(error);
         }
-        matched_count += 1;
-        if dry_run {
-            validate_restore_entry(&entry.entry, &entry.data, destination_root)?;
-            continue;
+        let count = restored.len();
+        if let Err(rollback_error) = rollback_applied_restores(&restored).await {
+            // A failed rollback needs intervention even if cancellation
+            // caused it. Do not mask it as a normal cancellation.
+            anyhow::bail!("restore stopped after {count} files and automatic rollback failed: {rollback_error}");
         }
-        match restore_entry(job_id, &entry, destination_root).await {
-            Ok(applied) => {
-                restored.push(applied);
-                if let Err(error) = ensure_restore_deadline(deadline) {
-                    if let Err(rollback_error) = rollback_applied_restores(&restored).await {
-                        return Err(error).with_context(|| {
-                            format!(
-                                "restore timed out after {} files and automatic rollback failed: {rollback_error}",
-                                restored.len()
-                            )
-                        });
-                    }
-                    return Err(error).with_context(|| {
-                        format!(
-                            "restore timed out after {} files; applied files were rolled back",
-                            restored.len()
-                        )
-                    });
-                }
-            }
-            Err(error) => {
-                if let Err(rollback_error) = rollback_applied_restores(&restored).await {
-                    return Err(error).with_context(|| {
-                        format!(
-                            "restore failed after {} files and automatic rollback failed: {rollback_error}",
-                            restored.len()
-                        )
-                    });
-                }
-                return Err(error).with_context(|| {
-                    format!(
-                        "restore failed after {} files; applied files were rolled back",
-                        restored.len()
-                    )
-                });
-            }
-        }
+        let message = format!("{error} after {count} files, applied files were rolled back");
+        return Err(error).context(message);
     }
     if matched_count == 0 {
         anyhow::bail!("restore scope matched no archive entries");
@@ -191,25 +179,29 @@ async fn restore_archive(
             "post_restore": post_restore_status(post_restore_argv, None, true),
             "rollback_available": false,
         });
-        return Ok(vec![CommandOutput {
-            job_id,
-            stream: OutputStream::Status,
-            data: serde_json::to_vec(&status)?,
-            exit_code: Some(0),
-            done: true,
-        }]);
+        return restore_report(job_id, status, 0);
     }
     let restored_files = restored
         .into_iter()
         .map(|applied| applied.status)
         .collect::<Vec<_>>();
-    ensure_restore_deadline(deadline)?;
     let post_restore_timeout_secs = deadline
         .saturating_duration_since(time::Instant::now())
         .as_secs()
         .max(1);
+    // Files are now committed. Even a missing executable must leave the
+    // operator with a restore report and the complete undo manifest.
     let post_restore =
-        run_post_restore_argv(post_restore_argv, post_restore_timeout_secs, cancel_token).await?;
+        run_post_restore_argv(post_restore_argv, post_restore_timeout_secs, cancel_token)
+            .await
+            .unwrap_or_else(|error| {
+                post_restore_output_status(
+                    post_restore_argv,
+                    None,
+                    &[],
+                    format!("{error:#}").as_bytes(),
+                )
+            });
     let post_restore_passed = post_restore_success(&post_restore);
 
     let status = serde_json::json!({
@@ -228,15 +220,9 @@ async fn restore_archive(
         "restored_files": restored_files,
         "dry_run": false,
         "post_restore": post_restore,
-        "rollback_available": true,
+        "rollback_available": restored_files.len() <= vpsman_common::MAX_RESTORE_ROLLBACK_FILES,
     });
-    Ok(vec![CommandOutput {
-        job_id,
-        stream: OutputStream::Status,
-        data: serde_json::to_vec(&status)?,
-        exit_code: Some(if post_restore_passed { 0 } else { 1 }),
-        done: true,
-    }])
+    restore_report(job_id, status, i32::from(!post_restore_passed))
 }
 
 fn ensure_restore_deadline(deadline: time::Instant) -> Result<()> {
@@ -413,13 +399,75 @@ async fn restore_entry(
     })
 }
 
+/// Keep the final status small and readable even when the file manifest or
+/// hook output spans multiple status rows. Status is always stored in full.
+/// Normal output sequencing commits every part before the final result.
+pub(crate) fn restore_report(
+    job_id: uuid::Uuid,
+    report: serde_json::Value,
+    exit_code: i32,
+) -> Result<Vec<CommandOutput>> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use vpsman_common::STATUS_OUTPUT_MAX_BYTES;
+    let mut data = serde_json::to_vec(&report)?;
+    let mut outputs = Vec::new();
+    if data.len() > STATUS_OUTPUT_MAX_BYTES {
+        // Reserve the largest possible JSON envelope, then use whole
+        // four-character base64 groups for three bytes of the report.
+        let part = |index: usize, bytes: &[u8]| {
+            serde_json::json!({
+                "type": "restore_report_part", "index": index, "data": STANDARD.encode(bytes),
+            })
+        };
+        let overhead = serde_json::to_vec(&part(usize::MAX, &[]))?.len();
+        let chunk = (STATUS_OUTPUT_MAX_BYTES - overhead) / 4 * 3;
+        for (index, bytes) in data.chunks(chunk).enumerate() {
+            outputs.push(CommandOutput {
+                job_id,
+                stream: OutputStream::Status,
+                data: serde_json::to_vec(&part(index, bytes))?,
+                exit_code: None,
+                done: false,
+            });
+        }
+        let mut summary = serde_json::json!({
+            "report_parts": outputs.len(),
+            "report_bytes": data.len(),
+        });
+        for field in [
+            "type",
+            "status",
+            "message",
+            "matched_count",
+            "restored_count",
+            "rollback_available",
+            "rolled_back_count",
+            "failed_count",
+        ] {
+            if let Some(value) = report.get(field) {
+                summary[field] = value.clone();
+            }
+        }
+        data = serde_json::to_vec(&summary)?;
+    }
+    outputs.push(CommandOutput {
+        job_id,
+        stream: OutputStream::Status,
+        data,
+        exit_code: Some(exit_code),
+        done: true,
+    });
+    Ok(outputs)
+}
+
 fn validate_restore_entry(
     entry: &BackupFileEntry,
     data: &[u8],
     destination_root: Option<&str>,
 ) -> Result<()> {
     validate_restore_entry_payload(entry, data)?;
-    let _ = destination_path_for_entry(entry, destination_root)?;
+    let destination = destination_path_for_entry(entry, destination_root)?;
+    validate_safe_absolute_path(destination.to_str().context("invalid restore path")?)?;
     Ok(())
 }
 
@@ -639,8 +687,8 @@ fn write_restored_file_blocking(
             );
         }
         let rollback_name = std::ffi::OsString::from(format!(
-            ".vpsman-restore-{}-{job_id}.bak",
-            file_name.to_string_lossy()
+            ".vpsman-restore-{job_id}-{}.bak",
+            uuid::Uuid::new_v4()
         ));
         let mut source = safe_fs::open_child_file_read(&parent_dir, file_name, false)?;
         safe_fs::ensure_identity(
@@ -671,17 +719,7 @@ fn write_restored_file_blocking(
         None
     };
 
-    let temp_name = std::ffi::OsString::from(format!(
-        ".vpsman-restore-{}-{job_id}.tmp",
-        file_name.to_string_lossy()
-    ));
-    let mut temp_file =
-        safe_fs::create_private_child_file(&parent_dir, &temp_name).with_context(|| {
-            format!(
-                "failed to create restore temp {}",
-                parent_path.join(&temp_name).display()
-            )
-        })?;
+    let (mut temp_file, temp_name) = safe_fs::create_private_temp_file(&parent_dir, "restore")?;
     let result = (|| -> Result<()> {
         temp_file.write_all(data).with_context(|| {
             format!(
@@ -740,11 +778,8 @@ fn copy_snapshot_into_destination(snapshot: &Path, destination: &Path, mode: u32
     let snapshot_parent = safe_fs::resolve_parent(snapshot)?;
     let mut source = snapshot_parent.open_child_file_read(false)?;
     let destination_parent = safe_fs::resolve_parent(destination)?;
-    let (mut temp_file, temp_name) = safe_fs::create_private_temp_file(
-        destination_parent.dir(),
-        destination_parent.name(),
-        "restore-rollback",
-    )?;
+    let (mut temp_file, temp_name) =
+        safe_fs::create_private_temp_file(destination_parent.dir(), "restore-rollback")?;
     let result = (|| -> Result<()> {
         copy_open_file(&mut source, &mut temp_file)?;
         safe_fs::fchmod_file(&temp_file, mode)?;

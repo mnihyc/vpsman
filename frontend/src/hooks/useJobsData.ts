@@ -1,6 +1,7 @@
 import type { AuthSession } from "../authSession";
 import { useCallback, useRef, useState } from "react";
 import {
+  ApiResponseError,
   apiDelete,
   apiGet,
   apiGetBlob,
@@ -730,6 +731,8 @@ export function useJobsData(
           apiToken,
         );
       } catch (error) {
+        if (error instanceof ApiResponseError && error.status === 404 &&
+            error.code === "job_rollout_not_found") return null;
         return rethrowDirectRequestError(error);
       }
     },

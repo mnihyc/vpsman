@@ -126,7 +126,7 @@ test("running it again on the failed servers is reviewed and sent to them only",
     selector_expression: "id:v-106 || id:v-113 || id:v-118",
     target_client_ids: ["v-106", "v-113", "v-118"],
   });
-  expect(job).not.toHaveProperty("max_timeout_secs");
+  expect(job.max_timeout_secs).toBe(3600);
 });
 
 test("failed servers can be tried again while others still work", async ({
@@ -423,3 +423,78 @@ function jobReads(page: Page): Promise<JobReads> {
     ...(window as unknown as HeldWindow).__vpsmanJobReads,
   }));
 }
+
+test("when a socket misses completion, the parent and results catch up together", async ({
+  page,
+}) => {
+  const id = "11111111-2222-4333-8444-555555555555";
+  const then = new Date(Date.now() - 10000).toISOString();
+  const job = {
+    actor_id: null,
+    id,
+    command_type: "shell_argv",
+    completed_at: null,
+    created_at: then,
+    max_timeout_secs: 60,
+    payload_hash: "1".repeat(64),
+    privileged: true,
+    status: "running",
+    target_count: 1,
+  };
+  const target = {
+    job_id: id,
+    client_id: "agent-sfo-01",
+    status: "running",
+    started_at: then,
+    completed_at: null,
+    exit_code: null,
+    message: "running",
+  };
+  await openAt(page, "#/job/" + id, {
+    jobsOverride: [job],
+    jobTargetsOverride: { [id]: [target] },
+  });
+  await page.locator(".jobSummary").waitFor();
+
+  await expect(
+    page.getByRole("button", { name: "Stop", exact: true }),
+  ).toBeVisible();
+  const ended = new Date().toISOString();
+  await answerWith(
+    page,
+    { method: "GET", path: /\/jobs\/[^/]+$/, times: 8 },
+    { body: { ...job, status: "completed", completed_at: ended }, status: 200 },
+  );
+  await answerWith(
+    page,
+    { method: "GET", path: /\/jobs$/, times: 8 },
+    {
+      body: [{ ...job, status: "completed", completed_at: ended }],
+      status: 200,
+    },
+  );
+  await answerWith(
+    page,
+    { method: "GET", path: /\/jobs\/[^/]+\/targets$/, times: 8 },
+    {
+      body: [
+        {
+          ...target,
+          status: "completed",
+          message: "success",
+          exit_code: 0,
+          completed_at: ended,
+        },
+      ],
+      status: 200,
+    },
+  );
+  await page.evaluate(() =>
+    window.__vpsmanTestWebSockets.at(-1).dispatchEvent(new Event("error")),
+  );
+
+  await expect(page.locator(".jobSummary")).toContainText("Succeeded");
+  await expect(
+    page.getByRole("button", { name: "Stop", exact: true }),
+  ).toHaveCount(0);
+});

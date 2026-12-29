@@ -1,6 +1,6 @@
 import type { FrozenJob } from "../frozenJob";
 import {
-  clampJobMaxTimeoutSecs,
+  reviewedJobTimeout,
   DEFAULT_MAX_JOB_TIMEOUT_SECS,
 } from "../jobMaxTimeout";
 import {
@@ -32,7 +32,7 @@ import type { FileTransferSessionRecord } from "../typesFileTransfer";
 export const DEFAULT_RESTORE_SECS = 60;
 
 /** The most files one undo can put back. */
-export const UNDO_MAX_FILES = 64;
+export { MAX_RESTORE_ROLLBACK_FILES as UNDO_MAX_FILES } from "../generated/protocolContracts";
 
 /** The agent takes at most this many parts (lifecycle/restore.rs). */
 const AFTER_COMMAND_MAX_PARTS = 32;
@@ -176,7 +176,7 @@ export function freezeRestoreJob(run: RestoreRun): FrozenJob {
     command: "restore",
     argv: [],
     operation,
-    max_timeout_secs: clampJobMaxTimeoutSecs(run.timeLimitSecs),
+    max_timeout_secs: reviewedJobTimeout(run.timeLimitSecs),
     force_unprivileged: run.withoutRoot,
     privileged: true,
   };
@@ -197,7 +197,7 @@ export function freezeUndoJob(
     command: "restore_rollback",
     argv: [],
     operation,
-    max_timeout_secs: clampJobMaxTimeoutSecs(timeLimitSecs),
+    max_timeout_secs: reviewedJobTimeout(timeLimitSecs),
     force_unprivileged: withoutRoot,
     privileged: true,
   };
@@ -208,8 +208,7 @@ export function freezeUndoJob(
 const NO_TRANSFER = "00000000-0000-0000-0000-000000000000";
 
 /**
- * Saves which backup goes to which server. Only needed to record that a server
- * replaces another one; a plain restore does without it.
+ * Save a recovery plan without copying files or recording a replacement.
  */
 export async function signRestorePlan(
   {

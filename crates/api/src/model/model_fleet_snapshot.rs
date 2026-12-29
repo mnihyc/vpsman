@@ -43,6 +43,8 @@ impl<T> FleetSnapshotSource<T> {
 
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct FleetSnapshotResponse {
+    pub(crate) max_job_timeout_secs: u64,
+    pub(crate) require_registered_agent_updates: bool,
     pub(crate) mode: String,
     pub(crate) generated_at: String,
     pub(crate) summary: FleetSnapshotSource<FleetSummary>,

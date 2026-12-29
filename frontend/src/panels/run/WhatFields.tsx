@@ -1,4 +1,6 @@
+import { useConsole } from "../../console/ConsoleContext";
 import { useMemo } from "react";
+import { useLoadedOnce } from "../../hooks/useLoadedOnce";
 import { Arguments } from "../../components/Arguments";
 import { parseCommandArgv } from "../../privilege";
 import {
@@ -401,16 +403,52 @@ function AgentSwitchFields({ form, onChange, problems }: FieldsProps) {
 }
 
 function AgentRollBackFields({ form, onChange, problems }: FieldsProps) {
+  const { dashboard } = useConsole();
+  useLoadedOnce(dashboard.loadAgentUpdateReleases);
+  const rollbacks = dashboard.agentUpdateReleases.flatMap((release) =>
+    release.rollback_artifact_sha256_hex
+      ? [
+          {
+            value: release.id,
+            label:
+              release.name + " " + release.version + " · " + release.channel,
+            hash: release.rollback_artifact_sha256_hex,
+          },
+        ]
+      : [],
+  );
+  const setHash = (sha256: string) =>
+    onChange({ ...form, agentRollBack: { sha256 } });
   return (
     <>
       <p className="runNote">
         Puts the previous build back. The agent uses it after its next restart.
       </p>
+      {rollbacks.length > 0 && (
+        <Field label="Use the rollback file registered with">
+          <Select
+            value={
+              rollbacks.find((item) => item.hash === form.agentRollBack.sha256)
+                ?.value ?? ""
+            }
+            onChange={(event) =>
+              setHash(
+                rollbacks.find((item) => item.value === event.target.value)
+                  ?.hash ?? "",
+              )
+            }
+            options={[
+              { value: "", label: "Enter a hash manually" },
+              ...rollbacks,
+            ]}
+          />
+        </Field>
+      )}
       <Sha256Field
         error={problems.sha256}
         hint="Only roll back when the kept build is this one"
-        onChange={(sha256) => onChange({ ...form, agentRollBack: { sha256 } })}
-        optional
+        onChange={setHash}
+        optional={!dashboard.registeredUpdatesRequired}
         value={form.agentRollBack.sha256}
       />
     </>
@@ -439,7 +477,11 @@ function VnstatFields({ form, onChange, problems }: FieldsProps) {
           value={vnstat.interfaces}
         />
       </Field>
-      <Field error={problems.since} hint="From the start of that day, UTC" label="Since">
+      <Field
+        error={problems.since}
+        hint="From the start of that day, UTC"
+        label="Since"
+      >
         <TextInput
           onChange={(event) => change({ since: event.target.value })}
           type="date"
@@ -503,7 +545,9 @@ export function NumberField({
         min={min}
         onChange={(event) =>
           onChange(
-            event.target.value.trim() === "" ? null : Number(event.target.value),
+            event.target.value.trim() === ""
+              ? null
+              : Number(event.target.value),
           )
         }
         step={1}

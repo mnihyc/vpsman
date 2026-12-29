@@ -13,10 +13,10 @@ import {
   releaseProblems,
   releaseRequest,
 } from "../src/agentUpdates/releaseDraft";
+import { newRun, withPreset } from "../src/panels/run/runState";
 import type {
   AgentUpdateReleaseRecord,
   AgentView,
-  SuiteConfigResponse,
 } from "../src/types";
 
 const HASH = "Ab".repeat(32);
@@ -72,11 +72,36 @@ test.describe("what is run", () => {
       switchBuildRun(release),
     ]) {
       expect(run.selectorExpression).toBe("");
-      expect(run.stages).toBe(true);
+      expect(run.fixedClientIds).toBeUndefined();
+      expect(run.stages).toBe(false);
     }
     expect(
       updateAgentsRun([server("a", 1), server("b", 1)]).selectorExpression,
     ).toBe("id:a || id:b");
+  });
+
+  test("a fresh agent action cannot inherit stages or a previous canary", () => {
+    const previous = newRun();
+    previous.staged = true;
+    previous.stages = { ...previous.stages, firstServer: "old" };
+    const selected = [server("a", 1), server("b", 1)];
+    for (const preset of [
+      updateAgentsRun(selected),
+      rollBackRun(selected, HASH),
+      switchBuildRun(release),
+    ]) {
+      const state = withPreset(
+        previous,
+        { ...preset, requestId: "new" },
+        [],
+        true,
+      )?.state;
+      expect(state?.staged).toBe(false);
+      expect(state?.stages.firstServer).toBe("");
+      expect(state?.fixedClientIds).toEqual(
+        preset.selectorExpression ? ["a", "b"] : undefined,
+      );
+    }
   });
 
   test("keeps the operations the agents expect", () => {
@@ -171,24 +196,11 @@ test.describe("registering a build", () => {
   });
 
   test("says whether other builds are allowed only when it is known", () => {
-    const config = (value: boolean | null) =>
-      ({
-        effective_require_registered_agent_updates: value,
-      }) as unknown as SuiteConfigResponse;
-    const rule = (
-      over: Partial<Parameters<typeof registrationRule>[0]> = {},
-    ) => registrationRule({ admin: true, config: null, error: null, ...over });
-    expect(rule({ config: config(true) })).toBe("Servers may only install these");
-    expect(rule({ config: config(false) })).toBe(
-      "Servers may also install others",
-    );
-    expect(rule()).toBeNull();
-    expect(rule({ config: config(null) })).toBeNull();
-    expect(rule({ error: "timeout" })).toBe(
+    expect(registrationRule(true, null)).toBe("Servers may only install these");
+    expect(registrationRule(false, null)).toBe("Servers may also install others");
+    expect(registrationRule(undefined, null)).toBeNull();
+    expect(registrationRule(null, "timeout")).toBe(
       "Whether others are allowed could not be read",
-    );
-    expect(rule({ admin: false, config: config(true) })).toBe(
-      "Only an admin can see whether other builds are allowed",
     );
   });
 });

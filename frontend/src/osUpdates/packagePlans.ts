@@ -1,3 +1,4 @@
+import { automaticJobTimeout } from "../jobMaxTimeout";
 import type { FrozenJob } from "../frozenJob";
 import { targetIsFinal, targetReason } from "../jobLabels";
 import { selectorNote } from "../runRequest";
@@ -300,7 +301,7 @@ function freezeCheck(
     destructive: false,
     force_unprivileged: false,
     job_id: crypto.randomUUID(),
-    max_timeout_secs: boundedBy(servers, refresh ? REFRESH_SECS : CHECK_SECS),
+    max_timeout_secs: automaticJobTimeout(boundedBy(servers, refresh ? REFRESH_SECS : CHECK_SECS)),
     operation: {
       type: "package_update_plan",
       // Several servers can have different package managers.
@@ -341,7 +342,7 @@ export function freezeInstall({ plan, server }: ServerUpdates): FrozenJob {
     destructive: true,
     force_unprivileged: false,
     job_id: crypto.randomUUID(),
-    max_timeout_secs: boundedBy([server], INSTALL_SECS),
+    max_timeout_secs: automaticJobTimeout(boundedBy([server], INSTALL_SECS)),
     operation: {
       type: "package_update_apply",
       provider,

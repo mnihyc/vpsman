@@ -209,7 +209,7 @@ export class ShellHost {
         job.job_id,
         watch,
       ).finally(watch.end);
-      if (record) {
+      if (record && this.get(key)) {
         this.connectShell(key, record);
       } else if (this.api === api) {
         // The tab was closed. Nobody waits for the terminal any more.
@@ -245,6 +245,7 @@ export class ShellHost {
         api.loadTerminal(shell.clientId, shell.sessionId).catch(() => null),
         api.loadJobTargets(jobId).catch(() => null),
       ]);
+      if (!this.get(key)) return null;
       if (record?.state === "open") return record;
       if (record && !isOpenTerminal(record)) {
         throw new OpenFailed(

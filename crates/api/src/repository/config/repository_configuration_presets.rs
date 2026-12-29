@@ -961,7 +961,7 @@ impl Repository {
         &self,
         preview: &ConfigurationSourceOverridePreviewView,
         operator: &AuthContext,
-    ) -> Result<()> {
+    ) -> Result<crate::repository_runtime_config::RuntimeRevisions> {
         let target_ids = preview
             .targets
             .iter()
@@ -1120,8 +1120,11 @@ impl Repository {
                     operator,
                 )
                 .await?;
+                let revisions =
+                    crate::repository_runtime_config::runtime_revisions_in_tx(&mut tx, &target_ids)
+                        .await?;
                 tx.commit().await?;
-                Ok(())
+                Ok(revisions)
             }
         }
     }

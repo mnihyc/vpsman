@@ -141,7 +141,9 @@ pre-suspension alert deliveries.
 Server artifact cleanup requires explicit cleanup domains. `job_output` and
 `file_transfer` cleanup require `jobs:write`; `backup_artifact` cleanup requires
 `backups:write`. The preview hash binds the reviewed domains and matched
-artifacts.
+artifacts. The age filter uses midnight UTC on the cutoff day. For example,
+`artifact.created_at < "2026-11-29T00:00:00Z"` includes files from November 28
+and earlier. Preview and deletion use the same fixed cutoff.
 
 ## Public Monitoring Share Boundary
 

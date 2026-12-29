@@ -1,6 +1,60 @@
 use super::*;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+#[tokio::test]
+async fn cancel_after_terminal_open_worker_finishes_stops_only_its_live_pty() {
+    let session_id = uuid::Uuid::new_v4();
+    let job_id = uuid::Uuid::new_v4();
+    let (tx, mut rx) = mpsc::channel(16);
+    let outputs = execute_terminal_command_with_stream_sink(
+        &AgentConfig::default(),
+        job_id,
+        &JobCommand::TerminalOpen {
+            session_id,
+            argv: vec!["/bin/sh".into(), "-c".into(), "exec sleep 30".into()],
+            cwd: None,
+            user: None,
+            user_policy: vpsman_common::TerminalUserPolicy::Fail,
+            cols: 80,
+            rows: 24,
+            replay_from_seq: None,
+            idle_timeout_secs: 60,
+            flow_window_bytes: 65_536,
+        },
+        5,
+        Some(tx),
+        CommandCancelToken::default(),
+    )
+    .await
+    .unwrap();
+    assert!(!outputs.last().unwrap().done);
+    let request = |job_id| JobCancelRequest {
+        job_id,
+        reason: Some("operator stop".into()),
+    };
+    let active = HashMap::new();
+    let other = cancel_command(&active, request(uuid::Uuid::new_v4())).await;
+    assert_eq!(other.message, "command_not_active");
+    assert!(crate::terminal::terminal_session_is_registered(session_id).await);
+    let ack = cancel_command(&active, request(job_id)).await;
+    assert!(ack.accepted && !ack.applied);
+    assert_ne!(ack.message, "command_not_active");
+    let event = time::timeout(Duration::from_secs(5), rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((event.session_id, event.job_id), (session_id, job_id));
+    assert!(event.output.done);
+    let payload: serde_json::Value = serde_json::from_slice(&event.output.data).unwrap();
+    assert_eq!(payload["type"], "command_canceled");
+    assert_eq!(payload["reason"], "operator stop");
+    assert!(!crate::terminal::terminal_session_is_registered(session_id).await);
+    assert!(time::timeout(Duration::from_secs(5), rx.recv())
+        .await
+        .unwrap()
+        .is_none());
+}
+
 #[test]
 fn gateway_retry_cadence_remains_configured_and_never_counts_down() {
     for _ in 0..10_000 {
@@ -495,6 +549,29 @@ fn test_status_output(job_id: uuid::Uuid) -> CommandOutput {
         exit_code: Some(0),
         done: true,
     }
+}
+
+#[test]
+fn oversized_status_ends_the_job_with_a_bounded_failure_and_preserves_binary_output() {
+    let job_id = uuid::Uuid::new_v4();
+    let mut status = test_status_output(job_id);
+    status.data = vec![b'x'; STATUS_OUTPUT_MAX_BYTES];
+    let at_limit = command_result_outputs(job_id, "file_list_dir", 30, Ok(vec![status.clone()]));
+    assert_eq!(at_limit[0].data, status.data);
+    status.data.push(b'x');
+    let mut stdout = status.clone();
+    stdout.stream = OutputStream::Stdout;
+    stdout.done = false;
+    let result = command_result_outputs(job_id, "file_list_dir", 30, Ok(vec![stdout, status]));
+    assert_eq!(result.len(), 2);
+    assert_eq!(result[0].data.len(), STATUS_OUTPUT_MAX_BYTES + 1);
+    let failure = &result[1];
+    assert!(failure.done && failure.exit_code != Some(0));
+    assert!(failure.data.len() <= STATUS_OUTPUT_MAX_BYTES);
+    let payload: serde_json::Value = serde_json::from_slice(&failure.data).unwrap();
+    assert_eq!(payload["type"], "job_status_output_too_large");
+    assert_eq!(payload["operation_type"], "file_list_dir");
+    assert_eq!(payload["size_bytes"], STATUS_OUTPUT_MAX_BYTES + 1);
 }
 
 #[test]

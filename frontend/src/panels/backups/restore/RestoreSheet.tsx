@@ -24,6 +24,7 @@ import type {
   AgentView,
   BackupArtifactRecord,
   BackupRequestRecord,
+  RestorePlanRecord,
 } from "../../../types";
 import {
   Button,
@@ -55,16 +56,19 @@ import {
   type RestoreOptions,
 } from "./useRestore";
 
-const STILL_LOCKED = "Nothing was started, because the console is still locked.";
+const STILL_LOCKED =
+  "Nothing was started, because the console is still locked.";
 
 /** Restores one backup: where to, copy, test, restore, undo. */
 export function RestoreSheet({
   backupId,
   onClose,
+  prepared,
   serverId,
 }: {
   backupId: string;
   onClose: () => void;
+  prepared?: RestorePlanRecord;
   /** Named in the address when it is not the server the backup came from. */
   serverId: string | null;
 }) {
@@ -74,9 +78,18 @@ export function RestoreSheet({
     const target = serverId ?? row.clientId;
     return (
       <RestoreFlow
-        backup={row.backup}
+        backup={
+          prepared
+            ? {
+                ...row.backup,
+                paths: prepared.paths,
+                include_config: prepared.include_config,
+              }
+            : row.backup
+        }
+        prepared={prepared}
         file={row.file}
-        key={`${backupId}:${target}`}
+        key={prepared?.id ?? `${backupId}:${target}`}
         onClose={onClose}
         server={byId.get(target) ?? null}
         serverId={target}
@@ -115,12 +128,14 @@ function RestoreFlow({
   backup,
   file,
   onClose,
+  prepared,
   server,
   serverId,
 }: {
   backup: BackupRequestRecord;
   file: BackupArtifactRecord;
   onClose: () => void;
+  prepared?: RestorePlanRecord;
   server: AgentView | null;
   serverId: string;
 }) {
@@ -135,10 +150,18 @@ function RestoreFlow({
   const [withoutRoot, setWithoutRoot] = useState(false);
   const [replaces, setReplaces] = useState(false);
   const [note, setNote] = useState("");
+  const [draftNote, setDraftNote] = useState("");
+  // Restore plan notes are limited in UTF-8 bytes by the API.
+  const draftTooLong = new TextEncoder().encode(draftNote.trim()).length > 1024;
+  const [savingDraft, setSavingDraft] = useState(false);
+  const [draftError, setDraftError] = useState<string | null>(null);
 
-  const folder = restoreFolder(backup.id, serverId);
+  const defaultFolder = restoreFolder(backup.id, serverId);
+  const folder = prepared ? prepared.destination_root : defaultFolder;
+  const customDestination = folder !== defaultFolder;
+  const destination = folder || "Original file paths";
   const restore = useRestore({ backup, file, serverId });
-  const known = useKnownReplacement(backup, serverId, folder);
+  const known = useKnownReplacement(backup, serverId, folder, prepared?.id);
   const elsewhere = serverId !== backup.client_id;
   const options: RestoreOptions = {
     afterCommand,
@@ -170,7 +193,7 @@ function RestoreFlow({
           : wrongCommand
             ? "The command afterwards has a mistake"
             : null;
-  const { busy } = restore;
+  const busy = restore.busy || savingDraft;
   const tested =
     restore.test?.outcome?.kind === "tested" ? restore.test.outcome : null;
   const done = restore.restored?.outcome?.kind === "restored";
@@ -192,7 +215,7 @@ function RestoreFlow({
                   </>
                 ),
               },
-              { label: "Into", value: <code>{folder}</code> },
+              { label: "Into", value: <code>{destination}</code> },
               {
                 label: "Afterwards",
                 value: afterCommand.trim() ? (
@@ -213,7 +236,9 @@ function RestoreFlow({
         </>
       ),
       confirmLabel: `Restore on ${name(serverId)}`,
-      detail: `${tested ? `${fileCount(tested.files)} go` : "The files go"} into a folder of their own. Files in use are not touched${afterCommand.trim() ? ", unless your command does that" : ""}.`,
+      detail: customDestination
+        ? "This plan uses a custom destination. Files already at the listed paths can be replaced."
+        : `${tested ? `${fileCount(tested.files)} go` : "The files go"} into a folder of their own. Files in use are not touched${afterCommand.trim() ? ", unless your command does that" : ""}.`,
       run: async () => {
         const material = await privilege.ensure("to restore this backup");
         if (!material) throw new Error(STILL_LOCKED);
@@ -242,6 +267,27 @@ function RestoreFlow({
       title: `Undo the restore on ${name(serverId)}?`,
       tone: "danger",
     });
+  }
+
+  async function saveDraft() {
+    if (busy || draftTooLong) return;
+    setSavingDraft(true);
+    setDraftError(null);
+    try {
+      const material = await privilege.ensure("to save the restore plan");
+      if (!material) return;
+      await restore.saveDraft(folder, draftNote.trim() || null, material);
+      toast({ title: "Restore draft saved" });
+      go("Backups", "restore", { item: "prepared", replace: true });
+    } catch (error) {
+      setDraftError(
+        error instanceof Error
+          ? error.message
+          : "The draft could not be saved.",
+      );
+    } finally {
+      setSavingDraft(false);
+    }
   }
 
   async function askToRecord() {
@@ -298,23 +344,45 @@ function RestoreFlow({
         )
       }
       onClose={onClose}
+      closeDisabled={savingDraft}
       open
       size="lg"
       title={`Restore ${name(backup.client_id)}`}
     >
       <div className="autoSheet">
-        <RestoreTarget
-          disabled={busy || done}
-          onChange={(target) =>
-            go("Backups", "restore", {
-              item: backup.id,
-              replace: true,
-              tab: target === backup.client_id ? null : target,
-            })
-          }
-          serverId={serverId}
-          sourceId={backup.client_id}
-        />
+        {prepared ? (
+          <>
+            <Facts
+              items={[
+                { label: "Restore to", value: name(serverId) },
+                { label: "Destination", value: <code>{destination}</code> },
+                !!prepared.note && {
+                  label: "Draft note",
+                  value: prepared.note,
+                },
+              ]}
+            />
+            {customDestination && (
+              <Notice tone="warn">
+                This plan can replace files at the destination. Check the paths
+                under Contents.
+              </Notice>
+            )}
+          </>
+        ) : (
+          <RestoreTarget
+            disabled={busy || done}
+            onChange={(target) =>
+              go("Backups", "restore", {
+                item: backup.id,
+                replace: true,
+                tab: target === backup.client_id ? null : target,
+              })
+            }
+            serverId={serverId}
+            sourceId={backup.client_id}
+          />
+        )}
         {elsewhere && !done && (
           <div className="bakTarget">
             <ReplacementField
@@ -360,10 +428,12 @@ function RestoreFlow({
           restore={restore}
           serverId={serverId}
         />
-        <p className="muted">
-          Nothing in use is overwritten. Compare the restored files with the
-          current ones and move what you need.
-        </p>
+        {!customDestination && (
+          <p className="muted">
+            Nothing in use is overwritten. Compare the restored files with the
+            current ones and move what you need.
+          </p>
+        )}
         <Disclosure
           needed={wrongCommand}
           label="Command afterwards"
@@ -396,7 +466,43 @@ function RestoreFlow({
             </Field>
           </div>
         </Disclosure>
-        <Disclosure label="Contents" summary={contentsText(backup)}>
+        {!prepared && permissions.manageBackups && server && !done && (
+          <Disclosure label="Save draft" summary="Plan a restore for later">
+            <div className="autoForm">
+              <p>
+                Save the backup, destination and paths under Prepared. This
+                leaves files and server relationships unchanged.
+              </p>
+              <Field
+                label="Draft note"
+                optional
+                error={
+                  draftTooLong ? "Use up to 1024 bytes for the note." : null
+                }
+              >
+                <TextArea
+                  rows={2}
+                  disabled={savingDraft}
+                  value={draftNote}
+                  onChange={(event) => setDraftNote(event.target.value)}
+                />
+              </Field>
+              {draftError && <Notice tone="bad">{draftError}</Notice>}
+              <Button
+                busy={savingDraft}
+                disabled={busy || draftTooLong}
+                onClick={() => void saveDraft()}
+              >
+                Save restore draft
+              </Button>
+            </div>
+          </Disclosure>
+        )}
+        <Disclosure
+          label="Contents"
+          needed={customDestination}
+          summary={contentsText(backup)}
+        >
           <PlanContents plan={backup} />
         </Disclosure>
         {!restore.copy && (
@@ -408,7 +514,11 @@ function RestoreFlow({
               items={[
                 {
                   label: "Folder",
-                  value: <CopyValue label="folder" value={folder} />,
+                  value: folder ? (
+                    <CopyValue label="folder" value={folder} />
+                  ) : (
+                    destination
+                  ),
                 },
                 {
                   label: "Backup ID",

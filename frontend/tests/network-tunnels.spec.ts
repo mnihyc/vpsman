@@ -291,6 +291,13 @@ test("a refusal names the tunnel at fault, its reason and what to do", async ({
   await expect(row(page, "Tunnels", WATCHED.id)).not.toContainText(
     "Apply failed",
   );
+  await chooseForRow(page, "Tunnels", GRE.id, "Send again");
+  const review = dialog(page, "Send again sfo-fra-gre?");
+  await button(review, "Send again").click();
+  await expect(toast(page)).toContainText("queued for another attempt");
+  expect(await sent(page, "tunnelPlanEnabledMutations")).toEqual([
+    { enabled: true, items: revisions(GRE), reapply: true },
+  ]);
 });
 
 test("settings that wait behind another job name that job", async ({ page }) => {

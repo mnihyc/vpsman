@@ -19,7 +19,7 @@ import {
   type RunOptions,
   type ScheduleDraft,
 } from "../schedules/scheduleDraft";
-import { selectorExpressionForClientIds } from "../searchExpression";
+import { exactServerExpression } from "../serverChoice";
 import type {
   BackupPolicyRecord,
   BulkResolveResponse,
@@ -81,7 +81,7 @@ export function draftFromPlan(plan: BackupPolicyRecord): PlanDraft {
     scope: scopeFromRecord(plan),
     servers:
       plan.selector_expression.trim() ||
-      selectorExpressionForClientIds(plan.target_client_ids),
+      exactServerExpression(plan.target_client_ids),
   };
 }
 

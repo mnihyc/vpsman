@@ -50,6 +50,53 @@ function schedule(over: Partial<ScheduleRecord> = {}): Partial<ScheduleRecord> {
   };
 }
 
+test("Run now cannot adopt a new command and target set while confirmation is open", async ({page}) => {
+  await page.clock.install();
+  await openAt(page, "#/automation/schedules", { schedulesOverride: [schedule()] });
+  await choose(page, "edge-health-hourly", "Run now");
+  const prompt = page.getByRole("dialog", { name: "Run edge-health-hourly now?" });
+  await expect(prompt).toContainText("1 server");
+  await answerWith(page, { method: "GET", path: /\/schedules$/ }, {
+    status: 200, body: [schedule({
+      definition_revision: 5, name: "different-command",
+      operation: {type:"shell", argv:["date"], pty:false},
+      target_client_ids: ["agent-sfo-01", "agent-fra-02"],
+    })],
+  });
+  await page.clock.fastForward(31000);
+  await expect(row(page,"different-command")).toBeAttached();
+  await prompt.getByRole("button", { name: "Run on 1 server" }).click();
+  await fillUnlockDialog(page);
+  await expect(prompt).toContainText("The schedule changed");
+  expect(await changes(page)).toEqual([]);
+});
+
+test("copies the fixed IDs even after the filter matches a different server", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await openAt(page, "#/automation/schedules", {
+    schedulesOverride: [
+      schedule({
+        selector_expression: "id:agent-nyc-03",
+        target_client_ids: ["agent-sfo-01", "agent-fra-02"],
+      }),
+    ],
+  });
+  await row(page, "edge-health-hourly").getByRole("checkbox").first().check();
+  const bar = page.getByRole("toolbar", { name: "Selection" });
+  const copy = bar.getByRole("button", { name: "Copy fixed target IDs" });
+  if (await copy.count()) await copy.click();
+  else {
+    await bar.getByRole("button", { name: "More", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Copy fixed target IDs" }).click();
+  }
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe("agent-sfo-01\nagent-fra-02");
+});
+
 test("creates a schedule from what was reviewed", async ({ page }) => {
   await openAt(page, "#/automation/schedules", { schedulesOverride: [] });
   await expect(page.getByText("No schedules yet")).toBeVisible();

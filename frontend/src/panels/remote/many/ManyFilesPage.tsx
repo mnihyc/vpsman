@@ -9,11 +9,24 @@ import { useBrowserFlag } from "../../../hooks/useBrowserFlag";
 import { useRunReview } from "../../../hooks/useRunReview";
 import { useServerResolution } from "../../../hooks/useServerResolution";
 import { useByteCountFormatter } from "../../../panelDisplay";
-import type { FrozenRun } from "../../../runRequest";
+import {
+  DEFAULT_STAGES,
+  stagesProblem,
+  type FrozenRun,
+  type Stages,
+} from "../../../runRequest";
+import { DeliveryOrder } from "../../run/RunOptions";
+import { automaticJobTimeout, jobTimeoutProblem } from "../../../jobMaxTimeout";
 import { planRun, serverCount } from "../../../runTargets";
 import { useHandedServers } from "../../../serverHandover";
 import type { CreateJobResponse } from "../../../types";
-import { Button, DurationInput, Field, Menu, Segmented } from "../../../ui/controls";
+import {
+  Button,
+  DurationInput,
+  Field,
+  Menu,
+  Segmented,
+} from "../../../ui/controls";
 import { Notice, Status } from "../../../ui/display";
 import { Disclosure } from "../../../ui/page";
 import { focusFirstMistake } from "../../../ui/firstMistake";
@@ -55,6 +68,8 @@ type State = {
   /** Selector expression; empty means nothing has been chosen. */
   servers: string;
   timeLimitSecs: number | null;
+  staged: boolean;
+  stages: Stages;
 };
 
 /** The same file action on any number of servers, or what became of one. */
@@ -69,14 +84,16 @@ export function ManyFilesPage() {
 
 function ManyFilesTask() {
   const { permissions, scope } = useConsole();
-  const { setTab } = useNavigation();
+  const { setTab, openJob } = useNavigation();
   const formatBytes = useByteCountFormatter();
   const request = useManyFilesRequest();
   const handed = useHandedServers(MANY_FILES_PAGE);
   const [state, setState] = useHistoryEntryState<State>("manyFiles", () => ({
     form: { ...emptyManyFilesForm(), ...request },
     servers: handed ?? (scope.active ? scope.fleetQuery.trim() : ""),
-    timeLimitSecs: USUAL_TIME_LIMIT_SECS,
+    timeLimitSecs: automaticJobTimeout(USUAL_TIME_LIMIT_SECS),
+    staged: false,
+    stages: DEFAULT_STAGES,
   }));
   const [leaveOutOffline, setLeaveOutOffline] = useBrowserFlag(
     "vpsman.run.leaveOutOffline",
@@ -96,15 +113,29 @@ function ManyFilesTask() {
       planRun(servers, { leaveOutOffline: leaveOutOffline || onlyReachable }),
     [leaveOutOffline, onlyReachable, servers],
   );
+  const stages =
+    state.staged && !parted && !reading
+      ? {
+          ...state.stages,
+          firstServer: state.stages.firstServer || plan.now[0]?.id || "",
+        }
+      : null;
+  // A size or speed change can turn an explicitly staged push into a
+  // multipart transfer. Never silently send that file to everyone.
+  const incompatibleOrder = parted && state.staged;
+  const orderProblem = stages && stagesProblem(stages, plan.submitted);
+  const timeoutProblem = parted ? null : jobTimeoutProblem(state.timeLimitSecs);
   const problems = tried ? manyFilesProblems(form) : {};
   const count = plan.submitted.length;
 
   const onAccepted = useCallback(
     (job: CreateJobResponse, run: FrozenRun) => {
       rememberRun(job.job_id, { form, operation: run.operation });
-      setTab(job.job_id);
+      // Staged work needs the live Pause, Continue and Stop controls.
+      if (run.rollout) openJob(job.job_id);
+      else setTab(job.job_id);
     },
-    [form, setTab],
+    [form, openJob, setTab],
   );
   const review = useRunReview(onAccepted);
   const { close, prepare } = review;
@@ -123,20 +154,30 @@ function ManyFilesTask() {
 
   function choose(action: ManyFilesAction) {
     setTried(false);
-    change({ form: withAction(form, action) });
+    if (action !== form.action) {
+      change({
+        form: withAction(form, action),
+        staged: false,
+        stages: DEFAULT_STAGES,
+      });
+    }
   }
 
   function submit() {
+    if (incompatibleOrder) return;
     const wrong =
       Object.keys(manyFilesProblems(form)).length > 0 ||
       resolving === "none" ||
-      resolving === "invalid";
+      resolving === "invalid" ||
+      !!timeoutProblem ||
+      (resolving === "ready" && !!orderProblem);
     setTried(wrong);
     if (wrong) {
       focusFirstMistake(page.current);
       return;
     }
-    const maxTimeoutSecs = state.timeLimitSecs ?? USUAL_TIME_LIMIT_SECS;
+    const maxTimeoutSecs =
+      state.timeLimitSecs ?? automaticJobTimeout(USUAL_TIME_LIMIT_SECS);
     if (parted) {
       void parts.send(form, expression.trim());
       return;
@@ -151,7 +192,7 @@ function ManyFilesTask() {
       leaveOutOffline,
       maxTimeoutSecs,
       selectorExpression: expression.trim(),
-      stages: null,
+      stages,
       unlockReason: `to work with files on ${serverCount(count)}`,
     });
   }
@@ -181,7 +222,12 @@ function ManyFilesTask() {
                   { label: ACTION_LABELS.fetch, value: "fetch" },
                   { label: ACTION_LABELS.send, value: "send" },
                   ...(other
-                    ? [{ label: ACTION_LABELS[form.action], value: form.action }]
+                    ? [
+                        {
+                          label: ACTION_LABELS[form.action],
+                          value: form.action,
+                        },
+                      ]
                     : []),
                 ]}
                 value={form.action}
@@ -247,17 +293,52 @@ function ManyFilesTask() {
                   onlyReachable ? undefined : setLeaveOutOffline
                 }
                 servers={servers}
-                waitSecs={state.timeLimitSecs ?? USUAL_TIME_LIMIT_SECS}
+                staged={!!stages}
+                waitSecs={
+                  state.timeLimitSecs ??
+                  automaticJobTimeout(USUAL_TIME_LIMIT_SECS)
+                }
               />
+            )}
+            {incompatibleOrder && (
+              <Notice
+                tone="warn"
+                action={
+                  <Button onClick={() => change({ staged: false })}>
+                    Use all at once
+                  </Button>
+                }
+              >
+                A file sent in parts cannot run in stages. Choose a smaller file
+                without a speed limit or switch to all at once.
+              </Notice>
+            )}
+            {!parted && !reading && (
+              <Disclosure
+                label="Order"
+                needed={state.staged}
+                summary={state.staged ? "In stages" : "All at once"}
+              >
+                <DeliveryOrder
+                  onStagedChange={(staged) => change({ staged })}
+                  onStagesChange={(stages) => change({ stages })}
+                  servers={plan.submitted}
+                  staged={state.staged}
+                  stages={stages ?? state.stages}
+                  stagesProblem={tried ? orderProblem : null}
+                />
+              </Disclosure>
             )}
             {!parted && (
               <Disclosure
                 label="Time limit"
                 summary={durationText(
-                  state.timeLimitSecs ?? USUAL_TIME_LIMIT_SECS,
+                  state.timeLimitSecs ??
+                    automaticJobTimeout(USUAL_TIME_LIMIT_SECS),
                 )}
               >
                 <Field
+                  error={timeoutProblem}
                   hint="For large folders. What is not done by then is stopped."
                   label="Stop after"
                 >
@@ -294,8 +375,10 @@ function ManyFilesTask() {
               collection.step !== "idle"
             }
             disabledReason={
-              !permissions.runJobs &&
-              "Your account can look at files, but not change anything"
+              incompatibleOrder
+                ? "Choose how to send this file first"
+                : !permissions.runJobs &&
+                  "Your account can look at files, but not change anything"
             }
             type="submit"
             variant="primary"

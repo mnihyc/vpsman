@@ -1,3 +1,4 @@
+import { observeJobLimit } from "../jobMaxTimeout";
 import type { AuthSession } from "../authSession";
 import { useCallback, useRef, useState } from "react";
 import { apiGet, apiPost, apiPostPreview, isApiUnauthorized } from "../api";
@@ -136,6 +137,8 @@ type FleetDetailProjectionFence = {
 };
 
 type FleetSnapshotRecord = {
+  max_job_timeout_secs?: number;
+  require_registered_agent_updates?: boolean;
   mode: "live" | "full";
   generated_at: string;
   summary: FleetSnapshotSource<FleetSummary>;
@@ -311,6 +314,7 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
     TelemetryUptimeRecord[]
   >([]);
   const [apiError, setApiError] = useState<string | null>(null);
+  const [registeredUpdatesRequired, setRegisteredUpdatesRequired] = useState<boolean>();
   const [fleetCoreEvidenceAvailable, setFleetCoreEvidenceAvailable] =
     useState(false);
   const [fleetAlertsEvidenceAvailable, setFleetAlertsEvidenceAvailable] =
@@ -374,6 +378,8 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
 
   const applyFleetCoreSnapshot = useCallback(
     (snapshot: FleetSnapshotRecord) => {
+      observeJobLimit(snapshot.max_job_timeout_secs);
+      setRegisteredUpdatesRequired(snapshot.require_registered_agent_updates);
       const nextAgents = snapshot.agents.data;
       const staleDeletedIds = nextAgents
         ? deletedIdsInAgentSnapshot(nextAgents, deletedClientIds.current)
@@ -2101,6 +2107,7 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
   );
 
   const clearFleet = useCallback(() => {
+    setRegisteredUpdatesRequired(undefined);
     apiTokenRef.current = null;
     fleetFullGeneration.current += 1;
     fleetCoreGeneration.current += 1;
@@ -2218,6 +2225,7 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
     syncFleetAlertEvents,
     loadFleetTelemetry,
     fleetCoreEvidenceAvailable,
+    registeredUpdatesRequired,
     fleetMetricsKnown,
     mutateAgentSuspensions,
     reconcileAgentTagMutation,

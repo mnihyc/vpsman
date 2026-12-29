@@ -1171,8 +1171,7 @@ fn atomic_write_blocking(
     policy: FileActionPolicy,
 ) -> Result<AtomicWriteOutcome> {
     let parent = safe_fs::resolve_parent(destination)?;
-    let (mut temp_file, temp_name) =
-        safe_fs::create_private_temp_file(parent.dir(), parent.name(), "edit")?;
+    let (mut temp_file, temp_name) = safe_fs::create_private_temp_file(parent.dir(), "edit")?;
     let result = (|| -> Result<AtomicWriteOutcome> {
         temp_file.write_all(data).with_context(|| {
             format!(
@@ -1843,8 +1842,7 @@ fn copy_open_file_to_path(
             anyhow::bail!("copy destination already exists");
         }
     }
-    let (mut writer, temp_name) =
-        safe_fs::create_private_temp_file(parent.dir(), parent.name(), "copy")?;
+    let (mut writer, temp_name) = safe_fs::create_private_temp_file(parent.dir(), "copy")?;
     let result = (|| -> Result<()> {
         let mut buffer = vec![0_u8; 16 * 1024];
         loop {

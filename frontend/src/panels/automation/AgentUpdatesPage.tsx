@@ -1,18 +1,15 @@
 import { Plus } from "lucide-react";
-import { useMemo } from "react";
-import {
-  agentDisplayState,
-  type ServerState,
-} from "../../agentDisplayState";
+import { useMemo, useState } from "react";
+import { agentDisplayState, type ServerState } from "../../agentDisplayState";
 import {
   buildGroups,
   buildLabel,
   buildOf,
   buildSummary,
   rollBackRun,
-  updateAgentsRun,
 } from "../../agentUpdates/agentBuilds";
 import { registrationRule } from "../../agentUpdates/releaseDraft";
+import { useAgentUpdate } from "../../agentUpdates/useAgentUpdate";
 import {
   ConsoleDataGrid,
   type ConsoleDataGridAction,
@@ -67,6 +64,8 @@ function AgentBuilds() {
   const { dashboard, openRun, permissions, scope } = useConsole();
   const { openServer, route, serverHref, setTab } = useNavigation();
   const { name } = useServers();
+  const { updateAgents, dialog } = useAgentUpdate();
+  const [selected, setSelected] = useState<AgentView[]>([]);
   const groups = useMemo(() => buildGroups(scope.agents), [scope.agents]);
   const groupOf = useMemo(
     () =>
@@ -77,40 +76,65 @@ function AgentBuilds() {
       ),
     [groups],
   );
+  // A release's position in the registry says nothing about which
+  // binary a server kept. Only prefill an unambiguous required hash.
+  const rollbacks = new Set(
+    dashboard.agentUpdateReleases.flatMap((release) =>
+      release.rollback_artifact_sha256_hex
+        ? [release.rollback_artifact_sha256_hex]
+        : [],
+    ),
+  );
   const pinned =
-    dashboard.agentUpdateReleases[0]?.rollback_artifact_sha256_hex ?? null;
-
+    dashboard.registeredUpdatesRequired &&
+    rollbacks.size === 1 &&
+    !dashboard.agentUpdateReleasesTruncated
+      ? [...rollbacks][0]
+      : null;
+  const rollbackReason = !permissions.runJobs
+    ? NO_RUN
+    : dashboard.registeredUpdatesRequired &&
+        !rollbacks.size &&
+        !dashboard.agentUpdateReleasesTruncated
+      ? "Register a build with a rollback file under Registered builds."
+      : null;
   const actions: ConsoleDataGridAction<AgentView>[] = [
     {
       description: () => (permissions.runJobs ? "" : NO_RUN),
       disabled: () => !permissions.runJobs,
       label: "Update agents",
-      onSelect: (chosen) => openRun(updateAgentsRun(chosen)),
+      onSelect: updateAgents,
     },
     {
-      description: () =>
-        permissions.runJobs ? "Puts the previous build back" : NO_RUN,
-      disabled: () => !permissions.runJobs,
+      description: () => rollbackReason ?? "Puts the previous build back",
+      disabled: () => !!rollbackReason,
       label: "Roll back agents",
       onSelect: (chosen) => openRun(rollBackRun(chosen, pinned)),
     },
   ];
+  const rowActions = actions.map((action) => ({
+    ...action,
+    hidden: (chosen: AgentView[]) => chosen.length !== 1,
+    label:
+      action.label === "Update agents" ? "Update agent" : "Roll back agent",
+  }));
 
   return (
     <>
+      {dialog}
       <PageSummary>{buildSummary(groups)}</PageSummary>
       <PageActions>
         <Button onClick={() => setTab("jobs")}>Recent updates</Button>
         <Button
           disabledReason={!permissions.runJobs && NO_RUN}
-          onClick={() => openRun(updateAgentsRun([]))}
+          onClick={() => updateAgents(selected)}
           variant="primary"
         >
-          Update agents
+          {selected.length ? "Update selected" : "Update agents"}
         </Button>
       </PageActions>
       <ConsoleDataGrid
-        actions={actions}
+        actions={selected.length === 1 ? rowActions : actions}
         columns={serverColumns(name)}
         defaultSorting={[{ desc: false, id: "server" }]}
         empty={<NoServers />}
@@ -133,11 +157,8 @@ function AgentBuilds() {
         itemLabel="servers"
         loading={!dashboard.fleetCoreEvidenceAvailable}
         onOpenRow={(server) => openServer(server.id)}
-        rowActions={actions.map((action) => ({
-          ...action,
-          hidden: (chosen) => chosen.length !== 1,
-          label: action.label === "Update agents" ? "Update agent" : "Roll back agent",
-        }))}
+        onSelectionChange={setSelected}
+        rowActions={rowActions}
         rowHref={(server) => serverHref(server.id)}
         rows={groups.flatMap((group) => group.servers)}
         searchPlaceholder="Filter by server or build"
@@ -229,13 +250,11 @@ function Releases() {
     agentUpdateReleasesTruncated: truncated,
   } = dashboard;
   const registering = route.tab === "new";
-  const opened =
-    releases.find((release) => release.id === route.tab) ?? null;
-  const rule = registrationRule({
-    admin: permissions.admin,
-    config: dashboard.suiteConfig,
-    error: dashboard.suiteConfigError,
-  });
+  const opened = releases.find((release) => release.id === route.tab) ?? null;
+  const rule = registrationRule(
+    dashboard.registeredUpdatesRequired,
+    dashboard.suiteConfigError,
+  );
   const register = (
     <Button
       disabledReason={
@@ -328,7 +347,8 @@ const RELEASE_COLUMNS: ConsoleDataGridColumn<AgentUpdateReleaseRecord>[] = [
     header: "Has a roll-back file",
     id: "rollback",
     searchValue: (release) => release.rollback_artifact_sha256_hex ?? "",
-    sortValue: (release) => Number(Boolean(release.rollback_artifact_sha256_hex)),
+    sortValue: (release) =>
+      Number(Boolean(release.rollback_artifact_sha256_hex)),
     width: "fit",
   },
   {

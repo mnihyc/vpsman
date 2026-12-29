@@ -494,7 +494,7 @@ impl Repository {
                             artifact.client_id,
                             artifact.stream,
                             artifact.seq,
-                            artifact.created_at::text AS created_at,
+                            artifact.created_at,
                             CASE
                                 WHEN artifact.domain = 'backup_artifact' THEN EXISTS (
                                     SELECT 1
@@ -867,7 +867,11 @@ fn server_artifact_candidate_from_row(
         client_id: row.try_get("client_id")?,
         stream: row.try_get("stream")?,
         seq: row.try_get("seq")?,
-        created_at: row.try_get("created_at")?,
+        // Expressions accept RFC 3339. Fixed precision in UTC also keeps
+        // the preview's chronological string sort correct within a second.
+        created_at: row
+            .try_get::<chrono::DateTime<chrono::Utc>, _>("created_at")?
+            .to_rfc3339_opts(chrono::SecondsFormat::Micros, true),
         reference_protected: row.try_get("reference_protected")?,
     })
 }

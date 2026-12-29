@@ -1104,6 +1104,10 @@ fn terminal_and_file_transfer_contracts_are_closed() {
         false
     )));
     assert!(terminal_session_statuses().contains(&"idle_timeout"));
+    assert_eq!(
+        terminal_session_state("terminal_stream", "failed", true),
+        "failed"
+    );
     assert!(
         file_transfer_session_statuses().contains(&file_transfer_session_status(
             "file_transfer_download_chunk",

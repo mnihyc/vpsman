@@ -10,7 +10,7 @@ import {
   jobStages,
   newFailures,
   stagesEnded,
-  stageSize,
+  queuedInCurrentStage,
   stageText,
   type JobStage,
 } from "../../jobStages";
@@ -55,15 +55,19 @@ export function StageStrip({
   }
 
   function askToContinue() {
-    const servers = stageSize(rollout);
-    const failures = newFailures(rollout);
+    const reviewHash = rollout.review_hash;
+    if (!reviewHash) return;
+    const servers = queuedInCurrentStage(rollout);
+    const failures = rollout.failure_baseline + newFailures(rollout);
     setError(null);
     void confirm({
-      confirmLabel: `Continue on ${serverCount(servers)}`,
+      confirmLabel: servers
+        ? `Continue on ${serverCount(servers)}`
+        : "Continue",
       detail: [
         failures > 0
           ? `${failures} ${failures === 1 ? "server" : "servers"} did not succeed so far. They stay as they are.`
-          : "Everything so far has succeeded.",
+          : "No failures have been reported so far.",
         `The job pauses again after ${rollout.max_failures + 1} more ${rollout.max_failures === 0 ? "failure" : "failures"}.`,
       ].join(" "),
       run: async () => {
@@ -72,6 +76,7 @@ export function StageStrip({
             await dashboard.updateJobRollout(rollout.job_id, "resume", {
               confirmed: true,
               reason: "operator_reviewed_stage",
+              review_hash: reviewHash,
             }),
           );
         } catch (failure) {
@@ -107,7 +112,15 @@ export function StageStrip({
           )}
         </span>
         {permissions.runJobs && rollout.status === "paused" && (
-          <Button icon={Play} onClick={askToContinue} size="sm" variant="primary">
+          <Button
+            disabledReason={
+              !rollout.review_hash && "Refresh to review the current pause"
+            }
+            icon={Play}
+            onClick={askToContinue}
+            size="sm"
+            variant="primary"
+          >
             Continue
           </Button>
         )}

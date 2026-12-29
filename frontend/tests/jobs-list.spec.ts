@@ -258,6 +258,28 @@ test("rejecting needs a reason, and the request is read on demand", async ({
   await expect(page.getByText("Rejected").first()).toBeVisible();
 });
 
+test("a saved approval can retry dispatch after the first attempt failed", async ({page}) => {
+  await openAt(page, "#/jobs/approvals");
+  await page.getByText("Restart app service during maintenance window").click();
+  const sheet = page.getByRole("dialog", { name: "Command" });
+  const approvals = await page.evaluate(async () =>
+    (await fetch("/api/v1/job-approvals")).json(),
+  );
+  const approval = approvals.find((item: {status:string}) => item.status === "pending");
+  await answerWith(page, {method: "POST", path: /\/approve$/}, {
+    status: 400, body: {error:"job_max_timeout_secs_exceeds_limit"},
+  });
+  await answerWith(page, {method:"GET", path:/\/job-approvals$/}, {
+    status: 200, body:[{...approval, job_recorded:false, status:"approved",
+      decided_at: new Date().toISOString(), decision_username:"operator"}],
+  });
+  await sheet.getByRole("button", { name: "Approve and run" }).click();
+  await expect(sheet).toContainText("Approved, awaiting dispatch");
+  await expect(sheet.getByText("Open the job")).toHaveCount(0);
+  await sheet.getByRole("button", { name: "Retry dispatch" }).click();
+  await expect(page).toHaveURL(new RegExp(approval.job_id + "$"));
+});
+
 test("approving starts the job and opens it", async ({ isMobile, page }) => {
   test.skip(isMobile, "the decision does not depend on the width");
   await openAt(page, "#/jobs/approvals");

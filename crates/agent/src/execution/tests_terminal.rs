@@ -234,6 +234,7 @@ async fn test_registry_entry(
         handle: TerminalSessionHandle {
             session_id,
             open_job_id: uuid::Uuid::new_v4(),
+            cancel_token: CommandCancelToken::default(),
             writer: Arc::new(Mutex::new(
                 tokio::fs::OpenOptions::new()
                     .write(true)

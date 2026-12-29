@@ -32,7 +32,7 @@ import {
 } from "./ChangeSteps";
 import { NO_CHANGE, useMayChange } from "./mayChange";
 import { FootProvider } from "./ReviewFoot";
-import { applyBaseline, serverIsConnected } from "./syncState";
+import { serverIsConnected } from "./syncState";
 import { TrafficManyForm } from "./TrafficManyForm";
 import type { SavedChange } from "./useApplyProgress";
 
@@ -74,7 +74,6 @@ export function ChangeSettings() {
 }
 
 function ChangeFlow() {
-  const { dashboard } = useConsole();
   const { route, setTab } = useNavigation();
   const { kind, presetId } = startOf(route.tab);
   const [expression, setExpression] = useState(rememberedChangeServers);
@@ -129,7 +128,6 @@ function ChangeFlow() {
       ) => {
         finish(of);
         setResult({
-          baseline: applyBaseline(dashboard.runtimeConfigApplyStates),
           clientIds,
           outcomes,
           savedAt: Date.now(),

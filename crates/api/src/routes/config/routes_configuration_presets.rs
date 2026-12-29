@@ -319,18 +319,19 @@ pub(crate) async fn apply_configuration_source_override(
         request.privilege_assertion,
     )
     .await?;
-    state
+    let revisions = state
         .repo
         .apply_configuration_source_override(&preview, &operator)
         .await
         .map_err(configuration_preset_error)?;
-    let sync = dispatch_runtime_config_for_clients(
+    let mut sync = dispatch_runtime_config_for_clients(
         &state,
         &operator,
         target_ids,
         "configuration_source_override_applied",
     )
     .await;
+    revisions.attach(&mut sync);
     Ok(Json(ApplyConfigurationSourceOverrideResponse {
         preview,
         sync,

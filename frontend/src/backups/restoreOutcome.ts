@@ -1,3 +1,4 @@
+import { MAX_RESTORE_ROLLBACK_FILES } from "../generated/protocolContracts";
 import type {
   JobOperation,
   JobOutputRecord,
@@ -25,6 +26,10 @@ type AgentCommand = {
 };
 
 type AgentStatus = {
+  report_parts?: number;
+  report_bytes?: number;
+  index?: number;
+  data?: string;
   destination_root?: string | null;
   failed_count?: number;
   failures?: Array<{ destination_path?: string; error?: string }>;
@@ -46,6 +51,7 @@ export type RestoreOutcome =
       files: number;
       folder: string | null;
       kind: "restored";
+      incompleteReport?: boolean;
       undoable: boolean;
     };
 
@@ -75,6 +81,16 @@ function failedCommand(status: AgentStatus): FailedCommand | null {
   };
 }
 
+function canUndo(status: AgentStatus): boolean {
+  const count = status.restored_files?.length ?? 0;
+  return (
+    status.rollback_available === true &&
+    count > 0 &&
+    count <= MAX_RESTORE_ROLLBACK_FILES &&
+    (status.restored_count ?? count) === count
+  );
+}
+
 export function restoreOutcome(
   outputs: readonly JobOutputRecord[],
   serverId: string,
@@ -89,9 +105,8 @@ export function restoreOutcome(
     files: status.restored_count ?? status.restored_files?.length ?? 0,
     folder: status.destination_root ?? null,
     kind: "restored",
-    undoable:
-      status.rollback_available === true &&
-      (status.restored_files?.length ?? 0) > 0,
+    ...(status.report_parts !== undefined ? { incompleteReport: true } : {}),
+    undoable: canUndo(status),
   };
 }
 
@@ -130,11 +145,20 @@ export function undoOperation(
   if (!status) {
     throw new Error("The restore has not reported which files it wrote");
   }
+  if (
+    (status.restored_count ?? status.restored_files?.length ?? 0) >
+    MAX_RESTORE_ROLLBACK_FILES
+  ) {
+    throw new Error(`Undo is limited to ${MAX_RESTORE_ROLLBACK_FILES} files`);
+  }
+  if (status.report_parts !== undefined) {
+    throw new Error("Undo needs the complete restore report");
+  }
   if (!status.rollback_available) {
     throw new Error("This run wrote no files, so there is nothing to undo");
   }
   const files = (status.restored_files ?? []).map(undoFile);
-  if (files.length === 0) {
+  if (!canUndo(status)) {
     throw new Error("The restore has not reported which files it wrote");
   }
   return {
@@ -176,9 +200,60 @@ function agentStatus(
       continue;
     }
     const status = parseStatus(output.data_base64);
-    if (status?.type === type) return status;
+    if (status?.type !== type) continue;
+    if (status.report_parts === undefined) return status;
+    const complete = readReport(outputs, output.job_id, serverId, status);
+    if (complete) return complete;
+    // The final row still tells us how many files were written. Never
+    // authorize undo from that summary, or assume zero rollback failures.
+    if (type === "restore" && typeof status.restored_count === "number") {
+      return {
+        ...status,
+        restored_files: undefined,
+        rollback_available: false,
+      };
+    }
+    return null;
   }
   return null;
+}
+
+function readReport(
+  outputs: readonly JobOutputRecord[],
+  jobId: string,
+  serverId: string,
+  status: AgentStatus,
+): AgentStatus | null {
+  // A summary alone cannot authorize rollback of a subset of files.
+  const parts = outputs
+    .filter(
+      (row) =>
+        row.job_id === jobId &&
+        row.client_id === serverId &&
+        row.stream === "status" &&
+        !row.done,
+    )
+    .map((row) => parseStatus(row.data_base64))
+    .filter((part): part is AgentStatus => part?.type === "restore_report_part")
+    .sort((a, b) => (a.index ?? -1) - (b.index ?? -1));
+  if (
+    parts.length !== status.report_parts ||
+    parts.some((part, i) => part.index !== i || typeof part.data !== "string")
+  )
+    return null;
+  // The agent splits on whole base64 groups. Decode UTF-8 only once,
+  // because a filename can span two parts.
+  const report = decodeOutputPreview(parts.map((part) => part.data).join(""));
+  if (new TextEncoder().encode(report).length !== status.report_bytes)
+    return null;
+  try {
+    const parsed = JSON.parse(report) as AgentStatus;
+    return parsed?.type === status.type && parsed.status === status.status
+      ? parsed
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 function parseStatus(dataBase64: string): AgentStatus | null {

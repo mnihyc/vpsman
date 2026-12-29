@@ -25,15 +25,26 @@ pub(crate) fn dispatch(ctx: &CommandContext, command: Command) -> Result<Option<
             Ok(None)
         }
         Command::JobRolloutPause { job_id, reason } => {
-            commands_jobs::job_rollout_update(api_url, token, job_id, "pause", false, reason)?;
+            commands_jobs::job_rollout_update(
+                api_url, token, job_id, "pause", false, reason, None,
+            )?;
             Ok(None)
         }
         Command::JobRolloutResume {
             job_id,
+            review_hash,
             reason,
             confirmed,
         } => {
-            commands_jobs::job_rollout_update(api_url, token, job_id, "resume", confirmed, reason)?;
+            commands_jobs::job_rollout_update(
+                api_url,
+                token,
+                job_id,
+                "resume",
+                confirmed,
+                reason,
+                Some(review_hash),
+            )?;
             Ok(None)
         }
         Command::JobCancel {

@@ -624,7 +624,7 @@ pub(crate) async fn bulk_tunnel_plan_lifecycle(
     if !updates.is_empty() {
         for result in state
             .repo
-            .set_tunnel_plans_enabled_bulk(&updates, &operator)
+            .set_tunnel_plans_enabled_bulk(&updates, request.reapply, &operator)
             .await
             .map_err(tunnel_plan_repository_error)?
         {
@@ -643,8 +643,10 @@ pub(crate) async fn bulk_tunnel_plan_lifecycle(
                     );
                 }
                 TunnelPlanLifecycleUpdateResult::Unchanged(plan) => {
-                    runtime_client_ids.insert(plan.left_client_id.clone());
-                    runtime_client_ids.insert(plan.right_client_id.clone());
+                    if request.reapply {
+                        runtime_client_ids.insert(plan.left_client_id.clone());
+                        runtime_client_ids.insert(plan.right_client_id.clone());
+                    }
                     committed.insert(
                         plan.id,
                         BulkTunnelPlanLifecycleOutcome {
@@ -665,7 +667,9 @@ pub(crate) async fn bulk_tunnel_plan_lifecycle(
         }
     }
 
-    let reason = if request.enabled {
+    let reason = if request.reapply {
+        "tunnel_plan_reapply"
+    } else if request.enabled {
         "tunnel_plan_enabled"
     } else {
         "tunnel_plan_disabled"

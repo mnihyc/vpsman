@@ -159,6 +159,37 @@ fn builds_restore_rollback_operation_from_restore_status_output() {
         Some(TEST_RESTORE_ROLLBACK_PATH)
     );
     assert_eq!(restored_files[1].rollback_path, None);
+
+    let mut status = status;
+    status["status"] = serde_json::json!("post_restore_failed");
+    let bytes = serde_json::to_vec(&status).unwrap();
+    let mut split = outputs;
+    split[0].exit_code = Some(1);
+    split[0].data_base64 = BASE64.encode(
+        serde_json::json!({
+            "report_parts": 2, "report_bytes": bytes.len(),
+        })
+        .to_string(),
+    );
+    let (left, right) = bytes.split_at(bytes.len() / 2);
+    for (index, data) in [(1, right), (0, left)] {
+        assert!(
+            restore_rollback_operation_from_outputs(restore_job_id, "client-a", &split).is_err()
+        );
+        split.push(JobOutputRecord {
+            client_id: "client-a".into(),
+            stream: "status".into(),
+            data_base64: BASE64.encode(
+                serde_json::json!({
+                    "type": "restore_report_part", "index": index, "data": BASE64.encode(data)
+                })
+                .to_string(),
+            ),
+            exit_code: None,
+            done: false,
+        });
+    }
+    assert!(restore_rollback_operation_from_outputs(restore_job_id, "client-a", &split).is_ok());
 }
 
 #[test]

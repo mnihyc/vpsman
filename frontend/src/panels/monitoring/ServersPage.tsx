@@ -69,6 +69,7 @@ import { Button, IconButton, Segmented, Select } from "../../ui/controls";
 import { LoadingRows, Notice } from "../../ui/display";
 import { PageActions, PageFill, PageSummary } from "../../ui/page";
 import { formatMoment, getPreferredTimeZone } from "../../utils";
+import { FleetSnapshot, snapshotGroup } from "./FleetSnapshot";
 import { ChartSettings } from "./ChartSettings";
 import { MetricChoice } from "./MetricChoice";
 import { SavedViews } from "./SavedViews";
@@ -135,6 +136,7 @@ export function ServersPage() {
     () => overviewScope(scope.fleetQuery, agents),
     [agents, scope.fleetQuery],
   );
+  const snapshot = params.get("snapshot");
   const picked = useMemo(() => {
     const known = new Set(rows.map((row) => row.id));
     return state.picked.filter((id) => known.has(id));
@@ -185,7 +187,12 @@ export function ServersPage() {
     ranked
       .filter((entry) => entry.value !== null && !leftOut(entry.row.id))
       .map((entry) => entry.row.id),
-    Math.min(MOST_COMPARED, preferences.dashboard_resource_top_limit),
+    Math.min(
+      MOST_COMPARED,
+      metric.additive
+        ? preferences.dashboard_network_top_limit
+        : preferences.dashboard_resource_top_limit,
+    ),
     [metric.id, order, state.direction, scope.fleetQuery].join("|"),
   );
   const lineIds =
@@ -329,6 +336,11 @@ export function ServersPage() {
           label="Refresh"
           onClick={refresh}
         />
+        <Button
+          onClick={() => changeParams({ snapshot: snapshotGroup(state.group) })}
+        >
+          Snapshot
+        </Button>
         <ChartSettings
           detail={state.detail}
           onDetailChange={(detail) => change({ detail }, { replace: true })}
@@ -358,6 +370,19 @@ export function ServersPage() {
           }}
         />
       </PageActions>
+      {snapshot && (
+        <FleetSnapshot
+          groupBy={snapshot}
+          scope={overScope}
+          metric={metric.peakMetric ?? "cpu_load"}
+          range={range}
+          maxPoints={points}
+          onGroup={(group) =>
+            changeParams({ snapshot: group }, { replace: true })
+          }
+          onClose={() => changeParams({ snapshot: null }, { replace: true })}
+        />
+      )}
       <PageFill className="mon">
         <div className="toolbar monBar">
           <MetricChoice

@@ -3,9 +3,8 @@ import { normalizePath } from "../files/paths";
 
 /**
  * A server answers for a whole folder in one message that names every file
- * with its hash. The control plane refuses a message above 32 KiB, and until
- * the gateway gives up a day later, nothing else from that server arrives.
- * So the files are counted before a folder is asked for.
+ * with its hash. Count the files first to keep the result within the 32 KiB
+ * limit for structured status messages.
  */
 const ANSWER_LIMIT_BYTES = 30_000;
 /** Everything in the answer that is not the list. */

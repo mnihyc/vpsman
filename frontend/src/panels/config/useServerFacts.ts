@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useConsole } from "../../console/ConsoleContext";
 import { useServers } from "../../console/navigation";
-import { selectorExpressionForClientIds } from "../../searchExpression";
+import { exactServerExpression } from "../../serverChoice";
 import type { VpsRuleValueRecord } from "../../types";
 import { toast } from "../../ui/display";
 import {
@@ -143,7 +143,7 @@ export function useServerFacts(clientId: string) {
     try {
       const review = await reviewFactChange(
         api,
-        selectorExpressionForClientIds([clientId]),
+        exactServerExpression([clientId]),
         result.change,
       );
       if (current !== generation.current) return false;

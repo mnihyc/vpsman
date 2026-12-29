@@ -1,6 +1,5 @@
 import { ApiResponseError } from "../../api";
-import { parseServerChoice, serverChoiceExpression } from "../../serverChoice";
-import { selectorExpressionForClientIds } from "../../searchExpression";
+import { exactServerExpression, parseServerChoice, serverChoiceExpression } from "../../serverChoice";
 
 /**
  * A preview for many servers fails as a whole and does not say which server is
@@ -54,7 +53,7 @@ export function withoutServers(
 ): string {
   const choice = parseServerChoice(expression);
   if (!choice) {
-    return `(${expression}) && !(${selectorExpressionForClientIds([...clientIds])})`;
+    return `(${expression}) && !(${exactServerExpression([...clientIds])})`;
   }
   return serverChoiceExpression({
     ...choice,

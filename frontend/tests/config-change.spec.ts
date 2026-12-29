@@ -135,7 +135,7 @@ test.describe("agent settings of many servers", () => {
     await page.getByLabel("Send metrics every", { exact: true }).fill("15");
     await reviewButton(page).click();
     await expect(page.getByRole("dialog")).toContainText(
-      /core-fra-02.* runs these values already\. Only what is saved changes there/,
+      /Only the saved document changes for .*core-fra-02.*The effective settings stay the same/,
     );
   });
 
@@ -201,7 +201,7 @@ test.describe("a review", () => {
     expect((await sent(page, "runtimeConfigPatches")).pop()).toMatchObject({
       body: {
         confirmed: true,
-        selector_expression: "id:agent-fra-02",
+        selector_expression: "vps.id in [/^agent-fra-02$/]",
         target_client_ids: ["agent-fra-02"],
       },
     });

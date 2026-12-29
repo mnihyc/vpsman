@@ -4,10 +4,7 @@ import {
   JOB_COMMAND_TYPE_BY_OPERATION_TYPE,
   type GeneratedJobCommandType,
 } from "./generated/protocolContracts";
-import {
-  clampJobMaxTimeoutSecs,
-  DEFAULT_MAX_JOB_TIMEOUT_SECS,
-} from "./jobMaxTimeout";
+import { reviewedJobTimeout } from "./jobMaxTimeout";
 import {
   buildPrivilegeAssertion,
   canonicalJobPrivilegeIntent,
@@ -125,6 +122,8 @@ export type Stages = {
   batchDelaySecs: number;
   batchSize: number;
   firstServer: string;
+  /** A repeated job may have been created with several canaries via the API. */
+  additionalFirstServers?: string[];
   maxFailures: number;
   pauseAfterFirst: boolean;
 };
@@ -149,9 +148,12 @@ export function stagesProblem(
   servers: ReadonlyArray<{ id: string }>,
 ): string | null {
   if (servers.length < 2) return "Stages need at least two servers";
-  if (!servers.some((server) => server.id === stages.firstServer.trim())) {
+  const first = firstServers(stages);
+  if (!first.every((id) => servers.some((server) => server.id === id))) {
     return "Choose which of these servers goes first";
   }
+  if (first.length >= servers.length)
+    return "Leave at least one server for a later stage";
   const limits: Array<[string, number, { max: number; min: number }]> = [
     ["Servers per stage", stages.batchSize, STAGE_LIMITS.batchSize],
     ["Failures allowed", stages.maxFailures, STAGE_LIMITS.maxFailures],
@@ -165,6 +167,31 @@ export function stagesProblem(
   return null;
 }
 
+function firstServers(stages: Stages): string[] {
+  return [stages.firstServer.trim(), ...(stages.additionalFirstServers ?? [])];
+}
+
+/** Preserve the policy for a subset. Keep the original canaries where
+ * possible, reserving at least one server for the next stage. The resulting
+ * first group is always shown in the new review before dispatch. */
+export function repeatStages(
+  policy: JobRolloutPolicy | null,
+  ids: readonly string[],
+): Stages | null {
+  if (!policy || ids.length < 2) return null;
+  const retained = policy.canary_client_ids
+    .filter((id) => ids.includes(id))
+    .slice(0, ids.length - 1);
+  return {
+    firstServer: retained[0] ?? ids[0],
+    additionalFirstServers: retained.slice(1),
+    batchSize: policy.batch_size,
+    maxFailures: policy.max_failures,
+    batchDelaySecs: policy.batch_delay_secs,
+    pauseAfterFirst: policy.pause_after_canary,
+  };
+}
+
 function rolloutPolicy(
   stages: Stages | null,
   servers: ReadonlyArray<{ id: string }>,
@@ -175,7 +202,7 @@ function rolloutPolicy(
   return {
     batch_delay_secs: stages.batchDelaySecs,
     batch_size: stages.batchSize,
-    canary_client_ids: [stages.firstServer.trim()],
+    canary_client_ids: firstServers(stages),
     max_failures: stages.maxFailures,
     pause_after_canary: stages.pauseAfterFirst,
   };
@@ -191,8 +218,6 @@ export type FrozenRun = {
   jobId: string;
   /** The time limit that was signed. */
   maxTimeoutSecs: number;
-  /** Set only when the operator chose a limit; the request then carries it. */
-  maxTimeoutOverrideSecs?: number;
   needsConfirmation: boolean;
   operation: JobOperation;
   payloadHashHex: string;
@@ -222,11 +247,7 @@ export async function freezeRun({
   stages: Stages | null;
 }): Promise<FrozenRun> {
   const selector = selectorNote(selectorExpression, servers);
-  const override =
-    maxTimeoutSecs === null
-      ? undefined
-      : clampJobMaxTimeoutSecs(maxTimeoutSecs);
-  const timeLimit = override ?? DEFAULT_MAX_JOB_TIMEOUT_SECS;
+  const timeLimit = reviewedJobTimeout(maxTimeoutSecs);
   const rollout = rolloutPolicy(stages, servers);
   const payloadHashHex = await operationPayloadHashHex(operation);
   const commandType = commandTypeOf(operation);
@@ -238,7 +259,6 @@ export async function freezeRun({
     commandType,
     forceUnprivileged,
     jobId: crypto.randomUUID(),
-    maxTimeoutOverrideSecs: override,
     maxTimeoutSecs: timeLimit,
     needsConfirmation: needsConfirmation(operation),
     operation,
@@ -247,7 +267,10 @@ export async function freezeRun({
     selectorExpression: selector,
     servers,
   };
-  return { ...run, privilegeAssertion: await signatureOf(run, privilegeMaterial) };
+  return {
+    ...run,
+    privilegeAssertion: await signatureOf(run, privilegeMaterial),
+  };
 }
 
 /** Signs exactly what the request says. */
@@ -279,7 +302,10 @@ export async function signAgain(
   run: FrozenRun,
   privilegeMaterial: PrivilegeMaterial,
 ): Promise<FrozenRun> {
-  return { ...run, privilegeAssertion: await signatureOf(run, privilegeMaterial) };
+  return {
+    ...run,
+    privilegeAssertion: await signatureOf(run, privilegeMaterial),
+  };
 }
 
 export function jobRequest(run: FrozenRun): CreateJobRequest {
@@ -292,9 +318,8 @@ export function jobRequest(run: FrozenRun): CreateJobRequest {
     command: run.commandType,
     argv: run.argv,
     operation: run.operation,
-    ...(run.maxTimeoutOverrideSecs !== undefined
-      ? { max_timeout_secs: run.maxTimeoutOverrideSecs }
-      : {}),
+    // A changed installation default must not change a signed retry.
+    max_timeout_secs: run.maxTimeoutSecs,
     force_unprivileged: run.forceUnprivileged,
     privileged: true,
     privilege_assertion: run.privilegeAssertion,

@@ -157,6 +157,9 @@ pub(crate) enum Command {
         reason: Option<String>,
     },
     JobRolloutResume {
+        /// review_hash of the pause inspected with job-rollout.
+        #[arg(long)]
+        review_hash: String,
         #[arg(long)]
         job_id: String,
         #[arg(long)]

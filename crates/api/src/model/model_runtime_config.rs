@@ -16,6 +16,8 @@ pub(crate) struct RuntimeConfigOverrideView {
 
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct RuntimeConfigApplyStateView {
+    pub(crate) source_revision: Option<String>,
+    pub(crate) reconciled_revision: Option<String>,
     pub(crate) client_id: String,
     pub(crate) applied_version: Option<u64>,
     pub(crate) applied_content_hash: Option<String>,
@@ -33,6 +35,8 @@ pub(crate) struct RuntimeConfigApplyStateView {
 
 #[derive(Clone, Debug)]
 pub(crate) struct RuntimeConfigApplyStateRecord {
+    pub(crate) source_revision: Option<String>,
+    pub(crate) reconciled_revision: Option<String>,
     pub(crate) client_id: String,
     pub(crate) applied_version: Option<u64>,
     pub(crate) applied_content_hash: Option<String>,
@@ -53,6 +57,8 @@ pub(crate) struct RuntimeConfigApplyStateRecord {
 impl RuntimeConfigApplyStateRecord {
     pub(crate) fn view(&self) -> RuntimeConfigApplyStateView {
         RuntimeConfigApplyStateView {
+            source_revision: self.source_revision.clone(),
+            reconciled_revision: self.reconciled_revision.clone(),
             client_id: self.client_id.clone(),
             applied_version: self.applied_version,
             applied_content_hash: self.applied_content_hash.clone(),

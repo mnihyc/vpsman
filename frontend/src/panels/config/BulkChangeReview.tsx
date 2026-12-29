@@ -50,9 +50,8 @@ export function BulkChangeReview({ flow }: { flow: BulkChangeFlow }) {
           )}
           {summary.savedOnly.length > 0 && (
             <Notice tone="info">
-              <ServerCount ids={summary.savedOnly} />{" "}
-              {summary.savedOnly.length === 1 ? "runs" : "run"} these values
-              already. Only what is saved changes there.
+              Only the saved document changes for <ServerCount ids={summary.savedOnly} />.
+              The effective settings stay the same.
             </Notice>
           )}
           {summary.unchanged.length > 0 && (

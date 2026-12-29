@@ -166,17 +166,11 @@ pub(crate) fn open_child_file_read(
     open_child(parent, name, flags, 0, "failed to open file")
 }
 
-pub(crate) fn create_private_temp_file(
-    parent: &File,
-    destination_name: &OsStr,
-    kind: &str,
-) -> Result<(File, OsString)> {
-    let destination_name = destination_name.to_string_lossy();
+pub(crate) fn create_private_temp_file(parent: &File, kind: &str) -> Result<(File, OsString)> {
+    // A valid destination can already use the full filename length.
+    // Exclusivity comes from the UUID and O_EXCL.
     for _ in 0..16 {
-        let name = OsString::from(format!(
-            ".vpsman-{kind}-{destination_name}-{}",
-            Uuid::new_v4()
-        ));
+        let name = OsString::from(format!(".vpsman-{kind}-{}", Uuid::new_v4()));
         match open_child(
             parent,
             &name,

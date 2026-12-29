@@ -11,7 +11,7 @@ import type {
 /**
  * Servers with files, and the part of the control plane that carries file jobs.
  * They answer as the agent and the API do, including the two limits that decide
- * how the console has to read: a status message above 32 KiB never arrives, and
+ * how the console has to read. A status message above 32 KiB fails the job, and
  * of every part of output above 32 KiB the list of outputs has only the start.
  *
  * Install it after `installConsoleApiMock`, which answers everything else.
@@ -870,12 +870,13 @@ export class RemoteServers {
       } as JobTargetRecord;
       try {
         const answer = this.server(clientId).execute(request.operation!);
-        const lost = answer.some(
+        const oversized = answer.some(
           ({ data, stream }) =>
             stream === "status" && data.length > STATUS_LIMIT_BYTES,
         );
-        if (lost) {
-          return { ...base, exit_code: null, message: null, status: "control_timeout" };
+        if (oversized) {
+          const message = "job_status_output_too_large: The result exceeded 32768 bytes.";
+          return { ...base, exit_code: 1, message, status: "failed" };
         }
         outputs.set(clientId, answer);
         return { ...base, exit_code: 0, message: "completed", status: "completed" };

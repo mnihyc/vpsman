@@ -101,10 +101,11 @@ export function RunAgainButton({
         {((some && final) || editable) && (
           <Menu
             items={[
-              some && final && {
-                label: `Run again on all ${everyone.length}`,
-                onSelect: () => again.repeat(job, targets, everyone),
-              },
+              some &&
+                final && {
+                  label: `Run again on all ${everyone.length}`,
+                  onSelect: () => again.repeat(job, targets, everyone),
+                },
               editable && {
                 description: "Opens Run with everything filled in",
                 label: "Change it first",
@@ -137,7 +138,21 @@ export function RepeatReview({ repeat }: { repeat: RepeatJob }) {
       detail={(run) => <RepeatDetail run={run} targets={repeat.targets} />}
       review={repeat.review}
       title={(run) => runWords(run.operation, run.servers.length).title}
-    />
+    >
+      {repeat.review.review?.run.rollout && (
+        <div>
+          <Button
+            size="sm"
+            onClick={() => {
+              const draft = repeat.review.review?.draft;
+              if (draft) repeat.review.prepare({ ...draft, stages: null });
+            }}
+          >
+            Run all at once instead
+          </Button>
+        </div>
+      )}
+    </RunReviewDialog>
   );
 }
 
@@ -223,20 +238,13 @@ export function DownloadJobButton({
           `job-status-${short}.tar`,
         ];
       case "all":
-        return [
-          await dashboard.downloadJobArchive(job.id),
-          `job-${short}.tar`,
-        ];
+        return [await dashboard.downloadJobArchive(job.id), `job-${short}.tar`];
     }
   }
 
   return (
     <ButtonGroup label="Download">
-      <Button
-        busy={busy}
-        icon={Download}
-        onClick={() => download("all")}
-      >
+      <Button busy={busy} icon={Download} onClick={() => download("all")}>
         Download all
       </Button>
       <Menu

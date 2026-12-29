@@ -1,3 +1,4 @@
+import { quoteSelectorValue } from "../searchExpression";
 import { COMPARED_POINTS, DETAILED_POINTS } from "./historyQuery";
 import {
   metricById,
@@ -217,9 +218,9 @@ function formerScope(kind: string | null, value: string): string | null {
   switch (kind) {
     case "country":
     case "provider":
-      return value.startsWith(`${kind}:`) ? value : `${kind}:${value}`;
+      return `${kind}:${quoteSelectorValue(value.startsWith(`${kind}:`) ? value.slice(kind.length + 1) : value)}`;
     case "tag":
-      return /^[a-z]+:/i.test(value) ? value : `tag:${value}`;
+      return `tag:${quoteSelectorValue(value)}`;
     default:
       return null;
   }

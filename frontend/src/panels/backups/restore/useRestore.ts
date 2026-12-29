@@ -86,8 +86,7 @@ export function useRestore({
   // Also finds a copy that was started before the page was left.
   const copying =
     useLocalTransfers(serverId).find(
-      (transfer) =>
-        transfer.path === copyPath(backup.id) && isMoving(transfer),
+      (transfer) => transfer.path === copyPath(backup.id) && isMoving(transfer),
     ) ?? null;
   /** The file is there, but the control plane has not confirmed it yet. */
   const sent = useRef(false);
@@ -266,9 +265,7 @@ export function useRestore({
         if (!material) return null;
         source = await ensureCopy(material);
       }
-      return restoreAttempt.of(
-        freezeRestoreJob(runOf(source, options, false)),
-      );
+      return restoreAttempt.of(freezeRestoreJob(runOf(source, options, false)));
     } catch (error) {
       setProblem({ step: "copy", text: errorText(error) });
       return null;
@@ -315,20 +312,25 @@ export function useRestore({
 
   /* Replacing a server ----------------------------------------------------------- */
 
+  async function saveDraft(
+    folder: string | null,
+    note: string | null,
+    material: PrivilegeMaterial,
+  ) {
+    return latest.current.createRestorePlan(
+      await signRestorePlan(
+        { folder, note, scope: backup, serverId },
+        material,
+      ),
+    );
+  }
+
   /** The record that names both servers; an earlier identical one is used. */
   async function replacementPlan(
     { folder, note, plan }: Replacement,
     material: PrivilegeMaterial,
   ): Promise<RestorePlanRecord> {
-    return (
-      plan ??
-      latest.current.createRestorePlan(
-        await signRestorePlan(
-          { folder, note, scope: backup, serverId },
-          material,
-        ),
-      )
-    );
+    return plan ?? saveDraft(folder, note, material);
   }
 
   /** Records the replacement without restoring anything. */
@@ -356,10 +358,10 @@ export function useRestore({
     /** One of the steps is running, so nothing else can start. */
     busy: Boolean(
       waiting ||
-        copying ||
-        test?.running ||
-        restored?.running ||
-        undone?.running,
+      copying ||
+      test?.running ||
+      restored?.running ||
+      undone?.running,
     ),
     copy,
     copyAgain,
@@ -368,6 +370,7 @@ export function useRestore({
     prepare,
     problem,
     recordReplacement,
+    saveDraft,
     restored,
     runTest,
     send,
@@ -386,7 +389,7 @@ export type RestoreOptions = Pick<
 >;
 
 export type Replacement = {
-  folder: string;
+  folder: string | null;
   /** Cannot be changed once it is saved. */
   note: string | null;
   /** An identical record that exists already. */
@@ -397,7 +400,8 @@ export type Replacement = {
 export function useKnownReplacement(
   backup: BackupRequestRecord,
   serverId: string,
-  folder: string,
+  folder: string | null,
+  planId?: string,
 ): { link: MigrationLinkRecord | null; plan: RestorePlanRecord | null } {
   const { migrationLinks, restorePlans } = useConsole().dashboard;
   return useMemo(() => {
@@ -405,6 +409,7 @@ export function useKnownReplacement(
     const plan =
       restorePlans.find(
         (item) =>
+          (planId === undefined || item.id === planId) &&
           item.source_backup_request_id === backup.id &&
           item.target_client_id === serverId &&
           item.include_config === backup.include_config &&
@@ -415,7 +420,7 @@ export function useKnownReplacement(
       ? migrationLinks.find((item) => item.restore_plan_id === plan.id)
       : undefined;
     return { link: link ?? null, plan };
-  }, [backup, folder, migrationLinks, restorePlans, serverId]);
+  }, [backup, folder, migrationLinks, planId, restorePlans, serverId]);
 }
 
 /** Takes back what a restore wrote, for the flow and for the list of restores. */

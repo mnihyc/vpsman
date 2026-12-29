@@ -7,7 +7,6 @@ import {
   cleanupResult,
   cleanupTypes,
   cutoffDate,
-  earlierDates,
   fileTypeLabel,
   FIRST_CHOICE,
   type CleanupChoice,
@@ -30,7 +29,6 @@ import type {
   ServerJobRecord,
 } from "../src/types";
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 const NOW = Date.parse("2026-12-29T03:30:00Z");
 
 /* Which files a clean-up is about ------------------------------------------------------ */
@@ -52,21 +50,6 @@ const choice = (next: Partial<CleanupChoice>): CleanupChoice => ({
   ...next,
 });
 
-test("finds exactly the days before a date in the text of a time", () => {
-  const dates = Array.from({ length: 900 }, (_, index) =>
-    new Date(Date.parse("2025-10-02T12:00:00Z") + index * DAY_MS)
-      .toISOString()
-      .slice(0, 10),
-  );
-  for (const cutoff of ["2026-01-01", "2026-10-10", "2026-12-29", "2027-03-01"]) {
-    const pattern = new RegExp(earlierDates(cutoff).slice(1, -1));
-    expect(
-      dates.filter((date) => pattern.test(`${date} 10:15:42.268432+00`)),
-      cutoff,
-    ).toEqual(dates.filter((date) => date < cutoff));
-  }
-});
-
 test("asks for files by age, state, path and condition at once", () => {
   const expression = cleanupExpression(
     choice({
@@ -77,13 +60,13 @@ test("asks for files by age, state, path and condition at once", () => {
   );
   expect(cutoffDate(30, NOW)).toBe("2026-11-29");
   const file = {
-    created_at: "2026-11-28 23:59:59+00",
+    created_at: "2026-11-28T23:59:59.999999Z",
     object: 'backups/"old"\\7.tar',
     size: 101,
     status: "active",
   };
   expect(matches(expression, file)).toBe(true);
-  expect(matches(expression, { ...file, created_at: "2026-11-29 00:00:00+00" })).toBe(false);
+  expect(matches(expression, { ...file, created_at: "2026-11-29T00:00:00Z" })).toBe(false);
   expect(matches(expression, { ...file, object: "backups/7.tar" })).toBe(false);
   expect(matches(expression, { ...file, size: 100 })).toBe(false);
   expect(matches(expression, { ...file, status: "creating" })).toBe(false);

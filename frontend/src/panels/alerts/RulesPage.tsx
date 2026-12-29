@@ -308,12 +308,7 @@ export function RulesPage() {
 /** The form an address asks for. */
 function editorOf({ item, tab }: ConsoleRoute): RuleEditorMode | null {
   if (!item) return tab === "new" ? "new" : null;
-  return tab === "copy" ||
-    tab === "edit" ||
-    tab === "turn-off" ||
-    tab === "turn-on"
-    ? tab
-    : null;
+  return tab === "copy" || tab === "edit" ? tab : null;
 }
 
 function told(

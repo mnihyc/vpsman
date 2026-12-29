@@ -505,6 +505,28 @@ test.describe("one file for several servers", () => {
     return manager.get(id)!;
   };
 
+  test("a long selector note never drops a destination from a transfer", async () => {
+    const clients = Array.from({length: 100}, (_, i) => `instance-upload-${String(i).padStart(3, "0")}`);
+    const { api, requests, servers } = fleet(clients);
+    const manager = new TransferManager();
+    manager.connect(api, null);
+    const id = manager.upload({
+      clientId: clients[0], file: new File(["example"], "sample.txt"),
+      material, options, path: "/srv/sample.txt", plan: {kind:"parts",save:"browser"},
+    }, {alsoTo: clients.slice(1)});
+    await ended(manager, id, "done");
+    expect(requests.map(job => job.command)).toEqual([
+      "file_transfer_start", "file_transfer_chunk", "file_transfer_commit",
+    ]);
+    for (const job of requests) {
+      expect(Buffer.byteLength(job.selector_expression)).toBeLessThanOrEqual(2048);
+      expect(job.target_client_ids).toEqual(clients);
+    }
+    for (const server of servers.values()) {
+      expect(new TextDecoder().decode(server.files.get("/srv/sample.txt"))).toBe("example");
+    }
+  });
+
   test("is sent once to all of them, and goes on without one that fails", async () => {
     const { api, requests, servers } = fleet(ids);
     const manager = new TransferManager();
@@ -652,4 +674,73 @@ test("runs three at a time, the oldest first, and stops when the console is lock
   await until(ids[3], "done");
   manager.removeFinished();
   expect(manager.getSnapshot().map((transfer) => transfer.id)).toEqual([ids[4]]);
+});
+
+test("a retained upload can move to a new browser and require a shared offset", async () => {
+  const { api, requests, servers } = fleet(["edge-1", "edge-2"]);
+  const bytes = content(10_003);
+  const identity = {
+    sessionId: crypto.randomUUID(),
+    resumeToken: crypto.randomUUID(),
+  };
+  const upload = {
+    clientId: "edge-1",
+    chunkSizeBytes: 4096,
+    file: new File([bytes], "config.bin"),
+    material,
+    options,
+    path: "/srv/config.bin",
+    plan: { kind: "parts", save: "browser" } as const,
+    expectedSha256: await sha256Hex(bytes),
+  };
+  const tab = () => {
+    const manager = new TransferManager();
+    manager.connect(api, () => undefined);
+    return manager;
+  };
+  const first = tab();
+  const edge = servers.get("edge-1")!;
+  edge.before = (request) => {
+    if (request.command === "file_transfer_chunk")
+      first.stop(identity.sessionId);
+  };
+  const id = first.upload(upload, { identity });
+  await expect.poll(() => first.get(id)?.state).toBe("stopped");
+  expect(first.get(id)?.doneBytes).toBe(4096);
+  edge.before = () => undefined;
+  first.dispose();
+
+  const wrong = tab();
+  const before = requests.length;
+  wrong.upload(
+    { ...upload, file: new File([new Uint8Array(bytes.length)], "config.bin") },
+    { identity },
+  );
+  await expect
+    .poll(() => wrong.get(id)?.error?.text)
+    .toContain("original file");
+  expect(requests).toHaveLength(before);
+  wrong.dispose();
+
+  const shared = tab();
+  shared.upload(
+    { ...upload, sharedOffset: true },
+    { identity, alsoTo: ["edge-2"] },
+  );
+  await expect.poll(() => shared.get(id)?.error?.text).toContain("diverged");
+  expect(requests.slice(before).map((request) => request.command)).toEqual([
+    "file_transfer_start",
+  ]);
+  // The token or the offset policy can be corrected without a reload.
+  const resumed = shared;
+  resumed.upload(upload, { identity, alsoTo: ["edge-2"] });
+  await expect.poll(() => resumed.get(id)?.state).toBe("done");
+  for (const server of servers.values()) {
+    expect(Buffer.compare(server.files.get(upload.path)!, bytes)).toBe(0);
+    const offsets = server.requests.flatMap(({ operation }) =>
+      operation?.type === "file_transfer_chunk" ? [operation.offset] : [],
+    );
+    expect(offsets).toEqual([0, 4096, 8192]);
+  }
+  resumed.dispose();
 });

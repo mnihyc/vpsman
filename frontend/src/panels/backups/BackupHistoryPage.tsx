@@ -13,7 +13,7 @@ import {
 import { useConsole } from "../../console/ConsoleContext";
 import { useNavigation, useServers } from "../../console/navigation";
 import { useBackupRows } from "../../hooks/useBackupRows";
-import { selectorExpressionForClientIds } from "../../searchExpression";
+import { exactServerExpression } from "../../serverChoice";
 import { formatByteCount } from "../../telemetryMetrics";
 import type { BackupRequestRecord } from "../../types";
 import { Button, Segmented } from "../../ui/controls";
@@ -65,7 +65,7 @@ export function BackupHistoryPage() {
   const backUpAgain = (backup: BackupRequestRecord) =>
     backUp.open({
       scope: scopeFromRecord(backup),
-      servers: selectorExpressionForClientIds([backup.client_id]),
+      servers: exactServerExpression([backup.client_id]),
     });
   const backUpNow = (
     <Button

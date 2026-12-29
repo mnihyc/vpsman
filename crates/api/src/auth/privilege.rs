@@ -28,6 +28,7 @@ pub(crate) struct PrivilegeUnlockVerificationRequest {
 
 #[derive(Debug, Serialize)]
 pub(crate) struct PrivilegeUnlockVerificationResponse {
+    pub(crate) max_job_timeout_secs: u64,
     pub(crate) verified: bool,
 }
 
@@ -69,7 +70,10 @@ pub(crate) async fn verify_privilege_unlock(
         .repo
         .record_privilege_unlock_audit(&operator, &remote_ip, user_agent, "succeeded", None)
         .await?;
-    Ok(Json(PrivilegeUnlockVerificationResponse { verified: true }))
+    Ok(Json(PrivilegeUnlockVerificationResponse {
+        verified: true,
+        max_job_timeout_secs: state.max_job_timeout_secs(),
+    }))
 }
 
 impl Repository {

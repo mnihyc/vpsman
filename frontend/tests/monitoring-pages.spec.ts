@@ -143,7 +143,7 @@ test("ticked servers are compared, and one can be left out for good", async ({
   await expect(curves).not.toHaveAccessibleName(reads([TOKYO]));
   const saved = await sent(page, "operatorPreferences");
   expect(saved.at(-1)).toMatchObject({
-    dashboard_curve_exclusions: ["id:tokyo-0001"],
+    dashboard_curve_exclusions: ["exact:tokyo-0001"],
   });
   // A tick is a choice of its own.
   await tick(page, TOKYO).check();

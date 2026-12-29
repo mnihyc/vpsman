@@ -138,10 +138,18 @@ completed, failed, skipped, or timed-out outcomes without collapsing mixed
 fleet results.
 
 For staged delivery of a suitable direct job, pass explicit canaries and batch
-policy to `job-create`, then use `job-rollouts`, `job-rollout`,
-`job-rollout-pause`, `job-rollout-resume --confirmed`, and
-`job-cancel --confirmed`. A paused rollout permits retries only for work that
-was already dispatched; later batches remain blocked until reviewed resume.
+policy to `job-create`. Use `job-rollouts` to find recent jobs and
+`job-rollout --job-id <id>` to inspect one job, including older jobs.
+`job-rollout-pause` holds later batches. Work already dispatched can still
+finish or retry. To stop the job, use `job-cancel --confirmed`.
+
+To continue, inspect the paused job's stage, target outcomes and
+`review_hash`. Pass that value to
+`job-rollout-resume --job-id <id> --review-hash <hash> --confirmed`.
+The resume API also requires `review_hash`. A changed result or a later
+pause invalidates the review and returns HTTP 409. Inspect the new state
+before deciding whether to continue. Only failures covered by that
+review count toward the new baseline.
 
 ## Chart Investigation
 

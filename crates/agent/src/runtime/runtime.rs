@@ -31,7 +31,7 @@ use vpsman_common::{
     OutputStream, PortForwardRuntimeSnapshot, PortForwardRuntimeStatus,
     RuntimeConfigReconcileResource, RuntimeConfigReconcileScope, SequencedCommandOutput,
     ServerEndpoint, ServerHello, TelemetryEnvelope, TerminalStreamOutput,
-    MAX_CONFIGURABLE_JOB_TIMEOUT_SECS,
+    MAX_CONFIGURABLE_JOB_TIMEOUT_SECS, STATUS_OUTPUT_MAX_BYTES,
 };
 
 use crate::{
@@ -69,7 +69,7 @@ use crate::{
         acknowledge_pending_terminal_final_event, close_all_terminal_sessions_for_lifecycle,
         control_terminal_session, execute_terminal_command_with_stream_sink,
         mark_gateway_connected, mark_gateway_disconnected, pending_terminal_final_event_ready,
-        pending_terminal_final_events, retain_pending_terminal_final_event,
+        pending_terminal_final_events, retain_pending_terminal_final_event, terminal_cancel_token,
     },
     update::{
         execute_update_agent, execute_update_check, AgentUpdateCheckInput, AgentUpdateInput,
@@ -871,7 +871,7 @@ async fn connect_and_stream(
                         handle_command_cancel_frame(
                             &mut stream,
                             &mut seq,
-                            &mut command_runtime.active_commands,
+                            &command_runtime.active_commands,
                             request,
                         )
                         .await?;
@@ -2500,7 +2500,7 @@ fn command_result_outputs(
     max_timeout_secs: u64,
     result: Result<Vec<CommandOutput>>,
 ) -> Vec<CommandOutput> {
-    match result {
+    let mut outputs = match result {
         Ok(outputs) => outputs,
         Err(error) => {
             if let Some(canceled) = error.downcast_ref::<CommandCanceled>() {
@@ -2520,7 +2520,31 @@ fn command_result_outputs(
             }
             fallback_failed_output(job_id, &error)
         }
+    };
+    // Never truncate a structured result or send an unrecordable final
+    // status. Preserve preceding output and give the job a durable failure
+    // instead of leaving the target running until its control deadline.
+    if let Some(index) = outputs.iter().position(|output| {
+        output.stream == OutputStream::Status && output.data.len() > STATUS_OUTPUT_MAX_BYTES
+    }) {
+        let size = outputs[index].data.len();
+        outputs.truncate(index);
+        outputs.push(CommandOutput {
+            job_id,
+            stream: OutputStream::Status,
+            data: serde_json::json!({
+                "type": "job_status_output_too_large",
+                "operation_type": operation_type,
+                "size_bytes": size,
+                "message": format!(
+                    "The result exceeded {STATUS_OUTPUT_MAX_BYTES} bytes. Check the server for any changes and request a smaller result."
+                ),
+            }).to_string().into_bytes(),
+            exit_code: Some(1),
+            done: true,
+        });
     }
+    outputs
 }
 
 fn fallback_failed_output(job_id: uuid::Uuid, error: &anyhow::Error) -> Vec<CommandOutput> {
@@ -3116,12 +3140,22 @@ fn decode_job_request_payload(payload: &[u8]) -> Result<DecodedJobRequest> {
 async fn handle_command_cancel_frame(
     stream: &mut NoiseFrameStream<TcpStream>,
     seq: &mut u64,
-    active_commands: &mut HashMap<uuid::Uuid, ActiveCommand>,
+    active_commands: &HashMap<uuid::Uuid, ActiveCommand>,
     request: JobCancelRequest,
 ) -> Result<()> {
-    let (accepted, applied, message) = match active_commands.get_mut(&request.job_id) {
+    let ack = cancel_command(active_commands, request).await;
+    send_json_frame(stream, MessageKind::CommandCancelAck, 1, *seq, &ack).await?;
+    *seq += 1;
+    Ok(())
+}
+
+async fn cancel_command(
+    active_commands: &HashMap<uuid::Uuid, ActiveCommand>,
+    request: JobCancelRequest,
+) -> JobCancelAck {
+    let reason = request.reason.unwrap_or_else(|| "canceled".to_string());
+    let (accepted, applied, message) = match active_commands.get(&request.job_id) {
         Some(active) => {
-            let reason = request.reason.unwrap_or_else(|| "canceled".to_string());
             active.cancel_token.cancel(reason.clone());
             if active.finished && active.pending_outputs.is_empty() {
                 (true, true, reason)
@@ -3133,17 +3167,20 @@ async fn handle_command_cancel_frame(
                 )
             }
         }
-        None => (true, false, "command_not_active".to_string()),
+        None => match terminal_cancel_token(request.job_id).await {
+            Some(token) => {
+                token.cancel(reason);
+                (true, false, "terminal cancellation requested".to_string())
+            }
+            None => (true, false, "command_not_active".to_string()),
+        },
     };
-    let ack = JobCancelAck {
+    JobCancelAck {
         job_id: request.job_id,
         accepted,
         applied,
         message,
-    };
-    send_json_frame(stream, MessageKind::CommandCancelAck, 1, *seq, &ack).await?;
-    *seq += 1;
-    Ok(())
+    }
 }
 
 fn command_supports_requested_protocol(command: &JobCommand, command_version: u16) -> bool {
@@ -3458,16 +3495,13 @@ async fn execute_authorized_command(
                 .await
         }
         JobCommand::TerminalOpen { .. } => {
-            run_cancelable(
-                "terminal",
+            execute_terminal_command_with_stream_sink(
+                &config,
+                request.job_id,
+                &request.command,
+                max_timeout_secs,
+                Some(terminal_stream_tx),
                 cancel_token,
-                execute_terminal_command_with_stream_sink(
-                    &config,
-                    request.job_id,
-                    &request.command,
-                    max_timeout_secs,
-                    Some(terminal_stream_tx),
-                ),
             )
             .await
         }

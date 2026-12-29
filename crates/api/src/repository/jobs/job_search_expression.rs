@@ -447,7 +447,7 @@ fn convert(
                         comparison(field.clone(), ComparisonOperator::Eq, &value, now)?
                     }
                     ListValue::Regex(pattern) if is_text(&field) => {
-                        Filter::Regex(field.clone(), pattern)
+                        Filter::Regex(field.clone(), pattern.as_str().to_owned())
                     }
                     ListValue::Regex(_) => {
                         return Err(format!(

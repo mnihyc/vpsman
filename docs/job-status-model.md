@@ -112,6 +112,10 @@ searching a value never requires it to appear in that dropdown.
 ## Rules
 
 - The database `jobs.status` and `job_targets.status` CHECK constraints are the durable truth boundary.
+- Job creation checks availability under each target's lifecycle lock.
+  Concurrent liveness updates can proceed. If PostgreSQL aborts creation
+  because of a deadlock, the API retries the transaction once with the same
+  job ID and rechecks the targets. An uncertain commit is never retried.
 - UIs use `target_count`, `target_counts.total`, and canonical target records for progress; there is no separate dispatch-admission count.
 - Claiming any queued target promotes the parent job from `queued` to `running`
   before agent ACK, so a dispatching target is never represented by a still
@@ -125,9 +129,16 @@ searching a value never requires it to appear in that dropdown.
   dispatch/ACK, internal HTTP/event-post, and `control_deadline_grace_secs`
   grace time so healthy long-running commands near their own timeout are not
   mislabeled as `control_timeout` because of gateway/API latency. The accepted
-  execution-budget maximum is `timeout.max_job_timeout_secs`, exposed to
-  the frontend/CLI and enforced by API request validation rather than silent
-  truncation.
+  execution-budget maximum is `timeout.max_job_timeout_secs`. Privilege
+  verification, fleet snapshots and bulk target resolution return it as
+  `max_job_timeout_secs`.
+  The default is the smaller of 3,600 seconds and this maximum. The job
+  signature must cover the effective value. The API rejects explicit limits
+  above the maximum.
+- Approval and dispatch are separate commits. An approved request with
+  `job_recorded: false` has no matching job yet. After resolving the reported
+  dispatch error, retry the same approval. Its decision, reviewed parameters
+  and job ID are preserved. Check the existing job when `job_recorded` is true.
 - `agent_lost` and `control_timeout` are deliberately separate. `agent_lost`
   requires positive restart/loss evidence such as a changed agent process
   incarnation or a missing expected update activation heartbeat. `control_timeout`
@@ -165,7 +176,10 @@ searching a value never requires it to appear in that dropdown.
 - A `terminal_open` job is the authorization and lifecycle record for exactly
   one terminal session. It remains `running` while the agent PTY is live.
   Terminal input, resize, replay, and close do not create child jobs. A close or
-  normal exit completes the opener; rejection, delivery failure, a missing
+  normal exit completes the opener. Canceling the job asks the agent to stop
+  the PTY process group. Its final `command_canceled` result closes the
+  session and marks the opener `canceled` in the same transaction. A request
+  acknowledgment alone leaves the job running. Rejection, delivery failure, a missing
   session, or a changed agent process incarnation fails it. Terminal session
   list, replay, control, and job-history reads reconcile this relationship
   lazily so a stale opener is not shown as running after the operator uses it.
@@ -185,7 +199,12 @@ searching a value never requires it to appear in that dropdown.
   and payload-hash mismatches with one consistency path. Command-output retry
   retention defaults to 24 hours and can be adjusted with
   `[gateway].command_output_event_ttl_secs` or the
-  `VPSMAN_GATEWAY_COMMAND_OUTPUT_EVENT_TTL_SECS` override. Queue pressure must
+  `VPSMAN_GATEWAY_COMMAND_OUTPUT_EVENT_TTL_SECS` override. Transport failures,
+  rate limits and server errors retry in order. When the API permanently
+  rejects command or terminal output because of invalid data, a missing
+  target or a conflicting result, the gateway counts a protocol conflict
+  and continues with the next event. Inactive sessions still go through
+  the normal replay check. Queue pressure must
   not delete already spooled forwarder files; they remain on disk for later
   replay. This is controlled-restart safety, not hard-crash durability for every
   RAM-resident event. Accepted residual loss boundaries are spool disabled, disk
@@ -204,6 +223,11 @@ searching a value never requires it to appear in that dropdown.
   remains, the agent does not pretend exact artifacts or terminal status bytes
   are available; it emits a distinct `duplicate_job_replay_unavailable` failed
   status that includes original-output metadata for operator review.
+- A structured command status must fit in 32 KiB. If the result exceeds
+  this limit, the agent reports `job_status_output_too_large` and the target
+  fails. For directory listings, request fewer entries per page. Use file
+  download for large text files. Check the server before repeating a change
+  because the operation may already have taken effect.
 - Schedule failure controls distinguish neutral aggregate states from target
   operational failures. `completed` clears failure controls. `skipped` and
   `canceled` are neutral. `partial_success` preserves existing failure state
@@ -230,6 +254,19 @@ changes use one operator model:
 5. **Runtime observation** reports host evidence separately from apply status.
    A matching apply is not a tunnel reachability test, and observed drift is
    not silently repaired during an otherwise stable session.
+
+A configuration save returns the per-server `desired_revision` for the
+handoff. Compare it with both `source_revision` and `reconciled_revision`
+from `/api/v1/runtime-config/apply-state`. A successful earlier job alone
+cannot confirm the save. When both revisions match, check for a pending
+attempt or a failure before relying on applied evidence. A newer source
+revision supersedes the earlier save. A capability skip settles that
+attempt as failed and keeps the reason for the operator.
+
+**Send again** on a tunnel requests another reconciliation of both
+endpoints, even if the plan has not changed. The lifecycle request includes
+`reapply: true`, the current enabled state and the reviewed plan revision.
+Changing that plan in the meantime requires another review.
 
 The agent keeps its hash-verified last accepted config across API/gateway
 disconnects and reconciles it on process or system restart. On reconnect it

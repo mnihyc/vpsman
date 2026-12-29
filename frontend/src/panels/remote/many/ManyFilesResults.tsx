@@ -13,7 +13,7 @@ import { failedServers, waitingForServer } from "../../../jobResults";
 import { useByteCountFormatter } from "../../../panelDisplay";
 import { serverCount, serverReach } from "../../../runTargets";
 import { saveBlob } from "../../../saveBlob";
-import { selectorExpressionForClientIds } from "../../../searchExpression";
+import { exactServerExpression } from "../../../serverChoice";
 import type { JobHistoryRecord } from "../../../types";
 import { Button } from "../../../ui/controls";
 import { Empty, LoadingRows, Meter, Notice, Status } from "../../../ui/display";
@@ -109,7 +109,7 @@ function Results({ job }: { job: JobHistoryRecord }) {
   function again(servers: readonly string[], change: Partial<ManyFilesForm>) {
     requestManyFiles(
       { ...formOf(job, path, started?.form ?? null), ...change },
-      selectorExpressionForClientIds([...servers]),
+      exactServerExpression([...servers]),
     );
     setTab(null);
   }

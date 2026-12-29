@@ -1,13 +1,10 @@
 import type { JobDispatchPreset } from "../../jobDispatchPreset";
 import {
   DEFAULT_MAX_JOB_TIMEOUT_SECS,
-  MAX_CONFIGURABLE_JOB_TIMEOUT_SECS,
+  automaticJobTimeout,
+  jobTimeoutProblem,
 } from "../../jobMaxTimeout";
-import {
-  DEFAULT_STAGES,
-  stagesProblem,
-  type Stages,
-} from "../../runRequest";
+import { DEFAULT_STAGES, stagesProblem, type Stages } from "../../runRequest";
 import type { RunNeed, RunPlan } from "../../runTargets";
 import { ALL_SERVERS } from "../../serverChoice";
 import type { AgentView, CommandTemplateRecord } from "../../types";
@@ -28,10 +25,13 @@ export type RunState = {
   savedId: string | null;
   /** Selector expression; empty means nothing has been chosen. */
   servers: string;
+  fixedClientIds?: readonly string[];
   staged: boolean;
   stages: Stages;
   /** Null while the field is empty; that means the default. */
   timeLimitSecs: number | null;
+  /** Initial suggestions follow the installation limit until edited. */
+  suggestedLimit?: boolean;
 };
 
 export function newRun(
@@ -46,10 +46,11 @@ export function newRun(
     staged: false,
     stages: DEFAULT_STAGES,
     timeLimitSecs: usualTimeLimit(kind),
+    suggestedLimit: true,
   };
 }
 
-/** Another kind of job starts with its own usual time limit. */
+/** A new action starts with its usual time limit and no rollout. */
 export function withKind(state: RunState, kind: RunKind): RunState {
   if (state.form.kind === kind) return state;
   return {
@@ -57,7 +58,10 @@ export function withKind(state: RunState, kind: RunKind): RunState {
     force: false,
     form: { ...state.form, kind },
     savedId: null,
+    staged: false,
+    stages: DEFAULT_STAGES,
     timeLimitSecs: usualTimeLimit(kind),
+    suggestedLimit: true,
   };
 }
 
@@ -74,9 +78,15 @@ export function withSavedCommand(
     force: settings.forceUnprivileged,
     form,
     savedId: saved.id,
+    staged: false,
+    stages: DEFAULT_STAGES,
     // A command for any server leaves the servers to the person.
     servers: savedForExpression(saved) || state.servers,
+    fixedClientIds: savedForExpression(saved)
+      ? undefined
+      : state.fixedClientIds,
     timeLimitSecs: settings.maxTimeoutSecs ?? usualTimeLimit(form.kind),
+    suggestedLimit: settings.maxTimeoutSecs === null,
   };
 }
 
@@ -119,6 +129,7 @@ export function withPreset(
       form,
       savedId: null,
       timeLimitSecs: usualTimeLimit(form.kind),
+      suggestedLimit: true,
     };
   } else if (preset.mode === "shell") {
     next = withKind(state, "command");
@@ -128,8 +139,17 @@ export function withPreset(
     state: {
       ...next,
       servers: preset.selectorExpression ?? next.servers,
-      staged: preset.stages ?? next.staged,
+      fixedClientIds:
+        preset.selectorExpression === undefined
+          ? next.fixedClientIds
+          : preset.fixedClientIds,
+      staged: preset.stages ?? false,
+      stages: preset.stageOptions ?? DEFAULT_STAGES,
       timeLimitSecs: preset.maxTimeoutSecs ?? next.timeLimitSecs,
+      suggestedLimit:
+        preset.maxTimeoutSecs === undefined
+          ? next.suggestedLimit
+          : preset.suggestedLimit,
     },
   };
 }
@@ -152,24 +172,21 @@ export function onlyReads(form: RunForm): boolean {
   return ["processes", "read-file", "users"].includes(form.kind);
 }
 
-/** The limit to send: none for the default, which the API applies itself. */
+/** Leave the usual suggestion open until the target review supplies the active limit. */
 export function chosenTimeLimit(seconds: number | null): number | null {
   return seconds === DEFAULT_MAX_JOB_TIMEOUT_SECS ? null : seconds;
 }
 
-export function timeLimitProblem(seconds: number | null): string | null {
-  if (seconds === null) return null;
-  if (seconds < 1) return "Enter at least one second, or leave it empty";
-  return seconds > MAX_CONFIGURABLE_JOB_TIMEOUT_SECS
-    ? "7 days is the longest possible"
-    : null;
+export const timeLimitProblem = jobTimeoutProblem;
+
+export function displayedTimeLimit(state: RunState): number | null {
+  return state.suggestedLimit && state.timeLimitSecs !== null
+    ? automaticJobTimeout(state.timeLimitSecs)
+    : state.timeLimitSecs;
 }
 
 /** The stages with a first server, taken from the plan until one is chosen. */
-export function effectiveStages(
-  state: RunState,
-  plan: RunPlan,
-): Stages | null {
+export function effectiveStages(state: RunState, plan: RunPlan): Stages | null {
   if (!state.staged) return null;
   return {
     ...state.stages,

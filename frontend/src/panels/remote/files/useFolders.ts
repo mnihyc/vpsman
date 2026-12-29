@@ -107,9 +107,7 @@ export function useFolders({
       change(path, (state) => ({ ...state, loading: true, problem: null }));
       try {
         let listing =
-          more && known
-            ? known
-            : startListing(await readFirstPage(readPage));
+          more && known ? known : startListing(await readFirstPage(readPage));
         const show = () => {
           // A refresh replaces the list at the end, not page by page.
           if (isCurrent() && (more || !known)) {
@@ -126,10 +124,12 @@ export function useFolders({
           : [];
         for (let next = 0; next < pages.length; next += PAGES_AT_ONCE) {
           const read = await Promise.all(
-            pages.slice(next, next + PAGES_AT_ONCE).map(readPage),
+            pages
+              .slice(next, next + PAGES_AT_ONCE)
+              .map((page) => readRange(readPage, page, isCurrent)),
           );
           if (!isCurrent()) return null;
-          listing = read.reduce(addPage, listing);
+          listing = read.flat().reduce(addPage, listing);
           show();
         }
         if (!isCurrent()) return null;
@@ -197,17 +197,55 @@ function describeFolderError(error: unknown) {
     : described;
 }
 
-/** A page that never arrived held names of an extreme length: read fewer. */
+type ReadPage = (page: ListingPage) => Promise<FileListStatus>;
+
+function tooLarge(error: unknown): boolean {
+  return (
+    error instanceof ServerJobError &&
+    !!error.detail?.startsWith("job_status_output_too_large:")
+  );
+}
+
+/** The first result determines where parallel reads begin. Older agents
+ * time out on oversized results, so give those one smaller probe too. */
 async function readFirstPage(
-  readPage: (page: ListingPage) => Promise<FileListStatus>,
+  read: ReadPage,
+  limit = LISTING_PAGE,
 ): Promise<FileListStatus> {
   try {
-    return await readPage({ limit: LISTING_PAGE, offset: 0 });
+    return await read({ limit, offset: 0 });
   } catch (error) {
-    const lost =
+    const legacy =
+      limit === LISTING_PAGE &&
       error instanceof ServerJobError &&
       ["agent_timeout", "control_timeout", "no_answer"].includes(error.status);
-    if (!lost) throw error;
-    return readPage({ limit: CAREFUL_LISTING_PAGE, offset: 0 });
+    if (limit === 1 || !(legacy || tooLarge(error))) throw error;
+    return readFirstPage(
+      read,
+      Math.min(CAREFUL_LISTING_PAGE, Math.floor(limit / 2)),
+    );
+  }
+}
+
+/** Later names may be much longer. Cover exactly the range already allocated
+ * to this reader, without jumping over entries or multiplying concurrency. */
+async function readRange(
+  read: ReadPage,
+  { offset, limit }: ListingPage,
+  current: () => boolean,
+): Promise<FileListStatus[]> {
+  if (!current()) return [];
+  try {
+    return [await read({ offset, limit })];
+  } catch (error) {
+    if (limit <= 1 || !tooLarge(error)) throw error;
+    const left = Math.floor(limit / 2);
+    const first = await readRange(read, { offset, limit: left }, current);
+    const rest = await readRange(
+      read,
+      { offset: offset + left, limit: limit - left },
+      current,
+    );
+    return [...first, ...rest];
   }
 }

@@ -37,7 +37,9 @@ const SHORT_TAG = /^(?:country|provider|region):/i;
 
 export function serverChoiceExpression(choice: ServerChoice): string {
   const tags = unique(choice.tags).map(tagTerm);
-  const servers = unique(choice.servers).map(serverTerm);
+  const servers = choice.servers.length
+    ? [exactServerExpression(choice.servers)]
+    : [];
   const parts = choice.all
     ? [ALL_SERVERS]
     : choice.match === "all" && tags.length > 1
@@ -45,10 +47,9 @@ export function serverChoiceExpression(choice: ServerChoice): string {
       : [...tags, ...servers];
   if (parts.length === 0) return "";
   const included = parts.join(" || ");
-  const except = unique(choice.except).map(serverTerm);
-  if (except.length === 0) return included;
+  if (!choice.except.length) return included;
   const group = parts.length > 1 ? `(${included})` : included;
-  return `${group} && !(${except.join(" || ")})`;
+  return `${group} && !(${exactServerExpression(choice.except)})`;
 }
 
 /**
@@ -64,9 +65,9 @@ export function parseServerChoice(expression: string): ServerChoice | null {
   let included = parsed.expression;
   let except: string[] = [];
   if (included.type === "and" && included.right.type === "not") {
-    const ids = flatten(included.right.expression, "or").map(serverId);
-    if (ids.every(isText)) {
-      except = ids;
+    const ids = flatten(included.right.expression, "or").map(serverIds);
+    if (ids.every((group) => group !== null)) {
+      except = ids.flat();
       included = included.left;
     }
   }
@@ -77,9 +78,9 @@ export function parseServerChoice(expression: string): ServerChoice | null {
       choice.all = true;
       continue;
     }
-    const id = serverId(part);
-    if (id !== null) {
-      choice.servers.push(id);
+    const ids = serverIds(part);
+    if (ids !== null) {
+      choice.servers.push(...ids);
       continue;
     }
     const tags = flatten(part, "and").map(tagName);
@@ -162,8 +163,17 @@ function hasComment(expression: string): boolean {
   );
 }
 
-function serverTerm(id: string): string {
-  return `id:${quoteSelectorValue(id)}`;
+// The selector language folds case in literals, including id: filters. Its
+// regex list members are case sensitive. Anchor and escape each *chosen* ID
+// so the server can also resolve this selection exactly on a later refresh.
+function idPattern(id: string): string {
+  return "^" + id.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&") + "$";
+}
+
+export function exactServerExpression(ids: readonly string[]): string {
+  if (!ids.length) return "";
+  const values = unique(ids).map((id) => `/${idPattern(id)}/`);
+  return `vps.id in [${values.join(", ")}]`;
 }
 
 function tagTerm(tag: string): string {
@@ -193,14 +203,29 @@ function isAll(expression: SearchExpression): boolean {
   );
 }
 
-function serverId(expression: SearchExpression): string | null {
+function serverIds(expression: SearchExpression): string[] | null {
   if (expression.type !== "predicate") return null;
   const predicate = expression.predicate;
+  if (
+    predicate.type === "membership" &&
+    predicate.field === "vps.id" &&
+    !predicate.negated
+  ) {
+    const ids: string[] = [];
+    for (const value of predicate.values) {
+      if (value.type !== "regex") return null;
+      const id = value.value.slice(1, -1).replace(/\\(.)/g, "$1");
+      // Only collapse our own lossless encoding into chips.
+      if (!id || idPattern(id) !== value.value) return null;
+      ids.push(id);
+    }
+    return ids;
+  }
   return predicate.type === "comparison" &&
     predicate.field === "vps.id" &&
     predicate.operator === "=" &&
     !isPattern(predicate.value)
-    ? predicate.value
+    ? [predicate.value]
     : null;
 }
 

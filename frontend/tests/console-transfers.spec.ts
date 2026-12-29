@@ -518,3 +518,54 @@ function interrupted(direction: "download" | "upload", path: string) {
     status: "transferring",
   } as never;
 }
+
+test("recovery keeps the original server, file name and transfer identity", async ({
+  page,
+}) => {
+  await installConsoleApiMock(page, {
+    fileTransfersOverride: [interrupted("upload", "/srv/app/release.bin")],
+    storedAuthSession: true,
+  });
+  await installRemoteServers(page);
+  await openAddress(page, "/#/remote/transfers");
+  const upload = page
+    .locator("[data-row-id]")
+    .filter({ hasText: "release.bin" });
+  await upload.getByRole("button", { name: /^Actions for/ }).click();
+  await page.getByRole("menuitem", { name: "Resume transfer" }).click();
+  const form = dialog(page, "Resume transfer");
+  await expect(form.getByLabel("Server ID")).toHaveValue(EDGE);
+  await expect(form.getByLabel("Server ID")).not.toBeEditable();
+  await expect(form.getByLabel("Server file path")).toHaveValue(
+    "/srv/app/release.bin",
+  );
+  await expect(form.getByLabel("Server file path")).not.toBeEditable();
+  await expect(form.getByLabel("Transfer session ID")).toHaveValue(
+    "81818181-2222-4333-8444-555555555555",
+  );
+  await expect(form.getByLabel("Speed limit")).toHaveValue("50000");
+  await expect(form.getByLabel("Chunk bytes")).toHaveValue(String(PART));
+  await form.getByRole("button", { name: "Upload", exact: true }).click();
+  await expect(form).toContainText("Enter the original resume token.");
+});
+
+test("advanced download accepts an unfinished path while editing", async ({
+  page,
+}) => {
+  await installConsoleApiMock(page, { storedAuthSession: true });
+  await openAddress(page, "/#/remote/transfers");
+  await page.getByRole("button", { name: "Advanced transfer" }).click();
+  const form = dialog(page, "Advanced transfer");
+  await form.getByRole("button", { name: "Download", exact: true }).click();
+  expect(await pageProblems(page)).toEqual([]);
+  await form.getByLabel("Server file path").fill("unfinished");
+  await expect(form.getByLabel("Save as")).toHaveAttribute(
+    "placeholder",
+    "unfinished",
+  );
+  await form.getByLabel("Server file path").fill("/srv/logs/site.log");
+  await expect(form.getByLabel("Save as")).toHaveAttribute(
+    "placeholder",
+    "site.log",
+  );
+});

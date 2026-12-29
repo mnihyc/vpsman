@@ -30,7 +30,6 @@ import {
 import {
   ruleServers,
   ruleWatches,
-  switchRefused,
 } from "../src/panels/alerts/ruleWords";
 import {
   checksThatEnd,
@@ -428,32 +427,6 @@ test("all servers of a rule includes what belongs to no server", () => {
   for (const selector_expression of ["*", ALL_SERVERS]) {
     expect(ruleServers({ ...rule, selector_expression })).toMatch(/^All /);
   }
-});
-
-test("rules that cannot be turned on or off together are named", () => {
-  const named = (...names: string[]) => names.map((name) => ({ name }));
-  const one = named("CPU high");
-  expect(switchRefused(false, one, one)).toEqual({
-    text: "The control plane could not do it while the rule has open alerts. Nothing was changed. Turn it off in the editor instead.",
-    title: 'Could not turn off "CPU high"',
-  });
-  // An alert can start in the moment a rule is turned off, and stay open.
-  expect(switchRefused(true, one, one)).toMatchObject({
-    text: expect.stringContaining("Turn it on in the editor instead."),
-    title: 'Could not turn on "CPU high"',
-  });
-  const chosen = named("CPU high", "Low memory", "Disk full");
-  expect(switchRefused(false, chosen, named("Low memory")).text).toContain(
-    'while "Low memory" has open alerts.',
-  );
-  expect(
-    switchRefused(false, chosen, named("CPU high", "Low memory")),
-  ).toMatchObject({
-    text: expect.stringContaining(
-      'while "CPU high" and "Low memory" have open alerts.',
-    ),
-    title: "Could not turn off 3 rules",
-  });
 });
 
 test("a rule can be tried out before it has a name", () => {

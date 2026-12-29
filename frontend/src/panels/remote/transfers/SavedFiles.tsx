@@ -91,25 +91,28 @@ const STATES: Record<string, { label: string; tone: Tone }> = {
 };
 
 export function SavedFilesSheet({
+  selectedId,
   onClose,
   onUpload,
   open,
 }: {
   onClose: () => void;
+  selectedId?: string | null;
   /** Starts an upload of this file; the server is chosen there. */
   onUpload: (file: File) => void;
   open: boolean;
 }) {
   return (
     <Sheet onClose={onClose} open={open} title="Saved files">
-      <SavedFiles onUpload={onUpload} />
+      <SavedFiles onUpload={onUpload} selectedId={selectedId} />
     </Sheet>
   );
 }
 
-function SavedFiles({ onUpload }: { onUpload: (file: File) => void }) {
+function SavedFiles({ onUpload, selectedId }: { selectedId?: string | null; onUpload: (file: File) => void }) {
   const { dashboard } = useConsole();
-  const { files, get } = useSavedFiles();
+  const { files: all, get } = useSavedFiles();
+  const files = selectedId ? all.filter(file => file.id === selectedId) : all;
   const formatBytes = useByteCountFormatter();
   const [adding, setAdding] = useState<File | null>(null);
   const [busy, setBusy] = useState<string | null>(null);

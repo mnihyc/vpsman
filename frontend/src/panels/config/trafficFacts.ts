@@ -1,4 +1,4 @@
-import { selectorExpressionForClientIds } from "../../searchExpression";
+import { exactServerExpression } from "../../serverChoice";
 import type {
   FleetAlertPolicyRecord,
   VpsRuleChangePreview,
@@ -317,7 +317,7 @@ export async function saveFactChange(
   // change which servers an expression finds. Preview again for the same
   // servers and go on only if the outcome is the one that was reviewed.
   try {
-    const servers = selectorExpressionForClientIds(
+    const servers = exactServerExpression(
       setPreview.changes.map((row) => row.client_id),
     );
     const fresh = await api.dryRun({

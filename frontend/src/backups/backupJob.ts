@@ -1,5 +1,5 @@
 import type { FrozenJob } from "../frozenJob";
-import { DEFAULT_MAX_JOB_TIMEOUT_SECS } from "../jobMaxTimeout";
+import { automaticJobTimeout } from "../jobMaxTimeout";
 import { selectorNote } from "../runRequest";
 import { backupOperation, type BackupScopeDraft } from "./backupScope";
 
@@ -18,7 +18,7 @@ export function freezeBackupJob(
     command: "backup",
     argv: [],
     operation: backupOperation(scope),
-    max_timeout_secs: DEFAULT_MAX_JOB_TIMEOUT_SECS,
+    max_timeout_secs: automaticJobTimeout(),
     force_unprivileged: false,
     privileged: true,
   };

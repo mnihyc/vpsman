@@ -7,6 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { useAgentUpdate } from "../agentUpdates/useAgentUpdate";
 import { useConfirm, type ConfirmRequest } from "../console/confirm";
 import { useConsole } from "../console/ConsoleContext";
 import { useServers } from "../console/navigation";
@@ -58,6 +59,7 @@ export type ServerOutcome =
     };
 
 export type ServerActions = {
+  updateAgents: (servers: readonly AgentView[]) => void;
   /** Opens the form for a backup of these servers, given as an expression. */
   backUp: (servers: string) => void;
   /** Backups that were started here and still run, or failed. */
@@ -275,6 +277,7 @@ export function ServerActionsProvider({ children }: { children: ReactNode }) {
     ],
   );
 
+  const { updateAgents, dialog } = useAgentUpdate();
   const backups = useBackUpNow();
   const openBackup = useRef(backups.open);
   openBackup.current = backups.open;
@@ -284,12 +287,13 @@ export function ServerActionsProvider({ children }: { children: ReactNode }) {
   );
   const { outcome } = backups;
   const value = useMemo(
-    () => ({ backUp, backups: outcome, dismiss, outcomes, repeated, start }),
-    [backUp, dismiss, outcome, outcomes, repeated, start],
+    () => ({ backUp, backups: outcome, dismiss, outcomes, repeated, start, updateAgents }),
+    [backUp, dismiss, outcome, outcomes, repeated, start, updateAgents],
   );
   return (
     <ServerActionsContext.Provider value={value}>
       {children}
+      {dialog}
       {backups.sheet}
     </ServerActionsContext.Provider>
   );

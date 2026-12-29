@@ -169,6 +169,7 @@ function HeaderActions({
         onClick={() =>
           openRun({
             selectorExpression: selectorExpressionForClientIds([row.id]),
+            fixedClientIds: [row.id],
           })
         }
       >

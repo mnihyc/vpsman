@@ -1,11 +1,10 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { UNDO_MAX_FILES } from "../../../backups/restore";
-import type { RestoreOutcome, UndoOutcome } from "../../../backups/restoreOutcome";
-import {
-  JobLink,
-  RouteButton,
-  useServers,
-} from "../../../console/navigation";
+import type {
+  RestoreOutcome,
+  UndoOutcome,
+} from "../../../backups/restoreOutcome";
+import { JobLink, RouteButton, useServers } from "../../../console/navigation";
 import { Button } from "../../../ui/controls";
 import {
   CodeBlock,
@@ -191,7 +190,7 @@ function RestoreStep({
   if (!restored) {
     return (
       <Step title={title} tone={null}>
-        Writes the files into a folder of their own, after one more question
+        Writes the files to the destination after you confirm
       </Step>
     );
   }
@@ -259,6 +258,16 @@ export function RestoreResult({
           : "."}{" "}
         <JobOf run={run} />
       </span>
+      {outcome.incompleteReport && (
+        <span>
+          The file report is incomplete. Undo requires the complete file list.
+        </span>
+      )}
+      {files > UNDO_MAX_FILES && (
+        <span>
+          Undo is limited to {UNDO_MAX_FILES} files. This restore has {files}.
+        </span>
+      )}
       {failedCommand?.printed && (
         <CodeBlock wrap>{failedCommand.printed}</CodeBlock>
       )}

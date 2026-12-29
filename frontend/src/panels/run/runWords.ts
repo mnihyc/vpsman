@@ -34,7 +34,7 @@ export function runWords(operation: JobOperation, servers: number): RunWords {
       return operation.activate
         ? ask(
             `Update the agent ${on}`,
-            `Each server downloads the newest build for its own hardware, checks it and switches to it. ${
+            `Each agent checks for a newer build for its hardware and installs it if available. ${
               operation.restart_agent
                 ? "The agent restarts at once, which interrupts jobs and terminals there."
                 : "The new build is used from the next restart of the agent."

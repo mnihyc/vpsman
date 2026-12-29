@@ -213,7 +213,7 @@ export function useSchedulesData(
 
   const disableSchedule = useCallback(
     async (scheduleId: string, request: SchedulePrivilegeMutationRequest) => {
-      await apiPost<ScheduleRecord>(
+      const paused = await apiPost<ScheduleRecord>(
         `/api/v1/schedules/${scheduleId}/disable`,
         apiToken,
         request,
@@ -221,7 +221,8 @@ export function useSchedulesData(
       if (currentApiToken.current !== apiToken) {
         return;
       }
-      await Promise.all([loadSchedules(), onAuditChanged()]);
+      await Promise.allSettled([loadSchedules(), onAuditChanged()]);
+      return paused;
     },
     [apiToken, loadSchedules, onAuditChanged],
   );

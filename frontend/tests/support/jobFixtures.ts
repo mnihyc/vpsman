@@ -353,6 +353,7 @@ function stagesOf(
     current_batch: 1,
     failure_baseline: 0,
     job_id: JOB_IDS.staged,
+    review_hash: "staged-pause",
     max_failures: 0,
     next_batch_at: at(story.age - 60),
     pause_after_canary: true,

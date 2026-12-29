@@ -15,6 +15,7 @@ const PICTURES = process.env.VPSMAN_SCREENSHOT_REVIEW_DIR;
 /** Views behind a tab or a single object, which the page table does not list. */
 const INNER_ADDRESSES: Record<string, string[]> = {
   activity: [
+    "#/activity/sessions",
     "#/activity/jobs",
     "#/activity/sign-ins",
     "#/activity/event/audit-job-dispatch-network-0001",
@@ -72,6 +73,7 @@ const INNER_ADDRESSES: Record<string, string[]> = {
     "#/config/traffic/agent-sfo-01",
   ],
   jobs: [
+    "#/jobs/artifacts",
     "#/jobs/approvals",
     "#/jobs/failed",
     "#/jobs/scheduled",

@@ -8,7 +8,7 @@ import {
   type PrivilegeMaterial,
   type SchedulePrivilegeIntentInput,
 } from "../privilege";
-import { clampJobMaxTimeoutSecs } from "../jobMaxTimeout";
+import { reviewedJobTimeout } from "../jobMaxTimeout";
 import { commandLine } from "../operationText";
 import { commandTypeOf } from "../runRequest";
 import type {
@@ -410,7 +410,7 @@ export async function freezeSchedule(
     maxTimeoutSecs:
       draft.timeLimitSecs === null
         ? null
-        : clampJobMaxTimeoutSecs(draft.timeLimitSecs),
+        : reviewedJobTimeout(draft.timeLimitSecs),
     name: draft.name.trim(),
     operation,
     retryDelaySecs: event ? null : clampInteger(draft.retryDelaySecs, 1, 86_400),

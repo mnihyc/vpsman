@@ -1,3 +1,4 @@
+import { automaticJobTimeout } from "../../jobMaxTimeout";
 import {
   JOB_COMMAND_CONFIRMATION_REQUIRED_BY_OPERATION_TYPE,
   JOB_COMMAND_TYPE_BY_OPERATION_TYPE,
@@ -77,7 +78,8 @@ export async function startServerJob(
   api: Pick<ServerJobApi, "createJob">,
   request: ServerJobRequest,
 ): Promise<CreateJobResponse> {
-  const { clientId, maxTimeoutSecs, operation, privilegeMaterial } = request;
+  const { clientId, operation, privilegeMaterial } = request;
+  const maxTimeoutSecs = automaticJobTimeout(request.maxTimeoutSecs);
   const command = JOB_COMMAND_TYPE_BY_OPERATION_TYPE[operation.type];
   const selectorExpression = selectorExpressionForClientIds([clientId]);
   const forceUnprivileged = request.forceUnprivileged ?? false;

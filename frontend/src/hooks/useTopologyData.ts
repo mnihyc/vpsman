@@ -534,13 +534,14 @@ export function useTopologyData(
   );
 
   const setTunnelPlanEnabled = useCallback(
-    async (targets: TunnelPlanRevisionTarget[], enabled: boolean) => {
+    async (targets: TunnelPlanRevisionTarget[], enabled: boolean, reapply = false) => {
       const response = await apiPost<BulkTunnelPlanLifecycleResponse>(
         "/api/v1/tunnel-plans/lifecycle",
         apiToken,
         {
           confirmed: true,
           enabled,
+          ...(reapply ? { reapply: true } : {}),
           items: targets.map(({ plan_id, expected_revision }) => ({
             plan_id,
             expected_revision,

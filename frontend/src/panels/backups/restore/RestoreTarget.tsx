@@ -1,8 +1,7 @@
 import { useState } from "react";
 import { ServerPicker } from "../../../components/ServerPicker";
 import { useServers } from "../../../console/navigation";
-import { selectorExpressionForClientIds } from "../../../searchExpression";
-import { parseServerChoice } from "../../../serverChoice";
+import { exactServerExpression, parseServerChoice } from "../../../serverChoice";
 import type { MigrationLinkRecord } from "../../../types";
 import {
   Button,
@@ -57,7 +56,7 @@ export function RestoreTarget({
             if (chosen) onChange(chosen);
           }}
           single
-          value={elsewhere ? selectorExpressionForClientIds([serverId]) : ""}
+          value={elsewhere ? exactServerExpression([serverId]) : ""}
         />
       )}
     </div>
