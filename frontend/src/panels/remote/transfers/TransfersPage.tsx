@@ -1,0 +1,429 @@
+import { Archive, Download, Upload } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { isRestoreCopy } from "../../../backups/restore";
+import {
+  ConsoleDataGrid,
+  type ConsoleDataGridAction,
+  type ConsoleDataGridColumn,
+} from "../../../components/ConsoleDataGrid";
+import { useConsole } from "../../../console/ConsoleContext";
+import { useNavigation, useServers } from "../../../console/navigation";
+import { useByteCountFormatter } from "../../../panelDisplay";
+import { Button, Segmented } from "../../../ui/controls";
+import { Empty, Status, Time } from "../../../ui/display";
+import { PageActions, PageFill, PageSummary } from "../../../ui/page";
+import { LOOK_ONLY, remotePermissionsOf, serverAccess } from "../access";
+import { parentPath } from "../files/paths";
+import { ToolNotice } from "../ToolNotices";
+import { counted } from "../text";
+import { SavedFilesSheet } from "./SavedFiles";
+import { TransferServers } from "./TransfersButton";
+import { TransferDetails } from "./TransferDetails";
+import {
+  transferRows,
+  transferStages,
+  type TransferRow,
+  type TransferStage,
+} from "./transferRows";
+import { UploadSheet, type UploadStart } from "./UploadSheet";
+import { useRowActions } from "./useRowActions";
+import { useSaveTransfers } from "./useSaveTransfers";
+import { useLocalTransfers, useRowLook } from "./useTransfers";
+
+const SOURCE = ["fileTransfers"] as const;
+/** Transfers of other browsers are only seen by asking for the list again. */
+const WATCH_OTHERS_MS = 15_000;
+const STAGES = ["all", "moving", "broken", "ready"] as const;
+
+type Filter = (typeof STAGES)[number];
+
+/** Uploads and downloads of all servers: running, broken off, and finished. */
+export function TransfersPage() {
+  const { agents, dashboard, scope } = useConsole();
+  const { route, setTab } = useNavigation();
+  const { byId, name } = useServers();
+  const formatBytes = useByteCountFormatter();
+  const local = useLocalTransfers(null);
+  const { fileTransfers, loadFileTransfers, operator } = dashboard;
+  const loadError = dashboard.jobSourcesError(SOURCE);
+  const permissions = useMemo(() => remotePermissionsOf(operator), [operator]);
+  const [now, setNow] = useState(Date.now);
+  const [uploading, setUploading] = useState<UploadStart | null>(null);
+  const [showSaved, setShowSaved] = useState(false);
+  const saving = useSaveTransfers();
+
+  const rows = useMemo(() => {
+    const shown = new Set(
+      (scope.active ? scope.agents : agents).map((server) => server.id),
+    );
+    return transferRows(local, fileTransfers).filter(
+      (row) =>
+        // What this browser is doing is shown whatever the scope is.
+        row.local ||
+        // A restore copies its backup to the server first. That is a step of
+        // the restore, and nobody has the file to start it over.
+        ((!scope.active || shown.has(row.clientId)) &&
+          !isRestoreCopy(row.path)),
+    );
+  }, [agents, fileTransfers, local, scope.active, scope.agents]);
+  const stages = useMemo(() => transferStages(rows, now), [now, rows]);
+  const stageOf = (row: TransferRow) => stages.get(row.id) ?? "finished";
+  const look = useRowLook(now, stageOf);
+  const count = (stage: TransferStage) =>
+    rows.filter((row) => stageOf(row) === stage).length;
+  const filter: Filter = STAGES.find((stage) => stage === route.tab) ?? "all";
+  const visible =
+    filter === "all" ? rows : rows.filter((row) => stageOf(row) === filter);
+
+  /* Keeping the list up to date ----------------------------------------------- */
+
+  const refresh = useRef(() => {});
+  refresh.current = () => {
+    setNow(Date.now());
+    void loadFileTransfers();
+  };
+  // The control plane learns of every step of a transfer; one look at its list
+  // after each change of state is enough.
+  const states = local.map(({ id, state }) => `${id}:${state}`).join();
+  useEffect(() => {
+    const timer = window.setTimeout(() => refresh.current(), 400);
+    return () => window.clearTimeout(timer);
+  }, [states]);
+  const othersMove = rows.some(
+    (row) => !row.local && stageOf(row) === "moving",
+  );
+  useEffect(() => {
+    if (!othersMove) return undefined;
+    const timer = window.setInterval(() => refresh.current(), WATCH_OTHERS_MS);
+    return () => window.clearInterval(timer);
+  }, [othersMove]);
+
+  /* Starting something ----------------------------------------------------------- */
+
+  const startUpload = () =>
+    setUploading({ clientId: null, files: [], folder: null });
+  // The command palette opens the form through the address.
+  const asked = route.tab === "new";
+  const open = useRef(startUpload);
+  open.current = startUpload;
+  useEffect(() => {
+    if (!asked) return;
+    open.current();
+    setTab(null, { replace: true });
+  }, [asked, setTab]);
+
+  const accessOf = (row: TransferRow) =>
+    serverAccess(
+      byId.get(row.clientId) ?? null,
+      name(row.clientId),
+      permissions,
+    );
+  const { menu, problem, clearProblem, quick } = useRowActions({
+    accessOf,
+    onSave: (row) => void saving.save([row]),
+    onUploadAgain: (row) =>
+      setUploading({
+        clientId: row.clientId,
+        files: [],
+        folder: parentPath(row.path),
+        note: `Choose ${row.name} again. A browser does not keep files after its page was closed.`,
+      }),
+    saving: saving.saving,
+    stageOf,
+  });
+
+  const columns: ConsoleDataGridColumn<TransferRow>[] = [
+    {
+      cell: (row) => {
+        const Icon = row.direction === "upload" ? Upload : Download;
+        return (
+          <span className="remFileName">
+            <Icon aria-hidden />
+            {row.name}
+            <span className="srOnly">, {row.direction}</span>
+          </span>
+        );
+      },
+      header: "File",
+      id: "name",
+      searchValue: (row) => `${row.name} ${row.direction}`,
+      size: 260,
+      sortValue: (row) => row.name.toLocaleLowerCase(),
+      width: "fit",
+    },
+    {
+      cell: (row) => <TransferServers clientIds={row.clientIds} />,
+      header: "Server",
+      id: "server",
+      searchValue: (row) =>
+        row.clientIds.map((id) => `${name(id)} ${id}`).join(" "),
+      sortValue: (row) => name(row.clientId),
+      width: "fit",
+    },
+    {
+      cell: (row) => {
+        const { active, detail, label, tone } = look(row);
+        const action = quick(row);
+        return (
+          <span className="remTransferCell">
+            <Status pulse={active} tone={tone}>
+              {label}
+            </Status>
+            {detail && <span className="muted num">{detail}</span>}
+            {action && (
+              <Button
+                busy={action.busy}
+                disabledReason={action.disabledReason}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  action.onSelect();
+                }}
+                size="sm"
+              >
+                {action.label}
+              </Button>
+            )}
+          </span>
+        );
+      },
+      header: "State",
+      id: "state",
+      // The state and its button side by side; only the progress may be cut.
+      minSize: 260,
+      mobileState: true,
+      searchValue: (row) => look(row).label,
+      size: 620,
+      sortValue: (row) => STAGE_ORDER[stageOf(row)],
+      width: "grow",
+    },
+    {
+      align: "end",
+      cell: (row) =>
+        row.sizeBytes === null ? (
+          <span className="muted">–</span>
+        ) : (
+          <span className="num">{formatBytes(row.sizeBytes)}</span>
+        ),
+      header: "Size",
+      id: "size",
+      sortValue: (row) => row.sizeBytes ?? -1,
+      width: "fit",
+    },
+    {
+      cell: (row) => <span className="code">{row.path}</span>,
+      header: "Path on the server",
+      hideBelow: 860,
+      id: "path",
+      searchValue: (row) => row.path,
+      size: 320,
+      sortValue: (row) => row.path,
+      width: "grow",
+    },
+    {
+      cell: (row) => <Time value={new Date(row.at).toISOString()} />,
+      header: "Time",
+      id: "time",
+      // What is on its way stays on top while the newest come first.
+      sortValue: (row) =>
+        stageOf(row) === "moving" ? Number.MAX_SAFE_INTEGER : row.at,
+      width: "fit",
+    },
+  ];
+
+  const saveable = (selected: TransferRow[]) =>
+    selected.filter((row) => stageOf(row) === "ready");
+  const actions: ConsoleDataGridAction<TransferRow>[] = [
+    {
+      description: (selected) =>
+        saveable(selected).length === 0
+          ? "Only finished downloads can be saved"
+          : `Saves ${counted(saveable(selected).length, "file")}, one after another`,
+      disabled: (selected) =>
+        !permissions.operate ||
+        saveable(selected).length === 0 ||
+        saving.saving.size > 0,
+      label: "Save",
+      onSelect: (selected) => void saving.save(saveable(selected)),
+    },
+  ];
+
+  const moving = count("moving");
+  const broken = count("broken");
+  return (
+    <PageFill>
+      <PageSummary>
+        {[
+          moving > 0 && `${moving} on the way`,
+          broken > 0 && `${broken} not finished`,
+        ]
+          .filter(Boolean)
+          .join(", ")}
+      </PageSummary>
+      <PageActions>
+        <Button icon={Archive} onClick={() => setShowSaved(true)} variant="quiet">
+          Saved files
+        </Button>
+        <Button
+          disabledReason={permissions.operate ? null : LOOK_ONLY}
+          icon={Upload}
+          onClick={startUpload}
+          variant="primary"
+        >
+          Upload
+        </Button>
+      </PageActions>
+      {loadError && (
+        <ToolNotice
+          action={
+            <Button onClick={() => void loadFileTransfers()} size="sm">
+              Retry
+            </Button>
+          }
+          title="Could not load the list"
+          tone="bad"
+        >
+          {loadError}
+        </ToolNotice>
+      )}
+      {problem && (
+        <ToolNotice onDismiss={clearProblem} title={problem.title} tone="bad">
+          {problem.text}
+        </ToolNotice>
+      )}
+      {saving.problem && (
+        <ToolNotice
+          action={
+            <Button
+              onClick={() =>
+                void saving.save(
+                  saving.problem!.failed.map(({ row }) => row),
+                )
+              }
+              size="sm"
+            >
+              Try again
+            </Button>
+          }
+          onDismiss={saving.clearProblem}
+          title={
+            saving.problem.total === 1
+              ? `Could not save ${saving.problem.failed[0].row.name}`
+              : `${saving.problem.failed.length} of ${saving.problem.total} files could not be saved`
+          }
+          tone="bad"
+        >
+          {saving.problem.total === 1 ? (
+            saving.problem.failed[0].text
+          ) : (
+            <ul className="remPaths">
+              {saving.problem.failed.map(({ row, text }) => (
+                <li key={row.id}>
+                  {row.name} from {name(row.clientId)}: {text}
+                </li>
+              ))}
+            </ul>
+          )}
+        </ToolNotice>
+      )}
+      <ConsoleDataGrid
+        actions={actions}
+        columns={columns}
+        defaultSorting={[{ desc: true, id: "time" }]}
+        detailSize="md"
+        detailTitle={(row) => row.name}
+        empty={
+          // The notice above says why there are none.
+          loadError ? null : (
+            <Empty
+              title={
+                filter === "all" ? "No uploads or downloads yet" : EMPTY[filter]
+              }
+            >
+              {filter === "all" &&
+                "Files you upload or download are listed here, with their progress."}
+            </Empty>
+          )
+        }
+        fill
+        getRowId={(row) => row.id}
+        itemLabel="transfers"
+        loading={rows.length === 0 && dashboard.jobSourcesLoading(SOURCE)}
+        renderExpandedRow={(row) => (
+          <TransferDetails
+            actions={menu
+              .filter((action) => !action.hidden?.([row]))
+              .map((action) => (
+                <Button
+                  disabledReason={
+                    action.disabled?.([row]) ? action.description?.([row]) : null
+                  }
+                  key={action.label}
+                  onClick={() => action.onSelect([row])}
+                  variant={action.tone === "danger" ? "quiet-danger" : "default"}
+                >
+                  {action.label}
+                </Button>
+              ))}
+            look={look(row)}
+            row={row}
+          />
+        )}
+        rowActions={menu}
+        rows={visible}
+        rowsTruncated={dashboard.fileTransfersTruncated}
+        storageKey="vpsman.remote.transfers"
+        title="Transfers"
+        toolbarActions={
+          <Segmented
+            label="Show"
+            onChange={(next: Filter) =>
+              setTab(next === "all" ? null : next, { replace: true })
+            }
+            options={[
+              { label: "All", value: "all" },
+              {
+                count: moving || undefined,
+                label: "On the way",
+                value: "moving",
+              },
+              {
+                count: broken || undefined,
+                label: "Not finished",
+                value: "broken",
+              },
+              {
+                count: count("ready") || undefined,
+                label: "Ready to save",
+                value: "ready",
+              },
+            ]}
+            value={filter}
+          />
+        }
+        truncatedStatus={`The newest ${fileTransfers.length} transfers`}
+      />
+      <SavedFilesSheet
+        onClose={() => setShowSaved(false)}
+        onUpload={(file) => {
+          setShowSaved(false);
+          setUploading({ clientId: null, files: [file], folder: null });
+        }}
+        open={showSaved}
+      />
+      <UploadSheet onClose={() => setUploading(null)} start={uploading} />
+    </PageFill>
+  );
+}
+
+const STAGE_ORDER: Record<TransferStage, number> = {
+  broken: 1,
+  finished: 3,
+  moving: 0,
+  ready: 2,
+};
+
+const EMPTY: Record<Exclude<Filter, "all">, string> = {
+  broken: "Nothing has broken off",
+  moving: "Nothing is on its way",
+  ready: "No finished downloads are kept",
+};

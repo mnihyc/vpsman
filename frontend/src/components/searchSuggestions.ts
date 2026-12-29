@@ -5,71 +5,57 @@ import {
   type SearchFields,
 } from "../searchExpression";
 
-const MAX_SEARCH_VALUE_SUGGESTIONS = 80;
+/** Far more than anyone reads, so that typing finds what is in the last rows too. */
+const MAX_SEARCH_VALUE_SUGGESTIONS = 500;
 const MAX_SUGGESTION_LENGTH = 80;
 
 type SearchValue = string | number | boolean | null | undefined;
 
-export function buildSearchValueSuggestions<T>(
-  items: T[],
-  valuesForItem: (item: T) => SearchValue[],
-  limit = MAX_SEARCH_VALUE_SUGGESTIONS,
-): string[] {
-  const suggestions = new Set<string>();
-  for (const item of items) {
-    for (const value of valuesForItem(item)) {
-      collectSearchValueSuggestion(suggestions, value);
-      if (suggestions.size >= limit) {
-        return Array.from(suggestions).sort((left, right) =>
-          left.localeCompare(right),
-        );
-      }
-    }
-  }
-  return Array.from(suggestions).sort((left, right) =>
-    left.localeCompare(right),
-  );
-}
-
+/**
+ * What typing in a list can be completed to. Terms such as "country:SG" and
+ * words that several rows share come first: they narrow a list, while a name
+ * leads to a single row. Terms that would not find their own row come last.
+ */
 export function buildParseableSearchValueSuggestions<T>(
   items: T[],
   valuesForItem: (item: T) => SearchValue[],
   fieldsForItem: (item: T) => SearchFields,
   limit = MAX_SEARCH_VALUE_SUGGESTIONS,
 ): string[] {
-  const candidates = buildSearchValueSuggestions(
-    items,
-    valuesForItem,
-    limit * 3,
-  );
-  const indexedItems = items.map((item) => ({
-    fields: fieldsForItem(item),
-    item,
-  }));
-  const matching: string[] = [];
-  const nonMatching: string[] = [];
-  for (const candidate of candidates) {
-    if (!isParseableSearchSuggestion(candidate)) {
-      continue;
+  const terms = new Map<string, { item: T; rows: number }>();
+  for (const item of items) {
+    const own = new Set<string>();
+    for (const value of valuesForItem(item)) {
+      collectSearchValueSuggestion(own, value);
     }
-    const result = filterBySearchExpression(
-      indexedItems,
-      candidate,
-      (entry) => entry.fields,
-    );
-    if (result.error) {
-      continue;
-    }
-    if (result.items.length > 0) {
-      matching.push(candidate);
-    } else {
-      nonMatching.push(candidate);
-    }
-    if (matching.length + nonMatching.length >= limit) {
-      break;
+    for (const term of own) {
+      const known = terms.get(term);
+      if (known) known.rows += 1;
+      else terms.set(term, { item, rows: 1 });
     }
   }
-  return matching.concat(nonMatching).slice(0, limit);
+  const isNamespaced = (term: string) => /^[^\s:]+:[^\s:/]\S*$/.test(term);
+  const ranked = [...terms].sort(
+    ([left, { rows: leftRows }], [right, { rows: rightRows }]) =>
+      Number(isNamespaced(right)) - Number(isNamespaced(left)) ||
+      rightRows - leftRows ||
+      left.localeCompare(right),
+  );
+  const fields = new Map<T, SearchFields>();
+  const fieldsOf = (item: T) => {
+    const known = fields.get(item) ?? fieldsForItem(item);
+    fields.set(item, known);
+    return known;
+  };
+  const matching: string[] = [];
+  const nonMatching: string[] = [];
+  for (const [term, { item }] of ranked) {
+    if (matching.length + nonMatching.length >= limit) break;
+    if (!isParseableSearchSuggestion(term)) continue;
+    const found = filterBySearchExpression([item], term, fieldsOf);
+    (found.items.length > 0 ? matching : nonMatching).push(term);
+  }
+  return matching.concat(nonMatching);
 }
 
 export function isParseableSearchSuggestion(value: string): boolean {

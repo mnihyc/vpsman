@@ -1,15 +1,28 @@
+/* Shown only when the console itself cannot load, so it stands on its own. */
+html {
+  background: #f3f4f1;
+}
+
+html[data-theme="dark"] {
+  background: #10120f;
+}
+
 .bootRecovery {
   box-sizing: border-box;
   visibility: hidden;
-  width: min(560px, calc(100% - 32px));
-  margin: 64px auto;
-  padding: 20px;
-  border: 1px solid #c9cdd4;
-  border-left: 4px solid #c83232;
-  border-radius: 4px;
+  width: min(480px, calc(100% - 32px));
+  margin: 18vh auto 0;
+  padding: 24px;
+  border-radius: 12px;
   background: #fff;
-  color: #1f2328;
+  color: #1a1c19;
   font: 14px/1.5 system-ui, sans-serif;
+  box-shadow: 0 8px 28px rgb(26 28 25 / 14%);
+}
+
+html[data-theme="dark"] .bootRecovery {
+  background: #1d201c;
+  color: #eceee8;
 }
 
 .bootRecovery[data-state="pending"] {
@@ -25,38 +38,35 @@
 }
 
 .bootRecovery h1 {
-  margin: 0 0 8px;
+  margin: 0 0 6px;
   font-size: 18px;
 }
 
 .bootRecovery p {
-  margin: 0 0 16px;
+  margin: 0 0 18px;
 }
 
 .bootRecovery a {
   display: inline-flex;
   align-items: center;
-  min-height: 36px;
-  padding: 7px 14px;
-  box-sizing: border-box;
-  border: 1px solid #0f62fe;
-  border-radius: 4px;
-  background: #0f62fe;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 7px;
+  background: #2f50e0;
   color: #fff;
-  font: inherit;
   font-weight: 600;
   text-decoration: none;
 }
 
 .bootRecovery a:focus-visible {
-  outline: 2px solid #0f62fe;
+  outline: 2px solid #2f50e0;
   outline-offset: 2px;
 }
 
 .bootRecovery details {
-  margin-top: 16px;
+  margin-top: 18px;
   overflow-wrap: anywhere;
-  color: #4b5563;
+  opacity: 0.8;
 }
 
 @keyframes revealBootRecovery {

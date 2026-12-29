@@ -3,7 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <script src="/theme.js"></script>
     <link rel="stylesheet" href="/src/boot-recovery.css" />
     <title>vpsman</title>
   </head>
@@ -16,11 +18,11 @@
       aria-live="assertive"
       data-state="pending"
     >
-      <h1>Console could not load</h1>
+      <h1>The console could not start</h1>
       <p id="boot-recovery-message">
-        Startup was interrupted. No operation was submitted.
+        Loading was interrupted. Nothing was sent.
       </p>
-      <a id="reload-console" href="./">Reload console</a>
+      <a id="reload-console" href="./">Reload</a>
       <details id="boot-error-details" hidden>
         <summary>Technical details</summary>
         <span id="boot-error"></span>

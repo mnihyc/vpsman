@@ -13,7 +13,7 @@ import {
   searchFieldsForSearchValues,
 } from "../src/components/searchSuggestions";
 import { scheduleEventExpressionValidationMessage } from "../src/eventExpression";
-import { selectorForTemplateScope } from "../src/panels/automation/RunbooksPanel";
+import { savedForExpression } from "../src/panels/run/savedCommand";
 
 function highlights(state: EditorState, field = expressionHighlighting) {
   const result: Array<{ text: string; className: string }> = [];
@@ -140,12 +140,12 @@ test("generated literal values quote comment markers instead of broadening a mat
   expect(suggestions).toContain("alpha");
 });
 
-test("runbook scope selectors keep comment-like scope values literal", () => {
+test("saved command scopes keep comment-like scope values literal", () => {
   for (const scope_kind of ["provider", "tag", "client"] as const) {
     const namespace = scope_kind === "client" ? "id" : scope_kind;
     for (const value of ["edge#note", "edge/*note*/", 'edge"#\\note']) {
       for (const scope_value of [value, `${namespace}:${value}`]) {
-        const selector = selectorForTemplateScope({ scope_kind, scope_value });
+        const selector = savedForExpression({ scope_kind, scope_value });
         const parsed = parseSearchExpression(selector);
         expect(parsed.error, selector).toBeNull();
         const fields = (literal: string) => ({
@@ -159,6 +159,6 @@ test("runbook scope selectors keep comment-like scope values literal", () => {
       }
     }
   }
-  expect(selectorForTemplateScope({ scope_kind: "global", scope_value: null })).toBe("");
-  expect(selectorForTemplateScope({ scope_kind: "tag", scope_value: "edge" })).toBe("tag:edge");
+  expect(savedForExpression({ scope_kind: "global", scope_value: null })).toBe("");
+  expect(savedForExpression({ scope_kind: "tag", scope_value: "edge" })).toBe("tag:edge");
 });

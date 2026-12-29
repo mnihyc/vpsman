@@ -23,6 +23,7 @@ import {
   termMatchTitle,
   tokenizeSearchExpression,
   type SearchFields,
+  VPS_RULE_SEARCH_UNAVAILABLE_MESSAGE,
 } from "../src/searchExpression";
 import type { AgentView, VpsRuleValueRecord } from "../src/types";
 import {
@@ -33,15 +34,14 @@ import {
 } from "../src/tagDisplay";
 import {
   normalizeVpsRuleValue,
-  providerProductLabel,
   tryNormalizeVpsRuleValue,
   VPS_RULE_KEYS,
 } from "../src/vpsRules";
-import { WEBHOOK_EXPRESSION_SUGGESTIONS } from "../src/webhookExpressionSuggestions";
 import { DEFAULT_WEBHOOK_BODY_TEMPLATE } from "../src/webhookTemplate";
 import {
   SCHEDULE_ALERT_EVENT_EXPRESSION_SUGGESTIONS,
   scheduleEventExpressionValidationMessage,
+  WEBHOOK_EXPRESSION_SUGGESTIONS,
 } from "../src/eventExpression";
 import {
   ALERT_EVENT_CATEGORIES,
@@ -175,19 +175,7 @@ test("shared VPS rule normalization fixture matches the frontend editor normaliz
   }
 });
 
-test("provider and product presentation keeps each optional identity explicit", () => {
-  expect(providerProductLabel("Northwind", "Storage-Box 4")).toBe(
-    "Northwind · Storage-Box 4",
-  );
-  expect(providerProductLabel("Northwind", null)).toBe("Northwind");
-  expect(providerProductLabel(null, "Storage-Box 4")).toBe(
-    "provider unset · Storage-Box 4",
-  );
-  expect(providerProductLabel(null, null)).toBe("");
-  expect(providerProductLabel(null, null, "provider unset")).toBe(
-    "provider unset",
-  );
-  expect(providerProductLabel("Same", "Same")).toBe("Same · Same");
+test("a product name keeps every character it was given", () => {
   expect(tryNormalizeVpsRuleValue("product.name", "A\ud800B")).toBeNull();
   expect(normalizeVpsRuleValue("product.name", "\ufeffBox\ufeff")).toBe(
     "\ufeffBox\ufeff",
@@ -237,13 +225,13 @@ test("missing VPS-rule evidence cannot silently evaluate as all or zero", () => 
     },
   });
   expect(() => agentsMatchingExpression([agent], "vps.rules:*")).toThrow(
-    "VPS rule data unavailable",
+    VPS_RULE_SEARCH_UNAVAILABLE_MESSAGE,
   );
 });
 
 test("VPS rule autocomplete progressively reveals scoped details only", () => {
   const category = vpsRulesCategorySuggestion();
-  expect(category).toMatchObject({ label: "VPS rules…", value: "vps.rules:" });
+  expect(category).toMatchObject({ label: "Traffic & billing…", value: "vps.rules:" });
   expect(
     buildAgentSelectorSuggestionValues([]).some((value) =>
       value.startsWith("vps.rules"),
@@ -271,7 +259,7 @@ test("VPS rule autocomplete progressively reveals scoped details only", () => {
   for (const key of VPS_RULE_KEYS) {
     expect(scoped.map((option) => option.value)).toContain(`vps.rules:${key}`);
   }
-  expect(scoped.map((option) => option.label)).toContain("Any configured rule");
+  expect(scoped.map((option) => option.label)).toContain("Any value");
   expect(
     buildVpsRuleCompletionSuggestions(
       "status:online vps.rules:",
@@ -341,7 +329,7 @@ test("VPS rule autocomplete ranks canonical observed values and withholds them w
     option.value.includes(" = "),
   );
   expect(equalityValues[0]?.value).toBe("vps.rules:traffic.quota.total = 4TB");
-  expect(equalityValues[0]?.detail).toContain("2 VPSs");
+  expect(equalityValues[0]?.detail).toContain("2 servers");
   expect(scoped.map((option) => option.value)).toContain(
     "vps.rules:traffic.quota.total >= 1TB",
   );
@@ -386,7 +374,7 @@ test("VPS rule autocomplete ranks canonical observed values and withholds them w
   expect(unavailable).toEqual([
     expect.objectContaining({
       disabled: true,
-      label: "VPS rule data unavailable",
+      label: VPS_RULE_SEARCH_UNAVAILABLE_MESSAGE,
     }),
   ]);
   expect(unavailable[0]?.value).not.toContain("traffic.quota.total");
@@ -570,8 +558,15 @@ test("webhook starter is comprehensive alert-first executable documentation", ()
   expect(DEFAULT_WEBHOOK_BODY_TEMPLATE).toContain(
     'Target IDs: {schedule.target_ids.join(", ")}',
   );
-  expect(DEFAULT_WEBHOOK_BODY_TEMPLATE).toContain(
-    "[if schedule.last_job_error]Error: {schedule.last_job_error}",
+  expect(DEFAULT_WEBHOOK_BODY_TEMPLATE).toContain("Error: {schedule.error}");
+  // The control plane refuses longer messages.
+  expect(
+    new TextEncoder().encode(DEFAULT_WEBHOOK_BODY_TEMPLATE).length,
+  ).toBeLessThanOrEqual(4_096);
+  // It also reads ".last" and the like as a helper wherever they stand, and
+  // then refuses the whole message.
+  expect(DEFAULT_WEBHOOK_BODY_TEMPLATE).not.toMatch(
+    /\.(count|first|last|length)[a-z_]/,
   );
   expect(DEFAULT_WEBHOOK_BODY_TEMPLATE).toContain(
     '[elseif event.kind = "job.status"]',
@@ -748,6 +743,25 @@ test("generic table autocomplete values keep parseable unmatched expressions bel
   expect(Math.min(...nonMatchingSuggestionIndexes)).toBeGreaterThan(
     suggestions.indexOf("alert.category:network"),
   );
+});
+
+test("generic table autocomplete reaches the last row and puts shared terms first", () => {
+  const rows = Array.from({ length: 400 }, (_, index) => [
+    `server-${index}.example.net`,
+    `agent-${index}`,
+    `role:${index < 398 ? "edge" : "archive"} country:${index % 2 ? "SG" : "DE"}`,
+  ]);
+  const suggestions = buildParseableSearchValueSuggestions(
+    rows,
+    (row) => row,
+    (row) => searchFieldsForSearchValues(row),
+  );
+  expect(suggestions.slice(0, 4)).toEqual([
+    "role:edge",
+    "country:DE",
+    "country:SG",
+    "role:archive",
+  ]);
 });
 
 test("generic table autocomplete computes each row's search fields once", () => {

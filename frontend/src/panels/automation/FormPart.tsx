@@ -1,0 +1,19 @@
+import { useId, type ReactNode } from "react";
+import "../../ui/pages/automation.css";
+
+/** One question of a longer form, with room before the next one. */
+export function FormPart({
+  children,
+  title,
+}: {
+  children: ReactNode;
+  title: string;
+}) {
+  const id = useId();
+  return (
+    <section aria-labelledby={id} className="autoFormPart">
+      <h3 id={id}>{title}</h3>
+      {children}
+    </section>
+  );
+}

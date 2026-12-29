@@ -54,8 +54,13 @@ Schedule: {schedule.name} ({schedule.id})
 Job: {job.id} · {job.type} · {job.status}
 Target count: {job.target_count}
 Target IDs: {job.target_ids.join(", ")}
-[if schedule.last_job_error]Error: {schedule.last_job_error}
-[endif]Matched VPSs: {matched_vps.map(vps.display_name).join(", ")}
+Matched VPSs: {matched_vps.map(vps.display_name).join(", ")}
+[elseif event.kind = "schedule.failed"]
+⚠️ SCHEDULE FAILED
+Event: {event.kind} · {event.id}
+Schedule: {schedule.name} ({schedule.id})
+Error: {schedule.error}
+Failures in a row: {schedule.failure_count}/{schedule.max_failures}
 [elseif event.kind = "job.status"]
 🛠️ JOB STATUS
 Event: {event.kind} · {event.id}

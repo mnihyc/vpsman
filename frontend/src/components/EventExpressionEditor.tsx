@@ -1,86 +1,85 @@
-import { useId, useRef, useState, type ReactNode } from "react";
+import { ChevronDown } from "lucide-react";
+import { useId, useRef, type ReactNode } from "react";
 import type { EditorView } from "codemirror";
-import { Maximize2, Minimize2 } from "lucide-react";
 import { parseSearchExpression } from "../searchExpression";
+import { searchProblem } from "../searchProblem";
+import { Button, Menu } from "../ui/controls";
+import { Disclosure } from "../ui/page";
 import { ExpressionCodeEditor } from "./ExpressionCodeEditor";
 
-/** Multiline event authoring; the existing expression grammar remains the owner. */
+/**
+ * A condition about events, written as text. "Insert" puts a known event or
+ * filter at the cursor and leaves the rest of the draft alone.
+ */
 export function EventExpressionEditor({
   ariaLabel,
-  value,
+  descriptions,
   onChange,
   suggestions,
-  descriptions,
   validationError,
+  value,
 }: {
   ariaLabel: string;
-  value: string;
+  descriptions: ReactNode;
   onChange: (value: string) => void;
   suggestions: readonly string[];
-  descriptions: ReactNode;
   validationError?: string | null;
+  value: string;
 }) {
   const viewRef = useRef<EditorView | null>(null);
-  const [expanded, setExpanded] = useState(false);
-  const [snippet, setSnippet] = useState("");
   const helpId = useId();
-  const error = validationError ?? parseSearchExpression(value).error;
+  const error =
+    validationError ?? searchProblem(parseSearchExpression(value).error);
 
-  function insertSnippet() {
+  function insert(snippet: string) {
     const view = viewRef.current;
-    if (!view || !snippet) return;
-    // Replace only the explicit selection; retain the rest of the operator's draft.
+    if (!view) return;
     view.dispatch(view.state.replaceSelection(snippet));
-    view.focus();
-    setSnippet("");
+    // The menu gives focus back to its button first.
+    window.setTimeout(() => view.focus());
   }
 
   return (
-    <div className={`eventExpressionEditor${expanded ? " expanded" : ""}`}>
-      <div className="eventExpressionToolbar">
-        <select
-          aria-label={`${ariaLabel} snippet`}
-          value={snippet}
-          onChange={(event) => setSnippet(event.target.value)}
-        >
-          <option value="">Insert event or filter…</option>
-          {suggestions.map((suggestion) => (
-            <option key={suggestion} value={suggestion}>{suggestion}</option>
-          ))}
-        </select>
-        <button
-          className="secondaryAction compactAction"
-          disabled={!snippet}
-          onClick={insertSnippet}
-          type="button"
-        >
-          Insert
-        </button>
-        <button
-          className="secondaryAction compactAction"
-          aria-expanded={expanded}
-          onClick={() => setExpanded(!expanded)}
-          type="button"
-        >
-          {expanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
-          {expanded ? "Compact" : "Expand"}
-        </button>
+    <div className="expressionEditor">
+      <div className="expressionEditorHead">
+        <span>{ariaLabel}</span>
+        <Menu
+          items={suggestions.map((suggestion) => ({
+            label: suggestion,
+            onSelect: () => insert(suggestion),
+          }))}
+          label="Insert event or filter"
+          trigger={
+            <Button iconRight={ChevronDown} size="sm" variant="quiet">
+              Insert
+            </Button>
+          }
+        />
       </div>
       <ExpressionCodeEditor
         ariaLabel={ariaLabel}
         describedBy={helpId}
         editorRef={viewRef}
+        invalid={Boolean(error)}
         onChange={onChange}
         value={value}
       />
-      <small className={error ? "status warn" : "mutedText"} id={helpId}>
-        {error ?? "Enter inserts a new line · && means AND · || means OR · # line comments · /* block comments */"}
-      </small>
-      <details className="eventExpressionDescriptions">
-        <summary>Descriptions</summary>
-        <p>Comments act as whitespace: <code># comment</code> runs to the end of the line; <code>/* comment */</code> can span lines and does not nest. Comment markers inside quoted values or regexes remain literal. An expression must contain a condition, not just comments.</p>
-        {descriptions}
-      </details>
+      <span
+        className={error ? "fieldError" : "fieldHint"}
+        id={helpId}
+        role={error ? "alert" : undefined}
+      >
+        {error ?? "&& means and, || means or, ! means not"}
+      </span>
+      <Disclosure label="How this works">
+        <div className="expressionEditorHelp">
+          {descriptions}
+          <p>
+            Text after <code>#</code> is a note for people, up to the end of the
+            line. <code>/* … */</code> can span lines.
+          </p>
+        </div>
+      </Disclosure>
     </div>
   );
 }

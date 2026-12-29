@@ -39,11 +39,14 @@ Target statuses are:
 
 ## Searching Job history
 
-Job history searches all retained executions on the server. The Home/CLI recent
-job list and retention policy are unchanged. Hover the search input for syntax
-help, or a dropdown suggestion for its field description. Invalid expressions
-turn the input red; the tooltip explains the error. The previous valid results
-remain explicitly labeled until the expression is corrected.
+The search box on **Jobs** covers all retained executions on the server. The
+Home/CLI recent job list and retention policy are unchanged. The tabs above it
+(**Running**, **Failed**, **Mine**, **Scheduled**, **In stages**) narrow the same
+search. Opened folders, parts of file transfers, checks and settings that were
+applied are hidden unless **Show background steps** is on or the search names them. Hover the
+search input for syntax help, or a dropdown suggestion for its field description.
+Invalid expressions turn the input red; the tooltip explains the error. The
+previous valid results remain explicitly labeled until the expression is corrected.
 
 Examples:
 

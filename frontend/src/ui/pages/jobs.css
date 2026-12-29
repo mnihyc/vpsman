@@ -1,0 +1,775 @@
+/* A job followed where it was started ---------------------------------------- */
+
+.jobOutcome {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--sunken);
+  font-size: var(--fs-sm);
+}
+
+.jobOutcomeLine {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 28px;
+}
+
+.jobOutcomeText {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.jobOutcomeText > strong {
+  margin-right: 6px;
+}
+
+.jobOutcomeReasons,
+.jobOutcome > p {
+  padding-left: 16px;
+}
+
+.jobOutcomeReasons {
+  display: grid;
+  gap: 2px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+/* What a queued job waits for */
+.jobHeld {
+  display: grid;
+  gap: 2px;
+}
+
+.outputEmpty .jobHeld,
+.outputEmpty > p {
+  margin-top: var(--s2);
+}
+
+.jobOutcome > .jobHeld {
+  padding-left: 16px;
+}
+
+/* Technical details of a request ----------------------------------------------- */
+
+.jobRequest {
+  display: grid;
+  gap: var(--s3);
+  min-width: 0;
+}
+
+.jobRequest > figure {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.jobRequest figcaption {
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+}
+
+/* Output of a command or a log ------------------------------------------------- */
+
+.outputViewer {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  font-size: var(--fs-sm);
+}
+
+.outputBar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  min-height: 38px;
+  padding: 0 var(--s2) 0 var(--s3);
+  border-bottom: 1px solid var(--line);
+}
+
+.outputBar > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.outputBar > span:first-child {
+  color: var(--ink-3);
+}
+
+.outputBar > .tabs {
+  align-self: stretch;
+  margin-left: calc(var(--s3) * -1);
+}
+
+.outputBar > .tabs > button {
+  height: 38px;
+}
+
+.outputViewer > .notice {
+  flex: none;
+  margin: var(--s2) var(--s3) 0;
+}
+
+.outputViewer > pre {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: var(--s3);
+  overflow: auto;
+  font-family: var(--font-code);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  tab-size: 4;
+}
+
+.outputViewer > pre[data-wrap] {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* A structured result in place of text */
+.jobData {
+  display: grid;
+  flex: 1;
+  align-content: start;
+  gap: var(--s5);
+  min-height: 0;
+  padding: var(--s4) var(--gutter);
+  overflow: auto;
+}
+
+.jobData section {
+  display: grid;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.jobDataAll {
+  display: grid;
+  gap: var(--s5);
+  padding-top: var(--s3);
+}
+
+.jobApplied li {
+  display: grid;
+  gap: 2px;
+  padding: 6px 0;
+}
+
+.jobApplied li > span:last-child {
+  max-width: 80ch;
+  padding-left: 15px;
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+}
+
+.jobData h3 {
+  font-size: var(--fs-md);
+}
+
+.jobData td {
+  max-width: 60ch;
+  padding-block: 5px;
+  overflow-wrap: anywhere;
+}
+
+.jobData code {
+  overflow-wrap: anywhere;
+}
+
+.outputEmpty {
+  padding: var(--s5) var(--s4);
+  color: var(--ink-3);
+  text-align: center;
+}
+
+/* Arguments, each in its own box ------------------------------------------------- */
+
+.jobArgs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.jobArgs > li {
+  max-width: 100%;
+  padding: 1px 7px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--sunken);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.jobArgs code {
+  padding: 0;
+  background: none;
+  white-space: pre-wrap;
+}
+
+.jobArgs i {
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+}
+
+/* Run ---------------------------------------------------------------------------- */
+
+.runPage {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.runColumns {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr) minmax(340px, 420px);
+  max-width: 1280px;
+}
+
+.runWhat,
+.runWhere {
+  display: grid;
+  align-content: start;
+  gap: var(--s4);
+  min-width: 0;
+  padding: var(--s5) var(--gutter);
+}
+
+.runWhere {
+  border-left: 1px solid var(--line);
+}
+
+.runKinds {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.runSaved {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+}
+
+.runSaved > svg {
+  width: 14px;
+  height: 14px;
+  color: var(--ink-3);
+}
+
+.runNote {
+  max-width: 68ch;
+  color: var(--ink-3);
+  font-size: var(--fs-sm);
+  text-wrap: pretty;
+}
+
+.runNote code {
+  color: var(--ink);
+}
+
+.runPicks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  font-size: var(--fs-sm);
+}
+
+.runHint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+}
+
+.textarea.runCommand,
+.textarea.runScript {
+  max-height: 60vh;
+  field-sizing: content;
+}
+
+.textarea.runCommand {
+  min-height: 60px;
+}
+
+.textarea.runScript {
+  min-height: 240px;
+}
+
+.runChecks {
+  display: grid;
+  justify-items: start;
+  gap: var(--s3);
+}
+
+.runOptions {
+  display: grid;
+  gap: var(--s4);
+}
+
+.runStageNumbers {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: var(--s3);
+}
+
+.runBar {
+  position: sticky;
+  bottom: 0;
+  z-index: var(--z-sticky);
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s3) var(--gutter);
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.runBar > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.runKeys {
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+}
+
+.runDetail,
+.runSaveForm {
+  display: grid;
+  gap: var(--s3);
+  min-width: 0;
+}
+
+.runSaveForm {
+  gap: var(--s4);
+}
+
+/* Saved commands ------------------------------------------------------------------- */
+
+.savedCommands {
+  display: grid;
+  align-content: start;
+  gap: var(--s3);
+}
+
+.savedCommands li {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  border-bottom: 1px solid var(--line);
+}
+
+.savedCommands li > button:first-child {
+  display: grid;
+  flex: 1;
+  gap: 3px;
+  min-width: 0;
+  padding: var(--s3) var(--s2);
+  border: 0;
+  border-radius: var(--r);
+  background: none;
+  color: var(--ink);
+  font-size: var(--fs-sm);
+  text-align: left;
+}
+
+.savedCommands li > button:first-child:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.savedCommands li > button > span {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+}
+
+.savedCommands li small {
+  color: var(--ink-3);
+}
+
+.savedCommands li code {
+  overflow: hidden;
+  color: var(--ink-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 960px) {
+  .runColumns {
+    align-content: start;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .runWhere {
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+
+  .runKeys {
+    display: none;
+  }
+}
+
+/* The list of jobs ------------------------------------------------------------------- */
+
+.jobCommand {
+  font-weight: var(--fw-medium);
+}
+
+.jobState > .muted {
+  margin-left: var(--s2);
+}
+
+.approval {
+  display: grid;
+  gap: var(--s4);
+}
+
+/* One job --------------------------------------------------------------------------- */
+
+.jobSummary {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--s3);
+}
+
+.jobNotices {
+  display: grid;
+  flex: none;
+  gap: var(--s2);
+  padding: var(--s3) var(--gutter);
+  border-bottom: 1px solid var(--line);
+}
+
+.jobPanes {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(300px, 420px) minmax(0, 1fr);
+  min-height: 0;
+}
+
+.jobPanesList {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-right: 1px solid var(--line);
+  overflow-y: auto;
+}
+
+.jobPanesList > .disclosure {
+  margin-top: auto;
+  padding: var(--s3) var(--gutter);
+  border-top: 1px solid var(--line);
+}
+
+.jobResultsHead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3) var(--s2) var(--gutter);
+  background: var(--surface);
+  font-size: var(--fs-sm);
+}
+
+.jobResultsList {
+  padding: 0 var(--s3) var(--s4);
+}
+
+.jobResultsList h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: var(--s3) var(--s2) 5px calc(var(--gutter) - var(--s3));
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+}
+
+.jobResultsList h3 > span:last-child {
+  color: var(--ink-3);
+  font-weight: var(--fw);
+  font-variant-numeric: tabular-nums;
+}
+
+.jobServerRow,
+.jobGroupRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--s3);
+  width: 100%;
+  min-height: 32px;
+  padding: 6px var(--s2) 6px calc(var(--gutter) - var(--s3) + 15px);
+  border: 0;
+  border-radius: var(--r);
+  background: none;
+  color: var(--ink);
+  font-size: var(--fs-sm);
+  text-align: left;
+}
+
+.jobServerRow:hover,
+.jobGroupRow:hover {
+  background: var(--hover);
+}
+
+.jobServerRow[aria-current] {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.jobServerRow[data-nested] {
+  padding-left: calc(var(--gutter) - var(--s3) + 35px);
+}
+
+.jobServerRow > span:first-child {
+  flex: none;
+  max-width: 70%;
+  overflow-wrap: anywhere;
+}
+
+.jobGroupRow > svg {
+  align-self: center;
+  width: 14px;
+  height: 14px;
+  margin-right: -6px;
+  color: var(--ink-3);
+  transition: transform var(--fast);
+}
+
+.jobGroupRow > svg[data-open] {
+  transform: rotate(90deg);
+}
+
+.jobGroupRow > strong {
+  flex: none;
+  font-weight: var(--fw-medium);
+}
+
+.jobRowText {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jobServerRow[aria-current] .jobRowText {
+  color: inherit;
+}
+
+.jobRowText code {
+  padding: 0;
+  background: none;
+  color: inherit;
+}
+
+.jobRowError {
+  display: -webkit-box;
+  flex: 1 0 100%;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.jobGroupRow > .jobRowError {
+  padding-left: calc(14px + var(--s3) - 6px);
+}
+
+.jobServerRow[aria-current] .jobRowError {
+  color: inherit;
+}
+
+.jobResultsMore {
+  margin: 4px 0 4px calc(var(--gutter) - var(--s3) + 15px);
+  padding: 5px 0;
+  border: 0;
+  background: none;
+  color: var(--accent-ink);
+  font-size: var(--fs-sm);
+}
+
+.jobResultsNone {
+  padding: var(--s4) var(--gutter);
+  color: var(--ink-3);
+  font-size: var(--fs-sm);
+}
+
+/* The result of one server */
+
+.jobResult {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.jobResult > header {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px var(--s3);
+  min-height: 48px;
+  padding: var(--s2) var(--s3) var(--s2) var(--gutter);
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-sm);
+}
+
+.jobResult > header > h2 {
+  font-size: var(--fs-md);
+}
+
+.jobResult > header > .muted {
+  flex: 1 1 0;
+  min-width: min(240px, 60%);
+}
+
+.jobResult > .notice {
+  flex: none;
+  margin: var(--s2) var(--gutter);
+}
+
+.jobResult > .outputViewer {
+  flex: 1;
+}
+
+.jobResult .outputBar {
+  padding-left: var(--gutter);
+}
+
+.jobResult .outputBar > .tabs {
+  margin-left: -10px;
+}
+
+.jobResult .outputViewer > pre {
+  padding-inline: var(--gutter);
+}
+
+.jobResult .outputViewer > .notice {
+  margin-inline: var(--gutter);
+}
+
+.jobResult > footer {
+  display: grid;
+  flex: none;
+  gap: var(--s1);
+  max-height: 45%;
+  padding: var(--s2) var(--gutter);
+  border-top: 1px solid var(--line);
+  overflow-y: auto;
+}
+
+.jobRaw {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Stages */
+
+.jobStages {
+  display: grid;
+  flex: none;
+  gap: var(--s3);
+  padding: var(--s3) var(--gutter);
+  border-bottom: 1px solid var(--line);
+  background: var(--sunken);
+  font-size: var(--fs-sm);
+}
+
+.jobStages > ol {
+  display: flex;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.jobStages > ol > li {
+  display: grid;
+  flex: 1 0 104px;
+  gap: 1px;
+  max-width: 220px;
+  padding-top: 7px;
+  border-top: 3px solid var(--line-strong);
+  color: var(--ink-3);
+}
+
+.jobStages > ol > li > strong {
+  font-weight: var(--fw-medium);
+}
+
+.jobStages > ol > li[data-state="done"] {
+  border-top-color: var(--ok);
+  color: var(--ink-2);
+}
+
+.jobStages > ol > li[data-state="current"] {
+  border-top-color: var(--accent);
+  color: var(--ink);
+}
+
+.jobStages > ol > li[data-failed] {
+  border-top-color: var(--bad);
+}
+
+.jobStages .serverNamesOpen {
+  justify-self: start;
+  color: inherit;
+  font-weight: var(--fw);
+}
+
+.jobStagesState {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+}
+
+.jobStagesState > span {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+/* On a phone the result is a sheet that is all output. */
+.jobResultSheet > .overlayBody {
+  display: flex;
+  padding: 0;
+}
+
+@media (max-width: 999px) {
+  .jobPanes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .jobPanesList {
+    border-right: 0;
+  }
+}

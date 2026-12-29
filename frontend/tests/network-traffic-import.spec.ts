@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { buildNetworkTrafficImportOperation } from "../src/panels/jobDispatchModel";
+import { buildNetworkTrafficImportOperation } from "../src/panels/run/runForm";
 
 test("vnStat import accepts retained history older than thirty-five days", () => {
   expect(
@@ -24,7 +24,7 @@ test("vnStat import retains interface, date, and past-time validation", () => {
     "Use interface names",
   );
   expect(() => buildNetworkTrafficImportOperation("eth0", "2024-08-02", 1_722_470_400)).toThrow(
-    "before the current UTC minute",
+    "The start must be in the past",
   );
 });
 

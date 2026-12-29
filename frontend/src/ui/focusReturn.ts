@@ -1,0 +1,64 @@
+/**
+ * Closing a dialog must put the keyboard back where it was, even when the
+ * control that opened it was a menu item that no longer exists. We remember
+ * the last few focused controls and return to the first one still usable.
+ */
+
+const TRAIL_LENGTH = 12;
+const trail: HTMLElement[] = [];
+
+function remember(element: HTMLElement) {
+  const known = trail.indexOf(element);
+  if (known >= 0) trail.splice(known, 1);
+  trail.unshift(element);
+  trail.length = Math.min(trail.length, TRAIL_LENGTH);
+}
+
+if (typeof document !== "undefined") {
+  document.addEventListener(
+    "focusin",
+    ({ target }) => {
+      if (target instanceof HTMLElement && target !== document.body) {
+        remember(target);
+      }
+    },
+    true,
+  );
+  // A menu button opened with the mouse leaves the focus to its menu, and
+  // Safari gives no button the focus on a click.
+  document.addEventListener(
+    "pointerdown",
+    ({ target }) => {
+      const pressed =
+        target instanceof Element &&
+        target.closest<HTMLElement>("button, a[href]");
+      if (pressed) remember(pressed);
+    },
+    true,
+  );
+}
+
+export function captureFocusTrail(): HTMLElement[] {
+  return [...trail];
+}
+
+export function returnFocus(candidates: HTMLElement[]): void {
+  for (const element of candidates) {
+    if (
+      !element.isConnected ||
+      element.getClientRects().length === 0 ||
+      // Inside a menu or dialog that is closing. A table row says "closed" as
+      // well, for its right-click menu, and its buttons are fine.
+      element.closest(
+        "[role=menu][data-state=closed], [role=dialog][data-state=closed]",
+      )
+    ) {
+      continue;
+    }
+    element.focus({ preventScroll: true });
+    if (document.activeElement === element) return;
+  }
+  document
+    .getElementById("console-main-content")
+    ?.focus({ preventScroll: true });
+}

@@ -18,14 +18,13 @@ env CI=1 \
   VPSMAN_FRONTEND_SMOKE_ROOT="$ROOT_DIR" \
   VPSMAN_FRONTEND_TEST_PORT="$frontend_test_port" \
   VPSMAN_SCREENSHOT_REVIEW_DIR="$review_dir" \
-  bash -ic 'cd "$VPSMAN_FRONTEND_SMOKE_ROOT/frontend" && npm run test:ui -- tests/console-screenshot-review.spec.ts'
+  bash -ic 'cd "$VPSMAN_FRONTEND_SMOKE_ROOT/frontend" && npm run test:ui -- tests/console-quality.spec.ts'
 
 screenshot_count="$(find "$review_dir" -type f -name '*.png' | wc -l)"
-manifest_count="$(find "$review_dir" -type f -name 'manifest-*.json' | wc -l)"
-if (( screenshot_count < 9 || manifest_count < 2 )); then
-  echo "frontend screenshot review failed: expected at least 9 screenshots and 2 manifests, got screenshots=$screenshot_count manifests=$manifest_count" >&2
+# Every view in light, dark and on a phone; the test itself fails on a view it could not judge.
+if (( screenshot_count < 200 )); then
+  echo "frontend screenshot review failed: expected every view three times, got $screenshot_count screenshots" >&2
   exit 1
 fi
 
-jq_payload="{\"frontend_screenshot_review\":\"ok\",\"screenshot_count\":$screenshot_count,\"manifest_count\":$manifest_count,\"artifact_dir\":\"$review_dir\"}"
-printf '%s\n' "$jq_payload"
+printf '{"frontend_screenshot_review":"ok","screenshot_count":%s,"artifact_dir":"%s"}\n' "$screenshot_count" "$review_dir"

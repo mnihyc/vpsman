@@ -1,0 +1,348 @@
+/* Composite inputs: selector search, server picker, numbered text, duration. */
+
+.searchExpressionInput {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  height: var(--ctl);
+  padding: 0 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  background: var(--surface);
+}
+
+.searchExpressionInput > svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--ink-3);
+}
+
+.searchExpressionInput:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.searchExpressionInput.invalid {
+  border-color: var(--bad);
+}
+
+.searchExpressionInput.invalid:focus-within {
+  box-shadow: 0 0 0 3px var(--bad-soft);
+}
+
+.searchExpressionInput.disabled {
+  background: var(--sunken);
+  color: var(--ink-3);
+}
+
+.searchExpressionBody {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.searchExpressionEditor {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--ink);
+  font-size: var(--fs-sm);
+  scrollbar-width: none;
+}
+
+.searchExpressionEditor::placeholder {
+  color: var(--ink-3);
+}
+
+/* While not editing, the text is shown as readable tokens over the input. */
+.searchExpressionInput.previewing.hasTokens:not(.multiline)
+  .searchExpressionEditor {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+}
+
+.searchExpressionPreview {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  overflow-x: auto;
+  font-size: var(--fs-sm);
+  white-space: pre;
+  pointer-events: none;
+  scrollbar-width: none;
+}
+
+.searchExpressionChip {
+  flex: none;
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  line-height: 21px;
+}
+
+.searchExpressionOperator {
+  flex: none;
+  padding: 0 5px;
+  color: var(--ink-3);
+}
+
+.searchExpressionComment {
+  flex: none;
+  color: var(--ink-3);
+  font-style: italic;
+}
+
+.searchExpressionInput.multiline {
+  align-items: flex-start;
+  height: auto;
+  padding-block: 7px;
+}
+
+.searchExpressionInput.multiline > svg {
+  margin-top: 3px;
+}
+
+.searchExpressionInput.multiline .searchExpressionEditor {
+  height: 66px;
+  overflow-y: auto;
+  font-family: var(--font-code);
+  line-height: 22px;
+  white-space: pre;
+  resize: vertical;
+}
+
+.searchExpressionMeta {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.searchExpressionMeta.errorText {
+  color: var(--bad-ink);
+}
+
+.searchExpressionAutocomplete,
+.vpsComboboxMenu {
+  position: fixed;
+  z-index: var(--z-popover);
+  display: grid;
+  align-content: start;
+  padding: 4px;
+  border-radius: 9px;
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* An open dialog switches pointer events off for everything around it. */
+  pointer-events: auto;
+}
+
+.searchExpressionAutocomplete[data-inline="true"] {
+  position: static;
+  max-height: 222px;
+  margin: 0 -8px;
+  padding: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.searchExpressionAutocomplete > button,
+.vpsComboboxMenu > button {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--ink);
+  font-size: var(--fs-sm);
+  text-align: left;
+}
+
+.searchExpressionAutocomplete > button > span,
+.vpsComboboxMenu > button > strong {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: var(--fw-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.searchExpressionAutocomplete > button > small,
+.vpsComboboxMenu > button > small {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.searchExpressionAutocomplete > button:hover,
+.searchExpressionAutocomplete > button[aria-selected="true"],
+.vpsComboboxMenu > button:hover,
+.vpsComboboxMenu > button[aria-selected="true"] {
+  background: var(--hover);
+}
+
+.searchExpressionAutocomplete > button:disabled {
+  color: var(--ink-3);
+}
+
+.vpsCombobox {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  height: var(--ctl);
+  padding: 0 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  background: var(--surface);
+}
+
+.vpsCombobox:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.vpsCombobox.disabled {
+  background: var(--sunken);
+}
+
+.vpsCombobox > svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--ink-3);
+}
+
+.vpsComboboxEditor {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--ink);
+  font-size: var(--fs-sm);
+}
+
+.vpsComboboxEmpty {
+  padding: 10px 8px;
+  color: var(--ink-3);
+  font-size: var(--fs-sm);
+}
+
+.durationInput > input {
+  width: 100%;
+  min-width: 48px;
+}
+
+.durationInput > select {
+  flex: none;
+  height: 100%;
+  margin-right: -4px;
+  padding: 0 4px;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+}
+
+/*
+ * Text with line numbers, for expressions and configuration. The component
+ * measures the gutter, lays it over the text area and indents the text by it.
+ */
+.numberedTextarea {
+  position: relative;
+  min-width: 0;
+  font-family: var(--font-code);
+  font-size: var(--fs-sm);
+  line-height: 20px;
+}
+
+.numberedTextarea > textarea {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  outline: 0;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  resize: vertical;
+}
+
+.numberedTextarea > textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.numberedTextarea > textarea[aria-invalid="true"] {
+  border-color: var(--bad);
+}
+
+.numberedTextareaGutter {
+  position: absolute;
+  width: calc(var(--textarea-line-digits) * 1ch + 16px);
+  overflow: hidden;
+  background: var(--sunken);
+  color: var(--ink-3);
+  pointer-events: none;
+  user-select: none;
+}
+
+/* A transparent copy of the text wraps like the original and sets the rows. */
+.numberedTextareaMirror {
+  position: absolute;
+  right: 8px;
+  color: transparent;
+}
+
+.numberedTextareaLine {
+  position: relative;
+}
+
+.numberedTextareaNumber {
+  position: absolute;
+  top: 0;
+  right: 0;
+  color: var(--ink-3);
+  text-align: right;
+  text-indent: 0;
+  white-space: pre;
+}

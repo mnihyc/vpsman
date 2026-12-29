@@ -1,14 +1,29 @@
-import React, { useEffect, useState } from "react";
-import ReactDOM from "react-dom/client";
-import "@xterm/xterm/css/xterm.css";
-import { App } from "./App";
-import { PublicMonitoringSharePage } from "./PublicMonitoringSharePage";
+import { StrictMode, Suspense, useEffect, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { ApiUnauthorizedError } from "./api";
+import { retryableLazy } from "./lazyImport";
 import { parsePublicShareRouteHash } from "./publicShareRoute";
-import { useValueTooltips } from "./useValueTooltips";
-import "./styles.css";
+import { applyAppearance } from "./ui/appearance";
+import "./ui/index.css";
 
-function RootRouter() {
-  useValueTooltips();
+applyAppearance();
+
+// Whatever was being read when the session ended stops with this error. The
+// sign-in page is the answer to it, so it is not a fault to report as well.
+window.addEventListener("unhandledrejection", (event) => {
+  if (event.reason instanceof ApiUnauthorizedError) event.preventDefault();
+});
+
+// Visitors of a shared page load that page, not the console.
+const loadConsole = async () => ({ default: (await import("./App")).App });
+const loadSharedPage = async () => ({
+  default: (await import("./PublicMonitoringSharePage"))
+    .PublicMonitoringSharePage,
+});
+const App = retryableLazy(loadConsole);
+const PublicMonitoringSharePage = retryableLazy(loadSharedPage);
+
+function Root() {
   const [shareRoute, setShareRoute] = useState(() =>
     parsePublicShareRouteHash(window.location.hash),
   );
@@ -22,18 +37,34 @@ function RootRouter() {
       window.removeEventListener("popstate", applyLocation);
     };
   }, []);
-  return shareRoute ? (
-    <PublicMonitoringSharePage
-      initialClientKey={shareRoute.clientKey}
-      key={`${shareRoute.shareId}:${shareRoute.secret}`}
-      secret={shareRoute.secret}
-      shareId={shareRoute.shareId}
-    />
-  ) : <App />;
+  return (
+    <Suspense fallback={null}>
+      {shareRoute ? (
+        <PublicMonitoringSharePage
+          initialClientKey={shareRoute.clientKey}
+          key={`${shareRoute.shareId}:${shareRoute.secret}`}
+          secret={shareRoute.secret}
+          shareId={shareRoute.shareId}
+        />
+      ) : (
+        <App />
+      )}
+    </Suspense>
+  );
 }
 
-ReactDOM.createRoot(document.getElementById("root")!).render(
-  <React.StrictMode>
-    <RootRouter />
-  </React.StrictMode>,
+/**
+ * The page this address shows is part of the start: boot-recovery.js waits for
+ * it and tries again when it cannot be loaded.
+ */
+export const started: Promise<unknown> = parsePublicShareRouteHash(
+  window.location.hash,
+)
+  ? loadSharedPage()
+  : loadConsole();
+
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
+    <Root />
+  </StrictMode>,
 );

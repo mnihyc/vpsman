@@ -61,21 +61,3 @@ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ
 VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW`.split(/\s+/),
 );
 
-export function CountryBadge({
-  country,
-  showFlag,
-}: {
-  country: string | null | undefined;
-  showFlag: boolean;
-}) {
-  const normalized = normalizeCountryCode(country);
-  if (!normalized) return <span className="countryBadge">unset</span>;
-  return (
-    <span className="countryBadge" title={normalized}>
-      {showFlag ? (
-        <CountryFlag country={normalized} decorative fallback="none" />
-      ) : null}
-      <span>{normalized}</span>
-    </span>
-  );
-}

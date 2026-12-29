@@ -38,16 +38,8 @@ export function useFleetViews(
   const [activeSavedViewId, setActiveSavedViewId] = useState<string | null>(
     storedState.activeSavedViewId ?? null,
   );
-  const [draftSavedViewName, setDraftSavedViewName] = useState("");
   const activeSavedView =
     savedViews.find((view) => view.id === activeSavedViewId) ?? null;
-  const draftSavedViewNameKey = normalizedSavedViewName(draftSavedViewName);
-  const draftSavedViewMatchesExisting = Boolean(
-    draftSavedViewNameKey &&
-    savedViews.some(
-      (view) => normalizedSavedViewName(view.name) === draftSavedViewNameKey,
-    ),
-  );
   const filteredAgents = useMemo(
     () => filterAgents(agents, fleetQuery, ruleSearchContext),
     [agents, fleetQuery, ruleSearchContext],
@@ -64,73 +56,45 @@ export function useFleetViews(
     }
   }
 
-  function saveFleetView() {
+  /** Saves the current filter. A name that already exists is replaced. */
+  function saveFleetView(name: string) {
     const now = new Date().toISOString();
     const query = fleetQuery.trim();
-    const name =
-      draftSavedViewName.trim() ||
-      defaultFleetViewName(query, savedViews.length);
-    const nameKey = normalizedSavedViewName(name);
-    const matchingNamedView = savedViews.find(
-      (view) => normalizedSavedViewName(view.name) === nameKey,
+    const existing = savedViews.find(
+      (view) => normalizedSavedViewName(view.name) === normalizedSavedViewName(name),
     );
-    const targetView = matchingNamedView ?? activeSavedView;
-    if (targetView) {
-      setSavedViews((views) =>
-        views
-          .map((view) =>
-            view.id === targetView.id
-              ? { ...view, name, query, updatedAt: now }
-              : view,
-          )
-          .sort((left, right) => left.name.localeCompare(right.name)),
-      );
-      setActiveSavedViewId(targetView.id);
-      setDraftSavedViewName(name);
-      return;
-    }
     const view: SavedFleetView = {
-      id: `view-${Date.now().toString(36)}`,
-      name,
+      createdAt: existing?.createdAt ?? now,
+      id: existing?.id ?? `view-${crypto.randomUUID()}`,
+      name: name.trim(),
       query,
-      createdAt: now,
       updatedAt: now,
     };
     setSavedViews((views) =>
-      [...views, view].sort((left, right) =>
-        left.name.localeCompare(right.name),
-      ),
+      sortByName([...views.filter((entry) => entry.id !== view.id), view]),
     );
     setActiveSavedViewId(view.id);
-    setDraftSavedViewName(name);
   }
 
   function applySavedFleetView(viewId: string) {
     const view = savedViews.find((candidate) => candidate.id === viewId);
-    if (!view) {
-      setActiveSavedViewId(null);
-      return;
-    }
+    if (!view) return;
     setFleetQueryState(view.query);
     setActiveSavedViewId(view.id);
-    setDraftSavedViewName(view.name);
   }
 
-  function deleteSavedFleetView() {
-    if (!activeSavedView) {
-      return;
-    }
-    setSavedViews((views) =>
-      views.filter((view) => view.id !== activeSavedView.id),
-    );
-    setActiveSavedViewId(null);
-    setDraftSavedViewName("");
+  /** Deletes a saved filter and returns the function that brings it back. */
+  function deleteSavedFleetView(viewId: string): () => void {
+    const view = savedViews.find((candidate) => candidate.id === viewId);
+    if (!view) return () => undefined;
+    setSavedViews((views) => views.filter((entry) => entry.id !== viewId));
+    if (activeSavedViewId === viewId) setActiveSavedViewId(null);
+    return () => setSavedViews((views) => sortByName([...views, view]));
   }
 
   function clearFleetView() {
     setFleetQueryState("");
     setActiveSavedViewId(null);
-    setDraftSavedViewName("");
   }
 
   return {
@@ -138,16 +102,17 @@ export function useFleetViews(
     activeSavedViewId,
     clearFleetView,
     deleteSavedFleetView,
-    draftSavedViewName,
-    draftSavedViewMatchesExisting,
     filteredAgents,
     fleetQuery,
     savedViews,
     saveFleetView,
-    setDraftSavedViewName,
     setFleetQuery,
     applySavedFleetView,
   };
+}
+
+function sortByName(views: SavedFleetView[]): SavedFleetView[] {
+  return [...views].sort((left, right) => left.name.localeCompare(right.name));
 }
 
 function normalizedSavedViewName(name: string): string {
@@ -159,19 +124,14 @@ function filterAgents(
   query: string,
   context: AgentSearchContext,
 ): AgentView[] {
+  // Without rule data the filter cannot be answered. Showing every server
+  // instead would let "select all" act on servers nobody asked for.
   if (/\bvps\.rules(?::|\b)/i.test(query) && !context.available) {
-    return agents;
+    return [];
   }
   return filterBySearchExpression(agents, query, (agent) =>
     agentSearchFields(agent, context),
   ).items;
-}
-
-function defaultFleetViewName(query: string, existingCount: number): string {
-  if (query) {
-    return query.length > 36 ? `${query.slice(0, 33)}...` : query;
-  }
-  return `Fleet view ${existingCount + 1}`;
 }
 
 function readFleetViewState(): StoredFleetViewState {

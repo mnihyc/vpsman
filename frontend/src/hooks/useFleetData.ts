@@ -2,7 +2,9 @@ import type { AuthSession } from "../authSession";
 import { useCallback, useRef, useState } from "react";
 import { apiGet, apiPost, apiPostPreview, isApiUnauthorized } from "../api";
 import { emptySummary } from "../constants";
+import { errorText } from "../errorText";
 import type { SnapshotSource } from "../homeSnapshot";
+import { sourceProblemText, type SourceProblem } from "../sourceProblems";
 import type {
   AlertConfigurationBulkRequest,
   AlertConfigurationBulkResponse,
@@ -30,7 +32,6 @@ import type {
   FleetAlertStateBulkResponse,
   FleetAlertStateRecord,
   FleetSummary,
-  PolicyAlertRecord,
   PolicyDryRunRequest,
   PolicyDryRunResponse,
   TagMutationResponse,
@@ -80,7 +81,27 @@ const FLEET_DETAIL_ERROR_SOURCE_ORDER = [
 ] as const;
 const FLEET_ALERT_EVENT_PAGE_LIMIT = 1_000;
 const FLEET_ALERT_EVENT_SYNC_ID_LIMIT = 5_000;
+const ONE_TIME_ALERTS_FULL = `This page holds at most ${FLEET_ALERT_EVENT_SYNC_ID_LIMIT.toLocaleString("en")} one-time alerts. The search still finds older ones.`;
+const UNREADABLE_ANSWER =
+  "The control plane sent an answer this console cannot read.";
 const FLEET_DELIVERY_LIST_LIMIT = 200;
+/** The lists of the snapshot as people call them. */
+const SOURCE_NAMES: Record<
+  FleetDetailErrorSource | FleetDetailListErrorSource,
+  string
+> = {
+  "VPS rules": "traffic and billing settings",
+  "current policy alerts": "alerts",
+  "fleet alert history": "past alerts",
+  "fleet alert policies": "alert rules",
+  "fleet alerts": "alerts",
+  "notification channels": "destinations",
+  "notification deliveries": "sent messages",
+  "policy alert history": "past alerts",
+  "traffic accounting": "traffic",
+  "webhook deliveries": "webhook log",
+  "webhook rules": "webhooks",
+};
 type FleetErrorSource = (typeof FLEET_ERROR_SOURCE_ORDER)[number];
 type FleetDetailListErrorSource =
   (typeof FLEET_DETAIL_LIST_ERROR_SOURCE_ORDER)[number];
@@ -107,7 +128,6 @@ type HomeFleetHydrationFence = {
 type FleetDetailProjectionFence = {
   alerts: number;
   alertPolicies: number;
-  policyEpisodes: number;
   vpsRules: number;
   notificationChannels: number;
   notificationDeliveries: number;
@@ -131,10 +151,6 @@ type FleetSnapshotRecord = {
   fleet_alert_policies?: FleetSnapshotSource<FleetAlertPolicyRecord[]>;
   vps_rule_values?: FleetSnapshotSource<VpsRuleValueRecord[]>;
   traffic_accounting?: FleetSnapshotSource<TrafficAccountingRecord[]>;
-  policy_alerts?: FleetSnapshotSource<PolicyAlertRecord[]>;
-  policy_alerts_truncated?: boolean;
-  current_policy_alerts?: FleetSnapshotSource<PolicyAlertRecord[]>;
-  current_policy_alerts_truncated?: boolean;
   fleet_alert_notification_channels?: FleetSnapshotSource<
     FleetAlertNotificationChannelRecord[]
   >;
@@ -154,7 +170,6 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
   const fleetTelemetryGeneration = useRef(0);
   const fleetAlertProjectionGeneration = useRef(0);
   const fleetAlertPolicyListGeneration = useRef(0);
-  const policyAlertEpisodeGeneration = useRef(0);
   const vpsRuleListGeneration = useRef(0);
   const fleetAlertNotificationChannelListGeneration = useRef(0);
   const fleetAlertNotificationDeliveryGeneration = useRef(0);
@@ -187,9 +202,9 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
     (queueTrailing?: boolean) => Promise<void>
   >(() => Promise.resolve());
   const deletedClientIds = useRef(new Set<string>());
-  const fleetSourceErrors = useRef<Partial<Record<FleetErrorSource, string>>>(
-    {},
-  );
+  const fleetSourceErrors = useRef<
+    Partial<Record<FleetErrorSource, SourceProblem[]>>
+  >({});
   const fleetDetailListErrors = useRef<
     Partial<Record<FleetDetailListErrorSource, string>>
   >({});
@@ -212,8 +227,6 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
   const [fleetAlertEventReviewCursor, setFleetAlertEventReviewCursor] =
     useState<string | null>(null);
   const [fleetAlertEventReviewHasMore, setFleetAlertEventReviewHasMore] =
-    useState(false);
-  const [fleetAlertEventReviewStarted, setFleetAlertEventReviewStarted] =
     useState(false);
   const [fleetAlertEventReviewLoading, setFleetAlertEventReviewLoading] =
     useState(false);
@@ -238,7 +251,6 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
   fleetAlertEventReviewItemsRef.current = fleetAlertEventReviewItems;
   fleetAlertEventReviewCursorRef.current = fleetAlertEventReviewCursor;
   fleetAlertEventReviewHasMoreRef.current = fleetAlertEventReviewHasMore;
-  fleetAlertEventReviewStartedRef.current = fleetAlertEventReviewStarted;
   const [fleetAlertEventSearchHasMore, setFleetAlertEventSearchHasMore] =
     useState(false);
   const [fleetAlertEventSearchQuery, setFleetAlertEventSearchQuery] =
@@ -258,13 +270,6 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
   const [trafficAccounting, setTrafficAccounting] = useState<
     TrafficAccountingRecord[]
   >([]);
-  const [policyAlerts, setPolicyAlerts] = useState<PolicyAlertRecord[]>([]);
-  const [policyAlertsTruncated, setPolicyAlertsTruncated] = useState(false);
-  const [currentPolicyAlerts, setCurrentPolicyAlerts] = useState<
-    PolicyAlertRecord[]
-  >([]);
-  const [currentPolicyAlertsTruncated, setCurrentPolicyAlertsTruncated] =
-    useState(false);
   const [fleetAlertNotificationChannels, setFleetAlertNotificationChannels] =
     useState<FleetAlertNotificationChannelRecord[]>([]);
   const [fleetAlertNotifications, setFleetAlertNotifications] = useState<
@@ -294,6 +299,8 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
   const [telemetryRollups, setTelemetryRollups] = useState<
     TelemetryRollupRecord[]
   >([]);
+  /** Metrics were read at least once, so an empty list means "none sent". */
+  const [fleetMetricsKnown, setFleetMetricsKnown] = useState(false);
   const [telemetryNetworkRates, setTelemetryNetworkRates] = useState<
     TelemetryNetworkRateRecord[]
   >([]);
@@ -312,29 +319,19 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
     fleetAlertHistoryEvidenceAvailable,
     setFleetAlertHistoryEvidenceAvailable,
   ] = useState(false);
-  const [policyAlertsEvidenceAvailable, setPolicyAlertsEvidenceAvailable] =
-    useState(false);
-  const [
-    currentPolicyAlertsEvidenceAvailable,
-    setCurrentPolicyAlertsEvidenceAvailable,
-  ] = useState(false);
-  const [configPolicyEvidenceAvailable, setConfigPolicyEvidenceAvailable] =
-    useState(false);
   const [vpsRuleEvidenceAvailable, setVpsRuleEvidenceAvailable] =
     useState(false);
 
   const publishFleetError = useCallback(
-    (source: FleetErrorSource, error: string | null) => {
-      if (error) {
-        fleetSourceErrors.current[source] = error;
-      } else {
-        delete fleetSourceErrors.current[source];
-      }
-      const errors = FLEET_ERROR_SOURCE_ORDER.flatMap((key) => {
-        const current = fleetSourceErrors.current[key];
-        return current ? [current] : [];
-      });
-      setApiError(errors.length > 0 ? errors.join("; ") : null);
+    (source: FleetErrorSource, problems: SourceProblem[]) => {
+      fleetSourceErrors.current[source] = problems;
+      setApiError(
+        sourceProblemText(
+          FLEET_ERROR_SOURCE_ORDER.flatMap(
+            (key) => fleetSourceErrors.current[key] ?? [],
+          ),
+        ),
+      );
     },
     [],
   );
@@ -346,13 +343,12 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
       } else {
         delete fleetDetailListErrors.current[source];
       }
-      const errors = FLEET_DETAIL_LIST_ERROR_SOURCE_ORDER.flatMap((key) => {
-        const current = fleetDetailListErrors.current[key];
-        return current ? [`${key}: ${current}`] : [];
-      });
       publishFleetError(
         "detail-list",
-        errors.length > 0 ? errors.join("; ") : null,
+        FLEET_DETAIL_LIST_ERROR_SOURCE_ORDER.flatMap((key) => {
+          const reason = fleetDetailListErrors.current[key];
+          return reason ? [{ reason, what: SOURCE_NAMES[key] }] : [];
+        }),
       );
     },
     [publishFleetError],
@@ -365,15 +361,12 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
       } else {
         delete fleetDetailErrors.current[source];
       }
-      const errors = FLEET_DETAIL_ERROR_SOURCE_ORDER.flatMap((key) => {
-        const current = fleetDetailErrors.current[key];
-        return current ? [`${key}: ${current}`] : [];
-      });
       publishFleetError(
         "detail",
-        errors.length > 0
-          ? `Some fleet detail sources are unavailable: ${errors.join("; ")}`
-          : null,
+        FLEET_DETAIL_ERROR_SOURCE_ORDER.flatMap((key) => {
+          const reason = fleetDetailErrors.current[key];
+          return reason ? [{ reason, what: SOURCE_NAMES[key] }] : [];
+        }),
       );
     },
     [publishFleetError],
@@ -385,15 +378,12 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
       const staleDeletedIds = nextAgents
         ? deletedIdsInAgentSnapshot(nextAgents, deletedClientIds.current)
         : [];
-      const coreError = snapshotSourceErrorSummary(
-        "Core fleet sources are unavailable",
-        [
-          ["fleet summary", snapshot.summary],
-          ["agents", snapshot.agents],
-        ],
-      );
+      const coreProblems = snapshotProblems([
+        ["servers", snapshot.agents],
+        ["totals", snapshot.summary],
+      ]);
       setFleetCoreEvidenceAvailable(
-        coreError === null && staleDeletedIds.length === 0,
+        coreProblems.length === 0 && staleDeletedIds.length === 0,
       );
       if (snapshot.summary.data && staleDeletedIds.length === 0) {
         setSummary(snapshot.summary.data);
@@ -404,8 +394,8 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
       publishFleetError(
         "core",
         staleDeletedIds.length > 0
-          ? staleFleetSnapshotMessage(staleDeletedIds)
-          : coreError,
+          ? nothingRead(staleFleetSnapshotMessage(staleDeletedIds))
+          : coreProblems,
       );
     },
     [publishFleetError],
@@ -414,6 +404,7 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
   const applyFleetTelemetrySnapshot = useCallback(
     (snapshot: FleetSnapshotRecord) => {
       if (snapshot.telemetry_rollups.data) {
+        setFleetMetricsKnown(true);
         setTelemetryRollups(
           withoutDeletedClients(
             snapshot.telemetry_rollups.data,
@@ -447,11 +438,11 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
       }
       publishFleetError(
         "telemetry",
-        snapshotSourceErrorSummary("Some live fleet sources are unavailable", [
-          ["telemetry rollups", snapshot.telemetry_rollups],
-          ["network rates", snapshot.telemetry_network_rates],
-          ["tunnel telemetry", snapshot.telemetry_tunnels],
-          ["uptime telemetry", snapshot.telemetry_uptimes],
+        snapshotProblems([
+          ["CPU, memory and disk", snapshot.telemetry_rollups],
+          ["network speed", snapshot.telemetry_network_rates],
+          ["tunnel metrics", snapshot.telemetry_tunnels],
+          ["uptime", snapshot.telemetry_uptimes],
         ]),
       );
     },
@@ -473,10 +464,6 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
       const trafficAccountingSource = requiredSnapshotSource(
         snapshot.traffic_accounting,
       );
-      const policyAlertsSource = requiredSnapshotSource(snapshot.policy_alerts);
-      const currentPolicyAlertsSource = requiredSnapshotSource(
-        snapshot.current_policy_alerts,
-      );
       const notificationChannelsSource = requiredSnapshotSource(
         snapshot.fleet_alert_notification_channels,
       );
@@ -492,8 +479,6 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
         fence.alerts === fleetAlertProjectionGeneration.current;
       const alertPoliciesAreCurrent =
         fence.alertPolicies === fleetAlertPolicyListGeneration.current;
-      const policyEpisodesAreCurrent =
-        fence.policyEpisodes === policyAlertEpisodeGeneration.current;
       const vpsRulesAreCurrent =
         fence.vpsRules === vpsRuleListGeneration.current;
       const notificationChannelsAreCurrent =
@@ -513,23 +498,8 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
           sourceAvailable(fleetAlertHistorySource),
         );
       }
-      if (policyEpisodesAreCurrent) {
-        setPolicyAlertsEvidenceAvailable(sourceAvailable(policyAlertsSource));
-        setCurrentPolicyAlertsEvidenceAvailable(
-          sourceAvailable(currentPolicyAlertsSource),
-        );
-      }
       if (vpsRulesAreCurrent) {
         setVpsRuleEvidenceAvailable(sourceAvailable(vpsRuleValuesSource));
-      }
-      if (alertPoliciesAreCurrent && vpsRulesAreCurrent) {
-        setConfigPolicyEvidenceAvailable(
-          [
-            fleetAlertPoliciesSource,
-            vpsRuleValuesSource,
-            trafficAccountingSource,
-          ].every(sourceAvailable),
-        );
       }
 
       if (alertsAreCurrent) {
@@ -580,23 +550,6 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
           ),
         );
       }
-      if (policyEpisodesAreCurrent) {
-        if (policyAlertsSource.data) {
-          setPolicyAlerts(policyAlertsSource.data);
-          setPolicyAlertsTruncated(snapshot.policy_alerts_truncated !== false);
-        }
-        if (currentPolicyAlertsSource.data) {
-          setCurrentPolicyAlerts(currentPolicyAlertsSource.data);
-          setCurrentPolicyAlertsTruncated(
-            snapshot.current_policy_alerts_truncated !== false,
-          );
-        } else {
-          // Missing or unavailable current evidence cannot retain stale episodes
-          // that may since have resolved.
-          setCurrentPolicyAlerts([]);
-          setCurrentPolicyAlertsTruncated(false);
-        }
-      }
       if (notificationChannelsAreCurrent) {
         if (notificationChannelsSource.data) {
           setFleetAlertNotificationChannels(notificationChannelsSource.data);
@@ -643,16 +596,6 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
         "traffic accounting",
         snapshotSourceFailure(trafficAccountingSource),
       );
-      if (policyEpisodesAreCurrent) {
-        publishFleetDetailError(
-          "policy alert history",
-          snapshotSourceFailure(policyAlertsSource),
-        );
-        publishFleetDetailError(
-          "current policy alerts",
-          snapshotSourceFailure(currentPolicyAlertsSource),
-        );
-      }
       if (alertsAreCurrent) {
         publishFleetDetailError(
           "fleet alerts",
@@ -695,15 +638,12 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
         const staleDeletedIds = nextAgents
           ? deletedIdsInAgentSnapshot(nextAgents, deletedClientIds.current)
           : [];
-        const coreError = snapshotSourceErrorSummary(
-          "Core fleet sources are unavailable",
-          [
-            ["fleet summary", snapshot.summary],
-            ["agents", snapshot.agents],
-          ],
-        );
+        const coreProblems = snapshotProblems([
+          ["servers", snapshot.agents],
+          ["totals", snapshot.summary],
+        ]);
         setFleetCoreEvidenceAvailable(
-          coreError === null && staleDeletedIds.length === 0,
+          coreProblems.length === 0 && staleDeletedIds.length === 0,
         );
         if (snapshot.summary.data && staleDeletedIds.length === 0) {
           setSummary(snapshot.summary.data);
@@ -714,13 +654,14 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
         publishFleetError(
           "core",
           staleDeletedIds.length > 0
-            ? staleFleetSnapshotMessage(staleDeletedIds)
-            : coreError,
+            ? nothingRead(staleFleetSnapshotMessage(staleDeletedIds))
+            : coreProblems,
         );
       }
 
       if (fence.telemetry === fleetTelemetryGeneration.current) {
         if (snapshot.telemetry_rollups.data) {
+          setFleetMetricsKnown(true);
           setTelemetryRollups(
             withoutDeletedClients(
               snapshot.telemetry_rollups.data,
@@ -738,13 +679,10 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
         }
         publishFleetError(
           "telemetry",
-          snapshotSourceErrorSummary(
-            "Some live fleet sources are unavailable",
-            [
-              ["telemetry rollups", snapshot.telemetry_rollups],
-              ["network rates", snapshot.telemetry_network_rates],
-            ],
-          ),
+          snapshotProblems([
+            ["CPU, memory and disk", snapshot.telemetry_rollups],
+            ["network speed", snapshot.telemetry_network_rates],
+          ]),
         );
       }
 
@@ -798,7 +736,6 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
           // request-start ordering without coupling unrelated projections.
           alerts: ++fleetAlertProjectionGeneration.current,
           alertPolicies: ++fleetAlertPolicyListGeneration.current,
-          policyEpisodes: ++policyAlertEpisodeGeneration.current,
           vpsRules: ++vpsRuleListGeneration.current,
           notificationChannels:
             ++fleetAlertNotificationChannelListGeneration.current,
@@ -855,10 +792,6 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
             setFleetAlertPolicies([]);
             setVpsRuleValues([]);
             setTrafficAccounting([]);
-            setPolicyAlerts([]);
-            setPolicyAlertsTruncated(false);
-            setCurrentPolicyAlerts([]);
-            setCurrentPolicyAlertsTruncated(false);
             setFleetAlertNotificationChannels([]);
             fleetAlertNotificationsRef.current = [];
             fleetAlertNotificationsTruncatedRef.current = false;
@@ -869,6 +802,7 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
             webhookRuleDeliveriesTruncatedRef.current = false;
             setWebhookRuleDeliveries([]);
             setWebhookRuleDeliveriesTruncated(false);
+            setFleetMetricsKnown(false);
             setTelemetryRollups([]);
             setTelemetryNetworkRates([]);
             setTelemetryTunnels([]);
@@ -876,26 +810,22 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
             setFleetCoreEvidenceAvailable(false);
             setFleetAlertsEvidenceAvailable(false);
             setFleetAlertHistoryEvidenceAvailable(false);
-            setPolicyAlertsEvidenceAvailable(false);
-            setCurrentPolicyAlertsEvidenceAvailable(false);
-            setConfigPolicyEvidenceAvailable(false);
             setVpsRuleEvidenceAvailable(false);
-            fleetSourceErrors.current = { core: "Operator login required" };
+            fleetSourceErrors.current = {
+              core: nothingRead("Operator login required"),
+            };
             fleetDetailErrors.current = {};
             fleetDetailListErrors.current = {};
             setApiError("Operator login required");
             return;
           }
-          const message =
-            error instanceof Error
-              ? error.message
-              : "Fleet refresh unavailable";
+          const message = errorText(error);
           if (coreIsCurrent) {
             setFleetCoreEvidenceAvailable(false);
-            publishFleetError("core", message);
+            publishFleetError("core", nothingRead(message));
           }
           if (telemetryIsCurrent) {
-            publishFleetError("telemetry", message);
+            publishFleetError("telemetry", nothingRead(message));
           }
           if (fullLoadIsCurrent) {
             if (detailFence.alerts === fleetAlertProjectionGeneration.current) {
@@ -906,18 +836,6 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
               publishFleetDetailError("fleet alerts", message);
               publishFleetDetailError("fleet alert history", message);
             }
-            if (
-              detailFence.policyEpisodes ===
-              policyAlertEpisodeGeneration.current
-            ) {
-              setPolicyAlertsEvidenceAvailable(false);
-              setCurrentPolicyAlertsEvidenceAvailable(false);
-              setCurrentPolicyAlerts([]);
-              setCurrentPolicyAlertsTruncated(false);
-              publishFleetDetailError("policy alert history", message);
-              publishFleetDetailError("current policy alerts", message);
-            }
-            setConfigPolicyEvidenceAvailable(false);
             if (detailFence.vpsRules === vpsRuleListGeneration.current) {
               setVpsRuleEvidenceAvailable(false);
             }
@@ -1036,28 +954,28 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
             onUnauthorized();
             setSummary(emptySummary);
             setAgents([]);
+            setFleetMetricsKnown(false);
             setTelemetryRollups([]);
             setTelemetryNetworkRates([]);
             setTelemetryTunnels([]);
             setTelemetryUptimes([]);
             setFleetCoreEvidenceAvailable(false);
             setFleetAlertsEvidenceAvailable(false);
-            fleetSourceErrors.current = { core: "Operator login required" };
+            fleetSourceErrors.current = {
+              core: nothingRead("Operator login required"),
+            };
             fleetDetailErrors.current = {};
             fleetDetailListErrors.current = {};
             setApiError("Operator login required");
             return;
           }
-          const message =
-            error instanceof Error
-              ? error.message
-              : "Live fleet telemetry unavailable";
+          const message = errorText(error);
           if (coreIsCurrent) {
             setFleetCoreEvidenceAvailable(false);
-            publishFleetError("core", message);
+            publishFleetError("core", nothingRead(message));
           }
           if (telemetryIsCurrent) {
-            publishFleetError("telemetry", message);
+            publishFleetError("telemetry", nothingRead(message));
           }
         }
       })();
@@ -1167,13 +1085,16 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
       setAgents(withoutDeletedAgents(nextAgents, deletedClientIds.current));
       if (staleDeletedIds.length > 0) {
         setFleetCoreEvidenceAvailable(false);
-        publishFleetError("core", staleFleetSnapshotMessage(staleDeletedIds));
+        publishFleetError(
+          "core",
+          nothingRead(staleFleetSnapshotMessage(staleDeletedIds)),
+        );
         void loadFleet(true);
         return;
       }
       setSummary(nextSummary);
       setFleetCoreEvidenceAvailable(true);
-      publishFleetError("core", null);
+      publishFleetError("core", []);
     },
     [apiToken, loadFleet, publishFleetError],
   );
@@ -1288,6 +1209,7 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
               outcome.error_code ??
               "The suspension change was rejected.")
             : null,
+        errorCode: outcome.error_code ?? null,
       }));
       if (apiTokenRef.current === apiToken) {
         const changedAgents = new Map(
@@ -1355,8 +1277,9 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
           outcome.status === "rejected"
             ? (outcome.error_message ??
               outcome.error_code ??
-              "The VPS deletion was rejected.")
+              "The deletion was rejected.")
             : null,
+        errorCode: outcome.error_code ?? null,
       }));
       const deletedIds = new Set(
         outcomes.flatMap((outcome) =>
@@ -1415,9 +1338,11 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
             left.name.localeCompare(right.name),
         );
       });
+      // The answer does not say which alerts the change closed or raised.
+      void loadFleet(true);
       return policy;
     },
-    [apiToken],
+    [apiToken, loadFleet],
   );
 
   const dryRunFleetAlertPolicy = useCallback(
@@ -1449,6 +1374,22 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
     [apiToken],
   );
 
+  const showCommittedVpsRules = useCallback(
+    (committed: VpsRulesDryRunResponse) => {
+      assertCommittedVpsRuleProjection(committed);
+      ++vpsRuleListGeneration.current;
+      setVpsRuleValues((current) =>
+        withoutDeletedClients(
+          applyCommittedVpsRuleProjection(current, committed),
+          deletedClientIds.current,
+        ),
+      );
+      // Counted traffic, live speed and alerts follow from these values.
+      void loadFleet(true);
+    },
+    [loadFleet],
+  );
+
   const bulkUpsertVpsRules = useCallback(
     async (request: VpsRulesBulkUpsertRequest) => {
       const preview = await (
@@ -1459,18 +1400,11 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
         request,
       );
       if (request.confirmed && apiTokenRef.current === apiToken) {
-        assertCommittedVpsRuleProjection(preview);
-        ++vpsRuleListGeneration.current;
-        setVpsRuleValues((current) =>
-          withoutDeletedClients(
-            applyCommittedVpsRuleProjection(current, preview),
-            deletedClientIds.current,
-          ),
-        );
+        showCommittedVpsRules(preview);
       }
       return preview;
     },
-    [apiToken],
+    [apiToken, showCommittedVpsRules],
   );
 
   const bulkUnsetVpsRules = useCallback(
@@ -1483,18 +1417,11 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
         request,
       );
       if (request.confirmed && apiTokenRef.current === apiToken) {
-        assertCommittedVpsRuleProjection(preview);
-        ++vpsRuleListGeneration.current;
-        setVpsRuleValues((current) =>
-          withoutDeletedClients(
-            applyCommittedVpsRuleProjection(current, preview),
-            deletedClientIds.current,
-          ),
-        );
+        showCommittedVpsRules(preview);
       }
       return preview;
     },
-    [apiToken],
+    [apiToken, showCommittedVpsRules],
   );
 
   const bulkMutateFleetAlertPolicies = useCallback(
@@ -1514,10 +1441,12 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
               left.name.localeCompare(right.name),
           ),
         );
+        // The answer does not say which alerts the change closed or raised.
+        void loadFleet(true);
       }
       return response;
     },
-    [apiToken],
+    [apiToken, loadFleet],
   );
 
   const invalidateFleetAlertEventReads = useCallback(() => {
@@ -1585,7 +1514,6 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
         return response;
       }
       ++fleetAlertProjectionGeneration.current;
-      ++policyAlertEpisodeGeneration.current;
       invalidateFleetAlertEventReads();
       const resolvedIds = new Set(response.alerts.map((alert) => alert.id));
       setFleetAlerts((current) =>
@@ -1605,12 +1533,6 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
         ...response.alerts,
         ...current.filter((stored) => !resolvedIds.has(stored.id)),
       ]);
-      setCurrentPolicyAlerts((current) =>
-        withoutResolvedPolicyAlertEpisodes(current, response.alerts),
-      );
-      setPolicyAlerts((current) =>
-        applyResolvedPolicyAlertHistory(current, response.alerts),
-      );
       return response;
     },
     [apiToken, invalidateFleetAlertEventReads],
@@ -1661,7 +1583,7 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
       if (knownAlertIds.length > FLEET_ALERT_EVENT_SYNC_ID_LIMIT) {
         setFleetAlertEventReviewVerified(false);
         setFleetAlertEventReviewError(
-          `Current occurrence synchronization supports ${FLEET_ALERT_EVENT_SYNC_ID_LIMIT.toLocaleString()} retained rows. Narrow the search before loading more.`,
+          `More than ${FLEET_ALERT_EVENT_SYNC_ID_LIMIT.toLocaleString("en")} are loaded, too many to check. Reload this page and use the search to find older ones.`,
         );
         return Promise.resolve();
       }
@@ -1703,7 +1625,7 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
           }
           if (reconciled.resetTail) {
             setFleetAlertEventReviewLimitNotice(
-              `New current occurrences exceeded the ${FLEET_ALERT_EVENT_SYNC_ID_LIMIT.toLocaleString()}-row explicit-review reconciliation bound. Older retained rows were replaced by the verified head so Load older can continue from a contiguous cursor; valid search remains exhaustive.`,
+              "Many new one-time alerts arrived, so older ones were unloaded. Load older brings them back, and the search still finds all of them.",
             );
           }
           fleetAlertEventSearchBaseCursorRef.current =
@@ -1717,7 +1639,6 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
           setFleetAlertEventSearchScannedCount(0);
           setFleetAlertEventSearchItems([]);
           fleetAlertEventSearchItemsRef.current = [];
-          setFleetAlertEventReviewStarted(true);
           fleetAlertEventReviewStartedRef.current = true;
           setFleetAlertEventReviewVerified(true);
         } catch (error) {
@@ -1730,7 +1651,7 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
             setFleetAlertEventReviewError(
               error instanceof Error
                 ? error.message
-                : "Current occurrences could not be synchronized.",
+                : UNREADABLE_ANSWER,
             );
           }
         }
@@ -1762,7 +1683,7 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
       FLEET_ALERT_EVENT_SYNC_ID_LIMIT
     ) {
       setFleetAlertEventReviewLimitNotice(
-        `Explicit occurrence review reached its ${FLEET_ALERT_EVENT_SYNC_ID_LIMIT.toLocaleString()}-row reconciliation bound. Narrow the view or use alert export before retaining more rows; valid search can still scan to an authoritative end.`,
+        ONE_TIME_ALERTS_FULL,
       );
       return Promise.resolve();
     }
@@ -1808,7 +1729,7 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
           page.has_more
         ) {
           setFleetAlertEventReviewLimitNotice(
-            `Explicit occurrence review reached its ${FLEET_ALERT_EVENT_SYNC_ID_LIMIT.toLocaleString()}-row reconciliation bound. Narrow the view or use alert export before retaining more rows; valid search can still scan to an authoritative end.`,
+            ONE_TIME_ALERTS_FULL,
           );
         }
         setFleetAlertEventReviewVerified(true);
@@ -1821,7 +1742,7 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
           setFleetAlertEventReviewError(
             error instanceof Error
               ? error.message
-              : "Older current occurrences could not be loaded.",
+              : UNREADABLE_ANSWER,
           );
         }
       }
@@ -1902,9 +1823,7 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
             matchIds.add(item.id);
           }
           if (invalidMatchSubset) {
-            throw new Error(
-              "Current occurrence search returned an invalid retained subset.",
-            );
+            throw new Error(UNREADABLE_ANSWER);
           }
           const nextItems = dedupeFleetAlertsById([
             ...fleetAlertEventSearchItemsRef.current,
@@ -1929,7 +1848,7 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
             setFleetAlertEventReviewError(
               error instanceof Error
                 ? error.message
-                : "Older current occurrences could not be searched.",
+                : UNREADABLE_ANSWER,
             );
           }
         }
@@ -2187,7 +2106,6 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
     fleetCoreGeneration.current += 1;
     fleetTelemetryGeneration.current += 1;
     fleetAlertProjectionGeneration.current += 1;
-    policyAlertEpisodeGeneration.current += 1;
     fleetAlertPolicyListGeneration.current += 1;
     vpsRuleListGeneration.current += 1;
     fleetAlertNotificationChannelListGeneration.current += 1;
@@ -2230,7 +2148,6 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
     setFleetAlertEventReviewItems([]);
     setFleetAlertEventReviewCursor(null);
     setFleetAlertEventReviewHasMore(false);
-    setFleetAlertEventReviewStarted(false);
     setFleetAlertEventReviewLoading(false);
     setFleetAlertEventReviewError(null);
     setFleetAlertEventReviewLimitNotice(null);
@@ -2242,16 +2159,13 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
     setFleetAlertPolicies([]);
     setVpsRuleValues([]);
     setTrafficAccounting([]);
-    setPolicyAlerts([]);
-    setPolicyAlertsTruncated(false);
-    setCurrentPolicyAlerts([]);
-    setCurrentPolicyAlertsTruncated(false);
     setFleetAlertNotificationChannels([]);
     setFleetAlertNotifications([]);
     setFleetAlertNotificationsTruncated(false);
     setWebhookRules([]);
     setWebhookRuleDeliveries([]);
     setWebhookRuleDeliveriesTruncated(false);
+    setFleetMetricsKnown(false);
     setTelemetryRollups([]);
     setTelemetryNetworkRates([]);
     setTelemetryTunnels([]);
@@ -2259,9 +2173,6 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
     setFleetCoreEvidenceAvailable(false);
     setFleetAlertsEvidenceAvailable(false);
     setFleetAlertHistoryEvidenceAvailable(false);
-    setPolicyAlertsEvidenceAvailable(false);
-    setCurrentPolicyAlertsEvidenceAvailable(false);
-    setConfigPolicyEvidenceAvailable(false);
     setVpsRuleEvidenceAvailable(false);
     setApiError(null);
   }, []);
@@ -2271,7 +2182,6 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
     apiError,
     beginHomeFleetHydration,
     clearFleet,
-    configPolicyEvidenceAvailable,
     vpsRuleEvidenceAvailable,
     fleetAlertsEvidenceAvailable,
     fleetAlerts,
@@ -2281,7 +2191,6 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
     fleetAlertHistoryEvidenceAvailable,
     fleetAlertEventReviewItems,
     fleetAlertEventReviewHasMore,
-    fleetAlertEventReviewStarted,
     fleetAlertEventReviewLoading,
     fleetAlertEventReviewError,
     fleetAlertEventReviewLimitNotice,
@@ -2294,12 +2203,6 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
     fleetAlertPolicies,
     vpsRuleValues,
     trafficAccounting,
-    policyAlerts,
-    policyAlertsTruncated,
-    policyAlertsEvidenceAvailable,
-    currentPolicyAlerts,
-    currentPolicyAlertsTruncated,
-    currentPolicyAlertsEvidenceAvailable,
     fleetAlertNotificationChannels,
     fleetAlertNotifications,
     fleetAlertNotificationsTruncated,
@@ -2315,6 +2218,7 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
     syncFleetAlertEvents,
     loadFleetTelemetry,
     fleetCoreEvidenceAvailable,
+    fleetMetricsKnown,
     mutateAgentSuspensions,
     reconcileAgentTagMutation,
     replaceFleetSnapshot,
@@ -2566,7 +2470,7 @@ function assertFleetAlertEventPage(
   requestedCursor: string | null,
 ): asserts value is FleetAlertEventPage {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error("Incident review returned an invalid page.");
+    throw new Error(UNREADABLE_ANSWER);
   }
   const page = value as Partial<FleetAlertEventPage>;
   if (
@@ -2577,7 +2481,7 @@ function assertFleetAlertEventPage(
     (!page.has_more && page.next_cursor !== null) ||
     (requestedCursor !== null && page.next_cursor === requestedCursor)
   ) {
-    throw new Error("Incident review returned inconsistent cursor state.");
+    throw new Error(UNREADABLE_ANSWER);
   }
   const ids = new Set<string>();
   for (const item of page.items) {
@@ -2591,9 +2495,7 @@ function assertFleetAlertEventPage(
       !item.lifecycle ||
       item.lifecycle.resolved_at !== null
     ) {
-      throw new Error(
-        "Incident review returned a duplicate, non-event, or resolved record.",
-      );
+      throw new Error(UNREADABLE_ANSWER);
     }
     ids.add(item.id);
   }
@@ -2604,16 +2506,12 @@ function assertFleetAlertEventSyncResponse(
   knownAlertIds: string[],
 ): asserts value is FleetAlertEventSyncResponse {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error(
-      "Current occurrence synchronization returned invalid data.",
-    );
+    throw new Error(UNREADABLE_ANSWER);
   }
   const response = value as Partial<FleetAlertEventSyncResponse>;
   assertFleetAlertEventPage(response.head, null);
   if (!Array.isArray(response.current_items)) {
-    throw new Error(
-      "Current occurrence synchronization returned invalid data.",
-    );
+    throw new Error(UNREADABLE_ANSWER);
   }
   const known = new Set(knownAlertIds);
   const returned = new Set<string>();
@@ -2628,9 +2526,7 @@ function assertFleetAlertEventSyncResponse(
       !item.lifecycle ||
       item.lifecycle.resolved_at !== null
     ) {
-      throw new Error(
-        "Current occurrence synchronization returned an unknown, duplicate, non-event, or resolved retained record.",
-      );
+      throw new Error(UNREADABLE_ANSWER);
     }
     returned.add(item.id);
   }
@@ -2642,58 +2538,6 @@ function dedupeFleetAlertsById(alerts: FleetAlertRecord[]): FleetAlertRecord[] {
     byId.set(alert.id, alert);
   }
   return Array.from(byId.values());
-}
-
-export function policyAlertEpisodeId(alertId: string): string | null {
-  const prefix = "policy-alert:";
-  if (!alertId.startsWith(prefix) || alertId.length === prefix.length) {
-    return null;
-  }
-  return alertId.slice(prefix.length);
-}
-
-function resolvedPolicyAlertsByEpisode(
-  alerts: FleetAlertRecord[],
-): Map<string, FleetAlertRecord> {
-  return new Map(
-    alerts.flatMap((alert) => {
-      const episodeId = policyAlertEpisodeId(alert.id);
-      return episodeId ? [[episodeId, alert] as const] : [];
-    }),
-  );
-}
-
-export function withoutResolvedPolicyAlertEpisodes(
-  current: PolicyAlertRecord[],
-  resolvedAlerts: FleetAlertRecord[],
-): PolicyAlertRecord[] {
-  const resolved = resolvedPolicyAlertsByEpisode(resolvedAlerts);
-  return resolved.size === 0
-    ? current
-    : current.filter((stored) => !resolved.has(stored.id));
-}
-
-export function applyResolvedPolicyAlertHistory(
-  current: PolicyAlertRecord[],
-  resolvedAlerts: FleetAlertRecord[],
-): PolicyAlertRecord[] {
-  const resolved = resolvedPolicyAlertsByEpisode(resolvedAlerts);
-  if (resolved.size === 0) {
-    return current;
-  }
-  return current.map((stored) => {
-    const alert = resolved.get(stored.id);
-    return alert
-      ? {
-          ...stored,
-          last_confirmed_at: alert.lifecycle.last_confirmed_at,
-          lifecycle_state: alert.lifecycle.state,
-          observed_at: alert.observed_at,
-          resolved_at: alert.lifecycle.resolved_at,
-          resolution_reason: alert.lifecycle.resolution_reason,
-        }
-      : stored;
-  });
 }
 
 function mergeBoundedDeliveries<T extends { created_at: string; id: string }>(
@@ -2771,16 +2615,19 @@ function latestFleetAlertStateById(
   return latest;
 }
 
-function snapshotSourceErrorSummary(
-  prefix: string,
+function snapshotProblems(
   sources: ReadonlyArray<readonly [string, FleetSnapshotSource<unknown>]>,
-): string | null {
-  const failures = sources.flatMap(([label, source]) =>
+): SourceProblem[] {
+  return sources.flatMap(([what, source]) =>
     sourceAvailable(source)
       ? []
-      : [`${label}${source.error ? `: ${source.error}` : ""}`],
+      : [{ reason: source.error ?? "Not part of the answer", what }],
   );
-  return failures.length > 0 ? `${prefix}: ${failures.join("; ")}` : null;
+}
+
+/** The whole request failed, so there is no need to name its lists. */
+function nothingRead(reason: string): SourceProblem[] {
+  return [{ reason, what: null }];
 }
 
 function withoutDeletedClients<T extends { client_id?: string | null }>(
@@ -2822,7 +2669,5 @@ function deletedIdsInAgentSnapshot(
 }
 
 function staleFleetSnapshotMessage(clientIds: string[]): string {
-  return `Ignored stale fleet data for permanently deleted VPS ${clientIds.join(
-    ", ",
-  )}; refreshing authoritative inventory`;
+  return `An older answer still listed deleted servers (${clientIds.join(", ")}). Reading again.`;
 }

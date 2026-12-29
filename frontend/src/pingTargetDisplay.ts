@@ -1,4 +1,17 @@
-import { dashboardChartColors } from "./colorPalette";
+/**
+ * The colors the control plane gives a target nobody chose a color for.
+ * They are part of its contract, so they stay as they are.
+ */
+export const DEFAULT_PING_COLORS = [
+  "#1a73e8",
+  "#188038",
+  "#f29900",
+  "#9334e6",
+  "#d93025",
+  "#129eaf",
+  "#5f6368",
+  "#8a4d00",
+] as const;
 
 export type PingTargetDisplayMetadata = {
   display_color?: string | null;
@@ -10,7 +23,7 @@ export function defaultPingTargetColor(targetId: string): string {
   for (let index = 0; index < targetId.length; index += 1) {
     hash = (hash * 31 + targetId.charCodeAt(index)) >>> 0;
   }
-  return dashboardChartColors[hash % dashboardChartColors.length];
+  return DEFAULT_PING_COLORS[hash % DEFAULT_PING_COLORS.length];
 }
 
 export function pingTargetColor(

@@ -88,8 +88,8 @@ agent capability checks share the same maximum.
 Tunnel endpoint allocation pools are under `[network]`. They are empty by
 default; set IPv4 and/or IPv6 pool CIDRs before using Generate endpoints or
 `tunnel-allocate` without explicit pool arguments.
-Admins can edit the same global pools in **System > Suite Config > Network**;
-Advanced TOML is not required.
+Admins can edit the same global pools in **Settings > Control plane** under
+**Agent updates and tunnels**; editing TOML is not required.
 
 The gateway `[gateway].api_url` is intentionally plain `http://` for the
 private compose network or another trusted private network. Expose TLS at the
@@ -118,8 +118,8 @@ successful first-start prints the generated
 persistent copy remains in `./config/secrets/operator-privilege.env`.
 
 After first start, open the browser console. An empty control plane shows
-**Create first operator** and signs in the initial admin after creation. Once an
-operator exists, the same unauthenticated page shows **Sign in**.
+**Create the first admin account** and signs that person in. Once an operator
+exists, the same unauthenticated page shows **Sign in**.
 
 `update.sh latest` updates the same three release payloads for an existing
 deployment. It validates authoritative `version.json` metadata and asset

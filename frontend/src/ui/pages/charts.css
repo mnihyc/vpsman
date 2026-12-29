@@ -1,0 +1,663 @@
+/*
+ * Charts. The data is the only loud thing: hairline grid, quiet labels, text
+ * in ink, and color only on the marks themselves.
+ */
+
+.chart {
+  --chart-h: 220px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.chart[data-size="sm"] {
+  --chart-h: 130px;
+}
+
+.chart[data-size="lg"] {
+  --chart-h: 360px;
+}
+
+.chart[data-size="fill"] {
+  flex: 1;
+  min-height: 0;
+}
+
+.chartHead {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s2);
+  margin-bottom: var(--s1);
+}
+
+.chartHead > .btn {
+  flex: none;
+  margin-left: auto;
+}
+
+.chartPlot,
+.chartEmpty,
+.chartTable {
+  height: var(--chart-h);
+}
+
+.chart[data-size="fill"] > .chartPlot,
+.chart[data-size="fill"] > .chartEmpty,
+.chart[data-size="fill"] > .chartTable {
+  flex: 1;
+  height: auto;
+  min-height: 220px;
+}
+
+.chartPlot {
+  position: relative;
+  border-radius: var(--r-sm);
+  outline-offset: 2px;
+  /* A finger reads sideways; the page still scrolls up and down. */
+  touch-action: pan-y;
+  transition: opacity var(--med);
+}
+
+.chart[data-busy="true"] > .chartPlot,
+.chart[data-busy="true"] > .chartTable {
+  opacity: 0.5;
+}
+
+/* Out of flow, so the canvas never props open the box it is measured by. */
+.chartCanvas {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.chartCanvas .u-over {
+  cursor: default;
+}
+
+.chartPlot[data-zoomable="true"] .u-over {
+  cursor: crosshair;
+}
+
+.chartCanvas .u-select {
+  border-radius: 0;
+  background: var(--accent);
+  opacity: 0.14;
+}
+
+.chartCanvas .u-hz .u-cursor-x {
+  border-right: 1px solid var(--line-strong);
+}
+
+.chartEmpty {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: var(--s2);
+  padding: var(--s4);
+  border-radius: var(--r);
+  background: var(--sunken);
+  color: var(--ink-3);
+  font-size: var(--fs-sm);
+  text-align: center;
+  text-wrap: balance;
+}
+
+.chartEmpty[role="status"] {
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+/* Legend -------------------------------------------------------------------- */
+
+.chartLegend {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  margin-left: -7px;
+}
+
+.chartLegendItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 26px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  text-align: left;
+}
+
+.chartLegendItem:hover,
+.chartLegendItem[data-highlight] {
+  background: var(--hover);
+}
+
+.chartLegendItem[aria-disabled="true"] {
+  cursor: default;
+}
+
+.chartLegendItem > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chartLegendItem > b {
+  color: var(--ink);
+  font-weight: var(--fw-medium);
+}
+
+.chartLegendItem[aria-pressed="false"] {
+  color: var(--ink-3);
+}
+
+.chartLegendItem[aria-pressed="false"] > span {
+  text-decoration: line-through;
+}
+
+.chartLegendItem[aria-pressed="false"] > b {
+  display: none;
+}
+
+/* A short stroke, like the line it names. */
+.chartLegendItem > i,
+.chartTooltipRow > i {
+  flex: none;
+  width: 12px;
+  height: 3px;
+  border-radius: 2px;
+}
+
+.chartLegendItem[aria-pressed="false"] > i {
+  opacity: 0.3;
+}
+
+@media (pointer: coarse), (max-width: 720px) {
+  .chartLegendItem {
+    min-height: 34px;
+  }
+}
+
+/* Reading ------------------------------------------------------------------- */
+
+.chartTooltip {
+  position: absolute;
+  top: 6px;
+  z-index: var(--z-popover);
+  display: grid;
+  gap: 3px;
+  width: max-content;
+  min-width: 140px;
+  max-width: min(320px, 72vw);
+  padding: 8px 10px;
+  border-radius: var(--r);
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+  font-size: var(--fs-xs);
+  pointer-events: none;
+}
+
+.chartTooltip[data-side="right"] {
+  margin-left: 14px;
+}
+
+.chartTooltip[data-side="left"] {
+  margin-left: -14px;
+  transform: translateX(-100%);
+}
+
+.chartTooltip[data-pinned="true"] {
+  outline: 1px solid var(--accent-line);
+}
+
+.chartTooltipHead {
+  margin-bottom: 2px;
+  color: var(--ink-3);
+}
+
+.chartTooltipRow {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-2);
+}
+
+.chartTooltipRow > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chartTooltipRow > b {
+  color: var(--ink);
+  font-weight: var(--fw-bold);
+}
+
+.chartTooltipRow[data-highlight] > span {
+  color: var(--ink);
+  font-weight: var(--fw-bold);
+}
+
+.chartTooltipMore {
+  color: var(--ink-3);
+}
+
+/* Table --------------------------------------------------------------------- */
+
+.chartTable {
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  font-size: var(--fs-sm);
+}
+
+.chartTable table {
+  width: 100%;
+}
+
+.chartTable th,
+.chartTable td {
+  height: 28px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--line);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.chartTable th:first-child {
+  position: sticky;
+  left: 0;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-weight: var(--fw);
+  text-align: left;
+}
+
+.chartTable thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+}
+
+.chartTable thead th:first-child {
+  z-index: 2;
+}
+
+.chartTable thead button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-weight: inherit;
+}
+
+.chartTable thead svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* A chart with a title, for pages that show several -------------------------- */
+
+.chartCard {
+  container: chartCard / inline-size;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.chartCardHead {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--s2);
+  min-height: 28px;
+  margin-bottom: 2px;
+}
+
+.chartCardHead:has(> .chartCardMenu:not(:empty)) {
+  padding-right: calc(var(--ctl-sm) + 2px);
+}
+
+/* The menu keeps its corner while a long legend wraps under the title. */
+.chartCardMenu {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+
+.chartCardMenu > .btn {
+  height: 28px;
+}
+
+/* A page of charts would otherwise be a page of question marks and dots. */
+@media (hover: hover) {
+  .chartCardHead .helpTip,
+  .chartCardMenu > .btn {
+    opacity: 0;
+    transition: opacity var(--fast);
+  }
+
+  .chartCard:hover .helpTip,
+  .chartCard:hover .chartCardMenu > .btn,
+  .chartCardHead .helpTip:focus-visible,
+  .chartCardMenu > .btn:focus-visible,
+  .chartCardMenu > .btn[data-state="open"] {
+    opacity: 1;
+  }
+}
+
+.chartCardHead > h3 {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: var(--fs-md);
+}
+
+.chartCardMeta {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chartReading {
+  margin-left: auto;
+  font-size: var(--fs-md);
+  font-weight: var(--fw-bold);
+}
+
+.chartReading > .chartLegend {
+  margin-right: -7px;
+  font-weight: var(--fw);
+}
+
+.chartReading:empty + :not(.chartCardMenu) {
+  margin-left: auto;
+}
+
+.chartCardMenu:empty,
+.chartReading:empty {
+  display: none;
+}
+
+/* The bucket width is also in every tooltip, so it is the first to go. */
+@container chartCard (max-width: 460px) {
+  .chartCardMeta {
+    display: none;
+  }
+}
+
+/* Sparkline ------------------------------------------------------------------- */
+
+.sparkline {
+  display: block;
+  overflow: visible;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.5px;
+}
+
+.sparkline[data-wide="true"] {
+  width: 100%;
+}
+
+/* Range picker ---------------------------------------------------------------- */
+
+.rangePicker {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.rangePopover {
+  display: grid;
+  gap: var(--s3);
+  width: 280px;
+}
+
+.rangePopover hr {
+  margin: 0 calc(-1 * var(--s4));
+}
+
+/* The names line up with the fields below them. */
+.rangeLong {
+  display: grid;
+  margin: calc(-1 * var(--s2)) -9px;
+}
+
+.rangeLong > .menuItem {
+  width: 100%;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+
+.rangeLong > .menuItem:hover,
+.rangeLong > .menuItem:focus-visible {
+  background: var(--hover);
+}
+
+.rangeForm {
+  display: grid;
+  gap: var(--s3);
+}
+
+.rangeZone {
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+}
+
+/* History of one server -------------------------------------------------------- */
+
+.hist {
+  container: hist / inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s4);
+  align-content: start;
+  min-width: 0;
+}
+
+/* Docks under the page header, whose height the console measures. */
+.histBar {
+  position: sticky;
+  top: var(--hist-top, 0px);
+  z-index: calc(var(--z-sticky) - 1);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  margin: calc(-1 * var(--s2)) 0;
+  padding: var(--s2) 0;
+  background: var(--surface);
+}
+
+.histNote {
+  flex: 1;
+  min-width: 0;
+  padding-left: var(--s1);
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+}
+
+/* Not enough room for all of it in one line: the range gets its own. */
+@container hist (max-width: 620px) {
+  .histBar > .rangePicker {
+    order: 1;
+  }
+}
+
+.histGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s5) var(--s6);
+}
+
+@container hist (min-width: 760px) {
+  .histGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .histGrid > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
+
+@container hist (min-width: 1500px) {
+  .histGrid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .histGrid > :last-child:nth-child(odd) {
+    grid-column: auto;
+  }
+
+  .histGrid > :last-child:nth-child(3n + 1) {
+    grid-column: 1 / -1;
+  }
+}
+
+.histInterfaces {
+  margin-top: var(--s1);
+}
+
+.histInterfaces table {
+  width: 100%;
+  font-size: var(--fs-sm);
+}
+
+.histInterfaces th,
+.histInterfaces td {
+  height: 28px;
+  padding: 0 8px 0 0;
+  border-bottom: 1px solid var(--line);
+  font-weight: var(--fw);
+  text-align: right;
+}
+
+.histInterfaces thead th {
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+}
+
+.histInterfaces th:first-child {
+  text-align: left;
+}
+
+.histPing {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s5) var(--s6);
+  align-items: start;
+}
+
+.histPingCharts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s5);
+  min-width: 0;
+}
+
+@container hist (min-width: 960px) {
+  .histPing {
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 380px);
+  }
+}
+
+@container hist (max-width: 959px) {
+  .histTargets {
+    order: -1;
+  }
+}
+
+.histTargets {
+  display: grid;
+  font-size: var(--fs-sm);
+}
+
+.histTargetHead,
+.histTarget {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 72px 60px;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  border-bottom: 1px solid var(--line);
+}
+
+.histTargetHead {
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+}
+
+.histTargetHead > :not(:first-child),
+.histTarget > .num {
+  text-align: right;
+}
+
+.histTarget {
+  grid-template-columns: auto 12px minmax(0, 1fr) 72px 60px;
+  cursor: pointer;
+}
+
+.histTarget:hover {
+  background: var(--sunken);
+}
+
+.histTarget > i {
+  width: 12px;
+  height: 3px;
+  border-radius: 2px;
+}
+
+.histTarget[data-hidden="true"] {
+  color: var(--ink-3);
+}
+
+.histTarget[data-hidden="true"] > i {
+  opacity: 0.3;
+}
+
+.histTargetName {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 6px;
+  min-width: 0;
+}
+
+.histTargetName > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.histTargetName > svg {
+  width: 13px;
+  height: 13px;
+  color: var(--ink-3);
+}

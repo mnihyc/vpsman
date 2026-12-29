@@ -1,0 +1,899 @@
+/* Shell -------------------------------------------------------------------- */
+
+.app {
+  display: grid;
+  grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+  height: 100dvh;
+  overflow: hidden;
+}
+
+.app[data-sidebar="rail"] {
+  --sidebar-w: 60px;
+}
+
+.skipLink {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: var(--z-toast);
+  padding: 8px 12px;
+  border-radius: var(--r);
+  background: var(--accent);
+  color: var(--on-accent);
+  transform: translateY(-200%);
+}
+
+.skipLink:focus {
+  transform: none;
+}
+
+.sidebar {
+  position: relative;
+  z-index: var(--z-sidebar);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 10px 10px 8px;
+  background: var(--bg);
+  border-right: 1px solid var(--line);
+}
+
+.sidebarHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  margin-bottom: 8px;
+  padding-left: 7px;
+}
+
+.brand {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  color: var(--ink);
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-bold);
+  letter-spacing: -0.01em;
+}
+
+.brand:hover {
+  text-decoration: none;
+}
+
+.brand img {
+  width: 24px;
+  height: 24px;
+}
+
+.sideSearch,
+.sideScope {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: var(--ctl);
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface);
+  color: var(--ink-3);
+  font-size: var(--fs-sm);
+  text-align: left;
+}
+
+.sideSearch:hover,
+.sideScope:hover {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+.sideSearch > svg,
+.sideScope > svg {
+  width: 15px;
+  height: 15px;
+}
+
+.sideScope > small {
+  flex: none;
+  color: inherit;
+  font-size: var(--fs-xs);
+}
+
+.sideSearch > span,
+.sideScope > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sideScopeRow {
+  display: flex;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.sideScopeRow[data-active="true"] .sideScope {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.sideNav {
+  flex: 1;
+  min-height: 0;
+  margin: 10px -10px 0;
+  padding: 2px 10px 10px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.navGroup + .navGroup {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+.navGroupLabel {
+  display: block;
+  padding: 4px 8px 3px;
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+}
+
+.navLink {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  padding: 0 8px;
+  border-radius: var(--r);
+  color: var(--ink-2);
+  font-size: var(--fs-md);
+  text-decoration: none;
+}
+
+.navLink > svg {
+  width: 17px;
+  height: 17px;
+  color: var(--ink-3);
+}
+
+.navLink > span:first-of-type {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.navLink:hover {
+  background: var(--press);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.navLink[aria-current] {
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: var(--fw-bold);
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 1px 2px rgb(0 0 0 / 5%);
+}
+
+.navLink[aria-current] > svg {
+  color: var(--accent-ink);
+}
+
+.navCount {
+  flex: none;
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: var(--r-full);
+  background: var(--off-soft);
+  color: var(--off-ink);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-bold);
+  line-height: 19px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.navCount[data-tone="bad"] {
+  background: var(--bad-fill);
+  color: #fff;
+}
+
+.navCount[data-tone="warn"] {
+  background: var(--warn-soft);
+  color: var(--warn-ink);
+}
+
+.navCount[data-tone="info"] {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.sideFoot {
+  display: grid;
+  gap: 2px;
+  margin: 0 -10px;
+  padding: 8px 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.sideFootButton {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 34px;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: var(--r);
+  background: none;
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+  text-align: left;
+}
+
+.sideFootButton:hover {
+  background: var(--press);
+  color: var(--ink);
+}
+
+.sideFootButton > svg {
+  width: 16px;
+  height: 16px;
+  color: var(--ink-3);
+}
+
+.sideFootButton[data-tone="ok"] > svg {
+  color: var(--ok);
+}
+
+.sideFootButton[data-tone="warn"] > svg {
+  color: var(--warn);
+}
+
+.sideFootButton > span {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.sideFootButton > span > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sideFootAction {
+  flex: none !important;
+  color: var(--accent-ink);
+  font-size: var(--fs-xs);
+}
+
+.avatar {
+  display: grid;
+  flex: none !important;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-bold);
+}
+
+/* Rail: icons only. Labels stay available to assistive tech and tooltips. */
+.app[data-sidebar="rail"] .sidebarHead {
+  flex-direction: column;
+  height: auto;
+  padding: 0;
+}
+
+.app[data-sidebar="rail"] .brand > span,
+.app[data-sidebar="rail"] .sideSearch > span,
+.app[data-sidebar="rail"] .sideSearch > .kbd,
+.app[data-sidebar="rail"] .sideScope > span,
+.app[data-sidebar="rail"] .sideScope > small,
+.app[data-sidebar="rail"] .sideScopeRow > .btn,
+.app[data-sidebar="rail"] .navLink > span,
+.app[data-sidebar="rail"] .navGroupLabel,
+.app[data-sidebar="rail"] .sideFootButton > span:not(.avatar) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.app[data-sidebar="rail"] .brand {
+  flex: none;
+}
+
+.app[data-sidebar="rail"] .sideSearch,
+.app[data-sidebar="rail"] .sideScope,
+.app[data-sidebar="rail"] .navLink,
+.app[data-sidebar="rail"] .sideFootButton {
+  position: relative;
+  justify-content: center;
+  padding-inline: 0;
+}
+
+.app[data-sidebar="rail"] .navLink > .navCount {
+  position: absolute;
+  top: 3px;
+  right: 5px;
+  width: 8px;
+  min-width: 8px;
+  height: 8px;
+  padding: 0;
+  clip-path: none;
+  color: transparent;
+}
+
+/* Page ---------------------------------------------------------------------- */
+
+.main {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-top: 120px;
+}
+
+.main:focus {
+  outline: none;
+}
+
+.pageHead {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  flex: none;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+
+.pageHeadTop {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  min-height: 56px;
+  padding: 10px var(--gutter);
+}
+
+.pageTitle {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  min-width: 0;
+}
+
+.pageTitle > h1 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  font-size: var(--fs-xl);
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.pageParent {
+  color: var(--ink-3);
+  font-weight: var(--fw);
+  white-space: nowrap;
+}
+
+.pageParent::after {
+  margin-left: 8px;
+  color: var(--line-strong);
+  content: "/";
+}
+
+.pageSummary {
+  min-width: 0;
+  color: var(--ink-3);
+  font-size: var(--fs-sm);
+}
+
+.pageSummary:empty,
+.pageActions:empty,
+.pageObjectTabs:empty {
+  display: none;
+}
+
+.pageActions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s2);
+}
+
+.pageHead > .tabs,
+.pageObjectTabs > .tabs {
+  padding-inline: calc(var(--gutter) - 10px);
+  margin-top: -6px;
+}
+
+.pageBody {
+  flex: 1;
+  min-width: 0;
+}
+
+.pageNotice {
+  padding: var(--s3) var(--gutter) 0;
+}
+
+/* Tools that scroll inside themselves get the height under the header. */
+.main:has(> .pageBody > .pageFill) {
+  overflow: hidden;
+}
+
+.pageBody:has(> .pageFill) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.pageFill {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* A section is separated by space and one hairline, never by another box. */
+.section {
+  min-width: 0;
+  padding: var(--s5) var(--gutter);
+}
+
+.section + .section,
+.section + .dataTable,
+.dataTable + .section {
+  border-top: 1px solid var(--line);
+}
+
+.section[data-flush="true"] {
+  padding-inline: 0;
+  padding-bottom: 0;
+}
+
+.section[data-flush="true"] > .sectionHead {
+  padding-inline: var(--gutter);
+}
+
+/* Limits the content, not the section, so the line above it spans the page. */
+.section[data-reading="true"] {
+  padding-right: max(var(--gutter), calc(100% - 860px));
+}
+
+.sectionHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px var(--s3);
+  margin-bottom: var(--s3);
+}
+
+.sectionHead > div:first-child {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: min(240px, 100%);
+}
+
+.sectionHead h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-lg);
+}
+
+.sectionHead h3 {
+  font-size: var(--fs-md);
+}
+
+.sectionHead p {
+  color: var(--ink-3);
+  font-size: var(--fs-sm);
+  max-width: 72ch;
+  text-wrap: pretty;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+  padding: var(--s3) var(--gutter);
+}
+
+.toolbar > [data-grow] {
+  flex: 1 1 240px;
+  min-width: 0;
+  max-width: 460px;
+}
+
+/* Controls take their natural width in a row; only [data-grow] stretches. */
+.toolbar > .select,
+.toolbar > .input,
+.toolbar > .inputShell {
+  width: auto;
+}
+
+.toolbarSpacer {
+  flex: 1;
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  gap: var(--s5);
+  align-items: start;
+}
+
+.columns[data-layout="main-side"] {
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 360px);
+}
+
+/* A panel is a card, for places where items really are separate objects. */
+.panel {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+}
+
+.panel > .sectionHead {
+  margin: 0;
+  padding: var(--s3) var(--s4);
+}
+
+.panelBody {
+  padding: 0 var(--s4) var(--s4);
+}
+
+.split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 420px);
+  min-height: 0;
+  height: 100%;
+}
+
+.split > * {
+  min-width: 0;
+  min-height: 0;
+}
+
+.split > :last-child {
+  border-left: 1px solid var(--line);
+  overflow-y: auto;
+}
+
+/* Rows that are links or buttons: feeds, queues, short lists. */
+.listRows {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.listRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: var(--row);
+  padding: 6px 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  color: var(--ink);
+  font-size: var(--fs-sm);
+  text-align: left;
+  text-decoration: none;
+}
+
+.listRow:last-child {
+  border-bottom: 0;
+}
+
+.listRowMain {
+  display: grid;
+  flex: 1;
+  gap: 1px;
+  min-width: 0;
+}
+
+.listRowMain > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.listRowMain small {
+  color: var(--ink-3);
+}
+
+.listRowMeta {
+  flex: none;
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+}
+
+a.listRow:hover,
+button.listRow:hover {
+  text-decoration: none;
+}
+
+a.listRow:hover strong,
+button.listRow:hover strong {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* Guided flows. The number is the step, so it is worth showing. */
+.steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin-bottom: var(--s4);
+  font-size: var(--fs-sm);
+}
+
+.steps > li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ink-3);
+}
+
+.steps > li > b {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--off-soft);
+  color: var(--off-ink);
+  font-size: var(--fs-xs);
+}
+
+.steps > li[data-state="current"] {
+  color: var(--ink);
+  font-weight: var(--fw-bold);
+}
+
+.steps > li[data-state="current"] > b {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.steps > li[data-state="done"] > b {
+  background: var(--ok-soft);
+  color: var(--ok-ink);
+}
+
+/* Appears only while there is something to save. */
+.saveBar {
+  position: sticky;
+  bottom: 0;
+  z-index: var(--z-sticky);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s3) var(--gutter);
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: 0 -8px 24px rgb(0 0 0 / 6%);
+  font-size: var(--fs-sm);
+  animation: pop var(--med) var(--ease);
+}
+
+.saveBar > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+@media (max-width: 860px) {
+  .saveBar > :first-child:not(:empty) {
+    flex-basis: 100%;
+  }
+
+  .saveBar > :first-child:empty {
+    display: none;
+  }
+
+  /* They share the width, and wrap rather than cut their words. */
+  .saveBar > .btn {
+    flex: 1 0 auto;
+  }
+}
+
+.disclosure > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  color: var(--accent-ink);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  cursor: pointer;
+  list-style: none;
+}
+
+.disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.disclosure > summary > svg {
+  width: 15px;
+  height: 15px;
+  transition: transform var(--fast);
+}
+
+.disclosure[open] > summary > svg {
+  transform: rotate(90deg);
+}
+
+.disclosure > div {
+  padding-top: var(--s3);
+}
+
+/* Phone and small tablet ----------------------------------------------------- */
+
+.mobileBar,
+.mobileTabs {
+  display: none;
+}
+
+@media (max-width: 1100px) {
+  .columns[data-layout="main-side"],
+  .split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .split > :last-child {
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+}
+
+@media (max-width: 860px) {
+  .app,
+  .app[data-sidebar] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+
+  .app > .sidebar {
+    display: none;
+  }
+
+  .mobileTabs {
+    display: grid;
+    grid-auto-columns: 1fr;
+    grid-auto-flow: column;
+    padding-bottom: env(safe-area-inset-bottom, 0);
+    border-top: 1px solid var(--line);
+    background: var(--surface);
+  }
+
+  .mobileTabs > a,
+  .mobileTabs > button {
+    position: relative;
+    display: grid;
+    justify-items: center;
+    gap: 2px;
+    padding: 7px 2px 6px;
+    border: 0;
+    background: none;
+    color: var(--ink-3);
+    font-size: 11px;
+    text-decoration: none;
+  }
+
+  .mobileTabs svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  .mobileTabs > [aria-current] {
+    color: var(--accent-ink);
+    font-weight: var(--fw-bold);
+  }
+
+  .mobileTabs .navCount {
+    position: absolute;
+    top: 3px;
+    left: calc(50% + 5px);
+    min-width: 17px;
+    line-height: 16px;
+  }
+
+  .sheet.mobileMenu {
+    inset: 0 auto 0 0;
+    width: min(320px, 88vw);
+  }
+
+  .mobileMenu > .overlayHead {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    z-index: calc(var(--z-sidebar) + 1);
+    padding: 0;
+    border: 0;
+  }
+
+  .mobileMenu > .overlayBody {
+    grid-row: 1 / -1;
+    padding: 0;
+  }
+
+  .mobileMenu .sidebar {
+    min-height: 100%;
+    border: 0;
+  }
+
+  /* The title scrolls away with the page; only the tabs stay in reach. */
+  .pageHead {
+    display: contents;
+  }
+
+  .pageHeadTop {
+    flex: none;
+    flex-wrap: wrap;
+    min-height: 52px;
+    gap: var(--s2) var(--s3);
+  }
+
+  .pageTitle {
+    flex: 1 1 auto;
+  }
+
+  .pageActions {
+    flex: 0 1 auto;
+    justify-content: flex-start;
+  }
+
+  .pageHead > .tabs,
+  .pageObjectTabs {
+    position: sticky;
+    top: 0;
+    z-index: var(--z-sticky);
+    flex: none;
+    margin-top: 0;
+    border-bottom: 1px solid var(--line);
+    background: var(--surface);
+  }
+
+  .pageHead:not(:has(.tabs)) > .pageHeadTop {
+    border-bottom: 1px solid var(--line);
+  }
+
+  .main {
+    scroll-padding-top: 110px;
+  }
+}

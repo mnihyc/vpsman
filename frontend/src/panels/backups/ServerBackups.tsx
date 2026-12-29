@@ -1,0 +1,264 @@
+import { useMemo, useState } from "react";
+import { contentsText, type BackupRow } from "../../backups/backupRows";
+import { scopeFromRecord } from "../../backups/backupScope";
+import type { ServerProtection } from "../../backups/protection";
+import {
+  ConsoleDataGrid,
+  type ConsoleDataGridColumn,
+} from "../../components/ConsoleDataGrid";
+import { useConsole } from "../../console/ConsoleContext";
+import {
+  RouteLink,
+  useNavigation,
+  useServers,
+} from "../../console/navigation";
+import { useBackupRows } from "../../hooks/useBackupRows";
+import { useServerProtection } from "../../hooks/useServerBackups";
+import { describeCron } from "../../schedules/cadence";
+import { selectorExpressionForClientIds } from "../../searchExpression";
+import { formatByteCount } from "../../telemetryMetrics";
+import type { BackupPolicyRecord } from "../../types";
+import { Button } from "../../ui/controls";
+import { Empty, Status, Time } from "../../ui/display";
+import "../../ui/pages/automation.css";
+import "../../ui/pages/backups.css";
+import { timestampMillis } from "../../utils";
+import { LoadProblem } from "../../components/LoadProblem";
+import { BackupSheet, StartedBy } from "./BackupSheet";
+import { PlanEditor } from "./PlanEditor";
+import { useBackUpNow } from "./useBackUpNow";
+
+/**
+ * Backups of one server: whether it is protected, by which plans, and every
+ * backup it has. Used on the server's page and in the list of all servers.
+ */
+export function ServerBackups({ clientId }: { clientId: string }) {
+  const { dashboard, permissions } = useConsole();
+  const { go } = useNavigation();
+  const { byId } = useServers();
+  const { plansError, protection, records } = useServerProtection(clientId);
+  const rows = useBackupRows(records.backups, records.artifacts);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [planning, setPlanning] = useState(false);
+  const backUp = useBackUpNow();
+  const itself = useMemo(
+    () => selectorExpressionForClientIds([clientId]),
+    [clientId],
+  );
+  const newest = protection?.lastGood ?? null;
+  const running = rows.some((row) => row.state.code === "running");
+  const gone = !byId.has(clientId) && "This server no longer exists";
+
+  return (
+    <div className="bakServer">
+      <div className="bakServerHead">
+        <div className="autoStatus">
+          {protection && (
+            <>
+              <Status tone={protection.tone}>
+                <strong>{protection.label}</strong>
+              </Status>
+              <p>
+                <ProtectionText protection={protection} running={running} />
+              </p>
+            </>
+          )}
+        </div>
+        <div className="btnRow">
+          {newest && (
+            <Button
+              onClick={() => go("Backups", "restore", { item: newest.id })}
+            >
+              Restore the newest
+            </Button>
+          )}
+          {protection && protection.plans.length === 0 && (
+            <Button
+              disabledReason={
+                permissions.manageBackupPlans
+                  ? gone
+                  : "Your account may not change backup plans"
+              }
+              onClick={() => setPlanning(true)}
+            >
+              New plan
+            </Button>
+          )}
+          <Button
+            disabledReason={
+              permissions.runJobs ? gone : "Your account may not run jobs"
+            }
+            onClick={() => backUp.open({ servers: itself })}
+            variant="primary"
+          >
+            Back up now
+          </Button>
+        </div>
+      </div>
+      {backUp.outcome}
+      <LoadProblem
+        available={false}
+        error={plansError}
+        onRetry={dashboard.loadBackupPolicies}
+        what="backup plans"
+      />
+      {protection && protection.plans.length > 0 && (
+        <Plans plans={protection.plans} />
+      )}
+      <LoadProblem
+        available={records.known}
+        error={records.error}
+        onRetry={records.reload}
+        what="backups of this server"
+      >
+        <ConsoleDataGrid
+          columns={COLUMNS}
+          defaultPageSize={25}
+          defaultSorting={[{ desc: true, id: "made" }]}
+          empty={
+            <Empty compact title="No backups yet">
+              {protection && protection.plans.length > 0
+                ? "The first one is made at the next run of its plan."
+                : "Back it up now, or include it in a plan."}
+            </Empty>
+          }
+          getRowId={(row) => row.id}
+          itemLabel="backups"
+          loading={!records.known}
+          onOpenRow={(row) => setOpenId(row.id)}
+          rows={rows}
+          rowsTruncated={records.truncated}
+          searchable={rows.length > 10}
+          storageKey="vpsman.grid.backups.server"
+          title="Backups of this server"
+        />
+      </LoadProblem>
+      <BackupSheet
+        loading={false}
+        onClose={() => setOpenId(null)}
+        onRunAgain={(backup) =>
+          backUp.open({ scope: scopeFromRecord(backup), servers: itself })
+        }
+        open={openId !== null}
+        row={rows.find((row) => row.id === openId) ?? null}
+      />
+      {backUp.sheet}
+      {planning && (
+        <PlanEditor onClose={() => setPlanning(false)} servers={itself} />
+      )}
+    </div>
+  );
+}
+
+/** Why the state is what it is, and what happens next. */
+function ProtectionText({
+  protection: { code, lastAttempt, lastGood, plans },
+  running,
+}: {
+  protection: ServerProtection;
+  running: boolean;
+}) {
+  if (running) return <>A backup is being made right now.</>;
+  if (lastGood) {
+    return (
+      <>
+        Newest good backup <Time value={lastGood.created_at} />.
+        {code === "last_failed" && lastAttempt && (
+          <>
+            {" "}
+            The last attempt <Time value={lastAttempt.created_at} /> failed.
+          </>
+        )}
+        {code === "late" &&
+          (plans.length > 0
+            ? " Its plan should have made a newer one."
+            : " No active plan includes this server.")}
+      </>
+    );
+  }
+  switch (code) {
+    case "no_good_backup":
+      return <>No backup of this server can be restored.</>;
+    case "unconfirmed":
+      return lastAttempt ? (
+        <>The first backup has not been stored yet.</>
+      ) : (
+        <>Its plan has not run yet.</>
+      );
+    case "unknown":
+      return <>None of its newest 1000 backups can be restored.</>;
+    default:
+      return <>No plan includes this server, and nobody has backed it up.</>;
+  }
+}
+
+function Plans({ plans }: { plans: readonly BackupPolicyRecord[] }) {
+  return (
+    <ul aria-label="Plans" className="bakPlans">
+      {plans.map((plan) => (
+        <li key={plan.schedule_id}>
+          <RouteLink item={plan.schedule_id} subpage="policies" view="Backups">
+            {plan.name}
+          </RouteLink>{" "}
+          <span className="muted">
+            {describeCron(plan.cron_expr)}, next <Time value={plan.next_run_at} />
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const COLUMNS: ConsoleDataGridColumn<BackupRow>[] = [
+  {
+    cell: (row) => <Time value={row.createdAt} />,
+    header: "Made",
+    id: "made",
+    sortValue: (row) => timestampMillis(row.createdAt),
+    width: "fit",
+  },
+  {
+    cell: ({ state }) => (
+      <Status detail={state.detail} pulse={state.pulse} tone={state.tone}>
+        {state.label}
+      </Status>
+    ),
+    header: "State",
+    id: "state",
+    mobileState: true,
+    sortValue: ({ state }) => state.label,
+    width: "fit",
+  },
+  {
+    align: "end",
+    cell: ({ file }) =>
+      file ? (
+        formatByteCount(file.size_bytes)
+      ) : (
+        <span className="muted">–</span>
+      ),
+    header: "Size",
+    id: "size",
+    sortValue: ({ file }) => file?.size_bytes ?? -1,
+    width: "fit",
+  },
+  {
+    cell: ({ backup }) =>
+      backup ? <StartedBy backup={backup} /> : <span className="muted">–</span>,
+    header: "Started by",
+    id: "origin",
+    sortValue: ({ backup }) => backup?.source_schedule_id ?? "",
+    width: "fit",
+  },
+  {
+    cell: ({ backup }) =>
+      backup ? contentsText(backup) : <span className="muted">Not known</span>,
+    header: "Contents",
+    hideBelow: 620,
+    id: "contents",
+    minSize: 100,
+    searchValue: ({ backup }) => backup?.paths.join(" ") ?? "",
+    size: 200,
+    width: "grow",
+  },
+];

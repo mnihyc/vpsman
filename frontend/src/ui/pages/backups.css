@@ -1,0 +1,130 @@
+/* Backups: protection per server, plans, history, restore. Classes start with
+   "bak". Forms, sheets and status lines share the "auto" classes, because a
+   backup plan is a schedule. */
+
+/* What to back up ------------------------------------------------------------ */
+
+.bakScope,
+.bakPresets {
+  display: grid;
+  gap: var(--s3);
+}
+
+.bakScope {
+  gap: var(--s4);
+}
+
+.bakPresets {
+  justify-items: start;
+}
+
+.bakPaths {
+  display: grid;
+  gap: 2px;
+}
+
+.bakPaths code {
+  overflow-wrap: anywhere;
+}
+
+.bakFile {
+  max-width: 100%;
+  font-size: var(--fs-sm);
+}
+
+/* One server -------------------------------------------------------------------- */
+
+.bakServer {
+  display: grid;
+  gap: var(--s4);
+}
+
+.bakServerHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+
+/* The sheet or the page around it has the margins already. */
+.bakServer > .pageNotice {
+  padding: 0;
+}
+
+/* In a sheet the table runs from edge to edge, as it does on a server's page. */
+.sheet .bakServer > .dataTable {
+  margin-inline: calc(-1 * var(--s5));
+}
+
+@media (max-width: 720px) {
+  .sheet .bakServer > .dataTable {
+    margin-inline: calc(-1 * var(--s4));
+  }
+}
+
+.bakPlans {
+  display: grid;
+  gap: 4px;
+  font-size: var(--fs-sm);
+}
+
+/* Restore --------------------------------------------------------------------------- */
+
+.bakTarget {
+  display: grid;
+  gap: var(--s3);
+}
+
+.bakTarget > .segmented {
+  justify-self: start;
+  max-width: 100%;
+}
+
+.bakSteps {
+  display: grid;
+  border-block: 1px solid var(--line);
+}
+
+.bakSteps > li {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  gap: var(--s2);
+  align-items: baseline;
+  padding-block: var(--s3);
+}
+
+.bakSteps > li + li {
+  border-top: 1px solid var(--line);
+}
+
+.bakSteps > li > div {
+  display: grid;
+  gap: 2px;
+}
+
+.bakSteps > li > div > div {
+  color: var(--ink-3);
+  font-size: var(--fs-sm);
+}
+
+.bakSteps > li[data-tone] > div > div {
+  color: var(--ink-2);
+}
+
+.bakProgress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+}
+
+.bakProgress > .meter {
+  width: 120px;
+}
+
+.bakResult {
+  display: grid;
+  gap: var(--s2);
+  justify-items: start;
+}

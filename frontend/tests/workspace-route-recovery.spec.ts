@@ -1,9 +1,9 @@
 import { expect, test } from "@playwright/test";
 import { installConsoleApiMock } from "./support/consoleLayoutFixtures";
-import { activate, waitForConsoleShell } from "./support/consoleNavigation";
+import { waitForConsoleShell } from "./support/consoleNavigation";
 
 test.beforeEach(async ({ page }) => {
-  await installConsoleApiMock(page);
+  await installConsoleApiMock(page, { storedAuthSession: true });
 });
 
 test("console shell recovers from two interrupted entry-module loads", async ({
@@ -27,7 +27,7 @@ test("console shell recovers from two interrupted entry-module loads", async ({
   await page.goto("/");
   await waitForConsoleShell(page);
 
-  await expect(page.locator(".shell")).toBeVisible();
+  await expect(page.locator(".app")).toBeVisible();
   expect(mainModuleRequests).toBe(3);
 });
 
@@ -53,17 +53,16 @@ test("console startup presents recovery after its bounded retries", async ({
 
   const recovery = page.getByRole("alert");
   await expect(
-    recovery.getByRole("heading", { name: "Console could not load" }),
+    recovery.getByRole("heading", { name: "The console could not start" }),
   ).toBeVisible({ timeout: 10_000 });
-  await expect(recovery).toContainText(
-    "Startup was interrupted after two automatic retries",
-  );
-  await expect(recovery).toContainText("No operation was submitted");
+  await expect(recovery).toContainText("two automatic retries");
+  await expect(recovery).toContainText("Nothing was sent");
   expect(mainModuleRequests).toBe(3);
 
   await waitForConsoleShell(page);
   await expect(recovery).toHaveCount(0);
-  await expect(page).toHaveURL(/#\/system\/preferences$/);
+  // The former address of the preferences opens the page that has them now.
+  await expect(page).toHaveURL(/#\/settings$/);
   expect(mainModuleRequests).toBe(4);
 });
 
@@ -86,7 +85,7 @@ test("console checks do not hide non-transient startup defects", async ({
 
   await page.goto("/");
   await expect(
-    page.getByRole("heading", { name: "Console could not load" }),
+    page.getByRole("heading", { name: "The console could not start" }),
   ).toBeVisible({ timeout: 10_000 });
   await expect(waitForConsoleShell(page, 500)).rejects.toThrow(
     "synthetic non-transient startup defect",
@@ -94,21 +93,21 @@ test("console checks do not hide non-transient startup defects", async ({
   expect(mainModuleRequests).toBe(3);
 });
 
-test("a hung workspace chunk becomes recoverable instead of loading forever", async ({
+test("a page that never finishes loading can be recovered", async ({
   page,
 }, testInfo) => {
   test.skip(
     testInfo.project.name.includes("mobile"),
-    "the shared lazy workspace boundary is exercised once on desktop",
+    "the shared page boundary is exercised once on desktop",
   );
 
-  let chunkRequests = 0;
-  let releaseFirstRequest: (() => void) | undefined;
-  await page.route("**/*BackupsPanel*", async (route) => {
-    chunkRequests += 1;
-    if (chunkRequests === 1) {
+  let requests = 0;
+  let release: (() => void) | undefined;
+  await page.route("**/BackupsPages*", async (route) => {
+    requests += 1;
+    if (requests === 1) {
       await new Promise<void>((resolve) => {
-        releaseFirstRequest = resolve;
+        release = resolve;
       });
       await route.abort("timedout").catch(() => undefined);
       return;
@@ -116,34 +115,39 @@ test("a hung workspace chunk becomes recoverable instead of loading forever", as
     await route.continue();
   });
 
-  await page.goto("/");
+  await page.goto("/#/home");
   await waitForConsoleShell(page);
-  const nav = page.getByRole("navigation", {
-    name: "Primary console navigation",
-  });
-  await activate(nav.getByRole("button", { name: "Backups", exact: true }));
+  const sidebar = page.getByRole("navigation", { name: "Main" });
+  await sidebar.getByRole("link", { name: "Backups" }).click();
   await expect(
-    page.getByRole("heading", { level: 1, name: "Backup overview" }),
+    page.getByRole("heading", { level: 1, name: "Backups" }),
   ).toBeVisible();
-  await expect(page.getByText("Loading backups workspace")).toBeVisible();
-
-  const recovery = page.locator(".workspaceRouteError");
   await expect(
-    recovery.getByRole("heading", { name: "Workspace did not load" }),
-  ).toBeVisible({ timeout: 20_000 });
-  await expect(recovery).toContainText(
-    "Workspace module load timed out after 15000ms",
-  );
+    page.getByRole("status", { name: "Loading the page" }),
+  ).toBeVisible();
 
-  releaseFirstRequest?.();
-  await activate(recovery.getByRole("button", { name: "Reload console" }));
-  await waitForConsoleShell(page);
+  const failure = page.getByRole("alert").filter({
+    hasText: "This page could not be loaded",
+  });
+  await expect(failure).toBeVisible({ timeout: 20_000 });
+  // Only this page is affected; the rest of the console goes on.
+  await sidebar.getByRole("link", { name: "Home" }).click();
+  await expect(failure).toHaveCount(0);
+  await expect(page.locator(".home")).toBeVisible();
+  await sidebar.getByRole("link", { name: "Backups" }).click();
+  await expect(failure.or(page.locator(".pageBody > *").first())).toBeVisible();
+
+  release?.();
+  if (await failure.isVisible()) {
+    await failure.getByRole("button", { name: "Reload the console" }).click();
+    await waitForConsoleShell(page);
+  }
   await expect(
-    page.getByRole("heading", { level: 1, name: "Backup overview" }),
-  ).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByText("Loading backups workspace")).toHaveCount(0);
-  await expect(recovery).toHaveCount(0);
-  expect(chunkRequests).toBeGreaterThanOrEqual(2);
+    page.getByRole("status", { name: "Loading the page" }),
+  ).toHaveCount(0, { timeout: 20_000 });
+  await expect(failure).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/backups$/);
+  expect(requests).toBeGreaterThanOrEqual(2);
 });
 
 test.describe("without bootstrap JavaScript", () => {
@@ -161,13 +165,13 @@ test.describe("without bootstrap JavaScript", () => {
 
     const recovery = page.getByRole("alert");
     await expect(
-      recovery.getByRole("heading", { name: "Console could not load" }),
+      recovery.getByRole("heading", { name: "The console could not start" }),
     ).toBeVisible({ timeout: 12_000 });
     await expect(recovery).toContainText(
-      "Startup was interrupted. No operation was submitted.",
+      "Loading was interrupted. Nothing was sent.",
     );
     await expect(
-      recovery.getByRole("link", { name: "Reload console" }),
+      recovery.getByRole("link", { name: "Reload" }),
     ).toHaveAttribute("href", "./");
   });
 });

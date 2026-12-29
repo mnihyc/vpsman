@@ -34,25 +34,26 @@ multiple VPSs. Explicit argv jobs remain the preferred frequent-use path.
 
 ### Target confirmation is the execution boundary
 
-Selectors are resolved before submission. In the browser, the confirmation modal
-shows the concrete VPS list and that list is sent as `target_client_ids`. In the
-CLI, preview/confirmation performs the same freeze. The API stores the selector
-for audit but dispatches only the fixed target list it receives.
+Selectors are resolved before submission. In the browser, open **Run**, enter a
+command or a script and choose servers by tag, by name or with an expression. The
+review names the servers that take part and those that are left out, and exactly
+that list is sent as `target_client_ids`. In the CLI, preview/confirmation
+performs the same freeze. The API stores the selector for audit but dispatches
+only the fixed target list it receives.
 
 Schedules also store a fixed target snapshot. Tag changes may show schedules
 that involve the edited VPSs, but this is a maintenance notification, not a
-warning that schedule targets changed automatically. Use the Schedules table
-**Update targets** table action when the saved snapshot should be replaced by
-the selector's current resolution.
+warning that schedule targets changed automatically. Use **Update servers** in
+the list of schedules when the saved snapshot should be replaced by the
+selector's current resolution.
 
-For a fleet-wide check, open **System > Maintenance > Stale selectors**. The
-table compares current visible-fleet resolution with frozen Schedule (including
-backup-policy), Ping-target, and active shared-view snapshots. Select records
-and use **Actions > Update targets**, or use **Update all** to review every
-resolvable stale row. Rows marked **Repair required** have invalid selector or
-schedule data and must be corrected in their owning workflow. Each resource
-keeps its own reviewed write and audit boundary; approval records remain
-immutable evidence.
+For a fleet-wide check, open **Settings > Maintenance > Saved server lists**. It
+lists every schedule (including backup plans), Ping target and active shared page
+whose saved servers are not the ones that match now, with the servers that join
+or leave. Select rows and use **Update servers**, or **Update all**, and check
+the review. A row with an invalid selector or command says so and must be
+corrected in its owning workflow. Each resource keeps its own reviewed write and
+audit boundary; approval records remain immutable evidence.
 
 ## Inspect Jobs And Output
 
@@ -81,20 +82,24 @@ write through a temporary file before rename. They are not subject to the JSON
 API response cap; the server still enforces the configured
 `api.artifact_max_bytes` / `VPSMAN_ARTIFACT_MAX_BYTES` envelope.
 
-In the browser Job History detail panel, bulk archive buttons are intentionally
-separate:
+In the browser, **Jobs** lists every job. A job's page groups its servers by how
+they ended and by what they wrote, failures first with the error line they
+reported, and shows the output of the selected server. **Run again on … failed**
+repeats the job on those servers only, after the usual review. It does not have
+to wait for servers that are still at work.
 
-- `Download outputs` downloads retained command output payloads such as
-  `stdout.bin` and `stderr.bin` by target. It does not add target execution
-  status files.
-- `Download files` appears for completed file-download jobs. The archive keeps
+**Download all** saves the whole job as one archive. The menu beside it has the
+parts:
+
+- **Output only** contains what each server wrote, such as `stdout.bin` and
+  `stderr.bin`, without status files.
+- **Files only** appears for completed file-download jobs. The archive keeps
   each downloaded file at `<target>/<filename>` and adds per-target
   `<target>_status.json` file-download metadata at the archive root. A real
   downloaded file named `status.json` remains `<target>/status.json` and does
   not collide with metadata.
-- `Download status` downloads target execution status only. The archive
-  contains root `targets.json` for all targets plus root-level
-  `<target>_status.json` entries for individual target records.
+- **Results only** contains the state, exit code and times: root `targets.json`
+  for all targets plus root-level `<target>_status.json` entries.
 
 Durable output history is first-writer-wins by `(job_id, client_id, seq)`.
 Duplicate command replay does not insert marker rows into the normal output
@@ -240,8 +245,8 @@ cargo run -p vpsctl -- history-export \
   --limit 50
 ```
 
-Audit > Retention & export exposes the same policy update, dry-run, prune, and
-export controls.
+**Settings > Retention** offers the same: how long each kind of history is kept,
+a cleanup that shows first what it would delete, and exports.
 
 ## Terminal Sessions
 
@@ -299,10 +304,16 @@ cargo run -p vpsctl -- terminal-replay \
   --output-file ./terminal.log
 ```
 
-Remote > Terminal exposes the same attach/replay, direct xterm input, automatic
-resize, and reviewed close actions from terminal session rows. The xterm surface
-sends normal terminal bytes, including Enter, Tab, Escape, arrow keys, and
-Ctrl+C; there is no separate plaintext command composer.
+In the browser, open **Remote > Terminal** and choose a server, or use the
+**Terminal** tab of a server page. **New terminal** opens a shell with the
+options of the last time; the arrow beside it changes shell, user, folder and
+time limits. Each shell is a tab and keeps running while you work on other
+pages. Everything you type goes to the shell, including Tab, Escape and Ctrl+C.
+**Past terminals** shows what earlier sessions printed, also those of other
+operators; only the operator who opened a shell can type into it. Closing a
+running shell asks once. An open shell counts as a running job: applying
+settings and updating the agent wait until it is closed, and everything queued
+after them waits as well. The page then says which job comes first.
 
 ## File Transfers
 
@@ -331,7 +342,6 @@ cargo run -p vpsctl -- file-transfer-download \
 
 CLI/VTY transfers wait for backend terminal state by default; `--max-polls 0`
 means unlimited, and a nonzero `--max-polls` is an explicit operator cap.
-The browser console uses backend terminal state for each transfer-step wait.
 
 Inspect sessions and materialize a completed download through server-side
 handoff:
@@ -345,12 +355,14 @@ cargo run -p vpsctl -- file-transfer-handoff \
   --confirmed
 ```
 
-In Remote > Transfers, select multiple completed download handoffs to download
-them together. The browser saves each verified
-artifact with a client/session prefix so the same remote path from different
-VPSs does not overwrite another file. Select Stream to file when the browser
-supports the File System Access API and the artifact should be written without
-retaining the whole file in browser memory.
+In the browser, uploads and downloads start under **Remote > Files** and go on
+in the background; **Remote > Transfers** lists them with their progress. A
+transfer in parts can be stopped and continued as long as the browser tab stays
+open. One that was interrupted earlier offers **Start over**, because the resume
+token never leaves the browser that made it. **Save** fetches a finished download
+again without asking the server. Select several to save them together; each gets
+the server and the session in its name. Files above 128 MiB are written straight
+to disk where the browser supports it.
 
 Completed download sessions remain visible after history retention, but
 handoff is actionable only when `handoff_evidence_status` is
@@ -379,15 +391,31 @@ cargo run -p vpsctl -- file-transfer-upload \
 
 File-transfer handoffs and source-artifact downloads use the same binary
 streaming path as job-output downloads, so routine downloads are bounded by the
-configured artifact max rather than by the small JSON response limit.
+configured artifact max rather than by the small JSON response limit. In the
+browser these files are under **Remote > Transfers > Saved files**, and every
+upload form can use them.
 
-Remote > Files is the one-VPS browser and text editor. Reading a text file
-returns its current SHA-256 revision. Replacing an existing file must submit that
-revision, and the agent checks it again immediately before atomic placement. If
-a service, package manager, or local administrator changed the file meanwhile,
-the write fails or reports a stale skip according to the selected policy; refresh
-and reapply the edit instead of overwriting the local change. Creating a file is
-similarly bound to the destination remaining absent through commit.
+### Files of one server
+
+**Remote > Files** browses one server and edits its text files. Rename, move and
+copy never replace anything; deleting and changing whole folders ask first. The
+editor shows what a save changes. It names the SHA-256 revision that was opened,
+and the agent checks it again immediately before atomic placement. If a service,
+package manager, or local administrator changed the file meanwhile, nothing is
+written: the editor shows both versions and lets you keep editing, take the
+server's version, or replace exactly the version you have just seen. Creating a
+file is similarly bound to the destination remaining absent through commit.
+
+### Files on many servers
+
+**Run > Files** does the same thing on any number of servers. **Collect and
+compare** reads a file, or a folder of up to about 150 files, from all of them,
+up to 16 MiB each, and says who has which version; compare two versions line by
+line, save them all, or use **Send to the others** to bring the rest in line.
+**Send a file**, copy, move, permissions, owner, folders, text files and delete
+are changes: the servers are resolved again, shown once, and exactly that list is
+used. The results keep their address and offer to run the same thing again where
+it failed.
 
 ## User Sessions And Processes
 
@@ -410,6 +438,11 @@ cargo run -p vpsctl -- process-supervisor-inventory --limit 20
 Process inventory includes restart evidence, limit-effectiveness status, and
 compact cgroup readback when the process is attached to a cgroup-v2 CPU-share
 control group.
+
+In the browser, **Remote > Processes** has everything that runs on a server under
+**All** and the processes started this way under **Managed**, with restart, stop
+and their log. **Remote > Services** does the same for the services of the
+operating system. See [Host management](../docs/host-management.md).
 
 Limit-bearing starts on unprivileged agents default to degraded status. Use
 `--force-unprivileged` only when a best-effort attempt is intentional.
@@ -447,23 +480,23 @@ cargo run -p vpsctl -- schedules
 cargo run -p vpsctl -- jobs --limit 20
 ```
 
-In the browser, use the Schedules page and its Schedule runs subpage for the
-same review flow. If tag changes make a schedule selector resolve to a different
-set of VPSs, the schedule shows **Update targets**; use it to deliberately
-replace the saved fixed snapshot. Select several changed schedules to review
-and update their snapshots together; each schedule still uses its own saved
-selector. Tag mutation dialogs show this as a target update notice, not as an
-automatic schedule edit.
+In the browser, use **Automation > Schedules** for the same review flow; the
+runs are listed under **Jobs > Scheduled**. If tag changes make a schedule
+selector resolve to a different set of VPSs, use **Update servers** to
+deliberately replace the saved fixed snapshot. Select several changed schedules
+to review and update their snapshots together; each schedule still uses its own
+saved selector. A tag change names the schedules it affects; it never edits
+them.
 
 If a saved fixed target is later deleted, revoked, or otherwise unavailable,
-due runs and Apply now keep the reviewed schedule runnable by recording that
+due runs and **Run now** keep the reviewed schedule runnable by recording that
 fixed ID as skipped and dispatching the remaining available targets. A revoked
 VPS remains visible and selector-resolvable; it is unavailable for dispatch
 until a new key is assigned.
 
-Manual **Apply now** runs use the same schedule job timeout source as the
+Manual **Run now** runs use the same schedule job timeout source as the
 worker: `worker.schedule_job_max_timeout_secs`, then the 30 second default. The
-server-issued job timeout is authoritative for scheduled and Apply now jobs.
+server-issued job timeout is authoritative for both.
 
 Submitted and scheduled jobs enter the durable queue first. As soon as the
 dispatcher claims any target and gives it a control deadline, the parent job is

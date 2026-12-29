@@ -1,0 +1,407 @@
+/* Alerts: current, history, rules, notifications. */
+
+.alertForm {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s4);
+  min-width: 0;
+}
+
+.alertNames {
+  display: grid;
+  gap: 4px;
+  font-size: var(--fs-sm);
+}
+
+.alertNames > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  overflow-wrap: anywhere;
+}
+
+/* One alert ------------------------------------------------------------------ */
+
+.alertWhere {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+}
+
+.alertDetail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s5);
+  min-width: 0;
+}
+
+.alertBadges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.alertPart {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s2);
+  min-width: 0;
+  font-size: var(--fs-sm);
+}
+
+.alertPart > h3 {
+  font-size: var(--fs-md);
+}
+
+.alertPart > p {
+  max-width: 72ch;
+  overflow-wrap: anywhere;
+}
+
+.alertTimeline {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
+  gap: var(--s2) var(--s4);
+}
+
+.alertTimeline > li {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+}
+
+.alertTimeline small {
+  display: block;
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
+
+.alertTechnical {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s4);
+  min-width: 0;
+}
+
+.alertNotices {
+  display: grid;
+  gap: var(--s2);
+  padding-bottom: var(--s3);
+}
+
+.alertFilter {
+  width: min(260px, 80vw);
+}
+
+/* "Only <rule>": a long name must not push the other filters away. */
+.alertNarrow {
+  max-width: 240px;
+}
+
+/* Lines the check mark up with the dots of the other states. */
+.alertQuickAction {
+  margin-left: -9px;
+}
+
+.alertPartHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+
+.alertPartHead > h3 {
+  font-size: var(--fs-md);
+}
+
+/* Links on a line of their own are as easy to hit as buttons. */
+.alertTimeline a,
+.alertWhere a,
+.alertPartHead > a,
+.alertReactions > li > a,
+.alertNames > li > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+}
+
+/* One line per alert: what, then where and why in a quieter tone. */
+.alertLine {
+  display: flex;
+  gap: 10px;
+}
+
+.alertLine > strong {
+  flex: none;
+}
+
+.alertLine > span {
+  color: var(--ink-3);
+}
+
+/* On the line of the text beside it, not on its baseline. */
+.alertRowSwitch {
+  display: flex;
+}
+
+.gridCardTitle > :has(> .alertRowSwitch) {
+  align-self: center;
+}
+
+/* On phones each cell has a label, and "Server –" would only take room. */
+.gridCardFields > :has(> dd > .alertNothing) {
+  display: none;
+}
+
+/* A rule -------------------------------------------------------------------- */
+
+.alertChecks {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--s3) var(--s4);
+}
+
+.alertChecks > li {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+}
+
+.alertChecks > li > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.alertChecks small {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink-3);
+}
+
+.alertChecks > li[data-off] > div {
+  color: var(--ink-3);
+}
+
+.alertReactions {
+  display: grid;
+  gap: 4px;
+}
+
+.alertReactions > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+}
+
+/* Forms ---------------------------------------------------------------------- */
+
+.alertRowHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  min-height: 24px;
+}
+
+/* Controls in a line that reads like a sentence. */
+.alertRowControls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+
+/* Parts of one phrase move to the next line together. */
+.alertTogether {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.alertRowControls > .select,
+.alertTogether > .select,
+.alertTextTools > .select {
+  width: auto;
+  max-width: 100%;
+}
+
+.alertNumber {
+  width: 104px;
+}
+
+.alertDuration {
+  width: 180px;
+}
+
+.alertWord {
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+}
+
+.alertChoices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.alertPair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: var(--s4);
+}
+
+.alertText {
+  display: grid;
+  flex: 1 1 100%;
+  gap: 6px;
+  min-width: 0;
+}
+
+.alertTextTools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+/* Rule editor ---------------------------------------------------------------- */
+
+.alertChecksField {
+  display: grid;
+  gap: var(--s2);
+}
+
+.alertChecksField > h3 {
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+}
+
+.alertChecksField > ul {
+  border-block: 1px solid var(--line);
+}
+
+.alertChecksField > ul > li + li {
+  border-top: 1px solid var(--line);
+}
+
+.alertChecksField > ul > li > .alertForm {
+  padding: var(--s2) 0 var(--s5) var(--s5);
+}
+
+.alertCheckHead {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+}
+
+.alertCheckOpen {
+  display: grid;
+  flex: 1;
+  grid-template-columns: 82px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+  min-height: 40px;
+  padding: 6px 4px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-size: var(--fs-sm);
+  text-align: left;
+}
+
+.alertCheckOpen > svg {
+  width: 15px;
+  height: 15px;
+  color: var(--ink-3);
+  transition: transform var(--fast);
+}
+
+.alertCheckOpen[aria-expanded="true"] > svg {
+  transform: rotate(180deg);
+}
+
+.alertNow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--s2) var(--s3);
+  padding-top: var(--s4);
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-sm);
+}
+
+.alertNow > p {
+  padding-top: 4px;
+}
+
+.alertResult {
+  display: grid;
+  flex: 1;
+  gap: var(--s1);
+  min-width: min(260px, 100%);
+  padding-top: 4px;
+}
+
+.alertServerNames {
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 760px) {
+  /* What and where on lines of their own, so that neither is cut off. */
+  .alertLine {
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .alertLine > * {
+    white-space: normal;
+  }
+
+  .alertRowControls > .select {
+    flex: 1 1 auto;
+  }
+
+  .alertCheckOpen {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .alertCheckOpen > .status {
+    grid-column: 1 / -1;
+  }
+}
+
+/* Notifications --------------------------------------------------------------- */
+
+.alertLatest {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.alertPreview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s2);
+  min-width: 0;
+  font-size: var(--fs-sm);
+}
+
+/* What is about to be sent: complete, but never taller than the dialog. */
+.alertReview {
+  max-height: 320px;
+  padding: var(--s3);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  overflow-y: auto;
+}

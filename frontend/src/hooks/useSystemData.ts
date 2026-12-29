@@ -76,9 +76,10 @@ export function useSystemData(apiToken: AuthSession | null, onUnauthorized: () =
     [apiToken, onUnauthorized, systemDashboardPointDensity, systemDashboardWindow],
   );
 
+  /** Answers with the file as it is now, or null when it cannot be read. */
   const loadSuiteConfig = useCallback(async () => {
     if (currentApiToken.current !== apiToken) {
-      return;
+      return null;
     }
     const generation = suiteConfigLoadGeneration.current + 1;
     suiteConfigLoadGeneration.current = generation;
@@ -89,18 +90,20 @@ export function useSystemData(apiToken: AuthSession | null, onUnauthorized: () =
         suiteConfigLoadGeneration.current !== generation ||
         currentApiToken.current !== apiToken
       ) {
-        return;
+        return null;
       }
       setSuiteConfig(record);
       setSuiteConfigError(null);
+      return record;
     } catch (error) {
       if (
         suiteConfigLoadGeneration.current !== generation ||
         currentApiToken.current !== apiToken
       ) {
-        return;
+        return null;
       }
       handleSystemError(error, onUnauthorized, setSuiteConfigError, "Suite config unavailable");
+      return null;
     } finally {
       if (
         suiteConfigLoadGeneration.current === generation &&

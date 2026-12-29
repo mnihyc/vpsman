@@ -41,6 +41,19 @@ export function resolveNetworkInterfaceEligibility(
   };
 }
 
+/** The same for the text of a form that is not saved yet. */
+export function networkInterfaceEligibilityOf(
+  text: string,
+): NetworkInterfaceEligibility {
+  const value = text.trim();
+  if (!value) {
+    return { mode: "default_physical", patterns: ["e*", "w*"], valid: true };
+  }
+  return value === "*"
+    ? { mode: "all", patterns: [], valid: true }
+    : { mode: "patterns", patterns: value.split(","), valid: true };
+}
+
 export function networkInterfaceIsEligible(
   eligibility: NetworkInterfaceEligibility,
   source: "host" | "tunnel",
@@ -142,21 +155,6 @@ export function selectedNetworkRates(
       networkInterfaceIsEligible(resolution.eligibility, "host", rate.interface) &&
       (resolution.mode === "all" || resolution.interfaces.has(rate.interface)),
   );
-}
-
-export function networkRateSelectionLabel(
-  rules: VpsRuleValueRecord[],
-): string {
-  const resolution = resolveNetworkRateInterfaces(rules);
-  if (!resolution.valid) return "Live-rate interface rule unavailable";
-  if (resolution.mode === "all") return "All eligible interfaces";
-  if (resolution.interfaces.size === 0) return "No live-rate interfaces selected";
-  const names = Array.from(resolution.interfaces).sort((left, right) =>
-    left.localeCompare(right),
-  );
-  return resolution.source === "traffic.selectors"
-    ? `${names.join(", ")} · referenced from traffic.selectors`
-    : names.join(", ");
 }
 
 function allResolution(

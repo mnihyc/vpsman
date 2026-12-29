@@ -1,0 +1,219 @@
+import { expect, test, type Page } from "@playwright/test";
+import {
+  GRE,
+  SFO,
+  WATCHED,
+  button,
+  choice,
+  dialog,
+} from "./support/networkHelpers";
+import { installConsoleApiMock } from "./support/consoleLayoutFixtures";
+import { pageProblems } from "./support/pageChecks";
+import { goTo, reload, toast, visit } from "./support/serverHelpers";
+
+/** The map: servers, the tunnels between them, and the list beside it. */
+
+/** The mock knows the live state of one tunnel only. Here both have one. */
+async function openMap(page: Page, address: string) {
+  await installConsoleApiMock(page, { storedAuthSession: true });
+  await page.addInitScript(
+    ([known, added]) => {
+      const original = window.fetch.bind(window);
+      window.fetch = async (input, init) => {
+        const response = await original(input, init);
+        const url = input instanceof Request ? input.url : String(input);
+        if (!/topology-graph(\?|$)/.test(url)) return response;
+        const graph = (await response.json()) as {
+          edges: Array<Record<string, unknown>>;
+        };
+        const like = graph.edges.find(({ plan_id }) => plan_id === known);
+        const edges = [
+          ...graph.edges,
+          { ...like, health: "healthy", id: added, plan_id: added },
+        ];
+        return new Response(JSON.stringify({ ...graph, edges }), {
+          headers: { "Content-Type": "application/json" },
+        });
+      };
+    },
+    [GRE.id, WATCHED.id],
+  );
+  await visit(page, address);
+}
+
+function map(page: Page) {
+  return page.getByRole("group", { name: "Map of servers and tunnels" });
+}
+
+/**
+ * A tunnel or a server on the map, by the start of what is written on it. Count
+ * tunnels instead of asking whether they are visible: a single one is a level
+ * line, and Playwright calls a box without height hidden.
+ */
+function drawn(page: Page, name: string) {
+  return map(page).getByRole("button", { name: new RegExp(`^${name}`) });
+}
+
+function side(page: Page) {
+  return page.getByRole("complementary", { name: "Tunnels" });
+}
+
+async function placeOf(page: Page, name: string) {
+  const box = await drawn(page, name).boundingBox();
+  if (!box) throw new Error(`${name} is not on the map`);
+  return { x: Math.round(box.x), y: Math.round(box.y) };
+}
+
+test.describe("on a desk", () => {
+  test.beforeEach(({ isMobile }) => {
+    test.skip(isMobile, "a phone starts with the list");
+  });
+
+  test("a tunnel is named with its routing cost and opens beside the map", async ({
+    page,
+  }) => {
+    await openMap(page, "#/network");
+    await expect(drawn(page, "sfo-fra-gre · 14")).toHaveAttribute(
+      "data-state",
+      "problem",
+    );
+    await expect(drawn(page, "external-openvpn-observed")).toHaveAttribute(
+      "data-state",
+      "healthy",
+    );
+    await drawn(page, "sfo-fra-gre").press("Enter");
+    await expect(page).toHaveURL(new RegExp(`tunnel=${GRE.id}`));
+    await expect(drawn(page, "sfo-fra-gre")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    const panel = side(page);
+    await expect(panel).toContainText("Ping fails from core-fra-02");
+    await expect(button(panel, "Ping")).toBeVisible();
+    expect(await pageProblems(page)).toEqual([]);
+    await button(panel, "All tunnels").click();
+    await expect(page).not.toHaveURL(/tunnel=/);
+    await expect(panel).toContainText("external-openvpn-observed");
+  });
+
+  test("what is chosen stays chosen through a reload and the way back", async ({
+    page,
+  }) => {
+    await openMap(page, "#/network");
+    await side(page).getByRole("button", { name: /external-openvpn/ }).click();
+    const address = new RegExp(`tunnel=${WATCHED.id}`);
+    await expect(page).toHaveURL(address);
+    await reload(page);
+    await expect(drawn(page, "external-openvpn")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await side(page).getByRole("link", { name: "Open tunnel" }).click();
+    await expect(
+      page.getByRole("heading", { level: 1, name: /external-openvpn/ }),
+    ).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(address);
+  });
+
+  test("a server that has no tunnel never shows another one in its place", async ({
+    page,
+  }) => {
+    await openMap(page, `?server=agent-without-tunnels#/network`);
+    await expect(side(page)).toContainText("This server was deleted.");
+    await expect(side(page)).toContainText("No tunnel of this server is on");
+    await expect(map(page).locator('[aria-pressed="true"]')).toHaveCount(0);
+
+    await drawn(page, "edge-sfo-01").press("Enter");
+    await expect(page).toHaveURL(new RegExp(`server=${SFO}`));
+    await expect(side(page)).toContainText("sfo-fra-gre");
+    expect(await pageProblems(page)).toEqual([]);
+    await button(side(page), "New tunnel").click();
+    await expect(page).toHaveURL(/#\/network\/tunnels\/new$/);
+    await expect(
+      page.getByRole("combobox", { exact: true, name: "First server" }),
+    ).toHaveValue(/edge-sfo-01/);
+  });
+
+  test("the filter and the state narrow the map and the list together", async ({
+    page,
+  }) => {
+    await openMap(page, "#/network");
+    await page.getByLabel("Filter the map").fill("openvpn");
+    await expect(drawn(page, "sfo-fra-gre")).toHaveCount(0);
+    await expect(drawn(page, "external-openvpn-observed")).toHaveCount(1);
+    await expect(side(page)).not.toContainText("sfo-fra-gre");
+    await page.getByLabel("Filter the map").fill("");
+    await choice(page, "Show", /^Problems/).click();
+    await expect(page).toHaveURL(/#\/network\/problems$/);
+    await expect(drawn(page, "external-openvpn-observed")).toHaveCount(0);
+    await choice(page, "Show", /^Not confirmed/).click();
+    await expect(page.locator(".netMapBody")).toContainText(
+      "No tunnel is in this state",
+    );
+    await button(page, "Show all tunnels").click();
+    await expect(drawn(page, "sfo-fra-gre")).toHaveCount(1);
+
+    await drawn(page, "sfo-fra-gre").press("Enter");
+    await button(side(page), "Show only this one").click();
+    await expect(drawn(page, "external-openvpn-observed")).toHaveCount(0);
+    await button(page, "Only sfo-fra-gre").click();
+    await expect(drawn(page, "external-openvpn-observed")).toHaveCount(1);
+  });
+
+  test("servers can be moved by hand and by key, and put back", async ({
+    page,
+  }) => {
+    await openMap(page, "#/network");
+    const before = await placeOf(page, "edge-sfo-01");
+    const box = await drawn(page, "edge-sfo-01").boundingBox();
+    if (!box) throw new Error("The server is not on the map");
+    const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x + 60, from.y + 40, { steps: 6 });
+    await page.mouse.up();
+    const after = await placeOf(page, "edge-sfo-01");
+    expect(after).not.toEqual(before);
+    // Moving a server is not choosing it.
+    await expect(page).not.toHaveURL(/server=/);
+
+    await drawn(page, "edge-sfo-01").press("ArrowLeft");
+    expect((await placeOf(page, "edge-sfo-01")).x).toBeLessThan(after.x);
+    await button(page, "Reset the map").click();
+    expect(await placeOf(page, "edge-sfo-01")).toEqual(before);
+  });
+
+  test("a tunnel that is off leaves the map, not the list of tunnels", async ({
+    page,
+  }) => {
+    await openMap(page, `#/network/tunnel/${WATCHED.id}`);
+    await button(page, "Turn off").click();
+    await button(dialog(page, /^Turn off external/), "Turn off").click();
+    await expect(toast(page)).toContainText("turned off");
+    await goTo(page, "#/network");
+    await expect(drawn(page, "sfo-fra-gre")).toHaveCount(1);
+    await expect(drawn(page, "external-openvpn-observed")).toHaveCount(0);
+    await expect(page.locator(".pageSummary")).toHaveText(
+      "0 of 1 tunnel healthy",
+    );
+  });
+});
+
+test("a phone starts with the list and opens a tunnel over it", async ({
+  isMobile,
+  page,
+}) => {
+  test.skip(!isMobile, "only where there is no room for both");
+  await openMap(page, "#/network");
+  await expect(map(page)).toHaveCount(0);
+  await page.getByRole("button", { name: /^sfo-fra-gre/ }).click();
+  const sheet = dialog(page, "sfo-fra-gre");
+  await expect(sheet).toContainText("Ping fails from core-fra-02");
+  expect(await pageProblems(page)).toEqual([]);
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
+  await choice(page, "View", "Map").click();
+  await drawn(page, "sfo-fra-gre").press("Enter");
+  await expect(sheet).toBeVisible();
+});

@@ -7,6 +7,7 @@ import {
   isApiUnauthorized,
   LatestReadConsumer,
 } from "../api";
+import { errorText } from "../errorText";
 import type {
   CreatePortForwardRuleRequest,
   PortForwardBulkAction,
@@ -19,6 +20,9 @@ import type {
   UpdatePortForwardRuleRequest,
 } from "../types";
 
+const SIGN_IN_AGAIN = "Sign in again.";
+const SUPERSEDED = "A newer refresh replaced this one.";
+
 export function usePortForwardingData(
   apiToken: AuthSession | null,
   onUnauthorized: () => void,
@@ -29,6 +33,10 @@ export function usePortForwardingData(
     PortForwardRuleListItem[]
   >([]);
   const [portForwardError, setPortForwardError] = useState<string | null>(null);
+  /** When the rules last arrived. Null until they have loaded once. */
+  const [portForwardLoadedAt, setPortForwardLoadedAt] = useState<number | null>(
+    null,
+  );
   const [portForwardLoading, setPortForwardLoading] = useState(false);
   const portForwardLoadGeneration = useRef(0);
   const portForwardLoadConsumer = useRef(
@@ -39,9 +47,7 @@ export function usePortForwardingData(
 
   const loadPortForwardRules = useCallback((): Promise<string | null> => {
     if (currentApiToken.current !== apiToken) {
-      return Promise.resolve(
-        "The operator session changed before port-forward rules could be loaded.",
-      );
+      return Promise.resolve("You signed in again before the rules could load.");
     }
     const generation = portForwardLoadGeneration.current + 1;
     portForwardLoadGeneration.current = generation;
@@ -57,27 +63,26 @@ export function usePortForwardingData(
           portForwardLoadGeneration.current !== generation ||
           currentApiToken.current !== apiToken
         ) {
-          return "A newer port-forward refresh superseded this request.";
+          return SUPERSEDED;
         }
         setPortForwardRules(records);
+        setPortForwardLoadedAt(Date.now());
         return null;
       } catch (error) {
         if (
           portForwardLoadGeneration.current !== generation ||
           currentApiToken.current !== apiToken
         ) {
-          return "A newer port-forward refresh superseded this request.";
+          return SUPERSEDED;
         }
         if (isApiUnauthorized(error)) {
           onUnauthorized();
           setPortForwardRules([]);
-          setPortForwardError("Operator login required");
-          return "Operator login required";
+          setPortForwardLoadedAt(null);
+          setPortForwardError(SIGN_IN_AGAIN);
+          return SIGN_IN_AGAIN;
         }
-        const message =
-          error instanceof Error
-            ? error.message
-            : "Port-forward rules unavailable";
+        const message = errorText(error);
         setPortForwardError(message);
         return message;
       } finally {
@@ -183,6 +188,7 @@ export function usePortForwardingData(
     currentApiToken.current = null;
     setPortForwardRules([]);
     setPortForwardError(null);
+    setPortForwardLoadedAt(null);
     setPortForwardLoading(false);
   }, []);
 
@@ -193,6 +199,7 @@ export function usePortForwardingData(
     loadPortForwardRules,
     mutatePortForwardRule,
     portForwardError,
+    portForwardLoadedAt,
     portForwardLoading,
     portForwardRules,
     resolvePortForwardHostname,

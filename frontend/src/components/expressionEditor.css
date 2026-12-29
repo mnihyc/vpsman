@@ -1,0 +1,59 @@
+/* Text fields with syntax colors: conditions of rules, webhooks, schedules. */
+
+.codeEditor {
+  min-width: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.codeEditor:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.codeEditor[data-invalid] {
+  border-color: var(--bad);
+}
+
+.expressionSyntaxField {
+  color: var(--accent-ink);
+}
+
+.expressionSyntaxNumber,
+.expressionSyntaxString {
+  font-weight: var(--fw-bold);
+}
+
+.expressionSyntaxOperator {
+  color: var(--ink-3);
+}
+
+.expressionSyntaxComment {
+  color: var(--ink-3);
+  font-style: italic;
+}
+
+.expressionEditor {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.expressionEditorHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+}
+
+.expressionEditorHelp {
+  display: grid;
+  gap: var(--s2);
+  max-width: 68ch;
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+}

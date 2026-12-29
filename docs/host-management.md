@@ -9,17 +9,19 @@ the latest successful snapshot remains visible when a later attempt fails.
 
 | Surface | Purpose | Mutation boundary |
 | --- | --- | --- |
-| Remote > Processes > Host | Read the host process table from Linux procfs, ordered by resident memory. | Read-only. It never sends signals or changes priorities. |
-| Remote > Processes > Managed | Operate only processes explicitly started through the vpsman process supervisor. | Start, stop, restart, and policy changes use reviewed jobs. |
-| Remote > Services | Inventory and operate the one confirmed native init/service provider. | Actions carry the provider plus the reviewed active and boot states; provider or state drift rejects the action. |
-| Remote > Storage | Inventory block devices and mounts using a confirmed `lsblk` output contract. | Read-only. No format, partition, mount, unmount, resize, or repair operation exists. |
-| Automation > OS updates | Inspect cached native package candidates, explicitly refresh metadata where supported, and apply one reviewed per-VPS plan. | Apply carries the exact provider and SHA-256 plan hash. Drift rejects the update. No reboot is automatic. |
-| Automation > Rollouts | Observe and control canary/batch delivery for jobs that explicitly requested a rollout. | Pause is immediate; resume is reviewed; cancel is terminal. Rollouts are never inferred from target count. |
+| Remote > Processes, view **All** | Read the host process table from Linux procfs, the most memory first. | Read-only. It never sends signals or changes priorities; **Stop with a command…** only fills in the `kill` command under Run. |
+| Remote > Processes, view **Managed** | Operate only processes explicitly started through the vpsman process supervisor, on one server or, with **All servers**, wherever they run. | **Start process** is a form whose button starts it. Restart and stop ask once. Restart rules and limits are set when a process is started. |
+| Remote > Services | Inventory, logs and actions of the one confirmed native init/service provider. | Every action asks once and carries the provider plus the active and boot states on screen; provider or state drift rejects the action. |
+| Remote > Storage | Filesystems by how full they are, the disks below them, and all mounts, from a confirmed `lsblk` output contract. | Read-only. No format, partition, mount, unmount, resize, or repair operation exists. |
+| Automation > OS updates | See which servers have pending updates, check any number of them at once, and install the updates of one server after a review. | A check reads the package lists the server already has; fetching new lists needs the unlock and is offered only where it is safe. Installing carries the exact provider and SHA-256 plan hash. Drift rejects the update. No reboot is automatic. |
+| Jobs > In stages | Observe and control canary/batch delivery for jobs that were explicitly started in stages. | Pause is immediate; resume is reviewed; cancel is terminal. Stages are never inferred from the number of servers. |
 
-Inventory pages distinguish four outcomes instead of presenting an empty table
-as success: supported, unsupported, ambiguous, and probe failed. The operator
-sees the selected provider, source version where available, last successful
-observation time, and the latest failed attempt.
+The same tools are tabs of every server page. Each of them shows the latest
+snapshot at once and says when it was updated. An old one is read again by
+itself, except the states of managed processes, which need the unlock. An empty
+table is never presented as success: a line above it says when a server is
+unsupported, ambiguous, could not be probed, is offline, or did not answer the
+last refresh. Provider and version are under **Technical details**.
 
 ## Linux Provider Support
 
@@ -81,8 +83,8 @@ There is no retry with another parser after a selected format fails. Newer
 optional columns add filesystem usage, transport, model, and serial data;
 missing columns remain visibly unavailable. Mounts come from bounded
 `/proc/self/mountinfo` parsing. Pseudo/system mounts are hidden by default and
-can be included explicitly. No `df` fallback is used, so a blocked remote mount
-cannot turn inventory into an unbounded filesystem walk.
+are read when **System mounts** is switched on. No `df` fallback is used, so a
+blocked remote mount cannot turn inventory into an unbounded filesystem walk.
 
 ## Headless Workflows
 
@@ -104,8 +106,8 @@ vpsctl os-update-plans
 vpsctl os-update-plan --client-id edge-01
 ```
 
-Mutations require local unlock material and the values from the reviewed
-snapshot:
+Mutations require local unlock material and the values from the snapshot that
+was looked at:
 
 ```sh
 vpsctl host-service-action \
@@ -148,6 +150,7 @@ whether each point is a retained interval value or one bounded diagnostic, and
 expose the exact sample timestamp. Operators can focus a chart and use
 Left/Right, Home, and End to inspect samples, toggle noisy series from the
 legend, restore all series, and export only the visible series as CSV. The
-canonical VPS detail applies the same selected 15m/1h/8h/1d/7d/30d/90d/180d/1y/All
-or Custom range to resource, network, traffic, and Ping evidence. These controls
-do not alter telemetry or saved dashboard preferences.
+metrics of a server page apply the same selected
+15m/1h/8h/1d/7d/30d/90d/180d/1y/All or Custom range to resource, network,
+traffic, and Ping history. These controls do not alter telemetry or saved
+preferences.

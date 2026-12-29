@@ -1,0 +1,685 @@
+/* Monitoring: the chart is the page; the list beside it is its legend. */
+
+.monBar {
+  flex: none;
+  border-bottom: 1px solid var(--line);
+}
+
+.monDirection,
+.monMetric {
+  width: auto;
+}
+
+@media (max-width: 720px) {
+  /* A line of its own, shared with the direction where there is one. */
+  .monBar > .monMetric {
+    flex: 1 1 100%;
+  }
+
+  .monBar > .monDirection,
+  .monBar > .monMetric:has(+ .monDirection) {
+    flex: 1 1 40%;
+  }
+
+  .monBar > .toolbarSpacer {
+    display: none;
+  }
+}
+
+.monBody {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr) minmax(376px, 28%);
+  min-height: 0;
+}
+
+.monChart {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--s4) var(--gutter);
+}
+
+.monChart > .chartCard {
+  flex: 1;
+  gap: var(--s2);
+  min-height: 0;
+}
+
+.monChart h3 {
+  font-size: var(--fs-lg);
+}
+
+.monList {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-left: 1px solid var(--line);
+}
+
+.monListTools {
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--s2);
+  padding: var(--s3) var(--s4) 0;
+}
+
+.monListTools > .inputShell,
+.monListTools > .monWide {
+  grid-column: 1 / -1;
+}
+
+.monListHint {
+  flex: none;
+  padding: var(--s2) var(--s4);
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+}
+
+.monListHint .btn {
+  font-size: inherit;
+}
+
+.monListRows {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.monListPart {
+  padding: var(--s3) var(--s4) var(--s1);
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw);
+}
+
+.monListNone {
+  display: grid;
+  justify-items: center;
+  gap: var(--s1);
+  padding: var(--s6) var(--s4);
+  color: var(--ink-3);
+  font-size: var(--fs-sm);
+}
+
+.monRow {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 44px minmax(66px, auto);
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  padding: 0 var(--s4) 0 0;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-sm);
+  /* Hundreds of rows, of which a screenful is visible. */
+  content-visibility: auto;
+  contain-intrinsic-height: 34px;
+}
+
+.monRow:hover,
+.monRow[data-highlighted] {
+  background: var(--sunken);
+}
+
+/* The whole left end of the row ticks it. */
+.monPick {
+  display: flex;
+  align-self: stretch;
+  align-items: center;
+  gap: 8px;
+  padding-left: var(--s4);
+  cursor: pointer;
+}
+
+.monSwatch {
+  width: 12px;
+  height: 3px;
+  border-radius: 2px;
+}
+
+.monRowName {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.monRowName > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.monRowName > a {
+  flex: 0 1 auto;
+  min-width: 4ch;
+  color: var(--ink);
+  line-height: 32px;
+}
+
+.monRowName > small {
+  flex: 0 0 auto;
+  max-width: 60%;
+  color: var(--ink-3);
+}
+
+/* The bar moves under the value, which leaves the name more room. */
+.monRow[data-stacked] {
+  grid-template-columns: auto minmax(0, 1fr) minmax(66px, auto);
+  align-content: center;
+  row-gap: 4px;
+  min-height: 46px;
+  contain-intrinsic-height: 46px;
+}
+
+.monRow[data-stacked] > .monPick,
+.monRow[data-stacked] > .monRowName,
+.monRow[data-stacked] > .monRowSide:empty + .monRowValue {
+  grid-row: 1 / span 2;
+}
+
+.monRow[data-stacked] > .monRowSide {
+  grid-area: 2 / 3;
+  min-height: 0;
+}
+
+.monRow[data-stacked] > .monRowSide:empty {
+  display: none;
+}
+
+.monRow[data-stacked] > .monRowValue {
+  grid-area: 1 / 3;
+}
+
+.monRow[data-stacked] .monRowName {
+  display: grid;
+  gap: 0;
+}
+
+.monRow[data-stacked] .monRowName > a {
+  line-height: 24px;
+}
+
+.monRow[data-stacked] .monRowName > small {
+  max-width: none;
+}
+
+.monRowValue {
+  text-align: right;
+}
+
+.monRowValue[data-silent] {
+  color: var(--ink-3);
+}
+
+/* The options take the place of the bar while the row is in use. */
+.monRowSide {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+}
+
+.monRowSide > .btn {
+  position: absolute;
+  right: 0;
+  opacity: 0;
+}
+
+.monRow:hover .monRowSide > .btn,
+.monRowSide > .btn:focus-visible,
+.monRowSide > .btn[data-state="open"] {
+  opacity: 1;
+}
+
+.monRow:hover .monRowSide > .meter,
+.monRowSide:has(> .btn:focus-visible, > .btn[data-state="open"]) > .meter {
+  visibility: hidden;
+}
+
+@media (hover: none) {
+  .monRowSide > .btn {
+    opacity: 1;
+  }
+
+  .monRowSide > .meter {
+    visibility: hidden;
+  }
+}
+
+.monGroup > button {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 46px;
+  padding: 4px var(--s4);
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  color: var(--ink);
+  font-size: var(--fs-sm);
+  text-align: left;
+}
+
+.monGroup > button:hover {
+  background: var(--sunken);
+}
+
+.monGroup > button > svg {
+  width: 14px;
+  height: 14px;
+  color: var(--ink-3);
+  transition: transform var(--fast);
+}
+
+.monGroup > button[aria-expanded="true"] > svg {
+  transform: rotate(90deg);
+}
+
+.monGroup > button .monRowName {
+  display: grid;
+  gap: 0;
+}
+
+.monGroup > button .monRowName > small {
+  max-width: none;
+}
+
+.monGroup > button strong {
+  display: flex;
+  gap: 6px;
+}
+
+.monGroupValue {
+  display: grid;
+  text-align: right;
+}
+
+.monGroupValue > small {
+  color: var(--ink-3);
+}
+
+@media (max-width: 1100px) {
+  /* The page scrolls as a whole: chart first, then the list. */
+  .main:has(.mon) {
+    overflow-y: auto;
+  }
+
+  .mon.pageFill {
+    overflow: visible;
+  }
+
+  .monBody {
+    display: block;
+  }
+
+  .monChart {
+    display: block;
+  }
+
+  .monList {
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+
+  .monListRows {
+    overflow: visible;
+  }
+}
+
+/* Popovers ------------------------------------------------------------------- */
+
+.monViews > ul {
+  margin: calc(-1 * var(--s2)) -9px var(--s3);
+  padding-bottom: var(--s2);
+  border-bottom: 1px solid var(--line);
+}
+
+.monViews li {
+  display: flex;
+  align-items: center;
+}
+
+.monViews li > .menuItem {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+
+.monViews li > .menuItem[aria-pressed="true"] {
+  color: var(--accent-ink);
+  font-weight: var(--fw-bold);
+}
+
+.monViews > form,
+.monSettings {
+  display: grid;
+  gap: var(--s4);
+}
+
+.monViews > form {
+  gap: var(--s3);
+}
+
+/* Ping targets and shared pages --------------------------------------------- */
+
+.monNotices {
+  display: grid;
+  gap: var(--s2);
+}
+
+/* The quiet second fact of a cell or value. */
+.monAside {
+  margin-left: 8px;
+  color: var(--ink-3);
+  font-weight: var(--fw);
+}
+
+.monPingName {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.monPingDot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.monStar {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  vertical-align: bottom;
+}
+
+.monStar > svg {
+  width: 14px;
+  height: 14px;
+  fill: currentcolor;
+}
+
+.monPort {
+  max-width: 120px;
+}
+
+/* A table in a sheet runs from edge to edge, like one on a page. */
+.monSheetGrid {
+  min-width: 0;
+  margin-inline: calc(-1 * var(--s5));
+}
+
+@media (max-width: 720px) {
+  .monSheetGrid {
+    margin-inline: calc(-1 * var(--s4));
+  }
+}
+
+.monChanges {
+  display: grid;
+  gap: var(--s4);
+}
+
+.monChanges > li {
+  display: grid;
+  gap: var(--s2);
+}
+
+.monFailure {
+  display: block;
+}
+
+.monArrange {
+  display: grid;
+  margin: calc(-1 * var(--s3)) 0;
+}
+
+.monArrange > li {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 52px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.monArrange > li:last-child {
+  border-bottom: 0;
+}
+
+.monArrange > li[data-dragging] {
+  z-index: 1;
+  border-radius: var(--r);
+  box-shadow: var(--shadow-pop);
+}
+
+.monGrip {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 36px;
+  margin-left: -8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--ink-3);
+  cursor: grab;
+  touch-action: none;
+}
+
+.monGrip:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.monGrip > svg {
+  width: 16px;
+  height: 16px;
+}
+
+.monArrangeName {
+  display: grid;
+  min-width: 0;
+}
+
+.monArrangeName > strong {
+  overflow: hidden;
+  font-weight: var(--fw-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.monArrangeName > small {
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Colors ---------------------------------------------------------------------- */
+
+.monColorOpen,
+.monColorSet > button {
+  display: grid;
+  place-items: center;
+  width: var(--ctl);
+  height: var(--ctl);
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+}
+
+.monColorOpen > i,
+.monColorSet > button > i {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 12%);
+}
+
+.monColorOpen:hover:not(:disabled) > i,
+.monColorOpen[data-state="open"] > i,
+.monColorSet > button:hover > i,
+.monColorSet > button[aria-pressed="true"] > i {
+  outline: 2px solid var(--ink-3);
+  outline-offset: 2px;
+}
+
+.monColorSet > button[aria-pressed="true"] > i {
+  outline-color: var(--ink);
+}
+
+.monColor {
+  display: grid;
+  gap: var(--s3);
+  width: 212px;
+}
+
+.monColorSet {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  justify-items: center;
+}
+
+.monWheel {
+  position: relative;
+  aspect-ratio: 1;
+  margin: 0 14px;
+  border-radius: 50%;
+  background:
+    radial-gradient(closest-side, white, transparent),
+    conic-gradient(from 90deg, red, yellow, lime, aqua, blue, fuchsia, red);
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.monWheel:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.monWheelShade {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: black;
+  pointer-events: none;
+}
+
+.monWheelThumb {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  border: 2px solid white;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 55%);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.monBrightness {
+  display: grid;
+  gap: 6px;
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+}
+
+.monBrightness > input {
+  width: 100%;
+  height: 12px;
+  margin: 0;
+  border-radius: var(--r-full);
+  appearance: none;
+  cursor: pointer;
+}
+
+.monBrightness > input::-webkit-slider-thumb {
+  width: 18px;
+  height: 18px;
+  border: 2px solid white;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 55%);
+  appearance: none;
+}
+
+.monBrightness > input::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 2px solid white;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 55%);
+}
+
+.monPart {
+  display: grid;
+  gap: 6px;
+}
+
+.monPart h3 {
+  font-size: var(--fs-md);
+}
+
+/* As many columns of names as fit. */
+.monServers {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr));
+  gap: 0 var(--s4);
+  font-size: var(--fs-sm);
+}
+
+.monServers a {
+  display: block;
+  overflow: hidden;
+  line-height: 26px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.monVisible {
+  display: grid;
+  gap: var(--s3);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.monVisible > legend {
+  padding: 0;
+}
+
+.monVisible > p {
+  font-size: var(--fs-sm);
+}
+
+.monVisibleGroups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: var(--s3) var(--s5);
+}
+
+.monVisibleGroups > div {
+  display: grid;
+  gap: var(--s3);
+  align-content: start;
+}

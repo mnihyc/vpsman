@@ -40,12 +40,12 @@ role receives the scopes needed for normal daily operation. The default
 - `config:read`: configuration preset definitions, the typed per-VPS desired
   configuration workspace and provenance, saved sparse overrides, override and
   bulk previews, readiness and runtime-sync state, optional redacted live-agent
-  runtime evidence, runtime config patch generators, rendered incremental
-  config patches, per-VPS rule values, rule-aware VPS selector
-  evaluation and suggestions, Config > Rules dry-runs, and private agent-update
-  release metadata. Any live selector using `vps.rules` requires this scope in
-  addition to the operation's normal scope; unavailable rule evidence is an
-  explicit error rather than an empty match.
+  runtime evidence, runtime config patch generators, rendered incremental config
+  patches, per-VPS rule values, rule-aware VPS selector evaluation and
+  suggestions, Configuration > Traffic & billing dry-runs, and private
+  agent-update release metadata. Any live selector using `vps.rules` requires
+  this scope in addition to the operation's normal scope; unavailable rule
+  evidence is an explicit error rather than an empty match.
 - `network:read`: full tunnel plans, exportable runtime `plan.json` details,
   OSPF update plans, port-forward desired/runtime state, general Ping-target
   definitions/assignments/history, hostname-resolution candidates, raw network
@@ -65,15 +65,15 @@ Existing write scopes remain separate from read scopes. Examples include
 `history:write`, and `sharing:write`. `sharing:write` permits an operator to
 create a monitoring share; review and edit an active share's name, selector,
 frozen targets, and visible-data scope; run the saved-selector-only target
-update; extend or revoke it; and recover an active bearer URL with **Copy URL**.
+update; extend or revoke it; and recover an active bearer URL with **Copy link**.
 The same scope already authorizes share creation and its returned bearer URL;
 `sharing:read` remains the separate scope for listing management records and
 target evidence.
 
-Config > Rules writes require `config:write`. Alert Policy mutations require
-`integrations:write`, `fleet:read`, and `backups:read`, because one policy can
-own agent, job, backup, and capability evidence. Notification-channel writes
-require `integrations:write`.
+Configuration > Traffic & billing writes require `config:write`. Alert Policy
+mutations require `integrations:write`, `fleet:read`, and `backups:read`,
+because one policy can own agent, job, backup, and capability evidence.
+Notification-channel writes require `integrations:write`.
 
 Cron schedule mutations use the existing schedule/job authority. Alert-event
 schedule create, edit, enable, target refresh, and server-authoritative argv
@@ -88,10 +88,10 @@ apply require `config:write`. Reading live agent evidence additionally dispatche
 an explicit ConfigRead job under the existing job-dispatch authority; the page
 does not poll it or use it as the saved override base.
 
-Tunnel-plan mutations and the reviewed, plan-scoped **Clear speedtest** and
-**Clear all evidence** actions
-require `network:write`. Clearing evidence does not grant access to job or audit
-payloads and does not change tunnel runtime state.
+Tunnel-plan mutations and the reviewed, plan-scoped **Clear speed tests** and
+**Clear all results** actions require `network:write`. Clearing evidence does
+not grant access to job or audit payloads and does not change tunnel runtime
+state.
 
 Port-forward create, update, enable, disable, reapply, bulk, and delete actions
 require `network:write`. Forgetting an unconfirmed removal tombstone additionally
@@ -113,7 +113,7 @@ counters, client lifecycle, and gateway session retention require
 
 An operator with `inventory:write` may suspend an inventory row whose current
 state is `never`, `disconnected`, `offline`, or `stale`; this deliberately
-includes a never-connected agent. The Fleet table exposes the action beside
+includes a never-connected agent. The server list offers it beside
 **Restart agent** and **Stop agent**. The API equivalents are
 `POST /api/v1/agents/{client_id}/suspend` with
 `{"confirmed":true,"reason":"optional operator reason"}` and
@@ -132,7 +132,7 @@ are resolved/suppressed, and pending client-scoped fleet notifications and
 generic `alert.triggered` webhook deliveries are canceled or fenced before
 external send. Historical alert and audit evidence is retained.
 
-Manual **Unsuspend** clears suspension provenance and restores the saved
+**Lift suspension** clears suspension provenance and restores the saved
 pre-suspension state. A later authenticated agent hello/online transition also
 clears suspension and sets the VPS online. Either path allows only newly
 eligible work and fresh alert episodes; it does not resurrect skipped jobs or
@@ -151,7 +151,7 @@ the accepted range is one minute through 365 days. A reviewed **Edit** can
 change an active share's name, selector, exact frozen targets, and visible-data
 scope. It previews exact target and disclosure deltas, preserves the bearer
 identity, visitor history, and unchanged per-VPS keys, and rejects a stale
-revision. **Update targets** remains the narrower shortcut that re-resolves the
+revision. **Update servers** remains the narrower shortcut that re-resolves the
 saved selector without changing other definition fields. **Extend** alone
 changes expiry, capped at 365 days from extension time. Active links may be
 revoked immediately and irreversibly; expired and revoked links cannot be
@@ -159,7 +159,7 @@ reactivated.
 
 The returned URL carries a high-entropy secret in its browser fragment. The
 control plane stores the recoverable high-entropy token so authenticated
-operators can use **Copy URL** later; treat that URL and database field as bearer
+operators can use **Copy link** later; treat that URL and database field as bearer
 credentials. Each authenticated recovery is recorded in audit evidence and its
 response is never cacheable. Public data requests require the share secret plus a
 visitor bootstrap identity, but never an operator token or privilege assertion.
@@ -205,40 +205,42 @@ share-management records.
 
 ## User And Session Management
 
-The dashboard manages accounts, roles, scopes, MFA, and active bearer sessions
-under Access > Operators. Audit > Sessions provides searchable operator and
-terminal evidence plus reviewed bulk revocation of active non-current bearer
-sessions. Operators enroll TOTP under Access > Privilege vault by scanning the
-QR code (the manual setup key remains available) and confirming the current
-six-digit code. Setup first stores a disabled pending secret; TOTP becomes
-enabled only after the password and a current code from that exact QR/setup key
-both validate. A wrong-secret or invalid code leaves TOTP disabled and reports
-failure; an accepted time step cannot be reused for a later TOTP mutation.
-Reopening the same pending enrollment returns the same QR/setup key instead of
-silently replacing it.
+Admins manage accounts, roles, permissions and sessions under Settings > Team;
+**Sessions** there ends any session but the one in use, one or many at once.
+Activity shows who did what, including sign-ins and terminals, and links to the
+job or account an entry is about. Steps on the way to something else, such as
+the parts of a file transfer, are hidden until **Show background steps** is on;
+an export always contains them. Everybody turns on two-step sign-in (TOTP)
+under Settings > My account by scanning the QR code (the manual setup key
+remains available) and confirming the current six-digit code. Setup first stores
+a disabled pending secret; TOTP becomes enabled only after the password and a
+current code from that exact QR/setup key both validate. A wrong-secret or
+invalid code leaves TOTP disabled and reports failure; an accepted time step
+cannot be reused for a later TOTP mutation. Reopening the same pending
+enrollment returns the same QR/setup key instead of silently replacing it.
 
-Access > Gateway sessions shows live and ended agent streams and edits the
-current admin's reusable agent-installer endpoints, server public key, and
-install mode. These defaults do not change gateway runtime binds or its private
-key. Access > VPS identities owns agent key lifecycle, and Access > Privilege
-vault owns local privilege unlock state.
+Settings > Server keys assigns and revokes the keys of servers and lists retired
+keys and connections. **Connection settings** there edits the current admin's
+reusable agent-installer endpoints, server public key, and install mode. These
+defaults do not change gateway runtime binds or its private key. Unlocking and
+locking is offered in the sidebar and under Settings > My account; an action
+that needs it also asks by itself.
 
 Unlock verifies a non-mutating, request-bound assertion with the gateway before
 the console reports success. The entered super password and privilege salt stay
 in the browser. The console keeps only the derived signing capability in local
 storage, bound to the signed-in operator, so refreshes and browser restarts
 remain unlocked after gateway re-verification. Lock, sign-out, or an operator
-change clears it. The optional encrypted local vault is separate and still
-requires its local passphrase when used.
+change clears it. The optional encrypted copy ("Remember on this browser with a
+passphrase") is separate and still requires its passphrase when used.
 
 Identity registration, key rotation, key revocation, and VPS deletion separate
 the durable identity change from follow-up work. The API returns explicit
 gateway-disconnect and terminal-reconciliation outcomes after the committed
-record. The console keeps the completion panel open and shows a warning when an
-old gateway session may remain active, including the recovery path under
-Access > Gateway sessions. VPS deletion also names every surviving tunnel peer
-whose cleanup apply could not be queued. Operators must not repeat the primary
-mutation merely because a follow-up outcome failed.
+record. The console says so when an old gateway session may remain active; it is
+listed under Settings > Server keys > Connections. VPS deletion also names every
+surviving tunnel peer whose cleanup apply could not be queued. Operators must
+not repeat the primary mutation merely because a follow-up outcome failed.
 
 Operator usernames are immutable. Disabling or deleting an operator blocks
 login, revokes that operator's sessions, preserves audit history, and prevents
@@ -249,21 +251,22 @@ access token lifetime is one day. Admin-targeted changes and changes that grant
 the admin role require an explicit admin-risk acknowledgement in the dashboard,
 CLI, VTY, and API payload.
 
-Browser tabs coordinate credential renewal while keeping the same login identity,
-so ordinary renewal preserves open editors, drafts and terminal state. After a
-temporary renewal failure, starting the console, returning to a hidden/restored
-page, reconnecting, or using **Retry** permits another coordinated attempt.
-Healthy tab switches do not renew credentials, and background polls share a
-failed attempt instead of repeatedly retrying it.
-An initial Home snapshot that failed during renewal retries after credentials
+Browser tabs coordinate credential renewal while keeping the same login
+identity, so ordinary renewal preserves open editors, drafts and terminal state.
+After a temporary renewal failure, starting the console, returning to a
+hidden/restored page, reconnecting, or using **Try again** permits another
+coordinated attempt. Healthy tab switches do not renew credentials, and
+background polls share a failed attempt instead of repeatedly retrying it. An
+initial Home snapshot that failed during renewal retries after credentials
 recover; successful snapshots are not reinitialized by rotation.
 
 Renewal lock waits and HTTP responses have a 60-second deadline. A temporary
-failure keeps the workspace and its Retry notice; an authoritative refresh-token
-rejection returns all tabs to Sign in. Operator actions are never automatically
-resubmitted. Saved privilege verification can retry once with a fresh assertion
-after authentication rejected its first request. If a refresh was committed but
-its replacement response was lost, signing in again may be necessary.
+failure keeps the workspace and shows a notice with **Try again**; an
+authoritative refresh-token rejection returns all tabs to Sign in. Operator
+actions are never automatically resubmitted. Saved privilege verification can
+retry once with a fresh assertion after authentication rejected its first
+request. If a refresh was committed but its replacement response was lost,
+signing in again may be necessary.
 
 Login throttling and auth history use the operator client IP. The bundled API
 has no published host port and is reached through the frontend reverse proxy,

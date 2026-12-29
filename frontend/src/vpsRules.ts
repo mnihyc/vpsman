@@ -19,11 +19,9 @@ export type VpsRuleOrderedKind = "billing_price" | "bytes" | "day" | "speed";
 
 export type VpsRuleFieldDefinition = {
   help: string;
-  inputMode?: "decimal" | "numeric" | "text";
   key: VpsRuleKey;
   label: string;
   orderedKind?: VpsRuleOrderedKind;
-  placeholder: string;
 };
 
 export const NETWORK_RATE_TRAFFIC_SELECTOR_REFERENCE_SYNTAX =
@@ -31,87 +29,65 @@ export const NETWORK_RATE_TRAFFIC_SELECTOR_REFERENCE_SYNTAX =
 
 export const VPS_RULE_FIELD_DEFINITIONS: readonly VpsRuleFieldDefinition[] = [
   {
-    help: "Optional product or plan name shown beside the provider, for example LN.V2.HKGv3 or Storage-Box 4. Case and punctuation are preserved; extra whitespace is removed.",
-    inputMode: "text",
+    help: "Plan name, shown beside the provider.",
     key: "product.name",
-    label: "Product name",
-    placeholder: "LN.V2.HKGv3",
+    label: "Product",
   },
   {
-    help: "Optional card price, for example 29.90 CNY/m, 48 USD/q, 60 €/hy, or 99 USD/y. Use -1 to explicitly disable billing and show -; blank leaves the rule unset.",
-    inputMode: "text",
+    help: "What the plan costs. Home adds up what is due soon.",
     key: "billing.price",
-    label: "Billing price",
+    label: "Price",
     orderedKind: "billing_price",
-    placeholder: "29.90 CNY/m",
   },
   {
-    help: "Optional renewal anchor, independent of traffic reset day. Use a day for /m (for example 15), or standard MM-DD for /q, /hy, and /y (for example 06-15). M-D shorthand is accepted.",
-    inputMode: "text",
+    help: "When the plan has to be paid again. Traffic has its own reset day.",
     key: "billing.cycle",
-    label: "Billing cycle",
-    placeholder: "15 or 06-15",
+    label: "Renews on",
   },
   {
-    help: "Optional display-only port speed, for example 400Mbps or 1.5 Gbps. It does not configure shaping, quotas, or the agent network.",
-    inputMode: "text",
+    help: "Shown on cards and in lists. It does not limit the server.",
     key: "network.port_speed",
     label: "Port speed",
     orderedKind: "speed",
-    placeholder: "1.5 Gbps",
   },
   {
-    help: "Interface eligibility for stored rates, traffic accounting, selectors, and rollups. Blank uses the physical-interface default e*,w*. Use * for every reported host and tunnel interface, or comma-separated exact names and trailing-prefix patterns such as eth0,ens*,w*.",
-    inputMode: "text",
+    help: "The interfaces this server is measured by. No others count for speed or traffic.",
     key: "network.interfaces",
-    label: "Eligible network interfaces",
-    placeholder: "Default when unset: e*,w*",
+    label: "Interfaces to use",
   },
   {
-    help: `Interfaces included in aggregate live rates and charts, after network.interfaces eligibility. Blank or unset follows traffic.selectors; [] explicitly selects none. Use * for every eligible interface, ${NETWORK_RATE_TRAFFIC_SELECTOR_REFERENCE_SYNTAX} to store the reference explicitly, or exact host selectors such as eth0,eth1. Direction suffixes are accepted but live speed still keeps RX and TX separate.`,
-    inputMode: "text",
+    help: "What the live speed of the server adds up.",
     key: "network.rate.interfaces",
-    label: "Live rate interfaces",
-    placeholder: "Blank = traffic.selectors; [] = none",
+    label: "Interfaces for live speed",
   },
   {
-    help: "Day and UTC hour when traffic accounting resets each month, for example 29 05:00. A day without a time uses 00:00 UTC; minutes are rounded down to the hour after editing. Use -1 to accumulate totals continuously from the earliest retained counter evidence.",
-    inputMode: "text",
+    help: "When a new period begins. In a shorter month, day 31 is its last day.",
     key: "traffic.reset_day",
-    label: "Reset day",
+    label: "Traffic resets on",
     orderedKind: "day",
-    placeholder: "-1 or 29 05:00",
   },
   {
-    help: "Total traffic quota for the current reset cycle or continuously accumulated total. Type 4TB, 750GB, raw bytes, or -1 for explicitly unlimited. Blank leaves the rule unset.",
-    inputMode: "text",
+    help: "Traffic included until the next reset.",
     key: "traffic.quota.total",
-    label: "Total quota",
+    label: "Traffic quota",
     orderedKind: "bytes",
-    placeholder: "4TB",
   },
   {
-    help: "Optional receive-side traffic quota. Use -1 for explicitly unlimited; blank leaves the rule unset.",
-    inputMode: "text",
+    help: "Only for plans that limit received traffic.",
     key: "traffic.quota.rx",
-    label: "RX quota",
+    label: "Receive quota",
     orderedKind: "bytes",
-    placeholder: "500GB",
   },
   {
-    help: "Optional transmit-side traffic quota. Use -1 for explicitly unlimited; blank leaves the rule unset.",
-    inputMode: "text",
+    help: "Only for plans that limit sent traffic.",
     key: "traffic.quota.tx",
-    label: "TX quota",
+    label: "Send quota",
     orderedKind: "bytes",
-    placeholder: "500GB",
   },
   {
-    help: "Traffic selectors after network.interfaces eligibility. Use * for every eligible interface, or comma-separated interface+direction tokens. Bare interfaces total RX + TX; +rx or +tx selects one direction; +tx/rx uses the larger direction.",
-    inputMode: "text",
+    help: "What counts against the quota. Many providers count only what is sent, or the larger of both directions.",
     key: "traffic.selectors",
-    label: "Interfaces / selectors",
-    placeholder: "* or ens3, eth0+tx/rx",
+    label: "Counted interfaces",
   },
 ];
 
@@ -178,37 +154,6 @@ export function productNameFromVpsRules(
     rows.find((row) => row.client_id === clientId && row.key === "product.name")
       ?.value_raw ?? null
   );
-}
-
-export function providerProductLabel(
-  providerInput: string | null | undefined,
-  productInput: string | null | undefined,
-  fallback = "",
-): string {
-  const provider = providerInput?.trim() ?? "";
-  const product = productInput?.trim() ?? "";
-  if (provider) return product ? `${provider} · ${product}` : provider;
-  if (product) return `provider unset · ${product}`;
-  return fallback;
-}
-
-export function formatMonthlyTrafficResetUtc(
-  resetDay: number | null | undefined,
-  resetHour: number | null | undefined,
-): string | null {
-  if (
-    resetDay === null ||
-    resetDay === undefined ||
-    resetDay === -1 ||
-    !Number.isInteger(resetDay) ||
-    resetDay < 1 ||
-    resetDay > 31
-  ) {
-    return null;
-  }
-  const hour = resetHour ?? 0;
-  if (!Number.isInteger(hour) || hour < 0 || hour > 23) return null;
-  return `${resetDay} ${String(hour).padStart(2, "0")}:00 UTC`;
 }
 
 /**

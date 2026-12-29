@@ -4,7 +4,8 @@ Agents never contact the browser panel or HTTP API during installation. Each VPS
 is provisioned with its own agent identity material, the pinned gateway Noise
 public key, and a prioritized raw TCP gateway endpoint list. The panel registers
 the matching agent public key for inventory and revocation; it does not mint
-install tokens.
+install tokens. **Add server** in the console produces all of the values below
+and the finished command.
 
 ## Required material
 
@@ -102,7 +103,8 @@ The installer writes a bootstrap-only `agent.toml`, installs a systemd unit, and
 unless `VPSMAN_AGENT_ENABLE_SERVICE=0` is set for an intentional staging-only
 install. A staging-only run prints the exact `VPSMAN_AGENT_STATE_DIR=... \
 vpsman-agent --config ... run` command needed to start the agent in the
-foreground.
+foreground. Without systemd, a staging-only run does not replace an earlier
+one: stop that agent and rename its `vpsman-agent` folder first.
 Installer runs for the same agent home are serialized and a concurrent run is
 refused before snapshots or installation changes. Reinstall is supported for an
 unregistered, inactive staged unit or for the canonical

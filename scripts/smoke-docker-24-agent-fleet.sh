@@ -44,7 +44,6 @@ privilege_verifier_key_hex="$(smoke_privilege_verifier_key_hex "$super_password"
 object_store_dir="$SMOKE_TMPDIR/object-store"
 screenshot_dir="$ROOT_DIR/output/playwright/docker-24-agent-fleet-$run_id"
 runtime_image="${VPSMAN_DOCKER_FLEET_RUNTIME_IMAGE:-ubuntu:24.04}"
-extended_review="${VPSMAN_DOCKER_FLEET_EXTENDED_REVIEW:-1}"
 mkdir -p "$object_store_dir" "$screenshot_dir"
 
 pg_container="vpsman-$run_id-postgres"
@@ -55,7 +54,7 @@ smoke_fleet_log() {
   printf '[docker-fleet:%s] %s\n' "$(date -u +%H:%M:%S)" "$*" >&2
 }
 
-smoke_fleet_log "starting run_id=$run_id agents=$agent_count long_running_secs=$long_running_secs simulate_api_backlog=$simulate_api_backlog extended_review=$extended_review"
+smoke_fleet_log "starting run_id=$run_id agents=$agent_count long_running_secs=$long_running_secs simulate_api_backlog=$simulate_api_backlog"
 
 cleanup_docker_fleet_smoke() {
   docker ps -aq --filter "label=$label_key=$run_id" | xargs -r docker rm -f >/dev/null 2>&1 || true
@@ -234,12 +233,10 @@ roles=(edge core backup batch)
 provider_alpha_count=0
 country_us_count=0
 provider_alpha_country_us_count=0
-role_edge_count=0
 for ((i = 1; i <= agent_count; i += 1)); do
   index=$((i - 1))
   provider="${providers[$((index % ${#providers[@]}))]}"
   country="${countries[$((index % ${#countries[@]}))]}"
-  role="${roles[$((index % ${#roles[@]}))]}"
   if [[ "$provider" == "alpha" ]]; then
     provider_alpha_count=$((provider_alpha_count + 1))
   fi
@@ -248,9 +245,6 @@ for ((i = 1; i <= agent_count; i += 1)); do
   fi
   if [[ "$provider" == "alpha" && "$country" == "US" ]]; then
     provider_alpha_country_us_count=$((provider_alpha_country_us_count + 1))
-  fi
-  if [[ "$role" == "edge" ]]; then
-    role_edge_count=$((role_edge_count + 1))
   fi
 done
 first_client_id=""
@@ -893,11 +887,9 @@ if ! env \
   VPSMAN_DOCKER_FLEET_UI_SMOKE=1 \
   VPSMAN_DOCKER_FLEET_EXPECTED_TOTAL="$agent_count" \
   VPSMAN_DOCKER_FLEET_PROVIDER_ALPHA_COUNT="$provider_alpha_count" \
-  VPSMAN_DOCKER_FLEET_COUNTRY_US_COUNT="$country_us_count" \
   VPSMAN_DOCKER_FLEET_PROVIDER_ALPHA_COUNTRY_US_COUNT="$provider_alpha_country_us_count" \
-  VPSMAN_DOCKER_FLEET_ROLE_EDGE_COUNT="$role_edge_count" \
-  VPSMAN_DOCKER_FLEET_CLEANUP_EXPRESSION="$cleanup_expression" \
-  VPSMAN_DOCKER_FLEET_EXTENDED_REVIEW="$extended_review" \
+  VPSMAN_DOCKER_FLEET_SUPER_PASSWORD="$super_password" \
+  VPSMAN_DOCKER_FLEET_SUPER_SALT_HEX="$super_salt_hex" \
   VPSMAN_DOCKER_FLEET_USERNAME="$operator_username" \
   VPSMAN_DOCKER_FLEET_PASSWORD="$operator_password" \
   VPSMAN_DOCKER_FLEET_SCREENSHOT_DIR="$screenshot_dir" \
@@ -945,7 +937,6 @@ jq -n \
   --arg api_url "$api_url" \
   --arg runtime_image "$runtime_image" \
   --arg screenshot_dir "$screenshot_dir" \
-  --arg extended_review "$extended_review" \
   --argjson agent_count "$agent_count" \
   --argjson telemetry_rollups "$telemetry_rollup_count" \
   --arg job_id "$job_id" \
@@ -959,7 +950,6 @@ jq -n \
     bulk_job_id: $job_id,
     long_running_job_id: ($long_job_id | if length > 0 then . else null end),
     screenshot_dir: $screenshot_dir,
-    extended_review_screenshots: ($extended_review == "1"),
     checks: ([
       "docker_postgres_api_gateway",
       "twenty_plus_docker_agents_online",
@@ -976,8 +966,7 @@ jq -n \
       "gateway_session_inventory",
       "audit_visibility",
       "desktop_mobile_live_ui_layout",
-      "live_extended_review_action_screenshots",
-      "grid_multiselect_expand_context_column_controls",
-      "sidebar_preferences_and_dashboard_customization"
+      "fleet_filter_tag_and_run_from_the_console",
+      "alert_rule_webhook_and_stored_files_from_the_console"
     ] + (if ($long_job_id | length) > 0 then ["long_running_bulk_job_with_api_backlog"] else [] end))
   }'

@@ -1,0 +1,344 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { UNDO_MAX_FILES } from "../../../backups/restore";
+import type { RestoreOutcome, UndoOutcome } from "../../../backups/restoreOutcome";
+import {
+  JobLink,
+  RouteButton,
+  useServers,
+} from "../../../console/navigation";
+import { Button } from "../../../ui/controls";
+import {
+  CodeBlock,
+  CopyValue,
+  Dot,
+  Meter,
+  Time,
+  type Tone,
+} from "../../../ui/display";
+import { useTransferLook } from "../../remote/transfers/useTransfers";
+import type { Restore, StepRun } from "./useRestore";
+
+/** Usually a server takes a job within a second or two. */
+const USUAL_START_MS = 15_000;
+
+/** The three steps of a restore and how far each of them is. */
+export function RestoreSteps({
+  onCopyAgain,
+  onUndo,
+  restore,
+  serverId,
+}: {
+  /** Null while another step is running or once the restore is done. */
+  onCopyAgain: (() => void) | null;
+  onUndo: () => void;
+  restore: Restore;
+  serverId: string;
+}) {
+  return (
+    <ol aria-label="Steps" className="bakSteps">
+      <CopyStep
+        onCopyAgain={onCopyAgain}
+        restore={restore}
+        serverId={serverId}
+      />
+      <TestStep restore={restore} />
+      <RestoreStep onUndo={onUndo} restore={restore} serverId={serverId} />
+    </ol>
+  );
+}
+
+/** A tone means that something has happened; without one the step is ahead. */
+function Step({
+  children,
+  title,
+  tone,
+}: {
+  children: ReactNode;
+  title: string;
+  tone: Tone | null;
+}) {
+  return (
+    <li data-tone={tone ?? undefined}>
+      <Dot pulse={tone === "info"} tone={tone ?? "off"} />
+      <div>
+        <strong>{title}</strong>
+        <div aria-live="polite">{children}</div>
+      </div>
+    </li>
+  );
+}
+
+function CopyStep({
+  onCopyAgain,
+  restore: { copy, copying, problem, stopCopying, waiting },
+  serverId,
+}: {
+  onCopyAgain: (() => void) | null;
+  restore: Restore;
+  serverId: string;
+}) {
+  const { name } = useServers();
+  const look = useTransferLook();
+  const late = useTimePassed(copying?.startedAt ?? null, USUAL_START_MS);
+  const title = `Copy the file to ${name(serverId)}`;
+  if (copying) {
+    const { doneBytes, jobId, sizeBytes } = copying;
+    return (
+      <Step title={title} tone="info">
+        <span className="bakProgress">
+          <Meter
+            label="Copied"
+            tone="accent"
+            value={sizeBytes ? (doneBytes / sizeBytes) * 100 : 0}
+          />
+          <span>{look(copying).detail ?? "Starting"}</span>
+          <Button onClick={stopCopying} size="sm" variant="link">
+            Stop
+          </Button>
+        </span>
+        {late && doneBytes === 0 && jobId && (
+          <p>
+            {name(serverId)} has not started with it yet.{" "}
+            <JobLink id={jobId}>Open job</JobLink>
+          </p>
+        )}
+      </Step>
+    );
+  }
+  if (waiting) {
+    return (
+      <Step title={title} tone="info">
+        {waiting === "fetch"
+          ? "Fetching it from the control plane"
+          : "Copied. Waiting for the control plane to confirm it"}
+      </Step>
+    );
+  }
+  if (problem?.step === "copy") {
+    return (
+      <Step title={title} tone="bad">
+        <span role="alert">{problem.text}</span>
+      </Step>
+    );
+  }
+  if (copy) {
+    return (
+      <Step title={title} tone="ok">
+        Copied <Time value={copy.observedAt} />{" "}
+        {onCopyAgain && (
+          <Button onClick={onCopyAgain} size="sm" variant="link">
+            Copy again
+          </Button>
+        )}
+      </Step>
+    );
+  }
+  return (
+    <Step title={title} tone={null}>
+      Into /tmp, readable by root only
+    </Step>
+  );
+}
+
+function TestStep({ restore: { problem, test } }: { restore: Restore }) {
+  const title = "Test";
+  if (test?.running) {
+    return (
+      <Step title={title} tone="info">
+        Checking the file on the server. <JobOf run={test} />
+      </Step>
+    );
+  }
+  if (test?.outcome?.kind === "tested") {
+    const { files } = test.outcome;
+    return (
+      <Step title={title} tone="ok">
+        Passed: {fileCount(files)} would be restored.
+        {files > UNDO_MAX_FILES &&
+          ` With more than ${UNDO_MAX_FILES} files the restore cannot be undone from here.`}
+      </Step>
+    );
+  }
+  const failure = test
+    ? (test.problem ?? "The server did not report a result")
+    : problem?.step === "test"
+      ? problem.text
+      : null;
+  if (failure) {
+    return (
+      <Step title={title} tone="bad">
+        <span role="alert">{failure}</span> <JobOf run={test} />
+      </Step>
+    );
+  }
+  return (
+    <Step title={title} tone={null}>
+      Reads the file on the server and changes nothing
+    </Step>
+  );
+}
+
+function RestoreStep({
+  onUndo,
+  restore: { restored, undone },
+  serverId,
+}: {
+  onUndo: () => void;
+  restore: Restore;
+  serverId: string;
+}) {
+  const title = "Restore";
+  if (!restored) {
+    return (
+      <Step title={title} tone={null}>
+        Writes the files into a folder of their own, after one more question
+      </Step>
+    );
+  }
+  if (restored.running) {
+    return (
+      <Step title={title} tone="info">
+        Restoring. It goes on when you leave this page. <JobOf run={restored} />
+      </Step>
+    );
+  }
+  const { outcome } = restored;
+  return (
+    <Step
+      title={title}
+      tone={
+        outcome?.kind !== "restored"
+          ? "bad"
+          : outcome.failedCommand
+            ? "warn"
+            : "ok"
+      }
+    >
+      <RestoreResult
+        onUndo={onUndo}
+        run={restored}
+        serverId={serverId}
+        undone={undone !== null}
+      />
+      {undone && <UndoResult run={undone} />}
+    </Step>
+  );
+}
+
+/** What a finished restore has done, and the way back. */
+export function RestoreResult({
+  onUndo,
+  run,
+  serverId,
+  undone,
+}: {
+  onUndo: () => void;
+  run: StepRun<RestoreOutcome>;
+  serverId: string;
+  /** Taking it back has begun, so the folder is no longer the point. */
+  undone: boolean;
+}) {
+  const { outcome, problem } = run;
+  if (outcome?.kind !== "restored") {
+    return (
+      <>
+        <span role="alert">
+          {problem ?? "The server did not report a result"}
+        </span>{" "}
+        <JobOf run={run} />
+      </>
+    );
+  }
+  const { failedCommand, files, folder, undoable } = outcome;
+  return (
+    <div className="bakResult">
+      <span role={failedCommand ? "alert" : undefined}>
+        {fileCount(files)} restored
+        {failedCommand
+          ? `, but the command afterwards ${failedCommand.how}.`
+          : "."}{" "}
+        <JobOf run={run} />
+      </span>
+      {failedCommand?.printed && (
+        <CodeBlock wrap>{failedCommand.printed}</CodeBlock>
+      )}
+      {!undone && (
+        <>
+          {folder && <CopyValue label="folder" value={folder} />}
+          <div className="btnRow">
+            <RouteButton
+              item={serverId}
+              size="sm"
+              subpage="files"
+              view="Remote Operations"
+            >
+              Open files there
+            </RouteButton>
+            {undoable && (
+              <Button onClick={onUndo} size="sm" variant="quiet-danger">
+                Undo restore
+              </Button>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** What taking the restore back has done, exceptions first. */
+export function UndoResult({ run }: { run: StepRun<UndoOutcome> }) {
+  if (run.running) return <span>Undoing the restore</span>;
+  const failures = run.outcome?.failures ?? [];
+  if (failures.length > 0) {
+    return (
+      <div className="bakResult" role="alert">
+        <span>
+          {fileCount(run.outcome?.undone ?? 0)} put back, {failures.length} not.{" "}
+          <JobOf run={run} />
+        </span>
+        <ul className="bakPaths">
+          {failures.map((failure) => (
+            <li key={failure.path}>
+              <code>{failure.path}</code>{" "}
+              <span className="muted">{failure.reason}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  }
+  return run.problem ? (
+    <span role="alert">
+      The restore was not undone: {run.problem}. <JobOf run={run} />
+    </span>
+  ) : (
+    <span>
+      Undone. {fileCount(run.outcome?.undone ?? 0)} put back as before.{" "}
+      <JobOf run={run} />
+    </span>
+  );
+}
+
+/** True once more time than this has passed since the given moment. */
+function useTimePassed(since: number | null, milliseconds: number): boolean {
+  const [passed, setPassed] = useState(false);
+  useEffect(() => {
+    setPassed(false);
+    if (since === null) return undefined;
+    const timer = window.setTimeout(
+      () => setPassed(true),
+      Math.max(0, since + milliseconds - Date.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [milliseconds, since]);
+  return passed;
+}
+
+function JobOf({ run }: { run: StepRun<unknown> | null }) {
+  return run ? <JobLink id={run.jobId}>Open job</JobLink> : null;
+}
+
+export function fileCount(count: number): string {
+  return `${count} ${count === 1 ? "file" : "files"}`;
+}

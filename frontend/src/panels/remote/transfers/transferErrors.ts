@@ -1,0 +1,53 @@
+import { ApiResponseError, ApiTransportError } from "../../../api";
+import { errorText } from "../../../errorText";
+import { fileErrorText, knownFileError } from "../files/fileErrors";
+import { ServerJobError } from "../serverJob";
+import { PlainError } from "../text";
+
+/** What to say about a transfer that did not finish, and what to fold away. */
+export function describeTransferError(error: unknown): {
+  detail: string | null;
+  text: string;
+} {
+  if (error instanceof ServerJobError) {
+    return {
+      detail: error.detail,
+      text:
+        error.status === "failed" && error.detail
+          ? fileErrorText(error.detail)
+          : `${error.message}.`,
+    };
+  }
+  if (error instanceof ApiResponseError && error.status >= 500) {
+    // Its own words are for whoever looks after the control plane.
+    return {
+      detail: errorText(error),
+      text: "The control plane has a problem and did not take the job. Try again in a moment.",
+    };
+  }
+  if (error instanceof ApiResponseError || error instanceof ApiTransportError) {
+    return { detail: null, text: errorText(error) };
+  }
+  if (error instanceof PlainError) return { detail: null, text: error.message };
+  const message = error instanceof Error ? error.message : String(error);
+  if (/metadata (does not|did not) match|identity|source changed/i.test(message)) {
+    return {
+      detail: message,
+      text: "The file has changed since this transfer began. Start it over.",
+    };
+  }
+  // What the control plane has kept is checked while it is being saved.
+  if (/^Artifact /.test(message)) {
+    return {
+      detail: message,
+      text: "The file did not arrive complete, so nothing was saved. Try again.",
+    };
+  }
+  const known = knownFileError(message);
+  if (known) return { detail: message, text: known };
+  // Messages of the transfer itself name jobs and offsets; only the plain
+  // ones are meant for people.
+  return /\bjob\b|offset|hash|ACK|bytes;/.test(message)
+    ? { detail: message, text: "The transfer broke off." }
+    : { detail: null, text: message };
+}

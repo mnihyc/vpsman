@@ -1,0 +1,167 @@
+/* A shared page: no console around it, so it brings its own margins. */
+
+html:has(> body > #root > .share),
+body:has(> #root > .share) {
+  background: var(--surface);
+}
+
+.share {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s4);
+  align-content: start;
+  width: 100%;
+  max-width: 1880px;
+  min-height: 100dvh;
+  margin: 0 auto;
+  padding: var(--s5) var(--gutter) var(--s7);
+}
+
+.shareHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px var(--s4);
+}
+
+.shareHead h1 {
+  min-width: 0;
+  font-size: var(--fs-xl);
+  overflow-wrap: anywhere;
+}
+
+.shareHead p {
+  font-size: var(--fs-sm);
+}
+
+.shareEnded {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: var(--s3);
+  min-height: 60dvh;
+  text-align: center;
+}
+
+.shareEnded h1 {
+  font-size: var(--fs-lg);
+}
+
+.shareEnded p {
+  max-width: 46ch;
+  color: var(--ink-3);
+  text-wrap: pretty;
+}
+
+.shareTools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.shareTools > .inputShell {
+  flex: 1 1 200px;
+  max-width: 340px;
+}
+
+.shareTools > .select {
+  width: auto;
+  max-width: 100%;
+}
+
+.shareCards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(248px, 100%), 1fr));
+  gap: var(--s3);
+}
+
+.shareCards[data-detailed] {
+  grid-template-columns: repeat(auto-fill, minmax(min(330px, 100%), 1fr));
+}
+
+.shareCards > li {
+  display: grid;
+  min-width: 0;
+}
+
+.shareCard {
+  display: block;
+  min-width: 0;
+  padding: var(--s4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+/* No buttons beside the name here, so it needs no room for them. */
+.shareCard .vitalsHead {
+  min-height: 0;
+}
+
+a.shareCard:hover {
+  border-color: var(--line-strong);
+  background: var(--hover);
+  text-decoration: none;
+}
+
+.shareStatus {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--s3);
+  font-size: var(--fs-sm);
+}
+
+.shareMore {
+  padding: var(--s4);
+  text-align: center;
+}
+
+.shareServer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s4);
+  min-width: 0;
+}
+
+.shareServerHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+}
+
+.shareServerHead h2 {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  font-size: var(--fs-lg);
+  overflow-wrap: anywhere;
+}
+
+.shareServerHead h2:focus {
+  outline: none;
+}
+
+.shareNow {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
+  gap: var(--s3);
+}
+
+.shareNow h3 {
+  margin-bottom: var(--s3);
+  font-size: var(--fs-md);
+}
+
+@media (max-width: 820px) {
+  .share {
+    padding: var(--s4) var(--s4) var(--s6);
+  }
+
+  .shareTools > .inputShell {
+    flex-basis: 100%;
+    max-width: none;
+  }
+}

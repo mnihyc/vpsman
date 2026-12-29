@@ -1,10 +1,17 @@
 # Port Forwarding
 
 Port forwarding is an explicit per-VPS desired-state workflow under **Network >
-Port forwards**. It is intended for direct TCP/UDP requests addressed to the
+Port forwarding**. It is intended for direct TCP/UDP requests addressed to the
 VPS itself. It does not discover, import, or manage Docker, system-firewall,
-iptables, or third-party nftables rules. Choose **DNAT**, **REDIRECT**, or a
-reusable **Custom adapter** in the rule editor.
+iptables, or third-party nftables rules. In the console a rule **goes to** one
+of these:
+
+| In the console | In the CLI, the API and this document |
+| --- | --- |
+| One address | `dnat` with a port mapping |
+| Several addresses | `dnat` with an upstream pool |
+| A port on this server | `redirect` |
+| My own script | `custom_adapter`, with a port mapping or an upstream pool |
 
 ## Host Contract
 
@@ -20,7 +27,7 @@ The agent probes this exact capability and reports a reason when it is not
 available. `vpsman` does not install nftables, write firewall configuration,
 change sysctls, or select a distribution-specific persistence service. A valid rule may be saved, enabled, or reapplied before the host is ready.
 The agent reports execution failure/unsupported state without disabling or
-discarding the desired rule. Repair the host and use **Reapply** to retry.
+discarding the desired rule. Repair the host and use **Send again** to retry.
 
 Custom adapters do not require nftables. The agent executes the programs named by the
 selected definition. No capability declaration or executable preflight is
@@ -102,25 +109,28 @@ The dynamic connection-ID set used for targeted masquerade is excluded from
 structural drift comparison; live traffic therefore does not create false drift.
 Static maps, chains, expressions, and comments remain part of the comparison.
 There is intentionally no periodic auto-repair while a session remains
-connected: external changes are reported as Drifted, and **Reapply** is the
-explicit immediate repair action. Reconnect is a lifecycle boundary and also
-repairs a missing or drifted owned table from current database desired state.
+connected: external changes are reported as **Changed outside vpsman**, and
+**Send again** is the explicit immediate repair action. Reconnect is a lifecycle
+boundary and also repairs a missing or drifted owned table from current database
+desired state.
 
 Capability is advertised when the agent connects and is diagnostic information,
 not a prerequisite for authoring or retrying rules. The agent probes current
-host state during reconciliation, so a repaired host can be retried with **Reapply**.
+host state during reconciliation, so a repaired host can be retried with **Send again**.
 
 ## Rule Workflow
 
-1. Select one VPS and enter a unique rule name.
-2. Select the mode, then TCP, UDP, or Both.
-3. Choose **Port mapping** for fixed translation, or **Upstream pool** for
-   DNAT or Custom adapter. Enter the incoming ports.
-4. For DNAT, enter a target IP, or resolve a hostname and select a literal
-   address. REDIRECT selects IPv4, IPv6, or Both instead. Custom selects a
-   reusable adapter, with an optional target IP or resolved hostname.
-5. For DNAT, choose **Masquerade** or **Preserve source**.
-6. Review the frozen VPS, mapping, target, and return-path snapshot, then apply.
+1. Choose **Forward a port** and the VPS.
+2. Choose TCP, UDP or Both and enter the incoming ports.
+3. Choose where the traffic goes. **One address** takes an IP, or a name with
+   **Look up**, whose address you choose. **Several addresses** takes a list.
+   **A port on this server** asks for IPv4, IPv6 or both instead. **My own
+   script** needs an adapter; an address is optional there.
+4. For one or several addresses, **Replies** decides whether they **Come back
+   through this server** or **Keep the client's address**.
+5. The name follows the port until you type your own. It is unique on its VPS.
+6. Choose **Create and turn on** and check the rule once more, or **Save turned
+   off** to keep it without touching the VPS.
 
 DNAT rules apply to every current local address in the target IP's family. IPv4
 targets create IPv4 DNAT rules and IPv6 targets create IPv6 DNAT rules; NAT46
@@ -128,8 +138,8 @@ and NAT64 are not inferred. The selected literal address is the desired state.
 When a hostname is resolved, its normalized name is retained alongside that
 address as operator context so Edit can resolve it again; the hostname is not
 sent to the agent, included in forwarding desired state, or refreshed
-automatically. Use Resolve again, select the intended literal address, and save
-a new revision when DNS changes.
+automatically. Use **Look up again**, choose the intended literal address, and
+save when DNS changes.
 
 ### REDIRECT And Custom Adapters
 
@@ -140,9 +150,10 @@ externally reachable. It has no remote target or masquerade setting.
 
 Custom adapters can manage listeners such as nginx or socat, including relaying
 to a loopback destination. Define their required **Apply**, **Remove**, and
-**Status** argv commands in the existing adapter registry. Commands execute
-directly, without implicit shell parsing. An Apply command must start or reload
-its service and return; it must not remain attached to a foreground daemon.
+**Check** argv commands under **Network > Adapters**, or with **New adapter** in
+the rule itself. Commands execute directly, without implicit shell parsing. An
+Apply command must start or reload its service and return; it must not remain
+attached to a foreground daemon.
 
 Both Port mapping and Upstream pool use forwarding adapter contract 2.
 `{forwarding_type}` expands to `port_mapping` or `upstream_pool`;
@@ -154,8 +165,8 @@ not claim custom ports.
 
 Apply must idempotently establish the exact supplied rule under its stable rule
 ID. Remove must remove all resources for that ID, including partial applies.
-Status must exit successfully and return JSON with `state` equal to `applied`,
-`absent`, or `drifted`, and an optional `message`. Apply is verified by `applied`;
+Check (`status_command`) must exit successfully and return JSON with `state`
+equal to `applied`, `absent`, or `drifted`, and an optional `message`. Apply is verified by `applied`;
 Remove by `absent`. Failed commands or invalid status output report failure.
 Each command uses its configured timeout/output budget from the adapter editor.
 
@@ -185,11 +196,11 @@ enabled and one primary must remain configured; enabled backups may take over
 while all configured primaries are disabled. Duplicate/overlapping port ranges
 on the same IP are rejected, including disabled rows.
 
-A hostname groups its explicitly selected resolved IPs in the editor. It is
-provenance only, never a runtime DNS target. Resolve again to review membership;
-existing IP settings and disappeared answers remain until explicitly removed.
-New IPs copy the selected row template. No background DNS refresh or automatic
-backup promotion occurs.
+A hostname groups its explicitly chosen resolved IPs in the editor. It is
+provenance only, never a runtime DNS target. Look it up again to review
+membership; existing IP settings and disappeared answers remain until explicitly
+removed. New IPs copy the settings of the chosen row. No background DNS refresh
+or automatic backup promotion occurs.
 
 | Forwarder | Strategies | Other supported pool settings |
 | --- | --- | --- |
@@ -208,8 +219,8 @@ The agent applies the requested native pool using nftables and reports any
 unsupported host features at runtime. Pool and custom rules require forwarding
 schema 3 and command protocol 12; native fixed mappings retain their existing
 schema/protocol. A transport-version mismatch is reported by dispatch after
-desired state is saved. Update the affected agent and Reapply. Existing database
-rows have no pool unless one is configured.
+desired state is saved. Update the affected agent and send the rule again.
+Existing database rows have no pool unless one is configured.
 
 ### Pool Settings Have Fixed Scopes
 
@@ -250,9 +261,10 @@ and [connection/retry directives](https://nginx.org/en/docs/stream/ngx_stream_pr
 ### Custom Adapter Contract
 
 vpsman ships the contract, validation and lifecycle, not an NGINX implementation.
-Operators supply and install their adapter on each target VPS. Register its
-definition through the network-adapter API with `adapter_kind: "port_forward"`;
-the existing registry edits its commands with the usual impact review.
+Operators supply and install their adapter on each target VPS. Create its
+definition with **New adapter > Forwards ports**, or through the network-adapter
+API with `adapter_kind: "port_forward"`. Changing its commands later shows first
+which rules and servers use it.
 
 ```json
 {
@@ -266,7 +278,7 @@ the existing registry edits its commands with the usual impact review.
 Definitions contain commands, not claims about executable support. Both
 forwarding types use the same definition; `{forwarding_type}` identifies the
 requested policy. The operator can configure a rule first, inspect a failed
-attempt, install or repair the executable, and Reapply the same rule. Runtime
+attempt, install or repair the executable, and send the same rule again. Runtime
 support belongs to the agent and invoked command; the editor's controls follow
 vpsman's forwarding policy and do not depend on a host capability snapshot.
 
@@ -348,7 +360,7 @@ automatically. Native DNAT/REDIRECT rules do not need this adapter update.
 `config_hash`; Absent confirms cleanup. Optional upstream observations use
 `eligible`, `excluded` or `unknown`, with configured row IDs/ports, no duplicate
 endpoints, and reasons of at most 1024 bytes. Do not invent eligibility when the
-service cannot observe it. The UI shows unknown when evidence is unavailable;
+service cannot observe it. The console shows unknown when evidence is unavailable;
 stale configuration evidence is never shown as live endpoint health. Management
 command timeout/output bounds remain separate from forwarding connection settings.
 
@@ -380,56 +392,59 @@ program limit are rejected before dispatch.
 
 ### Return Path
 
-**Masquerade** is the default. The owned table masquerades only connections
-that one of its own DNAT rules accepted; unrelated forwarded packets are not
-masqueraded.
+**Come back through this server** (masquerade) is the default. The owned table
+masquerades only connections that one of its own DNAT rules accepted; unrelated
+forwarded packets are not masqueraded.
 
-**Preserve source** keeps the original source address. Select it only when the
-target has a return route through this VPS or an equivalent symmetric route.
-The UI reports IPv4/IPv6 forwarding state as evidence but never changes it.
+**Keep the client's address** (`--preserve-source`) keeps the original source
+address. Choose it only when the target has a return route through this VPS or
+an equivalent symmetric route. The console reports IPv4/IPv6 forwarding state as
+evidence but never changes it.
 
 ## Desired And Runtime State
 
-Create, update, enable, disable, delete, bulk mutation, agent startup, reconnect
-after owned-table drift, and explicit Reapply are reconciliation events.
+Create, update, turning on or off, delete, bulk changes, agent startup, reconnect
+after owned-table drift, and **Send again** are reconciliation events.
 Telemetry reports completed observations; it never repairs drift in the
-background or waits for a custom command. Custom Status runs at the configured
+background or waits for a custom command. A custom Check runs at the configured
 network runtime-status interval and immediately after mutations.
 
-- **Pending**: the latest desired hash has not yet been observed from the agent.
-- **Applied**: the observed normalized owned table matches the exact desired
-  revision set.
-- **Applied · warning**: the table matches, but forwarding for the target family
-  is disabled outside vpsman.
-- **Disabled**: a current applied/absent snapshot confirms this disabled rule is
+- **Waiting for the server** or **Turning off**: the latest desired hash has not
+  yet been observed from the agent.
+- **Active**: the observed normalized owned table matches the exact desired
+  revision set, or the script confirms the rule. The target itself is not tested.
+- **Active, but IP forwarding is off**: the table matches, but forwarding for the
+  target family is disabled outside vpsman.
+- **Off**: a current applied/absent snapshot confirms this disabled rule is
   omitted.
-- **Drifted**: the owned table is missing, unexpected, or structurally changed.
-- **Unsupported / Failed**: capability or inspection/apply evidence includes a
-  reason.
-- **Removal pending**: the rule is omitted from desired state, but host cleanup
+- **Changed outside vpsman** or **Not installed**: the owned table is missing,
+  unexpected, or structurally changed.
+- **Not supported on this server**, **Failed** or **Could not be turned off**:
+  capability or inspection/apply evidence includes a reason.
+- **Being removed**: the rule is omitted from desired state, but host cleanup
   has not yet been confirmed.
 
-NAT matches count first-packet NAT rule matches since the latest complete table
-apply. They are not bytes, throughput, active connections, or health checks.
-Custom rules instead show their own status, observation time, and command error;
-they do not have a native NAT counter.
+**Connections** counts first-packet NAT rule matches since the latest complete
+table apply. They are not bytes, throughput, active connections, or health
+checks. Custom rules instead show their own status, observation time, and
+command error; they do not have a native NAT counter.
 
 Delete keeps a tombstone until the agent reports the exact current table (or no
 owned table when no rules remain). Custom deletion additionally requires
 per-rule verified removal; an absent nftables table is not custom-cleanup
 evidence. Native tombstones keep table inspection active even after the last
 native rule is removed, including when custom rules or cleanup requests remain.
-An admin may **Forget** a tombstone only for
+An admin may use **Forget rule** on a tombstone only for
 a permanently unreachable or decommissioned VPS and must provide a reason.
 Forgetting clears that VPS's cached forwarding snapshot, so any other active
-rules show Pending until fresh telemetry arrives. It does not remove any
+rules wait for the server until fresh telemetry arrives. It does not remove any
 nftables or custom-adapter state from that host. Agent deletion is
 blocked while desired, pending-removal, or observed owned-table state can remain.
 When no host state can remain, agent deletion archives clean disabled drafts
 with the agent record instead of leaving orphaned forwarding definitions.
 Transient inspection failures retain the last known owned-table presence for
 this deletion guard. Only a successful observation that the table is absent,
-or the explicit admin Forget override, clears that evidence.
+or an admin's explicit **Forget rule**, clears that evidence.
 
 ## CLI And VTY
 

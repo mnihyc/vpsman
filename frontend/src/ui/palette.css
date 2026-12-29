@@ -1,0 +1,168 @@
+/* Command palette, scope editor, pins and other shell details. */
+
+.palette {
+  position: fixed;
+  top: 12vh;
+  left: 50%;
+  z-index: var(--z-overlay);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: min(620px, calc(100vw - 24px));
+  max-height: min(560px, 72dvh);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+  transform: translateX(-50%);
+  animation: fade var(--fast) ease;
+}
+
+.paletteSearch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 50px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.paletteSearch > svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--ink-3);
+}
+
+.paletteSearch > input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--ink);
+  font-size: var(--fs-lg);
+}
+
+.paletteSearch > input::placeholder {
+  color: var(--ink-3);
+}
+
+.paletteList {
+  padding: 4px 6px 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.paletteList .menuItem {
+  cursor: pointer;
+}
+
+.paletteList .menuItem > small {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.paletteEmpty {
+  padding: 28px 16px;
+  color: var(--ink-3);
+  text-align: center;
+}
+
+.scopePopover {
+  width: min(440px, calc(100vw - 24px));
+}
+
+.scopeEditor {
+  display: grid;
+  gap: var(--s3);
+}
+
+.scopeEditorHead p {
+  color: var(--ink-3);
+  font-size: var(--fs-sm);
+}
+
+.scopeSaved {
+  margin: 0 -8px;
+}
+
+.scopeSaved ul {
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.scopeSaved li {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.scopeSaved li > .menuItem {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+
+.scopeSaved li > .menuItem:hover {
+  background: var(--hover);
+}
+
+.scopeSaved li > .menuItem[aria-pressed="true"] {
+  color: var(--accent-ink);
+}
+
+.scopeSaved li > .btn {
+  opacity: 0;
+}
+
+.scopeSaved li:hover > .btn,
+.scopeSaved li > .btn:focus-visible {
+  opacity: 1;
+}
+
+.scopeNaming {
+  display: grid;
+  gap: var(--s2);
+}
+
+/* The pin appears when the header is under the pointer, or once it is set. */
+.pinButton {
+  align-self: center;
+  margin: -6px 0 -6px -6px;
+  opacity: 0;
+}
+
+.pageHead:hover .pinButton,
+.pinButton:focus-within,
+.pinButton[data-active="true"] {
+  opacity: 1;
+}
+
+.pageError {
+  max-width: 640px;
+  padding: var(--s5) var(--gutter);
+}
+
+.pageError pre {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+@media (hover: none) {
+  .pinButton,
+  .scopeSaved li > .btn {
+    opacity: 1;
+  }
+}
+
+/* There is no sidebar to pin to; pinned pages are in the "More" menu. */
+@media (max-width: 860px) {
+  .pinButton:not([data-active="true"]) {
+    display: none;
+  }
+}

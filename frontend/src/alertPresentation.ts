@@ -1,4 +1,5 @@
-import type { FleetAlertRecord, PolicyAlertRecord } from "./types";
+import type { FleetAlertRecord } from "./types";
+import type { Tone } from "./ui/display";
 
 export type AlertLifecycleState =
   | "triggered"
@@ -16,14 +17,10 @@ export type FleetAlertPresentation = {
   actionable: boolean;
   active: boolean;
   current: boolean;
-  lifecycleLabel: string;
   lifecycleState: AlertLifecycleState | null;
-  lifecycleTone: "warning" | "info" | "ok" | "neutral";
   malformed: boolean;
-  operatorLabel: string;
   operatorState: AlertOperatorState | null;
   recordKind: AlertRecordKind | null;
-  recordKindLabel: string;
   resolvableIncident: boolean;
 };
 
@@ -62,6 +59,94 @@ const OCCURRENCE_AUTOMATIC_RESOLUTION_REASONS = new Set([
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+/**
+ * What an alert asks of a person. Every current alert has exactly one of
+ * these, so the counts of a list always add up.
+ */
+export type AlertStateKey =
+  | "acknowledged"
+  | "attention"
+  | "ended"
+  | "muted"
+  | "no_data"
+  | "unreadable"
+  | "urgent";
+
+export type AlertState = { key: AlertStateKey; label: string; tone: Tone };
+
+export function alertState(alert: FleetAlertRecord): AlertState {
+  const facts = presentFleetAlert(alert);
+  if (facts.malformed) {
+    return { key: "unreadable", label: "Cannot be read", tone: "warn" };
+  }
+  if (!facts.current) {
+    return { key: "ended", label: alertEnd(alert)?.label ?? "Ended", tone: "off" };
+  }
+  if (facts.operatorState === "muted") {
+    return { key: "muted", label: "Muted", tone: "off" };
+  }
+  if (facts.operatorState === "acknowledged") {
+    return { key: "acknowledged", label: "Acknowledged", tone: "off" };
+  }
+  if (!facts.active) return { key: "no_data", label: "No data", tone: "off" };
+  return facts.operatorState === "escalated"
+    ? { key: "urgent", label: "Urgent", tone: "bad" }
+    : {
+        key: "attention",
+        label: "Open",
+        tone: alertSeverityTone(alert.severity),
+      };
+}
+
+/** Why an alert is over. "edited" ends say nothing about the problem itself. */
+export type AlertEnd = {
+  kind: "edited" | "expired" | "gone" | "person" | "recovered";
+  label: string;
+};
+
+const ALERT_ENDS: Record<string, AlertEnd> = {
+  condition_recovered: { kind: "recovered", label: "Back to normal" },
+  operator_resolved: { kind: "person", label: "Closed by hand" },
+  policy_changed: { kind: "edited", label: "Rule changed" },
+  policy_deleted: { kind: "edited", label: "Rule deleted" },
+  policy_disabled: { kind: "edited", label: "Rule turned off" },
+  policy_scope_changed: { kind: "edited", label: "Rule covers other servers now" },
+  policy_scope_exited: { kind: "gone", label: "Server left the rule" },
+  policy_time_elapsed: { kind: "expired", label: "Closed after its time limit" },
+  recovery_expression_matched: { kind: "recovered", label: "Back to normal" },
+  source_scope_exited: { kind: "gone", label: "What it watched is gone" },
+};
+
+export function alertEnd(alert: FleetAlertRecord): AlertEnd | null {
+  const facts = presentFleetAlert(alert);
+  if (facts.malformed || facts.lifecycleState !== "resolved") return null;
+  return ALERT_ENDS[alert.lifecycle.resolution_reason ?? ""] ?? null;
+}
+
+export function alertSeverityLabel(severity: string): string {
+  switch (severity) {
+    case "critical":
+      return "Critical";
+    case "warning":
+      return "Warning";
+    case "info":
+      return "Info";
+    default:
+      return readableAlertToken(severity);
+  }
+}
+
+export function alertSeverityTone(severity: string): Tone {
+  switch (severity) {
+    case "critical":
+      return "bad";
+    case "warning":
+      return "warn";
+    default:
+      return "info";
+  }
+}
+
 export function presentFleetAlert(
   alert: FleetAlertRecord,
 ): FleetAlertPresentation {
@@ -81,14 +166,10 @@ export function presentFleetAlert(
     actionable: active && operatorActionable,
     active,
     current,
-    lifecycleLabel: alertLifecycleLabel(lifecycleState),
     lifecycleState,
-    lifecycleTone: alertLifecycleTone(lifecycleState),
     malformed,
-    operatorLabel: alertOperatorStateLabel(operatorState),
     operatorState,
     recordKind,
-    recordKindLabel: alertRecordKindLabel(recordKind),
     resolvableIncident:
       !malformed &&
       recordKind === "event" &&
@@ -96,66 +177,8 @@ export function presentFleetAlert(
   };
 }
 
-export function isActiveFleetAlert(alert: FleetAlertRecord): boolean {
-  return presentFleetAlert(alert).active;
-}
-
 export function isActionableFleetAlert(alert: FleetAlertRecord): boolean {
   return presentFleetAlert(alert).actionable;
-}
-
-export function isCurrentFleetAlert(alert: FleetAlertRecord): boolean {
-  return presentFleetAlert(alert).current;
-}
-
-export function isActivePolicyAlert(alert: PolicyAlertRecord): boolean {
-  return (
-    alert.lifecycle_state === "triggered" ||
-    alert.lifecycle_state === "persisting"
-  );
-}
-
-export function isCurrentPolicyAlert(alert: PolicyAlertRecord): boolean {
-  return (
-    isActivePolicyAlert(alert) ||
-    alert.lifecycle_state === "unknown"
-  );
-}
-
-export function isResolvedPolicyAlert(alert: PolicyAlertRecord): boolean {
-  return alert.lifecycle_state === "resolved";
-}
-
-export function alertLifecycleLabel(
-  lifecycleState: AlertLifecycleState | string | null | undefined,
-): string {
-  switch (lifecycleState) {
-    case "triggered":
-      return "Triggered";
-    case "persisting":
-      return "Persisting";
-    case "unknown":
-      return "Unknown";
-    case "resolved":
-      return "Resolved";
-    default:
-      return "Lifecycle unavailable";
-  }
-}
-
-export function alertLifecycleTone(
-  lifecycleState: AlertLifecycleState | string | null | undefined,
-): "warning" | "info" | "ok" | "neutral" {
-  switch (lifecycleState) {
-    case "triggered":
-      return "warning";
-    case "persisting":
-      return "info";
-    case "resolved":
-      return "ok";
-    default:
-      return "neutral";
-  }
 }
 
 export function alertOperatorStateLabel(
@@ -163,15 +186,15 @@ export function alertOperatorStateLabel(
 ): string {
   switch (operatorState) {
     case "open":
-      return "Open";
+      return "Not looked at";
     case "acknowledged":
       return "Acknowledged";
     case "muted":
       return "Muted";
     case "escalated":
-      return "Escalated";
+      return "Urgent";
     default:
-      return "Triage unavailable";
+      return "Cannot be read";
   }
 }
 
@@ -180,48 +203,46 @@ export function alertRecordKindLabel(
 ): string {
   switch (recordKind) {
     case "condition":
-      return "Condition";
+      return "Ongoing";
     case "event":
-      return "Occurrence";
+      return "One-time";
     default:
-      return "Record kind unavailable";
+      return "Cannot be read";
   }
 }
 
 export function alertCategoryLabel(category: unknown): string {
   switch (category) {
     case "agent_status":
-      return "Agent status";
+      return "Connection";
     case "backup":
-      return "Backup";
+      return "Backups";
     case "agent_update":
-      return "Agent update";
+      return "Agent updates";
     case "capability_degraded":
-      return "Capability degraded";
+      return "Missing capability";
     case "job":
-      return "Job";
+      return "Jobs";
     case "network":
-      return "Network";
+      return "Tunnels";
     case "resource":
-      return "Resource";
+      return "Resources";
     case "traffic":
       return "Traffic";
-    case "update":
-      return "Update";
     default:
       return typeof category === "string" && category.trim()
         ? readableAlertToken(category)
-        : "Category unavailable";
+        : "Other";
   }
 }
 
-export function readableAlertToken(value: string): string {
-  const label = value
+/** Last resort for a value this console does not know yet. */
+function readableAlertToken(value: string): string {
+  const words = value
     .split(/[_:\-.]+/)
     .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(" ");
-  return label || "Unavailable";
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : "Unknown";
 }
 
 function knownToken<T extends string>(

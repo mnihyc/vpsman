@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, type ReactNode } from "react";
-import type { OperatorPreferences } from "./types";
+import type { OperatorPreferences, PreferenceChange } from "./types";
 import { DEFAULT_OPERATOR_PREFERENCES, type VpsNameDisplayMode } from "./utils";
 import {
   formatByteCount,
@@ -9,13 +9,12 @@ import {
 
 type PanelDisplaySettings = {
   preferences: OperatorPreferences;
-  preferencesError: string | null;
   preferencesSaving: boolean;
   vpsNameDisplayMode: VpsNameDisplayMode;
+  /** Takes only what changes. Null when the session ended meanwhile. */
   updatePreferences: (
-    preferences: OperatorPreferences,
+    change: PreferenceChange,
   ) => Promise<OperatorPreferences | null>;
-  setVpsNameDisplayMode: (mode: VpsNameDisplayMode) => void;
 };
 
 export type ByteCountFormatter = (value: number | null | undefined) => string;
@@ -23,11 +22,9 @@ export type ByteRateFormatter = (value: number | null | undefined) => string;
 
 const fallbackSettings: PanelDisplaySettings = {
   preferences: DEFAULT_OPERATOR_PREFERENCES,
-  preferencesError: null,
   preferencesSaving: false,
   vpsNameDisplayMode: DEFAULT_OPERATOR_PREFERENCES.vps_name_display_mode,
-  updatePreferences: async (preferences) => preferences,
-  setVpsNameDisplayMode: () => undefined,
+  updatePreferences: async () => null,
 };
 
 const PanelDisplayContext =

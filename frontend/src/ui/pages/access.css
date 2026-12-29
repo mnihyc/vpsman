@@ -1,0 +1,106 @@
+/* Sign-in, unlock, account, team and server keys. */
+
+/* Other ways to do the same thing: read like text, not like a toolbar. */
+.accLinks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--s4);
+}
+
+.accLinks > .btn {
+  min-height: var(--ctl-sm);
+}
+
+/* A one-time command is copied, not read: a few lines are enough to see it. */
+.accCommand > .codeBlock > pre {
+  max-height: 132px;
+}
+
+.accInstallState {
+  display: block;
+  margin-top: 2px;
+}
+
+.accChecks {
+  display: grid;
+  gap: 4px;
+  padding-left: 18px;
+  list-style: disc;
+}
+
+/* Areas down, view and change across: quicker to compare than a list. */
+.accPermissions {
+  width: 100%;
+  font-size: var(--fs-sm);
+}
+
+.accPermissions th,
+.accPermissions td {
+  height: var(--ctl-sm);
+  border-bottom: 1px solid var(--line);
+  font-weight: var(--fw);
+  text-align: left;
+}
+
+.accPermissions thead th {
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+}
+
+.accPermissions th:not(:first-child),
+.accPermissions td {
+  width: 72px;
+  text-align: center;
+}
+
+/* The whole cell is the target, not only the box in its middle. */
+.accTick {
+  display: grid;
+  place-items: center;
+  min-height: var(--ctl-sm);
+}
+
+.accSetupCode {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s4);
+  font-size: var(--fs-sm);
+}
+
+/* The frame stays white in the dark theme, or phones cannot read the code. */
+.accSetupCode > img {
+  width: 200px;
+  height: 200px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+}
+
+.accSetupCode > div {
+  flex: 1 1 200px;
+}
+
+/* Sign-in: the only page without the console around it. */
+.accSignIn {
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: var(--s5) var(--s4);
+  background: var(--bg);
+}
+
+.accSignInCard {
+  width: min(400px, 100%);
+  padding: var(--s5);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+}
+
+.accSignInCard > .brand {
+  margin-bottom: var(--s5);
+}
+
+.accSignInCard h1 {
+  font-size: var(--fs-xl);
+}

@@ -1,8 +1,14 @@
 import {
+  browserSavesToDisk,
+  chooseDiskFile,
+  diskSink,
+  joinChunks,
+  memorySink,
+  type DownloadSink,
+} from "./downloadSink";
+import {
   base64ToBytes,
-  bytesToHex,
   bytesToBase64,
-  createSha256Accumulator,
   parseFileMode,
   readFileSlice,
   sha256FileHex,
@@ -11,11 +17,17 @@ import {
 } from "./fileTransfer";
 import { clampJobMaxTimeoutSecs } from "./jobMaxTimeout";
 import { JOB_TERMINAL_STATUSES } from "./generated/protocolContracts";
+import { LONG_PATIENCE_MS, sendPatiently } from "./patientRequest";
 import { buildPrivilegeForJobOperation, type PrivilegeMaterial } from "./privilege";
 import { selectorExpressionForClientIds } from "./searchExpression";
 import type { CreateJobRequest, CreateJobResponse, FileExistingPolicy, JobHistoryRecord, JobOutputRecord, JobOperation } from "./types";
 
 const TRANSFER_EVIDENCE_OUTAGE_LIMIT_MS = 30_000;
+/**
+ * With the lowest speed limit a part takes about five seconds. A server that
+ * needs a minute more than the others is not slow but does something else.
+ */
+const LEAVE_BEHIND_AFTER_MS = 60_000;
 
 export const MAX_BROWSER_RESUMABLE_DOWNLOAD_BYTES = 128 * 1024 * 1024;
 export const MAX_RESUMABLE_FILE_PUSH_BYTES = 1024 * 1024 * 1024;
@@ -24,13 +36,21 @@ export const MAX_BROWSER_RESUMABLE_UPLOAD_BYTES = MAX_RESUMABLE_FILE_PUSH_BYTES;
 export const MAX_BROWSER_STREAMING_RESUMABLE_DOWNLOAD_BYTES = MAX_RESUMABLE_FILE_DOWNLOAD_BYTES;
 export const MAX_FILE_TRANSFER_RATE_LIMIT_KBPS = 1_000_000;
 
-export type BrowserTransferMultiTargetPolicy = "same-offset" | "independent-offsets";
 export type BrowserDownloadSinkMode = "browser-download" | "stream-to-file";
+
+/** Stopped on request, between two parts. Everything sent so far is kept. */
+export class TransferStopped extends Error {
+  constructor() {
+    super("Stopped. It can be continued.");
+    this.name = "TransferStopped";
+  }
+}
 
 export type ResumableUploadProgress = {
   event: "ready" | "started" | "chunk" | "committed";
   jobId: string | null;
-  multiTargetPolicy: BrowserTransferMultiTargetPolicy;
+  /** Servers that kept the file they already had. */
+  skippedClientIds: string[];
   nextOffset: number;
   targetOffsets: Record<string, number>;
   sizeBytes: number;
@@ -46,7 +66,6 @@ export type ResumableUploadRequest = {
   loadJob: (jobId: string) => Promise<JobHistoryRecord>;
   loadOutputs: (jobId: string) => Promise<JobOutputRecord[]>;
   modeText: string;
-  multiTargetPolicy?: BrowserTransferMultiTargetPolicy;
   existingPolicy?: FileExistingPolicy;
   path: string;
   privilegeMaterial: PrivilegeMaterial;
@@ -54,10 +73,21 @@ export type ResumableUploadRequest = {
   chunkSizeBytes: number;
   resumeToken?: string;
   sessionId?: string;
+  /** Stops the transfer after the part that is on its way. */
+  signal?: AbortSignal;
   maxTimeoutSecs: number;
   maxTimeoutOverrideSecs?: number;
+  /** Takes a step back that a server has not started or does not finish. */
+  cancelJob?: (jobId: string) => Promise<unknown>;
   onJobAccepted?: (job: CreateJobResponse) => void;
+  /** Told after every look at a step who has not confirmed it yet. */
+  onStepPending?: (jobId: string, clientIds: string[]) => void;
   onProgress: (progress: ResumableUploadProgress) => void;
+  /**
+   * Told which servers could not take part any more, and why. The others go
+   * on without them. Not given: one such server ends the transfer.
+   */
+  onServersFailed?: (reasons: ReadonlyMap<string, string>) => void;
 };
 
 export type ResumableDownloadProgress = {
@@ -84,13 +114,27 @@ export type ResumableDownloadRequest = {
   privilegeMaterial: PrivilegeMaterial;
   rateLimitKbps: number;
   chunkSizeBytes: number;
+  /**
+   * What has arrived so far. Kept by the caller across a stop or an outage, and
+   * passed again with the same session to continue there: the agent refuses
+   * when the file has changed in between.
+   */
+  partial?: PartialDownload;
   resumeToken?: string;
   sessionId?: string;
+  /** Stops the transfer after the part that is on its way. */
+  signal?: AbortSignal;
   maxTimeoutSecs: number;
   maxTimeoutOverrideSecs?: number;
+  /** Takes a step back that a server has not started or does not finish. */
+  cancelJob?: (jobId: string) => Promise<unknown>;
   onJobAccepted?: (job: CreateJobResponse) => void;
+  /** Told after every look at a step who has not confirmed it yet. */
+  onStepPending?: (jobId: string, clientIds: string[]) => void;
   onProgress: (progress: ResumableDownloadProgress) => void;
 };
+
+export type PartialDownload = { nextOffset: number; sink: DownloadSink };
 
 type TransferStatusPayload = {
   type: string;
@@ -103,22 +147,6 @@ type TransferStatusPayload = {
 type TransferClientStatus = {
   clientId: string;
   payload: TransferStatusPayload;
-};
-
-type DownloadByteSink = {
-  append: (chunk: Uint8Array) => Promise<void>;
-  abort: (reason?: unknown) => Promise<void>;
-  complete: (expectedSha256Hex: string, sizeBytes: number) => Promise<void>;
-};
-
-type SaveFilePickerWindow = Window & {
-  showSaveFilePicker?: (options?: { suggestedName?: string }) => Promise<{
-    createWritable: () => Promise<{
-      write: (chunk: Uint8Array) => Promise<void>;
-      close: () => Promise<void>;
-      abort?: (reason?: unknown) => Promise<void>;
-    }>;
-  }>;
 };
 
 export async function runBrowserResumableUpload(request: ResumableUploadRequest): Promise<CreateJobResponse> {
@@ -134,7 +162,6 @@ export async function runBrowserResumableUpload(request: ResumableUploadRequest)
   }
   const chunkSizeBytes = clampInteger(request.chunkSizeBytes, 1, FILE_TRANSFER_CHUNK_BYTES);
   const rateLimitKbps = clampInteger(request.rateLimitKbps, 0, MAX_FILE_TRANSFER_RATE_LIMIT_KBPS);
-  const multiTargetPolicy = request.multiTargetPolicy ?? "same-offset";
   const existingPolicy = request.existingPolicy ?? "skip";
   const sessionId = request.sessionId?.trim() || crypto.randomUUID();
   const resumeToken = request.resumeToken?.trim() || randomHex(32);
@@ -144,11 +171,12 @@ export async function runBrowserResumableUpload(request: ResumableUploadRequest)
   const sizeBytes = request.file.size;
   const initialTargetOffsets = Object.fromEntries(request.clientIds.map((clientId) => [clientId, 0]));
   const submitStep = firstAcceptedTransferStep(request);
+  let skippedClientIds: string[] = [];
 
   request.onProgress({
     event: "ready",
     jobId: null,
-    multiTargetPolicy,
+    skippedClientIds,
     nextOffset: 0,
     resumeToken,
     sessionId,
@@ -167,7 +195,7 @@ export async function runBrowserResumableUpload(request: ResumableUploadRequest)
     existing_policy: existingPolicy,
     resume_token_hash: resumeTokenHash,
   });
-  const startStatuses = await waitForTransferStatus(
+  const startStatuses = await waitForServers(
     request,
     start.job_id,
     sessionId,
@@ -175,16 +203,17 @@ export async function runBrowserResumableUpload(request: ResumableUploadRequest)
     start.target_count,
     request.clientIds,
   );
+  // Without `onServersFailed` this is everybody, or the step has thrown.
+  const startedClientIds = startStatuses.map((status) => status.clientId);
   let targetOffsets = targetOffsetsFromStatuses(startStatuses, sizeBytes);
-  ensureTargetOffsetsForClients(targetOffsets, request.clientIds, "upload start");
-  const activeClientIds = activeClientIdsFromStatuses(startStatuses);
-  const activeStartStatuses = startStatuses.filter((status) => activeClientIds.includes(status.clientId));
+  let activeClientIds = activeClientIdsFromStatuses(startStatuses);
+  skippedClientIds = startedClientIds.filter((clientId) => !activeClientIds.includes(clientId));
   if (activeClientIds.length === 0) {
     ensureAllTargetsAtOffset(targetOffsets, sizeBytes, "upload start");
     request.onProgress({
       event: "committed",
       jobId: start.job_id,
-      multiTargetPolicy,
+      skippedClientIds,
       nextOffset: sizeBytes,
       resumeToken,
       sessionId,
@@ -194,98 +223,10 @@ export async function runBrowserResumableUpload(request: ResumableUploadRequest)
     return start;
   }
 
-  if (multiTargetPolicy === "same-offset") {
-    let nextOffset = uniformNextOffset(activeStartStatuses, sizeBytes);
-    request.onProgress({
-      event: "started",
-      jobId: start.job_id,
-      multiTargetPolicy,
-      nextOffset,
-      resumeToken,
-      sessionId,
-      sizeBytes,
-      targetOffsets,
-    });
-
-    while (nextOffset < sizeBytes) {
-      const chunk = await readUploadChunk(request.file, nextOffset, chunkSizeBytes);
-      const operation: JobOperation = {
-        type: "file_transfer_chunk",
-        session_id: sessionId,
-        offset: nextOffset,
-        chunk: {
-          offset: nextOffset,
-          size_bytes: chunk.length,
-          sha256_hex: await sha256Hex(chunk),
-          data_base64: bytesToBase64(chunk),
-        },
-        resume_token_hash: resumeTokenHash,
-      };
-      const chunkJob = await submitStep("file_transfer_chunk", operation, activeClientIds);
-      const chunkStatuses = await waitForTransferStatus(
-        request,
-        chunkJob.job_id,
-        sessionId,
-        "file_transfer_chunk_ack",
-        chunkJob.target_count,
-        activeClientIds,
-      );
-      const acknowledgedOffset = uniformNextOffset(chunkStatuses, sizeBytes);
-      if (acknowledgedOffset <= nextOffset) {
-        throw new Error(`Resumable upload made no progress at offset ${nextOffset}`);
-      }
-      targetOffsets = { ...targetOffsets, ...targetOffsetsFromStatuses(chunkStatuses, sizeBytes) };
-      ensureTargetOffsetsForClients(targetOffsets, request.clientIds, "upload chunk");
-      nextOffset = acknowledgedOffset;
-      request.onProgress({
-        event: "chunk",
-        jobId: chunkJob.job_id,
-        multiTargetPolicy,
-        nextOffset,
-        resumeToken,
-        sessionId,
-        sizeBytes,
-        targetOffsets,
-      });
-    }
-
-    const commit = await submitStep("file_transfer_commit", {
-      type: "file_transfer_commit",
-      session_id: sessionId,
-      resume_token_hash: resumeTokenHash,
-    }, activeClientIds);
-    const commitStatuses = await waitForTransferStatus(
-      request,
-      commit.job_id,
-      sessionId,
-      "file_transfer_commit",
-      commit.target_count,
-      activeClientIds,
-    );
-    const committedOffset = uniformNextOffset(commitStatuses, sizeBytes);
-    targetOffsets = { ...targetOffsets, ...targetOffsetsFromStatuses(commitStatuses, sizeBytes) };
-    ensureTargetOffsetsForClients(targetOffsets, request.clientIds, "upload commit");
-    ensureAllTargetsAtOffset(targetOffsets, sizeBytes, "upload commit");
-    if (committedOffset !== sizeBytes) {
-      throw new Error(`Resumable upload committed ${committedOffset} of ${sizeBytes} bytes`);
-    }
-    request.onProgress({
-      event: "committed",
-      jobId: commit.job_id,
-      multiTargetPolicy,
-      nextOffset: committedOffset,
-      resumeToken,
-      sessionId,
-      sizeBytes,
-      targetOffsets,
-    });
-    return commit;
-  }
-
   request.onProgress({
     event: "started",
     jobId: start.job_id,
-    multiTargetPolicy,
+    skippedClientIds,
     nextOffset: minimumTargetOffset(targetOffsets),
     resumeToken,
     sessionId,
@@ -293,6 +234,10 @@ export async function runBrowserResumableUpload(request: ResumableUploadRequest)
     targetOffsets,
   });
 
+  const leaveOut = (clientId: string) => {
+    delete targetOffsets[clientId];
+    activeClientIds = activeClientIds.filter((id) => id !== clientId);
+  };
   while (minimumTargetOffset(targetOffsets) < sizeBytes) {
     for (const [offset, targetClientIds] of targetsGroupedByOffset(targetOffsets, sizeBytes)) {
       const chunk = await readUploadChunk(request.file, offset, chunkSizeBytes);
@@ -309,7 +254,7 @@ export async function runBrowserResumableUpload(request: ResumableUploadRequest)
         resume_token_hash: resumeTokenHash,
       };
       const chunkJob = await submitStep("file_transfer_chunk", operation, targetClientIds);
-      const chunkStatuses = await waitForTransferStatus(
+      const chunkStatuses = await waitForServers(
         request,
         chunkJob.job_id,
         sessionId,
@@ -318,9 +263,12 @@ export async function runBrowserResumableUpload(request: ResumableUploadRequest)
         targetClientIds,
       );
       const chunkTargetOffsets = targetOffsetsFromStatuses(chunkStatuses, sizeBytes);
-      ensureTargetOffsetsForClients(chunkTargetOffsets, targetClientIds, "upload chunk");
       for (const clientId of targetClientIds) {
         const acknowledgedOffset = chunkTargetOffsets[clientId];
+        if (acknowledgedOffset === undefined) {
+          leaveOut(clientId);
+          continue;
+        }
         if (acknowledgedOffset <= offset) {
           throw new Error(`Resumable upload made no progress for ${clientId} at offset ${offset}`);
         }
@@ -329,7 +277,7 @@ export async function runBrowserResumableUpload(request: ResumableUploadRequest)
       request.onProgress({
         event: "chunk",
         jobId: chunkJob.job_id,
-        multiTargetPolicy,
+        skippedClientIds,
         nextOffset: minimumTargetOffset(targetOffsets),
         resumeToken,
         sessionId,
@@ -344,7 +292,7 @@ export async function runBrowserResumableUpload(request: ResumableUploadRequest)
     session_id: sessionId,
     resume_token_hash: resumeTokenHash,
   }, activeClientIds);
-  const commitStatuses = await waitForTransferStatus(
+  const commitStatuses = await waitForServers(
     request,
     commit.job_id,
     sessionId,
@@ -352,13 +300,16 @@ export async function runBrowserResumableUpload(request: ResumableUploadRequest)
     commit.target_count,
     activeClientIds,
   );
-  targetOffsets = { ...targetOffsets, ...targetOffsetsFromStatuses(commitStatuses, sizeBytes) };
-  ensureTargetOffsetsForClients(targetOffsets, request.clientIds, "upload commit");
+  const committedOffsets = targetOffsetsFromStatuses(commitStatuses, sizeBytes);
+  activeClientIds
+    .filter((clientId) => committedOffsets[clientId] === undefined)
+    .forEach(leaveOut);
+  targetOffsets = { ...targetOffsets, ...committedOffsets };
   ensureAllTargetsAtOffset(targetOffsets, sizeBytes, "upload commit");
   request.onProgress({
     event: "committed",
     jobId: commit.job_id,
-    multiTargetPolicy,
+    skippedClientIds,
     nextOffset: sizeBytes,
     resumeToken,
     sessionId,
@@ -413,8 +364,15 @@ export async function runBrowserResumableDownload(request: ResumableDownloadRequ
     throw new Error(`Stream-to-file download exceeds ${MAX_BROWSER_STREAMING_RESUMABLE_DOWNLOAD_BYTES} bytes`);
   }
   const fileSha256Hex = statusStringExtra(startStatuses[0].payload, "sha256_hex");
-  const sink = await openDownloadSink(downloadSinkMode, downloadFileName(request.downloadName, remotePath), sizeBytes);
-  let nextOffset = uniformNextOffset(startStatuses, sizeBytes);
+  const partial = request.partial;
+  const sink =
+    partial?.sink ??
+    (await openDownloadSink(downloadSinkMode, downloadFileName(request.downloadName, remotePath), sizeBytes));
+  // The agent always reports 0 here; only the caller knows what has arrived.
+  let nextOffset = partial?.nextOffset ?? uniformNextOffset(startStatuses, sizeBytes);
+  if (nextOffset > sizeBytes) {
+    throw new Error(`Resumable download continues at ${nextOffset}, beyond the ${sizeBytes} bytes of the file`);
+  }
   request.onProgress({
     event: "started",
     downloadSink: downloadSinkMode,
@@ -452,6 +410,7 @@ export async function runBrowserResumableDownload(request: ResumableDownloadRequ
       }
       await sink.append(chunk);
       nextOffset = acknowledgedOffset;
+      if (partial) partial.nextOffset = nextOffset;
       request.onProgress({
         event: "chunk",
         downloadSink: downloadSinkMode,
@@ -462,6 +421,12 @@ export async function runBrowserResumableDownload(request: ResumableDownloadRequ
         sizeBytes,
       });
     }
+  } catch (error) {
+    // A caller that keeps the parts decides itself whether to continue.
+    if (!partial) await sink.abort(error);
+    throw error;
+  }
+  try {
     await sink.complete(fileSha256Hex, sizeBytes);
   } catch (error) {
     await sink.abort(error);
@@ -492,29 +457,32 @@ async function submitTransferStep(
     request.maxTimeoutOverrideSecs === undefined
       ? undefined
       : clampJobMaxTimeoutSecs(request.maxTimeoutOverrideSecs);
-  const built = await buildPrivilegeForJobOperation({
-    clientIds: targetClientIds,
-    commandType: command,
-    operation,
-    privilegeMaterial: request.privilegeMaterial,
-    selectorExpression,
-    maxTimeoutSecs,
-  });
-  const job = await request.createJob({
-    argv: [],
-    selector_expression: selectorExpression,
-    target_client_ids: targetClientIds,
-    destructive: false,
-    confirmed: request.confirmed,
-    command,
-    job_id: crypto.randomUUID(),
-    operation,
-    ...(maxTimeoutOverrideSecs !== undefined ? { max_timeout_secs: maxTimeoutOverrideSecs } : {}),
-    force_unprivileged: false,
-    privileged: true,
-    privilege_assertion: built.privilegeAssertion,
-  });
-  return job;
+  const jobId = crypto.randomUUID();
+  return sendPatiently(async () => {
+    if (request.signal?.aborted) throw new TransferStopped();
+    const built = await buildPrivilegeForJobOperation({
+      clientIds: targetClientIds,
+      commandType: command,
+      operation,
+      privilegeMaterial: request.privilegeMaterial,
+      selectorExpression,
+      maxTimeoutSecs,
+    });
+    return request.createJob({
+      argv: [],
+      selector_expression: selectorExpression,
+      target_client_ids: targetClientIds,
+      destructive: false,
+      confirmed: request.confirmed,
+      command,
+      job_id: jobId,
+      operation,
+      ...(maxTimeoutOverrideSecs !== undefined ? { max_timeout_secs: maxTimeoutOverrideSecs } : {}),
+      force_unprivileged: false,
+      privileged: true,
+      privilege_assertion: built.privilegeAssertion,
+    });
+  }, LONG_PATIENCE_MS);
 }
 
 function firstAcceptedTransferStep(
@@ -526,6 +494,7 @@ function firstAcceptedTransferStep(
 ) => Promise<CreateJobResponse> {
   let acceptanceReported = false;
   return async (command, operation, targetClientIds) => {
+    if (request.signal?.aborted) throw new TransferStopped();
     const job = await submitTransferStep(
       request,
       command,
@@ -538,6 +507,49 @@ function firstAcceptedTransferStep(
     }
     return job;
   };
+}
+
+/** Some servers did not confirm a step. Those that did are listed. */
+class TransferStepIncomplete extends Error {
+  constructor(
+    message: string,
+    readonly confirmed: TransferClientStatus[],
+    readonly reasons: ReadonlyMap<string, string>,
+  ) {
+    super(message);
+    this.name = "TransferStepIncomplete";
+  }
+}
+
+/** Waits for a step, and goes on with whoever confirmed it when allowed to. */
+async function waitForServers(
+  request: ResumableUploadRequest,
+  jobId: string,
+  sessionId: string,
+  expectedType: string,
+  expectedTargets: number,
+  clientIds: string[],
+): Promise<TransferClientStatus[]> {
+  try {
+    return await waitForTransferStatus(
+      request,
+      jobId,
+      sessionId,
+      expectedType,
+      expectedTargets,
+      clientIds,
+    );
+  } catch (error) {
+    if (
+      !(error instanceof TransferStepIncomplete) ||
+      error.confirmed.length === 0 ||
+      !request.onServersFailed
+    ) {
+      throw error;
+    }
+    request.onServersFailed(error.reasons);
+    return error.confirmed;
+  }
 }
 
 async function waitForTransferStatus(
@@ -557,6 +569,9 @@ async function waitForTransferStatus(
   let lastJobReadAt = startedAt;
   let outputReadError: string | null = null;
   let jobReadError: string | null = null;
+  let endSeen = false;
+  let answers = 0;
+  let lastAnswerAt = startedAt;
   for (;;) {
     let outputs: JobOutputRecord[] | null = null;
     try {
@@ -596,12 +611,29 @@ async function waitForTransferStatus(
           : "the browser returned no job-read failure detail";
     }
     if (job && isTerminalJobStatus(job.status)) {
+      // The answers were read just before the end of the job was seen. One may
+      // have arrived in between, so nothing is called missing without another
+      // look.
+      if (!endSeen && statuses.size !== expectedStatusCount) {
+        endSeen = true;
+        continue;
+      }
+      const unconfirmed = new Map(
+        (expectedClientIds ?? [...failureReasons.keys()])
+          .filter((clientId) => !statuses.has(clientId))
+          .map((clientId) => [
+            clientId,
+            failureReasons.get(clientId) ?? "The server did not answer in time.",
+          ]),
+      );
       if (job.status !== "completed") {
         const reasons = [...failureReasons.entries()]
           .map(([clientId, reason]) => `${clientId}: ${reason}`)
           .join("; ");
-        throw new Error(
+        throw new TransferStepIncomplete(
           `${expectedType} job ${jobId} ended ${job.status}${reasons ? `; ${reasons}` : "; inspect job targets and retained status output for the agent reason"}`,
+          [...statuses.values()],
+          unconfirmed,
         );
       }
       if (statuses.size !== expectedStatusCount) {
@@ -610,11 +642,37 @@ async function waitForTransferStatus(
         const outputErrorText = outputReadError
           ? `; output evidence read failed: ${outputReadError}`
           : "";
-        throw new Error(`${expectedType} job returned ${statuses.size} of ${expectedStatusCount} ACKs${missingText}${outputErrorText}`);
+        throw new TransferStepIncomplete(
+          `${expectedType} job returned ${statuses.size} of ${expectedStatusCount} ACKs${missingText}${outputErrorText}`,
+          [...statuses.values()],
+          unconfirmed,
+        );
       }
       return [...statuses.values()];
     }
+    request.onStepPending?.(
+      jobId,
+      (expectedClientIds ?? request.clientIds).filter((clientId) => !statuses.has(clientId)),
+    );
+    if (request.signal?.aborted && job?.status === "queued" && request.cancelJob) {
+      // No server has begun, so there is nothing to wait for before stopping.
+      await request.cancelJob(jobId);
+      throw new TransferStopped();
+    }
     const now = Date.now();
+    if (statuses.size > answers) {
+      answers = statuses.size;
+      lastAnswerAt = now;
+    } else if (
+      answers > 0 &&
+      now - lastAnswerAt >= LEAVE_BEHIND_AFTER_MS &&
+      "onServersFailed" in request &&
+      request.onServersFailed
+    ) {
+      // One server that is busy with something else must not hold up the rest.
+      lastAnswerAt = now;
+      await request.cancelJob?.(jobId).catch(() => undefined);
+    }
     if (now - lastOutputReadAt >= TRANSFER_EVIDENCE_OUTAGE_LIMIT_MS) {
       throw new Error(
         `${expectedType} output evidence for job ${jobId} was unavailable for 30 seconds: ${outputReadError ?? "no response detail"}. The agent job may still be running; inspect Jobs before retrying to avoid a duplicate transfer.`,
@@ -720,13 +778,6 @@ function transferStatusSkipped(status: TransferStatusPayload): boolean {
   return status.extra?.skipped === true;
 }
 
-function ensureTargetOffsetsForClients(targetOffsets: Record<string, number>, clientIds: string[], label: string) {
-  const missing = clientIds.filter((clientId) => targetOffsets[clientId] == null);
-  if (missing.length > 0) {
-    throw new Error(`${label} missing ACKs for ${missing.join(", ")}`);
-  }
-}
-
 function ensureAllTargetsAtOffset(targetOffsets: Record<string, number>, expectedOffset: number, label: string) {
   const mismatches = Object.entries(targetOffsets).filter(([, offset]) => offset !== expectedOffset);
   if (mismatches.length > 0) {
@@ -824,90 +875,23 @@ async function loadDownloadChunkBytes(
       chunks.push(base64ToBytes(output.data_base64));
     }
   }
-  const bytes = concatenateChunks(chunks, expectedLength);
+  const bytes = joinChunks(chunks, expectedLength);
   if (bytes.length !== expectedLength) {
     throw new Error(`Resumable download chunk length mismatch: got ${bytes.length}, expected ${expectedLength}`);
   }
   return bytes;
 }
 
-function concatenateChunks(chunks: Uint8Array[], sizeBytes: number): Uint8Array {
-  const bytes = new Uint8Array(sizeBytes);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.length;
-  }
-  if (offset !== sizeBytes) {
-    throw new Error(`Transfer byte count mismatch: got ${offset}, expected ${sizeBytes}`);
-  }
-  return bytes;
-}
-
-async function openDownloadSink(mode: BrowserDownloadSinkMode, fileName: string, sizeBytes: number): Promise<DownloadByteSink> {
+async function openDownloadSink(mode: BrowserDownloadSinkMode, fileName: string, sizeBytes: number): Promise<DownloadSink> {
   if (mode === "stream-to-file") {
-    const picker = (window as SaveFilePickerWindow).showSaveFilePicker;
-    if (picker) {
-      const handle = await picker({ suggestedName: fileName });
-      const writable = await handle.createWritable();
-      const hasher = createSha256Accumulator();
-      let writtenBytes = 0;
-      let closed = false;
-      return {
-        async append(chunk: Uint8Array) {
-          hasher.update(chunk);
-          writtenBytes += chunk.length;
-          await writable.write(chunk);
-        },
-        async complete(expectedSha256Hex: string, expectedSizeBytes: number) {
-          if (writtenBytes !== expectedSizeBytes || writtenBytes !== sizeBytes) {
-            throw new Error(`Streamed download byte count mismatch: got ${writtenBytes}, expected ${expectedSizeBytes}`);
-          }
-          const actualHash = bytesToHex(hasher.digest());
-          if (actualHash !== expectedSha256Hex) {
-            throw new Error("Resumable download final SHA-256 mismatch");
-          }
-          await writable.close();
-          closed = true;
-        },
-        async abort(reason?: unknown) {
-          if (!closed && writable.abort) {
-            await writable.abort(reason);
-          }
-        },
-      };
+    if (browserSavesToDisk()) {
+      return diskSink(await chooseDiskFile(fileName));
     }
     if (sizeBytes > MAX_BROWSER_RESUMABLE_DOWNLOAD_BYTES) {
       throw new Error("Stream-to-file download requires a browser with showSaveFilePicker support");
     }
   }
-  return openBufferedDownloadSink(fileName);
-}
-
-function openBufferedDownloadSink(fileName: string): DownloadByteSink {
-  const hasher = createSha256Accumulator();
-  const chunks: Uint8Array[] = [];
-  let writtenBytes = 0;
-  return {
-    async append(chunk: Uint8Array) {
-      hasher.update(chunk);
-      chunks.push(chunk);
-      writtenBytes += chunk.length;
-    },
-    async complete(expectedSha256Hex: string, sizeBytes: number) {
-      if (writtenBytes !== sizeBytes) {
-        throw new Error(`Transfer byte count mismatch: got ${writtenBytes}, expected ${sizeBytes}`);
-      }
-      const actualHash = bytesToHex(hasher.digest());
-      if (actualHash !== expectedSha256Hex) {
-        throw new Error("Resumable download final SHA-256 mismatch");
-      }
-      saveBrowserDownload(concatenateChunks(chunks, sizeBytes), fileName);
-    },
-    async abort() {
-      chunks.length = 0;
-    },
-  };
+  return memorySink(fileName);
 }
 
 function statusStringExtra(payload: TransferStatusPayload, key: string): string {
@@ -918,25 +902,13 @@ function statusStringExtra(payload: TransferStatusPayload, key: string): string 
   return value.toLowerCase();
 }
 
-function saveBrowserDownload(bytes: Uint8Array, fileName: string) {
-  const body = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-  const blob = new Blob([body], { type: "application/octet-stream" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = fileName;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
-}
-
-function downloadFileName(input: string, remotePath: string): string {
+/** A name every file system accepts. */
+export function downloadFileName(input: string, remotePath: string): string {
   const parts = remotePath.split("/").filter(Boolean);
   const name = input.trim() || parts[parts.length - 1] || "vpsman-download.bin";
   return name.replace(/[\\/\u0000-\u001f\u007f]+/g, "_").slice(0, 160) || "vpsman-download.bin";
 }
 
 function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => window.setTimeout(resolve, ms));
+  return new Promise((resolve) => globalThis.setTimeout(resolve, ms));
 }

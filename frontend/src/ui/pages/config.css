@@ -1,0 +1,574 @@
+/* Configuration: setting rows, change lists and the change flow. */
+
+/*
+ * One setting per line: name, input, and a quiet word on where it comes from.
+ * The width of the list decides, because it is on pages and in sheets.
+ */
+.cfgRows {
+  container-type: inline-size;
+}
+
+.cfgRow {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(200px, 340px) minmax(220px, 340px) minmax(150px, 1fr);
+  gap: 4px var(--s5);
+  align-items: start;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+
+.cfgRow:first-child {
+  border-top: 0;
+}
+
+.cfgRow[data-changed="true"]::before {
+  position: absolute;
+  inset: 8px auto 8px -12px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+  content: "";
+}
+
+.cfgRowName {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: var(--ctl);
+}
+
+.cfgRowValue {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.cfgRowValue > .segmented {
+  justify-self: start;
+  min-width: 130px;
+}
+
+/* Most commands are one line; the field grows with its lines. */
+.cfgRowValue > .textarea {
+  min-height: var(--ctl);
+}
+
+.cfgSecret {
+  display: flex;
+  gap: 4px;
+}
+
+.cfgRowText {
+  display: flex;
+  align-items: center;
+  min-height: var(--ctl);
+  overflow-wrap: anywhere;
+}
+
+.cfgRowSide {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  min-width: 0;
+  min-height: var(--ctl);
+  color: var(--ink-3);
+  font-size: var(--fs-sm);
+}
+
+.cfgRowSide > span {
+  overflow-wrap: anywhere;
+}
+
+/* What a change does. */
+.cfgChanges {
+  display: grid;
+}
+
+.cfgChanges > li {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto;
+  gap: 2px var(--s4);
+  align-items: baseline;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-sm);
+}
+
+.cfgChanges > li:first-child {
+  border-top: 0;
+}
+
+.cfgChanges > li > strong {
+  font-weight: var(--fw-medium);
+}
+
+.cfgChangeValues {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cfgChangeServers {
+  color: var(--ink-3);
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* One server. */
+.cfgSync {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  min-height: 44px;
+  padding: var(--s3) var(--gutter) 0;
+  font-size: var(--fs-sm);
+}
+
+.cfgSync > .jobHeld,
+.cfgFailed {
+  flex-basis: 100%;
+}
+
+.cfgFailed {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.cfgFailed strong {
+  margin-right: 6px;
+  font-weight: var(--fw-medium);
+}
+
+.cfgMessages {
+  display: grid;
+  gap: var(--s2);
+  padding: var(--s3) var(--gutter) 0;
+}
+
+.cfgServerTools {
+  border-bottom: 1px solid var(--line);
+}
+
+/* Fills the page, so the bar below stays at the bottom, however short it is. */
+.cfgWhole {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.cfgWhole > * {
+  min-width: 0;
+}
+
+.cfgWhole > .saveBar {
+  margin-top: auto;
+}
+
+.cfgServer > .section .numberedTextarea {
+  max-width: 900px;
+}
+
+/* A short list reads badly when name and value are a metre apart. */
+.cfgServer > .section > .listRows {
+  max-width: 1080px;
+}
+
+.cfgPresetName {
+  display: grid;
+  justify-items: end;
+  font-size: var(--fs-sm);
+}
+
+.cfgPresetName > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+}
+
+.cfgPicker {
+  display: grid;
+  gap: var(--s4);
+}
+
+.cfgWrap {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+/* Forms: one readable column, on a page as well as in a sheet. */
+.cfgForm {
+  display: grid;
+  gap: var(--s4);
+  max-width: 640px;
+}
+
+/* Nothing can be typed while it is being saved; the layout stays as it is. */
+.cfgLock {
+  display: contents;
+}
+
+.cfgHint {
+  font-size: var(--fs-sm);
+  text-wrap: pretty;
+}
+
+.cfgPair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: var(--s4);
+}
+
+/* Named groups of fields, one hairline apart. */
+.cfgGroups {
+  display: grid;
+  gap: var(--s4);
+  min-width: 0;
+}
+
+.cfgGroups > * + * {
+  padding-top: var(--s4);
+  border-top: 1px solid var(--line);
+}
+
+.cfgGroup {
+  display: grid;
+  gap: var(--s3);
+  min-width: 0;
+}
+
+.cfgGroup > h3,
+.cfgSubhead {
+  font-size: var(--fs-md);
+}
+
+.cfgSubhead {
+  margin-bottom: var(--s2);
+}
+
+/* The change flow: what on the left, where on the right, one bar below. */
+.cfgFlow {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.cfgFlowColumns {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 420px);
+  max-width: 1280px;
+}
+
+/* The column may be narrower than its widest control, which then scrolls. */
+.cfgFlowWhat,
+.cfgFlowWhere,
+.cfgStep {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.cfgFlowWhat,
+.cfgFlowWhere {
+  align-content: start;
+  gap: var(--s4);
+  min-width: 0;
+  padding: var(--s5) var(--gutter);
+}
+
+.cfgFlowWhat > .segmented {
+  justify-self: start;
+}
+
+.cfgFlowWhere {
+  border-left: 1px solid var(--line);
+}
+
+.cfgWhere {
+  color: var(--ink-3);
+  font-size: var(--fs-sm);
+  text-wrap: pretty;
+}
+
+.cfgStep {
+  gap: var(--s4);
+  min-width: 0;
+}
+
+.cfgStart {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  font-size: var(--fs-sm);
+}
+
+.cfgAfterRows {
+  padding-top: var(--s3);
+}
+
+.cfgBar,
+.cfgSheetFoot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s2) var(--s3);
+}
+
+.cfgBar {
+  position: sticky;
+  bottom: 0;
+  z-index: var(--z-sticky);
+  min-height: 57px;
+  padding: var(--s3) var(--gutter);
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.cfgFlowFoot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+.popover.cfgAdd {
+  display: grid;
+  gap: var(--s2);
+  width: min(360px, 92vw);
+  padding: var(--s3);
+}
+
+.cfgAddList {
+  display: grid;
+  gap: var(--s2);
+  max-height: min(380px, 50vh);
+  overflow-y: auto;
+}
+
+.cfgAddGroup {
+  display: block;
+  padding: 4px 8px;
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+}
+
+.cfgAddList button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  font-size: var(--fs-sm);
+  text-align: left;
+}
+
+.cfgAddList button:hover,
+.cfgAddList button:focus-visible {
+  background: var(--press);
+}
+
+.cfgAddList > p {
+  padding: var(--s2);
+  font-size: var(--fs-sm);
+}
+
+.cfgBarMessage {
+  display: grid;
+  gap: var(--s3);
+}
+
+/* Templates. */
+.cfgTemplatePick {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s2);
+  max-width: 640px;
+}
+
+.cfgTemplatePick > .field {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Level with the select, which has its label above it. */
+.cfgTemplatePick > .btn {
+  margin-top: 24px;
+}
+
+.cfgBlanks {
+  display: grid;
+  gap: var(--s2);
+}
+
+.cfgBlank {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.4fr);
+  gap: var(--s3);
+  align-items: center;
+}
+
+.cfgBlank > .code {
+  overflow-wrap: anywhere;
+}
+
+/* Traffic and billing. */
+.cfgChoice {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  gap: var(--s2);
+  align-items: start;
+}
+
+/* These values have parts, which need more room than a setting. */
+.cfgFacts > .cfgRow {
+  grid-template-columns: minmax(150px, 220px) minmax(0, 500px);
+}
+
+.cfgRefused {
+  display: grid;
+  gap: 2px;
+}
+
+.cfgReason {
+  display: block;
+}
+
+.cfgUsed {
+  color: var(--ink-3);
+  font-size: var(--fs-sm);
+}
+
+/* Presets. */
+.cfgUsers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: var(--fs-sm);
+}
+
+@container (max-width: 640px) {
+  .cfgRow {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+  }
+
+  .cfgFacts > .cfgRow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .cfgRowSide {
+    grid-column: 1 / -1;
+    min-height: 0;
+  }
+
+  .cfgRowSide:empty {
+    display: none;
+  }
+}
+
+@container (max-width: 440px) {
+  .cfgRow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .cfgRowName {
+    min-height: 0;
+  }
+
+  .cfgChoice {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .cfgChoice > .select {
+    width: 104px;
+  }
+}
+
+/* A message never lies on the button of the change flow. On a phone it is at
+   the top anyway. */
+@media (min-width: 861px) {
+  body:has(.cfgFlow .cfgBar) .toaster {
+    bottom: calc(57px + var(--s4));
+  }
+}
+
+@media (max-width: 1100px) {
+  .cfgFlowColumns {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+  }
+
+  .cfgFlowWhere {
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+}
+
+@media (max-width: 720px) {
+  /* All five kinds in sight, three above two, instead of a strip that scrolls. */
+  .cfgFlowWhat > .segmented {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    justify-self: stretch;
+    height: auto;
+  }
+
+  .cfgFlowWhat > .segmented > button {
+    grid-column: span 2;
+    min-height: calc(var(--ctl) - 4px);
+    padding: 0 4px;
+  }
+
+  .cfgFlowWhat > .segmented > button:nth-child(n + 4) {
+    grid-column: span 3;
+  }
+
+  /* A preset below what it is for, with room for both. */
+  .cfgServer .listRow {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px var(--s3);
+    padding: 10px 0;
+  }
+
+  .cfgServer .listRowMain > * {
+    white-space: normal;
+  }
+
+  .cfgServer .listRowMeta {
+    grid-row: 2;
+  }
+
+  .cfgServer .listRow > .btn {
+    grid-row: 1 / 3;
+    grid-column: 2;
+  }
+
+  .cfgPresetName {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 var(--s2);
+  }
+
+  .cfgChanges > li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .cfgChangeServers {
+    text-align: left;
+  }
+
+  .cfgBar > .btn {
+    flex: 1;
+  }
+}

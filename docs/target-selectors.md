@@ -17,45 +17,44 @@ public sharing. The browser Review step and CLI/API preview resolve the selector
 to concrete VPS IDs. The confirmation and mutation use that fixed
 `target_client_ids` list. Job `selector_expression` values may also be free-form
 audit text; job creation validates only transport safety, while any record that
-supports a later **Update targets** action keeps valid selector syntax.
+supports a later **Update servers** action keeps valid selector syntax.
 
 Schedules follow the same rule. A schedule stores both the audit selector and a
 fixed target snapshot. Due runs use the saved snapshot. If a saved target is
 later hidden, deleted, revoked, never connected, missing from inventory, or
 otherwise unavailable, that fixed ID is recorded as a skipped target result for
 the run and the remaining available targets still materialize. If tags, display
-names, or other selector inputs later drift, the operator can choose
-**Update targets** from the schedule table Actions menu or row context menu.
-The action supports one or many selected schedules. It resolves each saved
-audit selector on the backend, includes every changed exact snapshot in the
-privilege confirmation (including a reviewed empty result), and then saves
-those replacement snapshots.
+names, or other selector inputs later drift, the operator can choose **Update
+servers** in the schedule list, for one schedule or for all selected ones. The
+action resolves each saved audit selector on the backend, includes every changed
+exact snapshot in the privilege confirmation (including a reviewed empty
+result), and then saves those replacement snapshots.
 
 This keeps human review as the authority for broad scope: changing tags never
 silently changes a saved job, schedule, Ping assignment, or monitoring share.
 
 Ping targets use the same fixed-list rule. Create resolves the expression and
-stores the exact assignments. A normal edit preserves that frozen list while
-the selector expression is unchanged; changing the expression resolves its new
+stores the exact assignments. A normal edit preserves that frozen list while the
+selector expression is unchanged; changing the expression resolves its new
 matches for the edit review. If a saved expression later resolves differently
-because fleet metadata changed, **Update targets** is the deliberate table
-action for one or many selected Ping definitions. It previews exact
-additions/removals and replaces assignments transactionally.
+because fleet metadata changed, **Update servers** is the deliberate action for
+one or many selected Ping definitions. It previews exact additions/removals and
+replaces assignments transactionally.
 
-**System > Maintenance > Stale selectors** is the consolidated repair surface
-for mutable saved snapshots. It compares every loaded schedule (including
-backup-policy schedules), Ping definition, and active monitoring share with the
-current visible-fleet resolution. Operators can review **Update targets** for
-selected rows or **Update all** resolvable rows. Invalid selector text or an
-invalid saved schedule operation remains **Repair required** and is never
-silently skipped into a write. Schedule updates keep their per-schedule
-privilege/audit boundary; Ping assignments and monitoring shares each use their
-own transactional preview hash. An exact empty resolution is explicit and may
-be frozen after review.
+**Settings > Maintenance > Saved server lists** is the consolidated repair
+surface for mutable saved snapshots. It compares every schedule (including
+backup plans), Ping definition, and active monitoring share with the current
+visible-fleet resolution and lists the ones that differ, with the servers that
+join or leave. Admins can review **Update servers** for selected rows or
+**Update all** resolvable rows. Invalid selector text or an invalid saved
+schedule operation is listed with the reason and is never silently skipped into
+a write. Schedule updates keep their per-schedule privilege/audit boundary; Ping
+assignments and monitoring shares each use their own transactional preview hash.
+An exact empty resolution is explicit and may be frozen after review.
 
 Monitoring shares resolve and freeze their exact VPS list at creation. A
 reviewed **Edit** can change one active share's name, selector, frozen IDs, and
-visibility, with exact target and disclosure deltas. **Update targets** is the
+visibility, with exact target and disclosure deltas. **Update servers** is the
 narrower one-or-many action that re-resolves each saved selector and replaces
 only its frozen target list. Both paths preserve unchanged public target keys;
 the bearer identity and expiry are unchanged. Every approval and revision is
@@ -68,7 +67,7 @@ show that complete local union. **Review** asks the backend to resolve the
 request again and freezes the exact IDs used by the confirmation and mutation.
 An invalid expression cannot be reviewed. Creation workflows that require at
 least one target also reject an empty union; reviewed **Edit** or **Update
-targets** maintenance may freeze an exact empty resolution after review.
+servers** maintenance may freeze an exact empty resolution after review.
 
 ## Fixed Target Snapshots
 
@@ -78,7 +77,7 @@ receives the resolved `target_client_ids` alongside the audit selector. A later
 tag or alias change never silently changes the VPSs affected by the saved
 record.
 
-For schedules, **Update targets** is a deliberate table action for records
+For schedules, **Update servers** is a deliberate table action for records
 whose saved audit selector currently resolves to a different VPS set, including
 an exact empty set.
 The action asks the backend to resolve each selected record's selector, rejects
@@ -120,7 +119,7 @@ block or an expression containing only comments is invalid.
 ```text
 # Notify for either lifecycle edge of this rule.
 (alert.triggered || alert.resolved)
-  && policy_rule.id = "RULE_UUID" /* Copy the full rule ID from Alerts. */
+  && policy_rule.id = "RULE_UUID" /* The ID of the check, see below. */
 ```
 
 This syntax also applies to webhook and schedule event expressions and Alert
@@ -183,22 +182,22 @@ Canonical VPS fields use `vps.<path>`.
 records may still render concrete resolved targets as `client:<id>`.
 
 `country:` is the fleet-card location signal. `region:` is optional finer
-placement metadata. The personal **Country and Fleet location** preference
-keeps the Fleet table's original single-line country view by default and can
-place region directly below it; full identity tooltips and details retain both.
-Cards reserve region for details and full identity tooltips. Structured country
-and region values are not repeated as ordinary tag pills in those surfaces.
+placement metadata. The personal preference **Location in the server list**
+shows the country with its flag by default and can add the region beside it; the
+page of a server has both. Structured country and region values are not repeated
+as ordinary tags there.
 
 ## VPS Rules
 
-Operators with `config:read` can select VPSs by their directly configured VPS
-rules through the single `vps.rules` field. Defaults and referenced effective
-behavior are not synthesized: a presence expression means that the operator
-actually stored that rule on the VPS.
+VPS rules are the values under **Configuration > Traffic & billing**: product,
+price, renewal, quotas, reset day, port speed and interfaces. Operators with
+`config:read` can select VPSs by them through the single `vps.rules` field.
+Defaults and referenced effective behavior are not synthesized: a presence
+expression means that the operator actually stored that rule on the VPS.
 
 Autocomplete keeps this scope compact: the ordinary selector menu shows one
-**VPS rules…** entry, and reveals rule names, examples, and observed canonical
-values only after `vps.rules:` is entered or selected.
+**Traffic & billing…** entry, and reveals rule names, examples, and observed
+canonical values only after `vps.rules:` is entered or selected.
 
 ```text
 vps.rules:*                                      # any configured rule
@@ -217,18 +216,16 @@ vps.rules:product.name = "Storage-Box 4"
 vps.rules:product.name in [/^LN\./]
 ```
 
-Exact equality normalizes its input with the same rule parser used by the VPS
-Rules editor, so cosmetic whitespace does not change a match. Globs and
-regexes intentionally match the canonical stored text. Ordered comparisons
-interpret reset days as days, quotas as bytes, and port speeds as
-bits per second, accepting the same units as the VPS Rules editor. Billing
-prices are ordered only against a value with the same currency and billing
-period; different units do not match. Billing cycles and interface-selector
-rules do not have a meaningful order and reject `<`, `<=`, `>`, and `>=`.
-Product names likewise support equality, globs, and regexes but have no ordered
-comparison.
-The `-1` continuous, unlimited, or disabled sentinels can be matched exactly
-but are not ordered.
+Exact equality normalizes its input with the same rule parser used by the form,
+so cosmetic whitespace does not change a match. Globs and regexes intentionally
+match the canonical stored text. Ordered comparisons interpret reset days as
+days, quotas as bytes, and port speeds as bits per second, accepting the same
+units as the form. Billing prices are ordered only against a value with the same
+currency and billing period; different units do not match. Billing cycles and
+interface-selector rules do not have a meaningful order and reject `<`, `<=`,
+`>`, and `>=`. Product names likewise support equality, globs, and regexes but
+have no ordered comparison. The `-1` continuous, unlimited, or disabled
+sentinels can be matched exactly but are not ordered.
 
 New and edited rules are canonicalized before preview and persistence. A
 spacing-only edit therefore produces the same `value_raw`, parsed value, and
@@ -247,7 +244,7 @@ A missing rule makes every direct value predicate false, including `!=`; use
 `config:read` and fails explicitly if complete rule evidence is unavailable.
 Reviewed jobs, schedules, Ping assignments, configuration assignments, and
 monitoring shares still freeze exact VPS IDs. Changing a rule does not silently
-retarget them; an explicit **Update targets** action re-evaluates the saved
+retarget them; an explicit **Update servers** action re-evaluates the saved
 expression. Dynamic alert and webhook expressions evaluate the current
 committed rule values.
 
@@ -260,6 +257,14 @@ backup facts are evidence, while the policy-owned alert episode is the stable
 automation event. Reuse or edit an applicable enabled default policy instead
 of creating an overlapping rule unless two independently owned alerts are
 intentional.
+
+The console says this in plainer words. An Alert Policy is a **rule** under
+**Alerts > Rules**, and each of its policy rules is a **check** of that rule. An
+alert *starts* (Triggered) and *ends* or *clears* (Resolved); Unknown reads **No
+data**. A one-time alert is an occurrence. The usual conditions are choices in a
+form; **Write as text** shows and takes the expressions of this document. The
+IDs for `policy.id` and `policy_rule.id` are in the rule's **Technical
+details**.
 
 ### Lifecycle model
 
@@ -543,9 +548,12 @@ persisted database arm. Immutable occurrence rules are strictly prospective:
 older jobs, backups, and capability facts never replay. Policy/source scope
 closure can resolve either record kind; normal condition recovery and elapsed
 occurrence expiry remain type-specific. Operator triage (`open`,
-`acknowledged`, `muted`, `escalated`) is independent from lifecycle.
+`acknowledged`, `muted`, `escalated`) is independent from lifecycle: under
+**Alerts**, **Acknowledge**, **Mute**, **Mark urgent**, and **Reopen** never end
+an alert or hold back its events. **Close** resolves an occurrence and asks for
+a reason.
 
-Fleet > Alerts bulk triage has one canonical write:
+Changing one alert or many is the same write:
 `POST /api/v1/fleet-alert-states/bulk`. A request carries one action and 1–1000
 unique `{ alert_id, expected_revision }` items. Each `expected_revision` must
 match the alert's displayed `state_revision`; revision `0` means that no triage
@@ -625,11 +633,11 @@ reason the condition resolved.
 
 ### Alert-event schedules
 
-Automation > Schedules offers two clearly separate trigger modes:
+A schedule under **Automation > Schedules** has one of two triggers:
 
-- **Time · cron** uses UTC cron, catch-up, and retry controls.
-- **Alert event** consumes policy-confirmed lifecycle edges. It never listens
-  directly to status, job, telemetry, server, or interval events.
+- **At set times** uses UTC cron, catch-up, and retry controls.
+- **When an alert changes** consumes policy-confirmed lifecycle edges. It never
+  listens directly to status, job, telemetry, server, or interval events.
 
 Every OR branch of an alert-event expression must contain a positive
 `alert.triggered` or `alert.resolved` anchor. Immutable metadata may narrow it:
@@ -677,24 +685,25 @@ Raw predicates such as `vps.status.become_offline`, `job.status:failed`,
 logic in an Alert Policy so Sustained, Count, hysteresis, Unknown, and automatic
 resolution are applied once and consistently.
 
-The event expression gates a source edge. **Run on** controls which reviewed
-targets receive the job:
+The event expression gates a source edge. **Where it runs** controls which
+reviewed targets receive the job:
 
-- **Triggered only** (the alert-event default) intersects the edge's immutable
-  VPS subjects with the separately reviewed target snapshot. Unreviewed VPSs
-  are never enrolled automatically; use **Update targets** after reviewing
-  selector membership changes. A subjectless edge or empty intersection is
-  recorded as skipped, with no job and no fallback to all targets.
-- **All at once** dispatches the complete reviewed snapshot, including for a
-  subjectless edge. Use this explicitly for controller-based automation.
+- **The server that raised the alert** (the alert-event default) intersects the
+  edge's immutable VPS subjects with the separately reviewed target snapshot.
+  Unreviewed VPSs are never enrolled automatically; use **Update servers** after
+  reviewing selector membership changes. A subjectless edge or empty
+  intersection is recorded as skipped, with no job and no fallback to all
+  targets.
+- **All chosen servers** dispatches the complete reviewed snapshot, including
+  for a subjectless edge. Use this explicitly for controller-based automation.
 
 Either mode creates at most one job per schedule and edge, not one job per
-subject. Cron schedules always use All at once. API `run_on` values are
+subject. Cron schedules always run on all chosen servers. API `run_on` values are
 `triggered_only` and `all_at_once`; CLI/VTY use `--run-on triggered-only` or
 `--run-on all-at-once`. An omitted create value follows the trigger-kind
 default; an omitted update value preserves the saved mode unless the trigger
 kind changes. The upgrade changes existing alert-event definitions to
-Triggered only and rearms them prospectively; cron definitions are unchanged.
+`triggered_only` and rearms them prospectively; cron definitions are unchanged.
 Previously accepted receipts retain their captured mode and targets.
 
 Event schedules are prospective. Create, edit, enable, target refresh, and
@@ -760,17 +769,17 @@ the fixed no-op argv `["/bin/true"]`; a custom array containing
 ```
 
 The HTTP API and stored definition use that JSON-array shape. The console's
-Cron schedule, Alert-event schedule, and Job Dispatch **Argv** text boxes are a
-compact authoring form for the same array: unquoted whitespace separates
+**Command** fields, on **Run** and in both kinds of schedule, are a compact
+authoring form for the same array: unquoted whitespace separates
 elements; single or double quotes group one element and are removed; and `''`
 or `""` creates an empty element. Outside quotes, a backslash quotes the next
 character and a backslash-newline continues the same element. Inside double
 quotes, backslash is removed only before `$`, backtick, `"`, `\`, or a newline;
 before any other character the backslash is preserved. Single-quoted
 text is literal until its closing quote. An unmatched quote or trailing
-backslash is rejected. There is no variable, glob, command, or shell expansion,
-and the parsed card shows the exact JSON array before review. For example,
-console text
+backslash is rejected. There is no variable, glob, command, or shell expansion.
+**Run** shows every argument in its own box while you type. For example, console
+text
 
 ```text
 /usr/bin/printf '%s %s\n' 'hello world' tail
@@ -907,7 +916,8 @@ nor fakes a reset.
 For example, let rule ID
 `6fddf19d-0000-4000-8000-000000000001` identify only this limiter policy.
 Create one Schedule whose reviewed targets contain the VPSs covered by the
-policy. Keep **Run on: Triggered only**, and select both edges of only that rule:
+policy. Let it run on **the server that raised the alert**, and select both edges
+of only that rule:
 
 ```text
 Event expression:
@@ -928,8 +938,8 @@ vpsman does not supply it. The helper maps `alert.triggered` to apply and
 `alert.resolved` to remove. Because one saved Schedule accepts the paired
 edges, its Resolve job waits for its Trigger job to finish. Each edge runs only
 on its originating reviewed VPS. If the helper instead controls other VPSs
-remotely, select only that reviewed controller and explicitly choose **All at
-once**. Keep both edges in the same Schedule to retain their ordering.
+remotely, select only that reviewed controller and explicitly choose **All
+chosen servers**. Keep both edges in the same Schedule to retain their ordering.
 
 #### Job failure occurrence with elapsed auto-resolution
 
@@ -1020,8 +1030,8 @@ alert.triggered && policy_rule.id = 6fddf19d-0000-4000-8000-000000000001
 The starter body is executable documentation rather than commented
 alternatives. Alert lifecycle branches come first because policy-confirmed
 alerts are the recommended automation surface. The later raw-event branches
-remain useful for observational integrations. This is the same starter shown
-in the web console:
+remain useful for observational integrations. In the console it is the
+**Standard** message of a webhook:
 
 ```text
 [if alert.triggered]
@@ -1080,8 +1090,13 @@ Schedule: {schedule.name} ({schedule.id})
 Job: {job.id} · {job.type} · {job.status}
 Target count: {job.target_count}
 Target IDs: {job.target_ids.join(", ")}
-[if schedule.last_job_error]Error: {schedule.last_job_error}
-[endif]Matched VPSs: {matched_vps.map(vps.display_name).join(", ")}
+Matched VPSs: {matched_vps.map(vps.display_name).join(", ")}
+[elseif event.kind = "schedule.failed"]
+⚠️ SCHEDULE FAILED
+Event: {event.kind} · {event.id}
+Schedule: {schedule.name} ({schedule.id})
+Error: {schedule.error}
+Failures in a row: {schedule.failure_count}/{schedule.max_failures}
 [elseif event.kind = "job.status"]
 🛠️ JOB STATUS
 Event: {event.kind} · {event.id}

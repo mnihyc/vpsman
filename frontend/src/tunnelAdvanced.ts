@@ -6,12 +6,13 @@ import type {
   TunnelKind,
 } from "./types";
 
-export const TUNNEL_HOOK_PHASES = [
-  { key: "pre_start", label: "Pre-start" },
-  { key: "post_start", label: "Post-start" },
-  { key: "pre_shutdown", label: "Pre-shutdown" },
-  { key: "post_shutdown", label: "Post-shutdown" },
-] as const;
+/** In the order in which they run. */
+export const HOOK_ORDER = [
+  "pre_start",
+  "post_start",
+  "pre_shutdown",
+  "post_shutdown",
+] as const satisfies readonly (keyof RuntimeTunnelLifecycleHooks)[];
 
 export type TunnelHookDraft = {
   argv: string;
@@ -19,7 +20,7 @@ export type TunnelHookDraft = {
   output: string;
 };
 
-export type TunnelEndpointAdvancedDraft = {
+type TunnelEndpointAdvancedDraft = {
   configOverride: string;
   hooks: Record<keyof RuntimeTunnelLifecycleHooks, TunnelHookDraft>;
 };
@@ -35,7 +36,7 @@ export function tunnelAdvancedFromRuntime(
   const endpoint = (side: TunnelEndpointSide): TunnelEndpointAdvancedDraft => ({
     configOverride: runtime?.openvpn?.[`${side}_config_override`] ?? "",
     hooks: Object.fromEntries(
-      TUNNEL_HOOK_PHASES.map(({ key }) => {
+      HOOK_ORDER.map((key) => {
         const command = runtime?.hooks?.[side]?.[key];
         return [
           key,
@@ -70,44 +71,6 @@ function commandFromDraft(
   };
 }
 
-export function validateTunnelAdvanced(
-  draft: TunnelAdvancedDraft,
-): string | null {
-  for (const side of ["left", "right"] as const) {
-    for (const { key, label } of TUNNEL_HOOK_PHASES) {
-      const command = draft[side].hooks[key];
-      if (!command.argv.trim()) continue;
-      const argv = commandFromDraft(command)!.argv;
-      if (!argv[0]?.startsWith("/")) {
-        return `${side === "left" ? "Left" : "Right"} ${label}: the first argument must be an absolute executable path`;
-      }
-      if (
-        argv.length > 32 ||
-        argv.some((argument) =>
-          argument.includes("\0") ||
-          new TextEncoder().encode(argument).byteLength > 4096,
-        )
-      ) {
-        return `${side === "left" ? "Left" : "Right"} ${label}: use at most 32 arguments, each at most 4096 UTF-8 bytes and without NUL characters`;
-      }
-      for (const [name, value, minimum, maximum] of [
-        ["timeout seconds", command.timeout, 1, 120],
-        ["maximum output bytes", command.output, 1024, 65536],
-      ] as const) {
-        if (
-          value.trim() &&
-          (!Number.isSafeInteger(Number(value)) ||
-            Number(value) < minimum ||
-            Number(value) > maximum)
-        ) {
-          return `${side === "left" ? "Left" : "Right"} ${label}: ${name} must be a whole number from ${minimum} to ${maximum}`;
-        }
-      }
-    }
-  }
-  return null;
-}
-
 export function withTunnelAdvanced(
   runtime: RuntimeTunnelControl,
   kind: TunnelKind,
@@ -117,7 +80,7 @@ export function withTunnelAdvanced(
   const hooks = Object.fromEntries(
     (["left", "right"] as const).flatMap((side) => {
       const commands = Object.fromEntries(
-        TUNNEL_HOOK_PHASES.flatMap(({ key }) => {
+        HOOK_ORDER.flatMap((key) => {
           const command = commandFromDraft(draft[side].hooks[key]);
           return command ? [[key, command]] : [];
         }),

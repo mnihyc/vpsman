@@ -1,6 +1,15 @@
 import type { Page } from "@playwright/test";
 import { createHash } from "node:crypto";
 import {
+  realisticAlertHistory,
+  realisticAlerts,
+  realisticJobTargets,
+  realisticNotifications,
+  realisticRules,
+  realisticWebhookDeliveries,
+  realisticWebhooks,
+} from "./alertFixtures";
+import {
   configurationPresets,
   configurationSources,
   networkAdapterDefinitions,
@@ -10,23 +19,35 @@ import {
   fileTransfers,
   terminalSessions,
 } from "./jobSessionFixtures";
+import { suiteConfigKeys } from "./suiteConfigFixtures";
+import {
+  runtimeConfigDefaults,
+  runtimeFieldSchema,
+  runtimeTunnelForcedFields,
+} from "./runtimeConfigFixtures";
+import { installStoredFilesMock } from "./storedFilesMock";
 import { installTransferJobApiMock } from "./transferJobMock";
 import { JOB_COMMAND_TYPE_BY_OPERATION_TYPE } from "../../src/generated/protocolContracts";
 import { NETWORK_OBSERVATION_FIELDS } from "../../src/networkEvidence";
 import type {
   AuditLogRecord,
   BackupPolicyRecord,
+  BackupRequestRecord,
   ConfigurationBehavior,
   ConfigurationPresetRecord,
   FleetAlertNotificationChannelRecord,
   HostPackageUpdatePlanRecord,
   HostServiceInventoryRecord,
   HostStorageInventoryRecord,
+  JobHistoryRecord,
   JobRolloutRecord,
+  JobTargetRecord,
+  MigrationLinkRecord,
   MonitoringCardView,
   NetworkAdapterDefinitionRecord,
   NetworkAdapterPreviewResponse,
   OperatorAuthEventRecord,
+  RestorePlanRecord,
   ScheduleRecord,
   TagMutationResponse,
   TagView,
@@ -683,7 +704,7 @@ const systemDashboard = {
     },
   },
   generated_at: "2026-06-05T20:44:58Z",
-  notes: ["50-VPS capacity profile active"],
+  notes: [],
   series: [
     systemSeries(
       "db_pool.in_use_connections",
@@ -891,8 +912,6 @@ bind = "127.0.0.1:8080"
 gateway_control_url = "unix:/var/lib/vpsman/gateway-control.sock"
 job_output_artifact_min_bytes = 32768
 require_registered_agent_updates = false
-alert_cpu_load_warning = 2.0
-alert_cpu_load_critical = 4.0
 
 [gateway]
 bind = "0.0.0.0:9443"
@@ -937,8 +956,6 @@ const suiteConfigRedacted = {
     gateway_control_url: "unix:/var/lib/vpsman/gateway-control.sock",
     job_output_artifact_min_bytes: 32768,
     require_registered_agent_updates: false,
-    alert_cpu_load_warning: 2,
-    alert_cpu_load_critical: 4,
   },
   capacity: {
     api_db_pool: 32,
@@ -967,6 +984,7 @@ const suiteConfigRedacted = {
   version: 1,
 };
 
+/** `SuiteConfig::validation_report` in `crates/common/src/config/suite_config.rs`. */
 const suiteConfigValidation = {
   hot_reload_fields: [
     "capacity.dispatcher_batch",
@@ -974,9 +992,15 @@ const suiteConfigValidation = {
     "timeout.dispatch_ack_secs",
     "timeout.event_post_secs",
     "timeout.internal_http_read_secs",
+    "timeout.control_deadline_grace_secs",
     "gateway.reconnect_grace_secs",
+    "gateway.command_output_event_ttl_secs",
+    "timeout.max_job_timeout_secs",
     "api.job_output_artifact_min_bytes",
+    "api.artifact_max_bytes",
     "api.require_registered_agent_updates",
+    "api.trusted_proxy_cidrs",
+    "api.operator_auth_*",
     "worker.schedule_job_max_timeout_secs",
     "worker.tick_secs",
     "worker.agent_offline_timeout_secs",
@@ -984,6 +1008,7 @@ const suiteConfigValidation = {
     "worker.webhook_rule_*",
     "worker.backup_policy_prune_*",
     "worker.require_registered_agent_updates",
+    "network.tunnel_*_allocation_pool_cidr",
   ],
   restart_required_fields: [
     "api.bind",
@@ -993,6 +1018,10 @@ const suiteConfigValidation = {
     "gateway.api_url",
     "gateway.gateway_id",
     "gateway.expect_client_public_key_hex",
+    "gateway.spool_dir",
+    "gateway.spool_ram_max_bytes",
+    "gateway.spool_disk_max_bytes",
+    "gateway.spool_shutdown_flush_secs",
     "database.postgres_url",
     "database.migrations_dir",
     "secrets.*",
@@ -1063,7 +1092,7 @@ const unprivilegedCapabilities = {
     "agent is not running as root; root-only network, update, restore, and limit operations may report ineffective or require forced best-effort mode",
 };
 
-const agents = [
+export const agents = [
   {
     capabilities: rootCapabilities,
     display_name: "edge-sfo-01",
@@ -1398,20 +1427,38 @@ const fleetAlerts = [
   {
     category: "traffic",
     client_id: "agent-sfo-01",
-    detail: "traffic.cycle.total >= traffic.quota.total * 0.8",
+    detail:
+      "edge-sfo-01 matched traffic.cycle.total >= traffic.quota.total * 0.8",
+    // The shape the control plane stores with an alert of a rule.
     evidence: {
-      lifecycle: {
-        last_confirmed_at: "2026-06-23T07:33:00Z",
-        resolution_reason: null,
-        resolved_at: null,
-        state: "persisting",
+      confirmation_evidence: [],
+      policy: {
+        id: "fbfbfbfb-1111-4111-8111-111111111111",
+        name: "edge-resource-policy",
       },
-      policy: { name: "edge-resource-policy" },
-      rule: {
+      policy_rule: {
+        id: "fbfbfbfb-2222-4111-8111-111111111111",
+        name: "80% total quota",
+        resolve_condition_expression: null,
+        resolve_meta_condition: { kind: "immediate", window_seconds: 0 },
+        rule_kind: "metric",
+        rule_version: 1,
+        system_seed_key: null,
         trigger_condition_expression:
           "traffic.cycle.total >= traffic.quota.total * 0.8",
+        trigger_meta_condition: { kind: "immediate", window_seconds: 0 },
       },
-      traffic: { cycle_percent: 80.33, reset_day: 14 },
+      source: {
+        traffic: {
+          cycle: {
+            rx: 1_210_000_000_000,
+            total: 2_410_000_000_000,
+            tx: 1_200_000_000_000,
+          },
+          cycle_percent: 80.33,
+          quota: { rx: null, total: 3_000_000_000_000, tx: null },
+        },
+      },
     },
     escalation_level: 0,
     id: "policy-alert:policy-alert-fixture-01",
@@ -2873,22 +2920,6 @@ const runtimeConfigApplyStates = [
     pending_updated_at: "2026-06-02T10:01:00Z",
     updated_at: "2026-06-02T10:01:00Z",
   },
-  {
-    client_id: "agent-tyo-03",
-    applied_version: null,
-    applied_content_hash: null,
-    applied_job_id: null,
-    applied_at: null,
-    pending_version: 1780423265,
-    pending_content_hash:
-      "f83e776f558e99a2a21c872fb85ebf2b7498055acbc57986602b8a87bdeff303",
-    pending_job_id: "cccccccc-cccc-4ccc-8ccc-ccccccccccc3",
-    pending_reason: "Enable tunnel monitoring defaults",
-    pending_status: "failed",
-    pending_error: "target agent lacks root runtime network capability",
-    pending_updated_at: "2026-06-02T10:02:30Z",
-    updated_at: "2026-06-02T10:02:30Z",
-  },
 ];
 
 const runtimeConfigPatchGenerators = [
@@ -4139,6 +4170,7 @@ export async function installConsoleApiMock(
     auditLogsOverride?: AuditLogRecord[];
     backupPoliciesOverride?: BackupPolicyRecord[];
     backupArtifactsOverride?: typeof backupArtifacts;
+    backupsOverride?: BackupRequestRecord[];
     bulkTagMutationDelayMs?: number;
     bulkTagScheduleImpacts?: TagMutationResponse["schedule_impacts"];
     bulkResolveDelayMs?: number;
@@ -4157,6 +4189,8 @@ export async function installConsoleApiMock(
     fleetAlertEventReviewSaturated?: boolean;
     fleetAlertEventReviewSaturatedCount?: number;
     fleetAlertEmptyTruncated?: boolean;
+    /** Alerts, rules, webhooks and messages in the shape they are stored. */
+    realisticAlerts?: boolean;
     fleetAlertSourceFailure?: "current" | "history" | "both";
     fleetAlertNotificationChannelsOverride?: FleetAlertNotificationChannelRecord[];
     fleetSnapshotAfterDeleteDelayMs?: number;
@@ -4174,7 +4208,12 @@ export async function installConsoleApiMock(
     hostServiceInventoryOverride?: ReturnType<typeof hostServiceInventory>;
     hostStorageInventoryOverride?: ReturnType<typeof hostStorageInventory>;
     hostPackageUpdatePlansOverride?: ReturnType<typeof hostPackageUpdatePlans>;
+    /** Output, stored request and servers of single jobs, by job id. */
+    jobOutputsOverride?: Record<string, FixtureJobOutput[]>;
+    jobRequestsOverride?: Record<string, { operation: unknown }>;
+    jobTargetsOverride?: Record<string, JobTargetRecord[]>;
     jobRolloutsOverride?: JobRolloutRecord[];
+    jobsOverride?: JobHistoryRecord[];
     jobTargetDelayMs?: number;
     monitoringCardsDelayMs?: number;
     monitoringCardsOverride?: MonitoringCardView[];
@@ -4203,9 +4242,8 @@ export async function installConsoleApiMock(
     operatorAuthEventsOverride?: OperatorAuthEventRecord[];
     privilegeVerificationDelayMs?: number;
     privilegeVerificationFailure?: "denied" | "unavailable";
-    policyAlertHistorySaturated?: boolean;
-    policyAlertGlobalOccurrence?: boolean;
-    policyDryRunOccurrence?: boolean;
+    migrationLinksOverride?: MigrationLinkRecord[];
+    restorePlansOverride?: RestorePlanRecord[];
     schedulesOverride?: Array<Partial<ScheduleRecord>>;
     storedAuthSession?: boolean;
     tagOrderStateOverride?: {
@@ -4279,6 +4317,13 @@ export async function installConsoleApiMock(
     target_id: "fixture-global-job-01",
     title: "Whole-fleet job incident",
   };
+  const unreadableEvent = {
+    ...fleetAlerts[7],
+    id: "fleet-alert-malformed-event-unknown",
+    lifecycle: { ...fleetAlerts[7].lifecycle, state: "unknown" },
+    operator_state: "open",
+    title: "Malformed event lifecycle fixture",
+  };
   await page.addInitScript(
     ({
       accessBulkCoverageFixture,
@@ -4310,6 +4355,9 @@ export async function installConsoleApiMock(
       configurationSourcesFixture,
       networkAdapterDefinitionsFixture,
       runtimeConfigApplyStatesFixture,
+      runtimeConfigDefaultsFixture,
+      runtimeFieldSchemaFixture,
+      runtimeTunnelForcedFieldsFixture,
       runtimeConfigApplyFailureFixture,
       runtimeConfigBulkPreviewStateDriftFixture,
       runtimeConfigBulkNoOpClientIdsFixture,
@@ -4363,6 +4411,7 @@ export async function installConsoleApiMock(
       networkSpeedSecondDispatchFailureFixture,
       jobRequestsFixture,
       jobOutputsFixture,
+      jobTargetsFixture,
       jobsFixture,
       networkObservationsFixture,
       networkObservationFieldsFixture,
@@ -4378,8 +4427,11 @@ export async function installConsoleApiMock(
       schedulePrivilegeVerifierKeyFixture,
       processSupervisorInventoryFixture,
       schedulesFixture,
+      migrationLinksFixture,
+      restorePlansFixture,
       storedAuthSessionFixture,
       summaryFixture,
+      suiteConfigKeysFixture,
       suiteConfigRedactedFixture,
       suiteConfigTomlFixture,
       suiteConfigValidationFixture,
@@ -4505,16 +4557,35 @@ export async function installConsoleApiMock(
           definition: structuredClone(record.definition),
         }),
       );
-      let mutableConfigurationSources = configurationSourcesFixture.map(
-        (record) => ({
-          ...record,
-          readiness: {
-            ...record.readiness,
-            evidence: structuredClone(record.readiness.evidence),
-          },
-          runtime_sync: { ...record.runtime_sync },
-        }),
+      // The control plane compares every server, also those a spec brings along.
+      const comparedServers = new Set(
+        configurationSourcesFixture.map((record) => record.client_id),
       );
+      const otherSources = (agentListOverrideFixture ?? [])
+        .filter((agent) => !comparedServers.has(agent.id))
+        .flatMap((agent) =>
+          configurationSourcesFixture
+            .filter((record) => record.client_id === "agent-nyc-03")
+            .map((record) => ({
+              ...record,
+              client_id: agent.id,
+              runtime_sync: {
+                reason: "The VPS acknowledged this effective configuration",
+                state: "applied" as const,
+              },
+            })),
+        );
+      let mutableConfigurationSources = [
+        ...configurationSourcesFixture,
+        ...otherSources,
+      ].map((record) => ({
+        ...record,
+        readiness: {
+          ...record.readiness,
+          evidence: structuredClone(record.readiness.evidence),
+        },
+        runtime_sync: { ...record.runtime_sync },
+      }));
       let mutableNetworkAdapterDefinitions =
         networkAdapterDefinitionsFixture.map((record) => ({
           ...record,
@@ -4775,8 +4846,6 @@ export async function installConsoleApiMock(
         backupPolicyPrunes: [] as unknown[],
         agentDeletes: [] as unknown[],
         agentSuspensions: [] as unknown[],
-        artifactCleanupJobs: [] as unknown[],
-        artifactCleanupPreviews: [] as unknown[],
         bulkTagMutations: [] as unknown[],
         tagDeletes: [] as unknown[],
         tagOrderReads: [] as unknown[],
@@ -4785,7 +4854,6 @@ export async function installConsoleApiMock(
         runtimeConfigPatches: [] as unknown[],
         configurationPresetMutations: [] as unknown[],
         configurationSourceOverrides: [] as unknown[],
-        effectiveConfigurationReads: [] as unknown[],
         networkAdapterMutations: [] as unknown[],
         runtimeConfigPatchGenerators: [] as unknown[],
         agentIdentities: [] as unknown[],
@@ -4833,6 +4901,7 @@ export async function installConsoleApiMock(
         tunnelPlanOspfCostUpdates: [] as unknown[],
         tunnelPlanOspfStatusChecks: [] as unknown[],
         tunnelPlans: [] as unknown[],
+        vpsRules: [] as unknown[],
         webhookDeliveryRotations: [] as unknown[],
         webhookRuleDispatches: [] as unknown[],
         webhookRuleDryRuns: [] as unknown[],
@@ -4844,22 +4913,6 @@ export async function installConsoleApiMock(
         configurable: true,
         value: requests,
       });
-      const runtimeInheritedConfig = {
-        execution: {
-          environment_set: { RUST_LOG: "info" },
-          process_inventory_source: "linux_procfs",
-        },
-        network: {
-          runtime_ip_argv: ["/sbin/ip"],
-        },
-        telemetry: { source: "linux_procfs" },
-        telemetry_interval_secs: 30,
-        update: {
-          unmanaged_activate: true,
-          unmanaged_enabled: false,
-          unmanaged_interval_secs: 86400,
-        },
-      };
       const runtimeOverridesByClient = new Map<string, Record<string, unknown>>(
         [
           [
@@ -4871,22 +4924,19 @@ export async function installConsoleApiMock(
           ],
         ],
       );
-      const runtimeOverrideTomlByClient = new Map<string, string>([
-        [
-          "agent-sfo-01",
-          "telemetry_interval_secs = 45\n\n[network]\nruntime_ip_argv = []\n",
-        ],
-      ]);
       for (const clientId of runtimeConfigShadowedOverrideClientIdsFixture) {
+        const saved = runtimeOverridesByClient.get(clientId) ?? {};
         runtimeOverridesByClient.set(clientId, {
-          ...(runtimeOverridesByClient.get(clientId) ?? {}),
-          telemetry: { source: "custom_command" },
+          ...saved,
+          network: {
+            ...(saved.network as Record<string, unknown> | undefined),
+            apply_enabled: false,
+          },
         });
-        runtimeOverrideTomlByClient.set(
-          clientId,
-          `${runtimeOverrideTomlByClient.get(clientId) ?? ""}\n[telemetry]\nsource = "custom_command"\n`,
-        );
       }
+      const runtimeOverrideReasonByClient = new Map<string, string>([
+        ["agent-sfo-01", "Lower-latency monitoring"],
+      ]);
       const runtimeOverrideRevisionByClient = new Map<string, string>([
         ["agent-sfo-01", "4"],
       ]);
@@ -4978,188 +5028,271 @@ export async function installConsoleApiMock(
         }
         return true;
       };
-      const runtimeFieldSchema = [
-        {
-          allowed_operations: [],
-          collection: false,
-          control: "section",
-          editable: false,
-          enum_values: [],
-          label: "Execution",
-          owner: "runtime_override",
-          owner_link: null,
-          path: "execution",
-          pointer: "/execution",
-          unit: null,
-          value_type: "object",
-        },
-        {
-          allowed_operations: [],
-          collection: true,
-          control: "map",
-          editable: false,
-          enum_values: [],
-          label: "Environment set",
-          owner: "configuration_preset",
-          owner_link: "/config/presets",
-          path: "execution.environment_set",
-          pointer: "/execution/environment_set",
-          unit: null,
-          value_type: "object",
-        },
-        {
-          allowed_operations: [],
-          collection: false,
-          control: "text",
-          editable: false,
-          enum_values: ["linux_procfs", "custom_command"],
-          label: "Process inventory source",
-          owner: "configuration_preset",
-          owner_link: "/config/presets",
-          path: "execution.process_inventory_source",
-          pointer: "/execution/process_inventory_source",
-          unit: null,
-          value_type: "string",
-        },
-        {
-          allowed_operations: [],
-          collection: false,
-          control: "section",
-          editable: false,
-          enum_values: [],
-          label: "Network",
-          owner: "runtime_override",
-          owner_link: null,
-          path: "network",
-          pointer: "/network",
-          unit: null,
-          value_type: "object",
-        },
-        {
-          allowed_operations: [
-            "set",
-            "inherit",
-            "append",
-            "remove_item",
-            "reorder",
-          ],
-          collection: true,
-          control: "text_list",
-          editable: true,
-          enum_values: [],
-          label: "Runtime IP arguments",
-          owner: "runtime_override",
-          owner_link: null,
-          path: "network.runtime_ip_argv",
-          pointer: "/network/runtime_ip_argv",
-          unit: null,
-          value_type: "array",
-        },
-        {
-          allowed_operations: [],
-          collection: false,
-          control: "section",
-          editable: false,
-          enum_values: [],
-          label: "Telemetry",
-          owner: "runtime_override",
-          owner_link: null,
-          path: "telemetry",
-          pointer: "/telemetry",
-          unit: null,
-          value_type: "object",
-        },
-        {
-          allowed_operations: [],
-          collection: false,
-          control: "text",
-          editable: false,
-          enum_values: [
-            "linux_procfs",
-            "custom_command",
-            "linux_procfs_and_custom_command",
-          ],
-          label: "Source",
-          owner: "configuration_preset",
-          owner_link: "/config/presets",
-          path: "telemetry.source",
-          pointer: "/telemetry/source",
-          unit: null,
-          value_type: "string",
-        },
-        {
-          allowed_operations: ["set", "inherit"],
-          collection: false,
-          control: "number",
-          editable: true,
-          enum_values: [],
-          label: "Telemetry interval",
-          owner: "runtime_override",
-          owner_link: null,
-          path: "telemetry_interval_secs",
-          pointer: "/telemetry_interval_secs",
-          unit: "seconds",
-          value_type: "integer",
-        },
-        {
-          allowed_operations: [],
-          collection: false,
-          control: "section",
-          editable: false,
-          enum_values: [],
-          label: "Agent update",
-          owner: "runtime_override",
-          owner_link: null,
-          path: "update",
-          pointer: "/update",
-          unit: null,
-          value_type: "object",
-        },
-        ...[
-          ["unmanaged_activate", "Activate update", "boolean", "toggle"],
-          ["unmanaged_enabled", "Unmanaged updates", "boolean", "toggle"],
-          ["unmanaged_interval_secs", "Update interval", "integer", "number"],
-        ].map(([key, label, valueType, control]) => ({
-          allowed_operations: ["set", "inherit"],
-          collection: false,
-          control,
-          editable: true,
-          enum_values: [],
-          label,
-          owner: "runtime_override",
-          owner_link: null,
-          path: `update.${key}`,
-          pointer: `/update/${key}`,
-          unit: key.endsWith("_secs") ? "seconds" : null,
-          value_type: valueType,
-        })),
-      ];
+      // Servers with a tunnel: the control plane decides three settings there.
+      const hasTunnelPlan = (clientId: string) =>
+        tunnelPlansFixture.some(
+          (plan) =>
+            plan.left_client_id === clientId ||
+            plan.right_client_id === clientId,
+        );
+      const runtimeInheritedFor = (clientId: string) =>
+        hasTunnelPlan(clientId)
+          ? mergeRuntimeFixture(runtimeConfigDefaultsFixture, {
+              network: {
+                apply_enabled: true,
+                runtime_reconcile_enabled: true,
+                runtime_status_telemetry_enabled: true,
+              },
+            })
+          : (runtimeConfigDefaultsFixture as Record<string, unknown>);
+      const runtimeSchemaFor = (clientId: string) =>
+        runtimeFieldSchemaFixture.map((field) =>
+          hasTunnelPlan(clientId) &&
+          runtimeTunnelForcedFieldsFixture.includes(field.path)
+            ? {
+                ...field,
+                allowed_operations: [],
+                editable: false,
+                owner: "control_plane",
+                owner_link: "/network",
+              }
+            : field,
+        );
+      const setRuntimePath = (
+        target: Record<string, unknown>,
+        path: string[],
+        value: unknown,
+      ) => {
+        let cursor = target;
+        for (const segment of path.slice(0, -1)) {
+          cursor[segment] ??= {};
+          cursor = cursor[segment] as Record<string, unknown>;
+        }
+        cursor[path[path.length - 1]] = value;
+      };
+      /** Leaves a sparse document without empty sections, as it is stored. */
+      const deleteRuntimePath = (
+        target: Record<string, unknown>,
+        path: string[],
+      ) => {
+        const [head, ...rest] = path;
+        const child = target[head];
+        if (rest.length === 0) delete target[head];
+        else if (child && typeof child === "object" && !Array.isArray(child)) {
+          deleteRuntimePath(child as Record<string, unknown>, rest);
+          if (Object.keys(child).length === 0) delete target[head];
+        }
+      };
+      const runtimeLeaves = (
+        value: Record<string, unknown>,
+        path = "",
+      ): Array<{ path: string; value: unknown }> =>
+        Object.entries(value).flatMap(([key, entry]) => {
+          const at = path ? `${path}.${key}` : key;
+          return entry &&
+            typeof entry === "object" &&
+            !Array.isArray(entry) &&
+            Object.keys(entry).length > 0
+            ? runtimeLeaves(entry as Record<string, unknown>, at)
+            : [{ path: at, value: entry }];
+        });
+      const runtimeToml = (
+        value: Record<string, unknown>,
+        path: string[] = [],
+      ): string => {
+        const own: string[] = [];
+        const sections: string[] = [];
+        for (const [key, entry] of Object.entries(value)) {
+          if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+            sections.push(
+              runtimeToml(entry as Record<string, unknown>, [...path, key]),
+            );
+          } else own.push(`${key} = ${JSON.stringify(entry)}`);
+        }
+        const head =
+          path.length > 0 && own.length > 0 ? [`[${path.join(".")}]`] : [];
+        return [[...head, ...own].join("\n"), ...sections]
+          .filter(Boolean)
+          .join("\n\n");
+      };
+      /** Sections and one `key = value` per line: all the console writes. */
+      const parseRuntimeToml = (
+        text: string,
+      ): Record<string, unknown> | null => {
+        const root: Record<string, unknown> = {};
+        let section: string[] = [];
+        for (const raw of text.split(/\r?\n/u)) {
+          const line = raw.trim();
+          if (!line || line.startsWith("#")) continue;
+          const table = line.match(/^\[([a-z0-9_.]+)\]$/u);
+          if (table) {
+            section = table[1].split(".");
+            continue;
+          }
+          const at = line.indexOf("=");
+          if (at < 1) return null;
+          const value =
+            /^\s*("(?:[^"\\]|\\.)*"|\[[^\]]*\]|[^#]*)/u.exec(
+              line.slice(at + 1),
+            )?.[1] ?? "";
+          try {
+            setRuntimePath(
+              root,
+              [...section, ...line.slice(0, at).trim().split(".")],
+              JSON.parse(value.trim()),
+            );
+          } catch {
+            return null;
+          }
+        }
+        return root;
+      };
+      /**
+       * The keys a new control plane file changes. Null when the control plane
+       * refuses it: an unknown name, or a number outside its range. Which one
+       * it was, the answer never says.
+       */
+      const suiteConfigChanges = (toml: string): string[] | null => {
+        const next = parseRuntimeToml(toml);
+        if (!next || next.version !== 1) return null;
+        const ranges: Record<string, [number, number]> = {
+          "capacity.api_db_pool": [1, 256],
+          "capacity.dispatcher_batch": [1, 500],
+          "capacity.dispatcher_in_flight": [1, 512],
+          "capacity.gateway_telemetry_in_flight": [1, 512],
+          "capacity.worker_db_pool": [1, 256],
+        };
+        for (const { path, value } of runtimeLeaves(next)) {
+          const range = ranges[path];
+          if (path !== "version" && !suiteConfigKeysFixture.includes(path)) {
+            return null;
+          }
+          if (
+            range &&
+            (typeof value !== "number" || value < range[0] || value > range[1])
+          ) {
+            return null;
+          }
+        }
+        return runtimeFixtureChanges(
+          parseRuntimeToml(currentSuiteConfigToml),
+          next,
+        ).map((change) => change.path);
+      };
+      /** The operations of one change for many servers, or null if unreadable. */
+      const parseRuntimePatch = (patch: string) => {
+        const deletions: Array<{
+          operation: string;
+          path: string;
+          value?: unknown;
+        }> = [];
+        const settings: string[] = [];
+        for (const line of patch.split(/\r?\n/u)) {
+          const deletion = line.trim().match(/^-(\[?)([a-z][a-z0-9_.]*)\]?$/u);
+          if (deletion) {
+            deletions.push({
+              operation: deletion[1] ? "delete_table" : "delete_field",
+              path: deletion[2],
+            });
+          } else settings.push(line);
+        }
+        const values = parseRuntimeToml(settings.join("\n"));
+        const operations = values && [
+          ...runtimeLeaves(values).map((leaf) => ({
+            operation: "set",
+            ...leaf,
+          })),
+          ...deletions,
+        ];
+        return operations && operations.length > 0 ? operations : null;
+      };
+      const runtimeApplyStates = runtimeConfigApplyStatesFixture.map(
+        (state) => ({ ...state }) as Record<string, unknown>,
+      );
+      /** Servers this mock has sent something to since the page was opened. */
+      const runtimeSentClientIds = new Set<string>();
+      let runtimeSyncCount = 0;
+      const queueRuntimeSync = (clientIds: string[], reason: string) => {
+        for (const clientId of clientIds) {
+          runtimeSyncCount += 1;
+          runtimeSentClientIds.add(clientId);
+          let state = runtimeApplyStates.find(
+            (entry) => entry.client_id === clientId,
+          );
+          if (!state) {
+            state = {
+              applied_at: null,
+              applied_content_hash: null,
+              applied_job_id: null,
+              applied_version: null,
+              client_id: clientId,
+            };
+            runtimeApplyStates.push(state);
+          }
+          const now = new Date().toISOString();
+          Object.assign(state, {
+            pending_content_hash: String(runtimeSyncCount % 10).repeat(64),
+            pending_error: null,
+            pending_job_id: `98989898-9898-4989-8989-${String(runtimeSyncCount).padStart(12, "0")}`,
+            pending_reason: reason,
+            pending_status: "queued",
+            pending_updated_at: now,
+            pending_version: runtimeSyncCount,
+            updated_at: now,
+          });
+        }
+        // The outcome of a save never names a job; the apply state does later.
+        return clientIds.map((clientId) => ({
+          client_id: clientId,
+          error: null,
+          job_id: null,
+          status: "queued",
+        }));
+      };
+      /** What was sent is confirmed by the time somebody asks again. */
+      const confirmRuntimeSync = () => {
+        for (const state of runtimeApplyStates) {
+          const clientId = String(state.client_id);
+          if (
+            state.pending_status !== "queued" ||
+            !runtimeSentClientIds.has(clientId) ||
+            visibleAgents().find((agent) => agent.id === clientId)?.status !==
+              "online"
+          ) {
+            continue;
+          }
+          const now = new Date().toISOString();
+          Object.assign(state, {
+            applied_at: now,
+            applied_content_hash: state.pending_content_hash,
+            applied_job_id: state.pending_job_id,
+            applied_version: state.pending_version,
+            pending_content_hash: null,
+            pending_job_id: null,
+            pending_reason: null,
+            pending_status: null,
+            pending_updated_at: null,
+            pending_version: null,
+            updated_at: now,
+          });
+        }
+      };
       const runtimeWorkspaceFixture = (clientId: string) => {
         const savedOverride = runtimeOverridesByClient.get(clientId) ?? {};
         const effectiveSavedOverride = structuredClone(savedOverride);
-        if (runtimeConfigShadowedOverrideClientIdsFixture.includes(clientId)) {
-          const telemetry =
-            (effectiveSavedOverride.telemetry as
-              | Record<string, unknown>
-              | undefined) ?? null;
-          if (telemetry) {
-            delete telemetry.source;
-            if (Object.keys(telemetry).length === 0) {
-              delete effectiveSavedOverride.telemetry;
-            }
-          }
+        const inherited = runtimeInheritedFor(clientId);
+        const runtimeFieldSchema = runtimeSchemaFor(clientId);
+        // The network pages have the last word about these fields.
+        const overruled = (field: { owner: string; path: string }) =>
+          (field.owner === "server" || field.owner === "control_plane") &&
+          runtimeOverrideHasPath(savedOverride, field.path);
+        for (const field of runtimeFieldSchema.filter(overruled)) {
+          deleteRuntimePath(effectiveSavedOverride, field.path.split("."));
         }
-        const desired = mergeRuntimeFixture(
-          runtimeInheritedConfig,
-          effectiveSavedOverride,
-        );
+        const desired = mergeRuntimeFixture(inherited, effectiveSavedOverride);
         const applyState =
-          runtimeConfigApplyStatesFixture.find(
-            (state) => state.client_id === clientId,
-          ) ?? null;
-        const desiredNetwork = desired.network as {
-          runtime_ip_argv: string[];
-        };
+          runtimeApplyStates.find((state) => state.client_id === clientId) ??
+          null;
         return {
           apply_state: applyState,
           client_id: clientId,
@@ -5169,16 +5302,10 @@ export async function installConsoleApiMock(
             applyState?.applied_content_hash ??
             "c".repeat(64),
           desired_hash: "d".repeat(64),
-          desired_toml:
-            `telemetry_interval_secs = ${String(desired.telemetry_interval_secs)}\n\n` +
-            '[execution]\nprocess_inventory_source = "linux_procfs"\n\n' +
-            '[execution.environment_set]\nRUST_LOG = "info"\n\n' +
-            `[network]\nruntime_ip_argv = ${JSON.stringify(desiredNetwork.runtime_ip_argv)}\n\n` +
-            '[telemetry]\nsource = "linux_procfs"\n\n' +
-            "[update]\nunmanaged_enabled = false\nunmanaged_interval_secs = 86400\nunmanaged_activate = true\n",
+          desired_toml: `${runtimeToml(desired)}\n`,
           field_schema: runtimeFieldSchema,
           generated_at: "2026-06-02T10:07:00Z",
-          inherited: runtimeInheritedConfig,
+          inherited,
           override_revision:
             runtimeOverrideRevisionByClient.get(clientId) ?? "0",
           provenance: runtimeFieldSchema.map((field) => {
@@ -5187,7 +5314,7 @@ export async function installConsoleApiMock(
               field.path,
             );
             const presetOwned = field.owner === "configuration_preset";
-            const shadowedOverride = overridden && presetOwned;
+            const shadowedOverride = overruled(field);
             return {
               locked: field.owner !== "runtime_override",
               owner: field.owner,
@@ -5213,9 +5340,12 @@ export async function installConsoleApiMock(
             exists: runtimeOverridesByClient.has(clientId),
             parsed: savedOverride,
             reason: runtimeOverridesByClient.has(clientId)
-              ? "Lower-latency monitoring"
+              ? (runtimeOverrideReasonByClient.get(clientId) ??
+                "operator_runtime_config_override")
               : null,
-            toml: runtimeOverrideTomlByClient.get(clientId) ?? "",
+            toml: runtimeOverridesByClient.has(clientId)
+              ? `${runtimeToml(savedOverride)}\n`
+              : "",
             updated_at: runtimeOverridesByClient.has(clientId)
               ? "2026-06-02T10:06:00Z"
               : null,
@@ -5355,6 +5485,8 @@ export async function installConsoleApiMock(
         ) ?? operatorRecords[0];
       const currentOperatorRecord = {
         ...selectedOperatorRecord,
+        // No stored account is a viewer, but one can be asked for.
+        role: operatorRoleOverrideFixture,
         scopes: operatorScopesOverrideFixture ?? selectedOperatorRecord.scopes,
       };
       const findOperator = (operatorId: string) =>
@@ -5372,10 +5504,10 @@ export async function installConsoleApiMock(
         }>
       >();
       const createdJobOutputs = new Map<string, FixtureJobOutput[]>();
+      const createdJobRequests = new Map<string, { operation: unknown }>();
       const currentJobApprovals = (
         jobApprovalsFixture as Array<Record<string, unknown>>
       ).map((approval) => ({ ...approval }));
-      const serverJobsFixture: Array<Record<string, unknown>> = [];
       const commandTypeForOperation = (
         operation: Record<string, unknown> | undefined,
       ): string | null => {
@@ -5666,8 +5798,9 @@ export async function installConsoleApiMock(
         values: Record<string, unknown>,
         fieldSchema: unknown,
       ) =>
+        // Blanks written with spaces are left alone, as the control plane does.
         rawGeneratorBody.replace(
-          /\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}/g,
+          /\{\{([A-Za-z0-9_.-]+)\}\}/g,
           (_match, field: string) =>
             tomlLiteralFixture(
               field in values
@@ -5696,6 +5829,17 @@ export async function installConsoleApiMock(
           byte.toString(16).padStart(2, "0"),
         ).join("");
       };
+      /** The same text for the same content, whatever the order of its keys. */
+      const canonical = (value: unknown): string =>
+        JSON.stringify(value, (_key, entry: unknown) =>
+          entry && typeof entry === "object" && !Array.isArray(entry)
+            ? Object.fromEntries(
+                Object.entries(entry).sort(([left], [right]) =>
+                  left < right ? -1 : 1,
+                ),
+              )
+            : entry,
+        );
       const verifyEventSchedulePrivilege = async (
         request: Record<string, unknown>,
         scheduleId: string | null,
@@ -6056,6 +6200,24 @@ export async function installConsoleApiMock(
         if (createdTargets) {
           return createdTargets.map((target) => ({ ...target, job_id: jobId }));
         }
+        if (jobTargetsFixture[jobId]) return jobTargetsFixture[jobId];
+        // Stages survive a reload of the page, and know their servers.
+        const staged = mutableJobRollouts.find(
+          (record) => record.job_id === jobId,
+        );
+        if (staged) {
+          return staged.targets.map(({ client_id, message, status }) => ({
+            client_id,
+            completed_at:
+              status === "completed" ? "2026-05-31T10:09:00Z" : null,
+            exit_code: status === "completed" ? 0 : null,
+            job_id: jobId,
+            message,
+            started_at:
+              status === "queued" ? null : "2026-05-31T10:08:55Z",
+            status,
+          }));
+        }
         const job = (
           jobsFixture as Array<{
             id: string;
@@ -6090,22 +6252,156 @@ export async function installConsoleApiMock(
           .map((agent) => agent.id);
         const clientIds =
           outputClientIds.length > 0 ? outputClientIds : fallbackClientIds;
-        return clientIds.map((clientId) => {
+        return clientIds.map((clientId, index) => {
           const statusOutput = outputs.find(
             (output) =>
               output.client_id === clientId && output.stream === "status",
           );
+          // "Partly succeeded" is a state of the job, never of one server.
+          const status =
+            job.status === "partial_success"
+              ? index === 0
+                ? "failed"
+                : "completed"
+              : job.status;
           return {
             client_id: clientId,
             completed_at: job.completed_at,
             exit_code:
-              statusOutput?.exit_code ??
-              (job.status === "completed" ? 0 : null),
+              statusOutput?.exit_code ?? (status === "completed" ? 0 : null),
             job_id: jobId,
             started_at: "2026-05-31T10:08:55Z",
-            status: job.status,
+            status,
           };
         });
+      };
+      // Enough of the job search language for the queries the pages send:
+      // words, "=", "!=", "in", "not in", "&&", "||", "!", brackets, comments.
+      // Times and lengths are not compared; every job passes those.
+      const jobMatchesSearch = (
+        job: {
+          actor_id: string | null;
+          command_type: string;
+          id: string;
+          payload_hash: string;
+          source_schedule_id?: string | null;
+          status: string;
+        },
+        query: string,
+      ): boolean => {
+        const tokens =
+          query
+            .replace(/#[^\n]*/g, "")
+            .match(
+              /"(?:[^"\\]|\\.)*"|&&|\|\||!=|<=|>=|[()[\],=<>!]|[^\s()[\],=<>!"]+/g,
+            ) ?? [];
+        let at = 0;
+        const plain = (token = "") =>
+          token.startsWith('"') ? token.slice(1, -1) : token;
+        const valuesOf = (field: string): string[] => {
+          switch (field) {
+            case "actor_id":
+              return [job.actor_id ?? "null"];
+            case "id":
+              return [job.id];
+            case "result":
+            case "status":
+              return [job.status];
+            case "schedule_id":
+              return [job.source_schedule_id ?? "null"];
+            case "source":
+              return [
+                job.source_schedule_id
+                  ? "schedule"
+                  : job.actor_id
+                    ? "operator"
+                    : "automation",
+              ];
+            case "client_id":
+            case "target":
+              return jobTargetsFor(job.id).map((target) => target.client_id);
+            default:
+              return [job.command_type];
+          }
+        };
+        const clause = (): boolean => {
+          if (tokens[at] === "!") {
+            at += 1;
+            return !clause();
+          }
+          if (tokens[at] === "(") {
+            at += 1;
+            const value = either();
+            at += 1;
+            return value;
+          }
+          const word = plain(tokens[at]);
+          at += 1;
+          const negative = tokens[at] === "not" && tokens[at + 1] === "in";
+          if (negative) at += 1;
+          if (tokens[at] === "in") {
+            at += 2;
+            const wanted: string[] = [];
+            while (at < tokens.length && tokens[at] !== "]") {
+              if (tokens[at] !== ",") wanted.push(plain(tokens[at]));
+              at += 1;
+            }
+            at += 1;
+            return (
+              valuesOf(word).some((value) => wanted.includes(value)) !== negative
+            );
+          }
+          if (tokens[at] === "=" || tokens[at] === "!=") {
+            const same = tokens[at] === "=";
+            const wanted = plain(tokens[at + 1]);
+            at += 2;
+            if (word === "target_result") {
+              // The one form the pages ask in: a server and its states.
+              const [, id, states] =
+                wanted.match(/^id = (\S+) && status in \[([^\]]+)\]$/) ?? [];
+              return jobTargetsFor(job.id).some(
+                (target) =>
+                  target.client_id === id &&
+                  states.split(", ").includes(target.status),
+              );
+            }
+            return valuesOf(word).includes(wanted) === same;
+          }
+          if (/^[<>]=?$/.test(tokens[at] ?? "")) {
+            at += 2;
+            return true;
+          }
+          return [
+            job.id,
+            job.command_type,
+            job.command_type.replace(/_/g, " "),
+            job.status,
+            job.actor_id ?? "worker automation",
+            job.payload_hash,
+          ]
+            .join(" ")
+            .toLowerCase()
+            .includes(word.toLowerCase());
+        };
+        const every = (): boolean => {
+          let value = clause();
+          while (at < tokens.length && ![")", "||"].includes(tokens[at])) {
+            if (tokens[at] === "&&") at += 1;
+            const next = clause();
+            value = value && next;
+          }
+          return value;
+        };
+        const either = (): boolean => {
+          let value = every();
+          while (tokens[at] === "||") {
+            at += 1;
+            const next = every();
+            value = value || next;
+          }
+          return value;
+        };
+        return tokens.length === 0 || either();
       };
       const outputComparisonFor = async (jobId: string, mode: string) => {
         const comparisonMode = mode === "text" ? "text" : "binary";
@@ -6294,9 +6590,16 @@ export async function installConsoleApiMock(
             (change) => change.validation !== "ok",
           ).length,
           matched_vps_count: targets.length,
-          preview_hash:
-            "3333333333333333333333333333333333333333333333333333333333333333",
+          preview_hash: "",
           committed_records: [],
+        };
+      };
+      /** The hash stands for the values on every server, before and after. */
+      const reviewVpsRules = async (body: Record<string, unknown>) => {
+        const review = buildVpsRulesPreview(body);
+        return {
+          ...review,
+          preview_hash: await sha256HexForText(canonical(review.changes)),
         };
       };
       const monitoringCardItemsPayload = (fixedClientId: string | null) => {
@@ -7277,10 +7580,15 @@ export async function installConsoleApiMock(
               toml?: string;
             };
             requests.suiteConfigs.push(body);
-            currentSuiteConfigToml = body.toml ?? currentSuiteConfigToml;
+            const toml = body.toml ?? currentSuiteConfigToml;
+            const changedKeys = suiteConfigChanges(toml);
+            if (!changedKeys) {
+              return jsonResponse({ error: "suite_config_invalid" }, 400);
+            }
+            currentSuiteConfigToml = toml;
             return jsonResponse({
               audit_status: "applied_recorded",
-              changed_keys: ["capacity.api_db_pool"],
+              changed_keys: changedKeys,
               path: "config/vpsman.toml",
               validation: suiteConfigValidationFixture,
             });
@@ -7291,48 +7599,17 @@ export async function installConsoleApiMock(
             toml?: string;
           };
           const draftToml = body.toml ?? currentSuiteConfigToml;
-          const changedKeys = [
-            draftToml.includes("api_db_pool = 40")
-              ? "capacity.api_db_pool"
-              : null,
-            draftToml.includes(
-              'tunnel_ipv4_allocation_pool_cidr = "10.250.0.0/16"',
-            )
-              ? "network.tunnel_ipv4_allocation_pool_cidr"
-              : null,
-            draftToml.includes(
-              'tunnel_ipv6_allocation_pool_cidr = "fd42:250::/64"',
-            )
-              ? "network.tunnel_ipv6_allocation_pool_cidr"
-              : null,
-          ].filter((value): value is string => value !== null);
-          return jsonResponse({
-            changed_keys: changedKeys,
-            exists: true,
-            old_redacted: suiteConfigRedactedFixture,
-            path: "config/vpsman.toml",
-            redacted: {
-              ...suiteConfigRedactedFixture,
-              capacity: {
-                ...suiteConfigRedactedFixture.capacity,
-                api_db_pool: draftToml.includes("api_db_pool = 40") ? 40 : 32,
-              },
-              network: {
-                ...suiteConfigRedactedFixture.network,
-                tunnel_ipv4_allocation_pool_cidr: draftToml.includes(
-                  'tunnel_ipv4_allocation_pool_cidr = "10.250.0.0/16"',
-                )
-                  ? "10.250.0.0/16"
-                  : "",
-                tunnel_ipv6_allocation_pool_cidr: draftToml.includes(
-                  'tunnel_ipv6_allocation_pool_cidr = "fd42:250::/64"',
-                )
-                  ? "fd42:250::/64"
-                  : "",
-              },
-            },
-            validation: suiteConfigValidationFixture,
-          });
+          const changedKeys = suiteConfigChanges(draftToml);
+          return changedKeys
+            ? jsonResponse({
+                changed_keys: changedKeys,
+                exists: true,
+                old_redacted: suiteConfigRedactedFixture,
+                path: "config/vpsman.toml",
+                redacted: suiteConfigRedactedFixture,
+                validation: suiteConfigValidationFixture,
+              })
+            : jsonResponse({ error: "suite_config_invalid" }, 400);
         }
         if (pathname === "/api/v1/fleet/snapshot" && method === "GET") {
           if (fleetSnapshotsHeld) {
@@ -8004,10 +8281,12 @@ export async function installConsoleApiMock(
           return jsonResponse(vpsRuleValuesFixture);
         }
         if (pathname === "/api/v1/vps-rules/dry-run" && method === "POST") {
-          const body = await readJsonBody(input, init);
-          return jsonResponse(
-            buildVpsRulesPreview(body as Record<string, unknown>),
-          );
+          const body = (await readJsonBody(input, init)) as Record<
+            string,
+            unknown
+          >;
+          requests.vpsRules.push({ body, pathname });
+          return jsonResponse(await reviewVpsRules(body));
         }
         if (
           (pathname === "/api/v1/vps-rules/bulk-upsert" ||
@@ -8015,6 +8294,7 @@ export async function installConsoleApiMock(
           method === "POST"
         ) {
           const body = await readJsonBody(input, init);
+          requests.vpsRules.push({ body, pathname });
           if (vpsRulesApplyDelayMsFixture > 0) {
             await new Promise((resolve) =>
               window.setTimeout(resolve, vpsRulesApplyDelayMsFixture),
@@ -8027,7 +8307,16 @@ export async function installConsoleApiMock(
             ...(body as Record<string, unknown>),
             operation,
           };
-          const response = buildVpsRulesPreview(request);
+          const response = await reviewVpsRules(request);
+          const refusal =
+            body.confirmed !== true
+              ? "vps_rules_confirmation_required"
+              : body.preview_hash !== response.preview_hash
+                ? "vps_rules_preview_hash_mismatch"
+                : response.invalid_row_count > 0
+                  ? "vps_rules_preview_contains_invalid_rows"
+                  : null;
+          if (refusal) return jsonResponse({ error: refusal }, 409);
           if (body.confirmed === true && operation === "upsert") {
             for (const change of response.changes) {
               if (change.action !== "set" || change.after === null) {
@@ -8178,7 +8467,28 @@ export async function installConsoleApiMock(
           pathname === "/api/v1/fleet-alert-policies/dry-run" &&
           method === "POST"
         ) {
-          return jsonResponse(policyDryRunFixture);
+          const request = (await readJsonBody(input, init)) as {
+            rules: Array<Record<string, unknown>>;
+          };
+          const [current] = policyDryRunFixture.rule_previews;
+          return jsonResponse({
+            ...policyDryRunFixture,
+            // One line for each check that was sent; the first one is true now.
+            rule_previews: request.rules.map((rule, index) => ({
+              ...current,
+              category: rule.category,
+              preview_mode:
+                rule.rule_kind === "occurrence" ? "prospective" : "current",
+              resolve_condition_expression: rule.resolve_condition_expression,
+              resolve_meta_condition: rule.resolve_meta_condition,
+              rule_name: rule.name,
+              severity: rule.severity,
+              trigger_condition_expression: rule.trigger_condition_expression,
+              trigger_meta_condition: rule.trigger_meta_condition,
+              true_count:
+                index === 0 && rule.rule_kind !== "occurrence" ? 1 : 0,
+            })),
+          });
         }
         if (
           pathname === "/api/v1/fleet-alert-policies/bulk-mutate" &&
@@ -8200,29 +8510,51 @@ export async function installConsoleApiMock(
             id?: string;
             name?: string;
             notes?: string | null;
-            rules?: unknown[];
+            rules?: Array<Record<string, unknown>>;
             selector_expression?: string;
           };
-          return jsonResponse({
+          const savedAt = "2026-06-02T10:02:00Z";
+          const id = request.id ?? "eeeeeeee-1111-4111-8111-111111111111";
+          const rules = request.rules ?? [];
+          const saved = {
             active_critical_count: 0,
             active_info_count: 0,
             active_warning_count: 0,
-            created_at: "2026-06-02T10:02:00Z",
+            created_at: savedAt,
             created_by: "99999999-aaaa-4bbb-8ccc-000000000001",
             enabled: request.enabled ?? true,
-            enabled_rule_count: request.rules?.length ?? 0,
-            id: request.id ?? "eeeeeeee-1111-4111-8111-111111111111",
+            enabled_rule_count: rules.filter((rule) => rule.enabled).length,
+            id,
             incomplete_vps_count: 0,
-            last_evaluated_at: "2026-06-02T10:02:00Z",
+            last_evaluated_at: savedAt,
             matched_vps_count: 1,
             name: request.name ?? "saved-policy",
             notes: request.notes ?? null,
-            rule_count: request.rules?.length ?? 0,
-            rules: request.rules ?? [],
+            rule_count: rules.length,
+            // What the control plane adds to each check when it stores it.
+            rules: rules.map((rule, index) => ({
+              ...rule,
+              armed_after_evidence_seq: 43,
+              armed_at: savedAt,
+              created_at: savedAt,
+              group_id: id,
+              id: rule.id ?? `eeeeeeee-2222-4111-8111-${String(index).padStart(12, "0")}`,
+              rule_version: 1,
+              sort_order: index,
+              system_seed_key: null,
+              updated_at: savedAt,
+            })),
             selector_expression: request.selector_expression ?? "tag:edge",
-            updated_at: "2026-06-02T10:02:00Z",
+            updated_at: savedAt,
             updated_by: "99999999-aaaa-4bbb-8ccc-000000000001",
-          });
+          };
+          const policies = fleetAlertPoliciesFixture as unknown as Array<
+            Record<string, unknown>
+          >;
+          const stored = policies.findIndex((policy) => policy.id === id);
+          if (stored >= 0) policies.splice(stored, 1, saved);
+          else policies.push(saved);
+          return jsonResponse(saved);
         }
         if (
           pathname === "/api/v1/fleet-alert-notification-channels" &&
@@ -8319,22 +8651,21 @@ export async function installConsoleApiMock(
           pathname === "/api/v1/fleet-alert-notifications/process" &&
           method === "POST"
         ) {
-          const body = await readJsonBody(input, init);
+          const body = (await readJsonBody(input, init)) as {
+            dry_run?: boolean;
+            status?: string | null;
+          } | null;
           requests.fleetAlertNotificationProcesses.push(body);
           return jsonResponse(
-            fleetAlertNotificationsFixture.map(
-              (delivery: Record<string, unknown>) => ({
+            (fleetAlertNotificationsFixture as Array<Record<string, unknown>>)
+              .filter(
+                (delivery) => delivery.status === (body?.status ?? "queued"),
+              )
+              .map((delivery) => ({
                 ...delivery,
-                review_preview_hash: (body as { dry_run?: boolean } | null)
-                  ?.dry_run
-                  ? "2222222222222222222222222222222222222222222222222222222222222222"
-                  : delivery.review_preview_hash,
-                status: (body as { dry_run?: boolean } | null)?.dry_run
-                  ? delivery.status
-                  : "sent",
-                updated_at: "2026-06-02T10:03:00Z",
-              }),
-            ),
+                review_preview_hash: body?.dry_run ? "2".repeat(64) : null,
+                status: body?.dry_run ? "delivery_dry_run" : "delivered",
+              })),
           );
         }
         if (pathname === "/api/v1/webhook-rules" && method === "GET") {
@@ -8391,6 +8722,30 @@ export async function installConsoleApiMock(
             webhookRulesFixture as Array<Record<string, unknown>>,
             body,
           );
+          // Later the worker cancels what a webhook that is off still had to send.
+          const on = new Set(
+            (webhookRulesFixture as Array<Record<string, unknown>>)
+              .filter((rule) => rule.enabled)
+              .map((rule) => rule.id),
+          );
+          for (const { id } of (body as { items: Array<{ id: string }> })
+            .items) {
+            for (const delivery of webhookDeliveriesFixture as Array<
+              Record<string, unknown>
+            >) {
+              if (
+                delivery.rule_id === id &&
+                !on.has(id) &&
+                ["queued", "failed", "in_progress"].includes(
+                  String(delivery.status),
+                )
+              ) {
+                delivery.status = "canceled_disabled";
+                delivery.error = "webhook rule disabled";
+                delivery.next_attempt_at = null;
+              }
+            }
+          }
           return jsonResponse(result.body, result.status);
         }
         if (pathname === "/api/v1/webhook-rules/dry-run" && method === "POST") {
@@ -8477,18 +8832,19 @@ export async function installConsoleApiMock(
         ) {
           const body = (await readJsonBody(input, init)) as {
             dry_run?: boolean;
+            status?: string | null;
           } | null;
           requests.webhookRuleProcesses.push(body);
           return jsonResponse(
-            webhookDeliveriesFixture.map(
-              (delivery: Record<string, unknown>) => ({
+            (webhookDeliveriesFixture as Array<Record<string, unknown>>)
+              .filter(
+                (delivery) => delivery.status === (body?.status ?? "queued"),
+              )
+              .map((delivery) => ({
                 ...delivery,
-                review_preview_hash: body?.dry_run
-                  ? "4444444444444444444444444444444444444444444444444444444444444444"
-                  : delivery.review_preview_hash,
-                status: body?.dry_run ? delivery.status : "delivered",
-              }),
-            ),
+                review_preview_hash: body?.dry_run ? "4".repeat(64) : null,
+                status: body?.dry_run ? "delivery_dry_run" : "delivered",
+              })),
           );
         }
         if (
@@ -9187,6 +9543,13 @@ export async function installConsoleApiMock(
         }
         if (pathname === "/api/v1/configuration-presets" && method === "POST") {
           const body = asFixtureRecord(await readJsonBody(input, init)) ?? {};
+          const taken = mutableConfigurationPresets.some(
+            (record) =>
+              record.behavior === body.behavior && record.name === body.name,
+          );
+          if (taken) {
+            return jsonResponse({ error: "configuration_preset_duplicate" }, 409);
+          }
           requests.configurationPresetMutations.push({
             action: "create",
             body,
@@ -9249,15 +9612,61 @@ export async function installConsoleApiMock(
           mutableConfigurationPresets.push(cloned);
           return jsonResponse(cloned);
         }
+        /** What a change of a preset does, by the rules of the control plane. */
+        const configurationPresetPreview = async (
+          preset: ConfigurationPresetRecord,
+          body: Record<string, unknown>,
+        ) => {
+          const now = asFixtureRecord(preset.definition) ?? {};
+          const next = asFixtureRecord(body.definition) ?? {};
+          const description =
+            typeof body.description === "string"
+              ? body.description.trim() || null
+              : null;
+          const changedKeys = [
+            ...new Set([...Object.keys(now), ...Object.keys(next)]),
+          ].filter((key) => canonical(now[key]) !== canonical(next[key]));
+          // Only a new definition reaches servers, and only by an own choice.
+          const affectedClientIds =
+            changedKeys.length === 0
+              ? []
+              : mutableConfigurationSources
+                  .filter(
+                    (source) =>
+                      source.effective_preset_id === preset.id &&
+                      source.selection_origin === "explicit_override",
+                  )
+                  .map((source) => source.client_id)
+                  .sort();
+          if (description !== preset.description) {
+            changedKeys.push("description");
+          }
+          return {
+            affected_client_count: affectedClientIds.length,
+            affected_client_ids: affectedClientIds,
+            behavior: preset.behavior,
+            candidate_definition: next,
+            candidate_description: description,
+            changed_keys: changedKeys.sort(),
+            current_definition: now,
+            current_description: preset.description,
+            name: preset.name,
+            preset_id: preset.id,
+            preview_hash: await sha256HexForText(
+              canonical([preset, next, description, affectedClientIds]),
+            ),
+            sections: { fixture: true },
+            toml: "[fixture]\npreview = true\n",
+          };
+        };
         const configurationPresetPreviewMatch = pathname.match(
           /^\/api\/v1\/configuration-presets\/([^/]+)\/preview$/,
         );
         if (configurationPresetPreviewMatch && method === "POST") {
-          const presetId = decodeURIComponent(
-            configurationPresetPreviewMatch[1],
-          );
           const preset = mutableConfigurationPresets.find(
-            (record) => record.id === presetId,
+            (record) =>
+              record.id ===
+              decodeURIComponent(configurationPresetPreviewMatch[1]),
           );
           if (!preset) {
             return jsonResponse(
@@ -9265,30 +9674,14 @@ export async function installConsoleApiMock(
               404,
             );
           }
+          if (preset.kind !== "custom") {
+            return jsonResponse(
+              { error: "configuration_preset_system_immutable" },
+              409,
+            );
+          }
           const body = asFixtureRecord(await readJsonBody(input, init)) ?? {};
-          const affectedClientIds = mutableConfigurationSources
-            .filter((source) => source.effective_preset_id === preset.id)
-            .map((source) => source.client_id)
-            .filter(
-              (clientId, index, values) => values.indexOf(clientId) === index,
-            )
-            .sort();
-          return jsonResponse({
-            affected_client_count: affectedClientIds.length,
-            affected_client_ids: affectedClientIds,
-            behavior: preset.behavior,
-            candidate_definition: body.definition ?? preset.definition,
-            candidate_description:
-              typeof body.description === "string" ? body.description : null,
-            changed_keys: ["source"],
-            current_definition: preset.definition,
-            current_description: preset.description,
-            name: preset.name,
-            preset_id: preset.id,
-            preview_hash: "8".repeat(64),
-            sections: { fixture: true },
-            toml: "[fixture]\npreview = true\n",
-          });
+          return jsonResponse(await configurationPresetPreview(preset, body));
         }
         const configurationPresetMatch = pathname.match(
           /^\/api\/v1\/configuration-presets\/([^/]+)$/,
@@ -9310,48 +9703,43 @@ export async function installConsoleApiMock(
             body,
             preset_id: presetId,
           });
-          const affectedClientIds = mutableConfigurationSources
-            .filter((source) => source.effective_preset_id === preset.id)
-            .map((source) => source.client_id)
-            .filter(
-              (clientId, index, values) => values.indexOf(clientId) === index,
-            )
-            .sort();
-          const preview = {
-            affected_client_count: affectedClientIds.length,
-            affected_client_ids: affectedClientIds,
-            behavior: preset.behavior,
-            candidate_definition: body.definition ?? preset.definition,
-            candidate_description:
-              typeof body.description === "string" ? body.description : null,
-            changed_keys: ["source"],
-            current_definition: preset.definition,
-            current_description: preset.description,
-            name: preset.name,
-            preset_id: preset.id,
-            preview_hash: String(body.preview_hash ?? "8".repeat(64)),
-            sections: { fixture: true },
-            toml: "[fixture]\npreview = true\n",
-          };
+          const preview = await configurationPresetPreview(preset, body);
+          const refusal =
+            preset.kind !== "custom"
+              ? "configuration_preset_system_immutable"
+              : preview.changed_keys.length === 0
+                ? "configuration_preset_no_changes"
+                : body.preview_hash !== preview.preview_hash
+                  ? "configuration_preview_hash_mismatch"
+                  : preview.affected_client_ids.length > 0 &&
+                      !body.privilege_assertion
+                    ? "privilege_assertion_required"
+                    : null;
+          if (refusal) return jsonResponse({ error: refusal }, 409);
           preset.definition = structuredClone(
-            body.definition ?? preset.definition,
+            preview.candidate_definition,
           ) as ConfigurationPresetRecord["definition"];
-          preset.description =
-            typeof body.description === "string" ? body.description : null;
+          preset.description = preview.candidate_description;
           preset.updated_at = "2026-06-02T10:09:00Z";
           return jsonResponse({
             preset,
             preview,
-            sync: affectedClientIds.map((clientId, index) => ({
-              client_id: clientId,
-              error: null,
-              job_id: `4f300000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
-              status: "queued",
-            })),
+            sync: queueRuntimeSync(
+              preview.affected_client_ids,
+              "configuration_preset_updated",
+            ),
           });
         }
         if (configurationPresetMatch && method === "DELETE") {
           const presetId = decodeURIComponent(configurationPresetMatch[1]);
+          const used = mutableConfigurationSources.some(
+            (source) =>
+              source.effective_preset_id === presetId &&
+              source.selection_origin === "explicit_override",
+          );
+          if (used) {
+            return jsonResponse({ error: "configuration_preset_in_use" }, 409);
+          }
           requests.configurationPresetMutations.push({
             action: "delete",
             preset_id: presetId,
@@ -9366,11 +9754,32 @@ export async function installConsoleApiMock(
           const clientId = search.get("client_id");
           const behavior = search.get("behavior");
           return jsonResponse(
-            mutableConfigurationSources.filter(
-              (record) =>
-                (!clientId || record.client_id === clientId) &&
-                (!behavior || record.behavior === behavior),
-            ),
+            mutableConfigurationSources
+              .filter(
+                (record) =>
+                  (!clientId || record.client_id === clientId) &&
+                  (!behavior || record.behavior === behavior),
+              )
+              .map((record) => {
+                const state = runtimeSentClientIds.has(record.client_id)
+                  ? runtimeApplyStates.find(
+                      (entry) => entry.client_id === record.client_id,
+                    )
+                  : undefined;
+                return state
+                  ? {
+                      ...record,
+                      runtime_sync:
+                        state.pending_status === "queued"
+                          ? { reason: state.pending_reason, state: "queued" }
+                          : {
+                              reason:
+                                "The VPS acknowledged this effective configuration",
+                              state: "applied",
+                            },
+                    }
+                  : record;
+              }),
           );
         }
         if (
@@ -9383,7 +9792,9 @@ export async function installConsoleApiMock(
               503,
             );
           }
-          return jsonResponse(runtimeConfigApplyStatesFixture);
+          const answer = jsonResponse(runtimeApplyStates);
+          confirmRuntimeSync();
+          return answer;
         }
         if (
           pathname === "/api/v1/runtime-config/patch-generators" &&
@@ -9407,7 +9818,31 @@ export async function installConsoleApiMock(
             name?: string;
             raw_generator_body?: string;
           };
-          return jsonResponse({
+          const known = runtimeConfigPatchGeneratorsFixture.findIndex(
+            (record) => record.id === request.id,
+          );
+          if (runtimeConfigPatchGeneratorsFixture[known]?.built_in) {
+            return jsonResponse(
+              { error: "runtime_config_patch_generator_builtin_immutable" },
+              409,
+            );
+          }
+          // It is filled with its default values and has to be a valid change.
+          if (
+            !parseRuntimePatch(
+              renderPatchGeneratorBodyFixture(
+                request.raw_generator_body ?? "",
+                {},
+                request.field_schema,
+              ),
+            )
+          ) {
+            return jsonResponse(
+              { error: "runtime_config_patch_generator_mutation_failed" },
+              500,
+            );
+          }
+          const saved = {
             actor_id: "99999999-aaaa-4bbb-8ccc-000000000001",
             built_in: false,
             category: request.category ?? "Custom",
@@ -9420,7 +9855,11 @@ export async function installConsoleApiMock(
             name: request.name ?? "Custom generator",
             raw_generator_body: request.raw_generator_body ?? "",
             updated_at: "2026-06-02T10:05:00Z",
-          });
+          };
+          const stored = runtimeConfigPatchGeneratorsFixture as unknown[];
+          if (known >= 0) stored[known] = saved;
+          else stored.push(saved);
+          return jsonResponse(saved);
         }
         if (
           pathname.startsWith("/api/v1/runtime-config/patch-generators/") &&
@@ -9458,6 +9897,10 @@ export async function installConsoleApiMock(
           pathname.startsWith("/api/v1/runtime-config/patch-generators/") &&
           method === "DELETE"
         ) {
+          const index = runtimeConfigPatchGeneratorsFixture.findIndex(
+            (record) => record.id === pathname.split("/").pop(),
+          );
+          if (index >= 0) runtimeConfigPatchGeneratorsFixture.splice(index, 1);
           return new Response(null, { status: 204 });
         }
         if (
@@ -9554,10 +9997,6 @@ export async function installConsoleApiMock(
                     effective_preset_name: selectedPreset.name,
                     override_updated_at:
                       action === "set" ? "2026-06-02T10:10:00Z" : null,
-                    runtime_sync: {
-                      reason: "The effective configuration is queued.",
-                      state: "queued",
-                    },
                     selection_origin:
                       action === "set" ? "explicit_override" : "system_default",
                   }
@@ -9565,21 +10004,20 @@ export async function installConsoleApiMock(
           );
           return jsonResponse({
             ...preview,
-            sync: targetClientIds.map((clientId, index) => ({
-              client_id: clientId,
-              error:
-                configurationSourceSyncFailureFixture && index === 0
-                  ? "Runtime apply queue unavailable"
-                  : null,
-              job_id:
-                configurationSourceSyncFailureFixture && index === 0
-                  ? null
-                  : `4f400000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
-              status:
-                configurationSourceSyncFailureFixture && index === 0
-                  ? "queue_failed"
-                  : "queued",
-            })),
+            sync: configurationSourceSyncFailureFixture
+              ? [
+                  {
+                    client_id: targetClientIds[0],
+                    error: "Runtime apply queue unavailable",
+                    job_id: null,
+                    status: "queue_failed",
+                  },
+                  ...queueRuntimeSync(
+                    targetClientIds.slice(1),
+                    "Preset changed",
+                  ),
+                ]
+              : queueRuntimeSync(targetClientIds, "Preset changed"),
           });
         }
         const runtimeWorkspaceMatch = pathname.match(
@@ -9617,43 +10055,39 @@ export async function installConsoleApiMock(
           }
           const beforeWorkspace = runtimeWorkspaceFixture(clientId);
           const candidate = body.candidate ?? { type: "structured", value: {} };
-          let candidateOverride: Record<string, unknown>;
-          let canonicalToml = "";
-          if (candidate.type === "reset") {
-            candidateOverride = {};
-          } else if (candidate.type === "toml") {
-            canonicalToml = candidate.toml ?? "";
-            if (/invalid\s*=\s*\[/u.test(canonicalToml)) {
-              return jsonResponse(
-                { error: "runtime_config_override_toml_invalid" },
-                422,
-              );
-            }
-            candidateOverride = /=/u.test(canonicalToml)
-              ? structuredClone(runtimeOverridesByClient.get(clientId) ?? {})
-              : {};
-            const interval = canonicalToml.match(
-              /^\s*telemetry_interval_secs\s*=\s*(\d+)/mu,
-            )?.[1];
-            if (interval) {
-              candidateOverride.telemetry_interval_secs = Number(interval);
-            }
-            if (/runtime_ip_argv\s*=\s*\[\s*\]/u.test(canonicalToml)) {
-              const network =
-                (candidateOverride.network as Record<string, unknown>) ?? {};
-              candidateOverride.network = {
-                ...network,
-                runtime_ip_argv: [],
-              };
-            }
-          } else {
-            candidateOverride = structuredClone(candidate.value ?? {});
-            canonicalToml = JSON.stringify(candidateOverride, null, 2);
+          const candidateOverride =
+            candidate.type === "reset"
+              ? {}
+              : candidate.type === "toml"
+                ? parseRuntimeToml(candidate.toml ?? "")
+                : structuredClone(candidate.value ?? {});
+          if (!candidateOverride) {
+            return jsonResponse(
+              { error: "runtime_config_override_toml_invalid" },
+              400,
+            );
+          }
+          const schemaByPath = new Map(
+            runtimeSchemaFor(clientId).map((field) => [field.path, field]),
+          );
+          for (const { path } of runtimeLeaves(candidateOverride)) {
+            const field = schemaByPath.get(path);
+            if (field?.editable) continue;
+            return jsonResponse(
+              {
+                error: field
+                  ? "runtime_config_override_field_locked"
+                  : "runtime_config_override_field_unknown",
+              },
+              400,
+            );
           }
           const deletesOverride = Object.keys(candidateOverride).length === 0;
-          const canonicalOverrideToml = deletesOverride ? null : canonicalToml;
+          const canonicalOverrideToml = deletesOverride
+            ? null
+            : `${runtimeToml(candidateOverride)}\n`;
           const desired = mergeRuntimeFixture(
-            runtimeInheritedConfig,
+            runtimeInheritedFor(clientId),
             candidateOverride,
           );
           const changes = runtimeFixtureChanges(
@@ -9667,7 +10101,7 @@ export async function installConsoleApiMock(
             client_id: clientId,
             desired,
             desired_hash: beforeWorkspace.desired_hash,
-            desired_toml: beforeWorkspace.desired_toml,
+            desired_toml: `${runtimeToml(desired)}\n`,
             override_revision: beforeWorkspace.override_revision,
             preview_hash: "e".repeat(64),
             provenance: beforeWorkspace.provenance,
@@ -9680,12 +10114,31 @@ export async function installConsoleApiMock(
             recovery_sync_required: false,
           };
           if (action === "preview") return jsonResponse(preview);
+          const apply = body as {
+            confirmed?: boolean;
+            expected_override_revision?: string;
+          };
+          if (apply.confirmed !== true) {
+            return jsonResponse(
+              { error: "runtime_config_override_confirmation_required" },
+              409,
+            );
+          }
+          if (
+            apply.expected_override_revision !== preview.override_revision
+          ) {
+            return jsonResponse(
+              { error: "runtime_config_override_review_stale" },
+              409,
+            );
+          }
+          // What the control plane writes when nobody left a note.
+          const reason = body.reason ?? "operator_runtime_config_override";
+          runtimeOverrideReasonByClient.set(clientId, reason);
           if (deletesOverride) {
             runtimeOverridesByClient.delete(clientId);
-            runtimeOverrideTomlByClient.delete(clientId);
           } else {
             runtimeOverridesByClient.set(clientId, candidateOverride);
-            runtimeOverrideTomlByClient.set(clientId, canonicalToml);
           }
           runtimeOverrideRevisionByClient.set(
             clientId,
@@ -9699,42 +10152,15 @@ export async function installConsoleApiMock(
               ? null
               : {
                   client_id: clientId,
-                  reason: body.reason ?? "Fixture override",
-                  toml: canonicalToml,
+                  reason,
+                  toml: canonicalOverrideToml,
                   updated_at: "2026-06-02T10:10:00Z",
                   updated_by: "fixture-admin",
                 },
             preview,
-            sync:
-              changes.length > 0
-                ? [
-                    {
-                      client_id: clientId,
-                      error: null,
-                      job_id: "98989898-9898-4989-8989-989898989898",
-                      status: "queued",
-                    },
-                  ]
-                : [],
-          });
-        }
-        if (pathname === "/api/v1/effective-agent-config" && method === "GET") {
-          const clientId =
-            new URL(url, window.location.href).searchParams.get("client_id") ??
-            "agent-sfo-01";
-          requests.effectiveConfigurationReads.push({ client_id: clientId });
-          const sources = mutableConfigurationSources.filter(
-            (source) => source.client_id === clientId,
-          );
-          return jsonResponse({
-            client_id: clientId,
-            generated_at: "2026-06-02T10:07:00Z",
-            sections: {
-              execution: { process_inventory_source: "linux_procfs" },
-              telemetry: { source: "linux_procfs" },
-            },
-            sources,
-            toml: `[telemetry]\nsource = "linux_procfs"\n\n[execution]\nprocess_inventory_source = "linux_procfs"\n`,
+            sync: preview.storage_only
+              ? []
+              : queueRuntimeSync([clientId], reason),
           });
         }
         if (
@@ -9999,6 +10425,18 @@ export async function installConsoleApiMock(
           currentJobApprovals.unshift(approval);
           return jsonResponse(approval, 201);
         }
+        if (
+          /^\/api\/v1\/job-approvals\/[^/]+\/request$/.test(pathname) &&
+          method === "GET"
+        ) {
+          return jsonResponse({
+            operation: {
+              argv: ["systemctl", "restart", "app"],
+              pty: false,
+              type: "shell",
+            },
+          });
+        }
         const jobApprovalDecisionMatch = pathname.match(
           /^\/api\/v1\/job-approvals\/([^/]+)\/(approve|reject)$/,
         );
@@ -10094,12 +10532,7 @@ export async function installConsoleApiMock(
           const source = (window as typeof window & {
             __vpsmanJobHistorySearchRows?: typeof jobsFixture;
           }).__vpsmanJobHistorySearchRows ?? jobsFixture;
-          const terms = (request.q ?? "").trim().toLowerCase().split(/\s+/).filter(Boolean);
-          const filtered = source.filter((job) => {
-            const text = [job.id,job.command_type,job.command_type.replace(/_/g," "),job.status,
-              job.actor_id ?? "worker automation",job.payload_hash].join(" ").toLowerCase();
-            return terms.every((term) => text.includes(term));
-          });
+          const filtered = source.filter((job) => jobMatchesSearch(job, request.q ?? ""));
           const sort = request.sort?.length ? request.sort : [{id:"age",desc:true}];
           const keys = (job: (typeof source)[number]): Array<string | number> => sort.map((key) => {
             if (key.id === "operation") return job.command_type;
@@ -10128,108 +10561,6 @@ export async function installConsoleApiMock(
         }
         if (pathname === "/api/v1/jobs" && method === "GET") {
           return jsonResponse(jobsFixture);
-        }
-        if (pathname === "/api/v1/server-jobs" && method === "GET") {
-          return jsonResponse(serverJobsFixture);
-        }
-        if (
-          pathname === "/api/v1/server-jobs/artifact-cleanup/preview" &&
-          method === "POST"
-        ) {
-          const body = await readJsonBody(input, init);
-          const request = body as { domains?: string[]; expression?: string };
-          requests.artifactCleanupPreviews.push(body);
-          const matchedBytes = (
-            fileTransferSourceArtifactsFixture as Array<{ size_bytes?: number }>
-          ).reduce((sum, artifact) => sum + (artifact.size_bytes ?? 0), 0);
-          const representativeObjects = (
-            fileTransferSourceArtifactsFixture as Array<{
-              created_at?: string;
-              id?: string;
-              object_key?: string;
-              size_bytes?: number;
-              status?: string;
-            }>
-          ).map((artifact) => ({
-            created_at: artifact.created_at ?? "2026-05-31T10:10:00Z",
-            domain: "file_transfer_source",
-            id: artifact.id ?? "62626262-2222-4333-8444-555555555555",
-            object_key:
-              artifact.object_key ?? "file-transfer-sources/payload.bin",
-            reason: null,
-            reference_protected: false,
-            size_bytes: artifact.size_bytes ?? 0,
-            status: artifact.status ?? "active",
-          }));
-          const createdTimes = representativeObjects
-            .map((artifact) => artifact.created_at)
-            .sort();
-          return jsonResponse({
-            domains: request.domains ?? [],
-            expression: request.expression ?? "",
-            full_list_download_url: null,
-            matched_count: (
-              fileTransferSourceArtifactsFixture as Array<unknown>
-            ).length,
-            matched_bytes: matchedBytes,
-            newest_created_at: createdTimes.at(-1) ?? null,
-            oldest_created_at: createdTimes[0] ?? null,
-            preview_hash:
-              "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            reference_protected_count: 0,
-            representative_objects: representativeObjects,
-            retained_count: representativeObjects.length,
-          });
-        }
-        if (
-          pathname === "/api/v1/server-jobs/artifact-cleanup" &&
-          method === "POST"
-        ) {
-          const body = await readJsonBody(input, init);
-          const request = body as {
-            domains?: string[];
-            expression?: string;
-            preview_hash?: string;
-          };
-          requests.artifactCleanupJobs.push(body);
-          const matchedBytes = (
-            fileTransferSourceArtifactsFixture as Array<{ size_bytes?: number }>
-          ).reduce((sum, artifact) => sum + (artifact.size_bytes ?? 0), 0);
-          const job = {
-            canceled_at: null,
-            completed_at: null,
-            created_at: "2026-06-02T10:15:00Z",
-            created_by: "99999999-aaaa-4bbb-8ccc-000000000001",
-            deleted_bytes: 0,
-            deleted_count: 0,
-            error: null,
-            expression: request.expression ?? "",
-            id: "81818181-2222-4333-8444-555555555555",
-            job_type: "artifact_cleanup",
-            matched_bytes: matchedBytes,
-            matched_count: (
-              fileTransferSourceArtifactsFixture as Array<unknown>
-            ).length,
-            metadata: { domains: request.domains ?? [] },
-            preview_hash: request.preview_hash ?? null,
-            started_at: null,
-            status: "queued",
-          };
-          serverJobsFixture.unshift(job);
-          return jsonResponse(job, 201);
-        }
-        const serverJobCancelMatch = pathname.match(
-          /^\/api\/v1\/server-jobs\/([^/]+)\/cancel$/,
-        );
-        if (serverJobCancelMatch && method === "POST") {
-          const jobId = decodeURIComponent(serverJobCancelMatch[1]);
-          const job = serverJobsFixture.find((record) => record.id === jobId);
-          if (job) {
-            job.status = "canceled";
-            job.canceled_at = "2026-06-02T10:16:00Z";
-            return jsonResponse(job);
-          }
-          return jsonResponse({ error: "server job not found" }, 404);
         }
         if (pathname === "/api/v1/command-templates" && method === "GET") {
           return jsonResponse(commandTemplatesFixture);
@@ -10321,12 +10652,9 @@ export async function installConsoleApiMock(
           });
         }
         if (pathname === "/api/v1/os-updates" && method === "GET") {
-          const visibleClientIds = new Set(
-            visibleAgents().map((agent) => agent.id),
-          );
           return jsonResponse(
-            mutableHostPackageUpdatePlans.filter((plan) =>
-              visibleClientIds.has(plan.client_id),
+            mutableHostPackageUpdatePlans.filter(
+              (plan) => !deletedAgentIds.has(plan.client_id),
             ),
           );
         }
@@ -10533,6 +10861,14 @@ export async function installConsoleApiMock(
         if (pathname === "/api/v1/network/topology-graph" && method === "GET") {
           return jsonResponse(visibleTopologyGraph());
         }
+        if (
+          /^\/api\/v1\/jobs\/[^/]+\/(?:download|outputs\/archive)$/.test(
+            pathname,
+          ) &&
+          method === "GET"
+        ) {
+          return tarResponse("job archive");
+        }
         const targetStatusDownloadMatch = pathname.match(
           /^\/api\/v1\/jobs\/([^/]+)\/targets\/download$/,
         );
@@ -10585,19 +10921,34 @@ export async function installConsoleApiMock(
           /^\/api\/v1\/jobs\/([^/]+)\/request$/,
         );
         if (requestMatch && method === "GET") {
-          const request = (
-            jobRequestsFixture as Record<string, unknown>
-          )[requestMatch[1]];
-          if (request) return jsonResponse(request);
+          return jsonResponse(
+            createdJobRequests.get(requestMatch[1]) ??
+              (jobRequestsFixture as Record<string, unknown>)[
+                requestMatch[1]
+              ] ?? { operation: null },
+          );
         }
         const outputMatch = pathname.match(
           /^\/api\/v1\/jobs\/([^/]+)\/outputs$/,
         );
         if (outputMatch && method === "GET") {
-          const items =
+          const params = new URL(url, window.location.href).searchParams;
+          const clientId = params.get("client_id");
+          const stream = params.get("stream");
+          const items = (
             createdJobOutputs.get(outputMatch[1]) ??
-            (jobOutputsFixture as Record<string, unknown[]>)[outputMatch[1]] ??
-            [];
+            (
+              jobOutputsFixture as Record<
+                string,
+                Array<{ client_id: string; stream: string }>
+              >
+            )[outputMatch[1]] ??
+            []
+          ).filter(
+            (item) =>
+              (clientId === null || item.client_id === clientId) &&
+              (stream === null || item.stream === stream),
+          );
           return jsonResponse({
             items,
             limit: 1000,
@@ -10689,13 +11040,28 @@ export async function installConsoleApiMock(
         }
         const jobMatch = pathname.match(/^\/api\/v1\/jobs\/([^/]+)$/);
         if (jobMatch && method === "GET") {
+          // The job behind an open terminal runs for as long as the terminal.
+          const terminal = terminalSessionsFixture.find(
+            (session: { job_id: string }) => session.job_id === jobMatch[1],
+          );
           return jsonResponse(
             (jobsFixture as Array<{ id: string }>).find(
               (job) => job.id === jobMatch[1],
-            ) ?? {
-              id: jobMatch[1],
-              status: "completed",
-            },
+            ) ??
+              (terminal
+                ? {
+                    actor_id:
+                      (terminal as { opened_by?: string }).opened_by ??
+                      "99999999-aaaa-4bbb-8ccc-000000000001",
+                    command_type: "terminal_open",
+                    id: jobMatch[1],
+                    status: terminal.state === "open" ? "running" : "completed",
+                    target_count: 1,
+                  }
+                : {
+                    id: jobMatch[1],
+                    status: "completed",
+                  }),
           );
         }
         if (pathname === "/api/v1/tags/order" && method === "GET") {
@@ -11397,10 +11763,10 @@ export async function installConsoleApiMock(
           });
         }
         if (pathname === "/api/v1/restore-plans" && method === "GET") {
-          return emptyArrayResponse();
+          return jsonResponse(restorePlansFixture);
         }
         if (pathname === "/api/v1/migration-links" && method === "GET") {
-          return emptyArrayResponse();
+          return jsonResponse(migrationLinksFixture);
         }
         if (
           pathname === "/api/v1/network/resolve-hostname" &&
@@ -11876,9 +12242,7 @@ export async function installConsoleApiMock(
           plan.connection_assessed_at =
             body.assessment === "automatic" ? null : "2026-06-02T10:10:00Z";
           plan.connection_assessed_by =
-            body.assessment === "automatic"
-              ? null
-              : "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+            body.assessment === "automatic" ? null : currentOperatorRecord.id;
           return jsonResponse(plan);
         }
         const tunnelPlanDeleteMatch = pathname.match(
@@ -12038,6 +12402,48 @@ export async function installConsoleApiMock(
                 ? "ipv6"
                 : "ipv4",
             conflicts: [],
+          });
+        }
+        if (pathname === "/api/v1/tunnel-plans/preview" && method === "POST") {
+          const body = (await readJsonBody(input, init)) as Record<
+            string,
+            unknown
+          >;
+          return jsonResponse({
+            endpoints: (["left", "right"] as const).map((side) => ({
+              artifacts: [],
+              client_id: body[`${side}_client_id`],
+              commands: [
+                {
+                  argv: [
+                    "{runtime_ip_argv}",
+                    "tunnel",
+                    "add",
+                    String(body.interface_name),
+                    "mode",
+                    String(body.kind),
+                    "remote",
+                    String(body[`${side}_remote_underlay`]),
+                  ],
+                  label: "Create interface when absent",
+                  phase: "start",
+                },
+                {
+                  argv: [
+                    "{runtime_ip_argv}",
+                    "link",
+                    "set",
+                    "dev",
+                    String(body.interface_name),
+                    "mtu",
+                    String(body[`${side}_mtu`]),
+                  ],
+                  label: "Set interface MTU",
+                  phase: "configure",
+                },
+              ],
+              side,
+            })),
           });
         }
         if (pathname === "/api/v1/tunnel-plans" && method === "POST") {
@@ -12344,86 +12750,127 @@ export async function installConsoleApiMock(
           const storageOnlyClientIds = new Set(
             runtimeConfigBulkStorageOnlyClientIdsFixture,
           );
-          const changedTargets = targets.filter(
-            (agent) => !noOpClientIds.has(agent.id),
-          );
-          const syncedTargets = changedTargets.filter(
-            (agent) => !storageOnlyClientIds.has(agent.id),
-          );
           const previewStateDrifted =
             runtimeConfigBulkPreviewStateDriftFixture &&
             pathname.endsWith("/preview") &&
             Boolean(body.target_client_ids?.length);
+          const operations = parseRuntimePatch(body.patch ?? "");
+          if (!operations) {
+            return jsonResponse(
+              { error: "runtime_config_bulk_patch_invalid" },
+              400,
+            );
+          }
+          for (const { operation, path } of operations) {
+            const inside = runtimeFieldSchemaFixture.filter((field) =>
+              operation === "delete_table"
+                ? field.path.startsWith(`${path}.`)
+                : field.path === path,
+            );
+            if (inside.length === 0 || !inside.some((field) => field.editable)) {
+              return jsonResponse(
+                {
+                  error:
+                    inside.length === 0
+                      ? "runtime_config_bulk_patch_path_unknown"
+                      : "runtime_config_bulk_patch_field_forbidden",
+                },
+                400,
+              );
+            }
+          }
+          const candidates = targets.map((agent) => {
+            const saved = runtimeOverridesByClient.get(agent.id) ?? {};
+            const next = structuredClone(saved);
+            for (const { operation, path, value } of operations) {
+              if (operation === "set") {
+                setRuntimePath(next, path.split("."), value);
+              } else deleteRuntimePath(next, path.split("."));
+            }
+            const locked = new Set(
+              runtimeSchemaFor(agent.id)
+                .filter((field) => !field.editable)
+                .map((field) => field.path),
+            );
+            const inherited = runtimeInheritedFor(agent.id);
+            const noOp =
+              noOpClientIds.has(agent.id) ||
+              runtimeFixtureChanges(saved, next).length === 0;
+            const changes =
+              noOp || storageOnlyClientIds.has(agent.id)
+                ? []
+                : runtimeFixtureChanges(
+                    mergeRuntimeFixture(inherited, saved),
+                    mergeRuntimeFixture(inherited, next),
+                  );
+            return {
+              changes,
+              clientId: agent.id,
+              next,
+              noOp,
+              refused: runtimeLeaves(next).some(({ path }) => locked.has(path)),
+              storageOnly: !noOp && changes.length === 0,
+            };
+          });
+          // One server that cannot take the change stops it for all, and the
+          // answer does not say which one it was.
+          if (candidates.some((candidate) => candidate.refused)) {
+            return jsonResponse(
+              { error: "runtime_config_bulk_patch_field_forbidden" },
+              400,
+            );
+          }
+          const written = candidates.filter((candidate) => !candidate.noOp);
           const preview = {
-            changed_target_count: changedTargets.length,
-            operations: (body.patch ?? "")
-              .split(/\r?\n/u)
-              .map((line) => line.trim())
-              .filter((line) => line.startsWith("-"))
-              .map((line) => ({
-                operation: line.startsWith("-[")
-                  ? "delete_table"
-                  : "delete_field",
-                path: line.replace(/^-\[?/u, "").replace(/\]$/u, ""),
-              })),
+            changed_target_count: written.length,
+            operations,
             preview_hash: (previewStateDrifted ? "e" : "f").repeat(64),
             selector_expression: body.selector_expression ?? "",
             target_client_ids: targetIds,
-            targets: targets.map((agent) => ({
+            targets: candidates.map((candidate) => ({
               candidate_override_hash: "a".repeat(64),
-              changes: noOpClientIds.has(agent.id)
-                ? []
-                : storageOnlyClientIds.has(agent.id)
-                  ? []
-                  : [
-                      {
-                        after: null,
-                        before: 45,
-                        kind: (body.patch ?? "").includes("-")
-                          ? "removed"
-                          : "changed",
-                        path: "telemetry_interval_secs",
-                        pointer: "/telemetry_interval_secs",
-                      },
-                    ],
-              client_id: agent.id,
+              changes: candidate.changes,
+              client_id: candidate.clientId,
               desired_hash: (previewStateDrifted ? "c" : "d").repeat(64),
-              no_op: noOpClientIds.has(agent.id),
+              no_op: candidate.noOp,
               override_revision:
-                runtimeOverrideRevisionByClient.get(agent.id) ?? "0",
-              storage_only: storageOnlyClientIds.has(agent.id),
+                runtimeOverrideRevisionByClient.get(candidate.clientId) ?? "0",
+              storage_only: candidate.storageOnly,
             })),
           };
           if (pathname.endsWith("/preview")) return jsonResponse(preview);
-          const sync = syncedTargets.map((agent, index) => ({
-            client_id: agent.id,
-            error: null,
-            job_id: `99999999-9999-4999-8999-${String(index + 1).padStart(12, "0")}`,
-            status: "queued",
-          }));
-          for (const outcome of sync) {
-            createdJobTargets.set(outcome.job_id, [
-              {
-                client_id: outcome.client_id,
-                completed_at: "2026-06-02T10:09:00Z",
-                exit_code: 0,
-                message: "Runtime config synchronized",
-                started_at: "2026-06-02T10:08:59Z",
-                status: "completed",
-              },
-            ]);
+          const bulkReason =
+            body.reason ?? "operator_bulk_runtime_config_override";
+          for (const { clientId, next } of written) {
+            runtimeOverrideReasonByClient.set(clientId, bulkReason);
+            if (Object.keys(next).length === 0) {
+              runtimeOverridesByClient.delete(clientId);
+            } else runtimeOverridesByClient.set(clientId, next);
+            runtimeOverrideRevisionByClient.set(
+              clientId,
+              String(
+                Number(runtimeOverrideRevisionByClient.get(clientId) ?? "0") + 1,
+              ),
+            );
           }
           return jsonResponse({
-            overrides: changedTargets.map((agent) => ({
-              client_id: agent.id,
-              reason: body.reason ?? "VPS override patch",
-              toml: body.patch ?? "",
-              updated_at: "2026-06-02T10:08:00Z",
-              updated_by: "99999999-aaaa-4bbb-8ccc-000000000001",
-            })),
+            overrides: written
+              .filter(({ next }) => Object.keys(next).length > 0)
+              .map(({ clientId, next }) => ({
+                client_id: clientId,
+                reason: bulkReason,
+                toml: `${runtimeToml(next)}\n`,
+                updated_at: "2026-06-02T10:08:00Z",
+                updated_by: "99999999-aaaa-4bbb-8ccc-000000000001",
+              })),
             preview,
-            sync_job_ids: sync.map((outcome) => outcome.job_id),
-            sync,
+            sync: queueRuntimeSync(
+              written
+                .filter((candidate) => !candidate.storageOnly)
+                .map((candidate) => candidate.clientId),
+              bulkReason,
+            ),
+            sync_job_ids: [],
           });
         }
         if (pathname === "/api/v1/jobs" && method === "POST") {
@@ -12436,7 +12883,7 @@ export async function installConsoleApiMock(
             networkSpeedDispatchCount += 1;
             if (
               networkSpeedSecondDispatchFailureFixture &&
-              networkSpeedDispatchCount === 2
+              networkSpeedDispatchCount >= 2
             ) {
               return jsonResponse(
                 {
@@ -12492,6 +12939,47 @@ export async function installConsoleApiMock(
             requestedJobId.length > 0
               ? requestedJobId
               : "11111111-2222-4333-8444-555555555555";
+          createdJobRequests.set(jobId, {
+            operation: (body as { operation?: unknown }).operation ?? null,
+          });
+          if (commandType === "terminal_open") {
+            const { operation } = body as {
+              operation: {
+                argv: string[];
+                cols: number;
+                cwd: string | null;
+                flow_window_bytes: number;
+                idle_timeout_secs: number;
+                rows: number;
+                session_id: string;
+              };
+            };
+            const now = new Date().toISOString();
+            for (const agent of targets) {
+              if (["offline", "stale"].includes(agent.status)) continue;
+              terminalSessionsFixture.unshift({
+                ...terminalSessionsFixture[0],
+                argv: operation.argv,
+                client_id: agent.id,
+                close_reason: null,
+                cols: operation.cols,
+                cwd: operation.cwd as string,
+                flow_window_bytes: operation.flow_window_bytes,
+                idle_timeout_secs: operation.idle_timeout_secs,
+                job_id: String(requestedJobId),
+                last_event: "terminal_open",
+                last_input_seq: 0,
+                last_status: "opened",
+                observed_at: now,
+                opened_at: now,
+                output_first_seq: 1,
+                output_next_seq: 4,
+                rows: operation.rows,
+                session_id: operation.session_id,
+                state: "open",
+              });
+            }
+          }
           if (commandType === "storage_inventory") {
             const operation = (
               body as {
@@ -12701,12 +13189,70 @@ export async function installConsoleApiMock(
                 data_base64: btoa(
                   JSON.stringify({
                     runtime_config: mergeRuntimeFixture(
-                      runtimeInheritedConfig,
+                      runtimeInheritedFor(target.client_id),
                       runtimeOverridesByClient.get(target.client_id) ?? {},
                     ),
                     scope: "effective_runtime_config",
                     status: "read",
                     type: "config_read",
+                  }),
+                ),
+                done: true,
+                exit_code: 0,
+                job_id: jobId,
+                seq: index,
+                stream: "status",
+              })),
+            );
+          }
+          if (commandType === "network_interfaces") {
+            createdJobOutputs.set(
+              jobId,
+              targetRecords.map((target, index) => ({
+                client_id: target.client_id,
+                created_at: "2026-05-31T10:09:00Z",
+                data_base64: btoa(
+                  JSON.stringify({
+                    address_source: { error: null, status: "ok" },
+                    client_id: target.client_id,
+                    counter_source: { error: null, status: "ok" },
+                    interface_count: 2,
+                    interfaces: [
+                      {
+                        addresses: [
+                          {
+                            address: "198.51.100.10",
+                            family: "ipv4",
+                            prefix_len: 24,
+                          },
+                          {
+                            address: "2001:db8::10",
+                            family: "ipv6",
+                            prefix_len: 64,
+                          },
+                        ],
+                        flags: ["up", "running"],
+                        mac: "02:00:5e:10:00:01",
+                        mtu: 1500,
+                        name: "eth0",
+                        operstate: "up",
+                        rx_bytes: 11_200_000_000_000,
+                        tx_bytes: 2_400_000_000_000,
+                      },
+                      {
+                        addresses: [],
+                        flags: [],
+                        mac: "02:00:5e:10:00:02",
+                        mtu: 1500,
+                        name: "eth1",
+                        operstate: "down",
+                        rx_bytes: 0,
+                        tx_bytes: 0,
+                      },
+                    ],
+                    observed_unix: Math.floor(Date.now() / 1000),
+                    sysfs_source: { error: null, status: "ok" },
+                    type: "network_interfaces",
                   }),
                 ),
                 done: true,
@@ -12984,6 +13530,8 @@ export async function installConsoleApiMock(
           }
           requests.terminalControls.push(frame);
           const terminalTestWindow = window as typeof window & {
+            /** Carried out, but nobody is told. */
+            __vpsmanLoseNextTerminalAnswer?: string | null;
             __vpsmanRejectNextTerminalControl?: string | null;
           };
           if (
@@ -13023,6 +13571,17 @@ export async function installConsoleApiMock(
             ack.status = "closed";
           }
           const dispatchAck = () => {
+            if (terminalTestWindow.__vpsmanLoseNextTerminalAnswer === frame.type) {
+              terminalTestWindow.__vpsmanLoseNextTerminalAnswer = null;
+              dispatch({
+                type: "error",
+                code: "terminal_control_timeout",
+                message: "The VPS did not confirm in time.",
+                recoverable: true,
+                request_id: frame.request_id,
+              });
+              return;
+            }
             requests.terminalControlAcks.push(ack);
             dispatch({ type: "control_ack", ack });
             if (frame.type === "close") {
@@ -13092,7 +13651,9 @@ export async function installConsoleApiMock(
               ),
             ]
           : backupArtifacts),
-      backupsFixture: options.alertDomainDuplicateCoverage
+      backupsFixture: options.backupsOverride
+        ? options.backupsOverride
+        : options.alertDomainDuplicateCoverage
         ? [
             {
               ...backupRequests[0],
@@ -13130,6 +13691,9 @@ export async function installConsoleApiMock(
       configurationSourcesFixture: configurationSources,
       networkAdapterDefinitionsFixture: options.networkAdapterDefinitionsOverride ?? networkAdapterDefinitions,
       runtimeConfigApplyStatesFixture: runtimeConfigApplyStates,
+      runtimeConfigDefaultsFixture: runtimeConfigDefaults,
+      runtimeFieldSchemaFixture: runtimeFieldSchema(),
+      runtimeTunnelForcedFieldsFixture: runtimeTunnelForcedFields,
       runtimeConfigApplyFailureFixture:
         options.runtimeConfigApplyFailure ?? false,
       runtimeConfigBulkPreviewStateDriftFixture:
@@ -13162,16 +13726,22 @@ export async function installConsoleApiMock(
             ...fleetAlertNotifications[0],
             id: `fdfdfdfd-aaaa-4aaa-8aaa-${String(index).padStart(12, "0")}`,
           }))
-        : fleetAlertNotifications,
+        : options.realisticAlerts
+          ? realisticNotifications
+          : fleetAlertNotifications,
       fleetAlertNotificationsTruncatedFixture:
         options.alertEvidenceSaturated === true,
-      fleetAlertPoliciesFixture: fleetAlertPolicies,
+      fleetAlertPoliciesFixture: options.realisticAlerts
+        ? realisticRules
+        : fleetAlertPolicies,
       fleetAlertHistoryFixture: options.fleetAlertHistorySaturated
         ? Array.from({ length: 200 }, (_, index) => ({
             ...fleetAlertHistory[fleetAlertHistory.length - 1],
             id: `fleet-alert-history-${String(index).padStart(3, "0")}`,
           }))
-        : fleetAlertHistory,
+        : options.realisticAlerts
+          ? realisticAlertHistory
+          : fleetAlertHistory,
       fleetAlertHistoryTruncatedFixture:
         options.fleetAlertHistorySaturated ?? false,
       fleetAlertEventReviewFailureFixture:
@@ -13194,16 +13764,22 @@ export async function installConsoleApiMock(
                 : alert,
             )
           : [
-              ...fleetAlerts.filter((alert) => alert.record_kind === "event"),
+              ...(options.realisticAlerts
+                ? realisticAlerts
+                : fleetAlerts
+              ).filter((alert) => alert.record_kind === "event"),
               ...(options.alertScopedGlobalCoverage
                 ? [scopedGlobalFleetAlert]
                 : []),
+              ...(options.alertLifecycleMalformed ? [unreadableEvent] : []),
             ],
-      fleetAlertsTruncatedFixture:
+      // The control plane always says whether the list was cut off.
+      fleetAlertsTruncatedFixture: Boolean(
         options.fleetAlertEventReviewFailure ||
-        options.fleetAlertEventReviewSaturated ||
-        options.fleetAlertEmptyTruncated ||
-        options.recordPagesSaturated,
+          options.fleetAlertEventReviewSaturated ||
+          options.fleetAlertEmptyTruncated ||
+          options.recordPagesSaturated,
+      ),
       fleetAlertSourceFailureFixture: options.fleetAlertSourceFailure ?? null,
       fleetAlertStateFailureFixture: options.fleetAlertStateFailure ?? false,
       fleetAlertStatesFixture: fleetAlertStates,
@@ -13211,6 +13787,8 @@ export async function installConsoleApiMock(
         ? []
         : options.fleetAlertEventReviewSaturated
           ? saturatedFleetAlertEvents.slice(0, 200)
+          : options.realisticAlerts
+            ? realisticAlerts
           : options.alertScopedGlobalCoverage
             ? [...fleetAlerts, scopedGlobalFleetAlert]
             : options.alertDomainDuplicateCoverage
@@ -13221,16 +13799,7 @@ export async function installConsoleApiMock(
                 )
               : options.alertLifecycleMalformed
                 ? [
-                    {
-                      ...fleetAlerts[7],
-                      id: "fleet-alert-malformed-event-unknown",
-                      lifecycle: {
-                        ...fleetAlerts[7].lifecycle,
-                        state: "unknown",
-                      },
-                      operator_state: "open",
-                      title: "Malformed event lifecycle fixture",
-                    },
+                    unreadableEvent,
                     {
                       ...fleetAlerts[5],
                       id: "fleet-alert-malformed-policy-condition",
@@ -13302,35 +13871,7 @@ export async function installConsoleApiMock(
             ...policyAlerts[0],
             id: `policy-alert-saturated-${String(index).padStart(3, "0")}`,
           }))
-        : options.policyAlertHistorySaturated
-          ? Array.from({ length: 200 }, (_, index) => ({
-              ...policyAlerts[1],
-              id: `policy-alert-history-${String(index).padStart(3, "0")}`,
-            }))
-          : options.policyAlertGlobalOccurrence
-            ? [
-                ...policyAlerts,
-                {
-                  ...policyAlerts[0],
-                  actual_value: null,
-                  category: "job",
-                  client_id: null,
-                  detail: "Three terminal jobs failed inside five minutes.",
-                  id: "policy-alert-global-job-occurrence",
-                  last_confirmed_at: "2026-06-23T07:35:00Z",
-                  lifecycle_state: "persisting",
-                  payload: {
-                    alert: { category: "job", severity: "critical" },
-                  },
-                  policy_rule_id: "fbfbfbfb-3333-4111-8111-111111111111",
-                  severity: "critical",
-                  target_id: "global:job.terminal",
-                  target_kind: "policy_source",
-                  threshold_value: null,
-                  title: "Repeated terminal job failures",
-                },
-              ]
-            : policyAlerts,
+        : policyAlerts,
       currentPolicyAlertsFixture: options.alertEvidenceSaturated
         ? Array.from({ length: 200 }, (_, index) => ({
             ...policyAlerts[0],
@@ -13338,33 +13879,8 @@ export async function installConsoleApiMock(
           }))
         : [policyAlerts[0]],
       currentPolicyAlertsTruncatedFixture: options.alertEvidenceSaturated,
-      policyAlertsTruncatedFixture:
-        options.alertEvidenceSaturated === true ||
-        options.policyAlertHistorySaturated === true,
-      policyDryRunFixture: options.policyDryRunOccurrence
-        ? {
-            ...policyDryRunFixture,
-            rule_previews: [
-              ...policyDryRunFixture.rule_previews,
-              {
-                category: "job",
-                false_count: 0,
-                incomplete_count: 0,
-                resolve_condition_expression: null,
-                resolve_meta_condition: {
-                  kind: "elapsed_since_trigger",
-                  seconds: 604800,
-                },
-                rule_name: "Job failure",
-                severity: "critical",
-                trigger_condition_expression:
-                  "evidence.status in [failed, agent_timeout, control_timeout]",
-                trigger_meta_condition: null,
-                true_count: 1,
-              },
-            ],
-          }
-        : policyDryRunFixture,
+      policyAlertsTruncatedFixture: options.alertEvidenceSaturated === true,
+      policyDryRunFixture,
       portForwardRulesFixture: portForwardRules,
       fileTransferSourceArtifactsFixture:
         options.fileTransferSourceArtifactsOverride ??
@@ -13419,9 +13935,16 @@ export async function installConsoleApiMock(
             connect_timeout_ms: 3000,
           },
         },
+        ...options.jobRequestsOverride,
       },
-      jobOutputsFixture: networkJobOutputs,
-      jobsFixture: options.alertDomainDuplicateCoverage
+      jobOutputsFixture: { ...networkJobOutputs, ...options.jobOutputsOverride },
+      jobTargetsFixture: {
+        ...(options.realisticAlerts ? realisticJobTargets : {}),
+        ...options.jobTargetsOverride,
+      },
+      jobsFixture: options.jobsOverride
+        ? options.jobsOverride
+        : options.alertDomainDuplicateCoverage
         ? [
             ...networkJobs,
             {
@@ -13453,9 +13976,12 @@ export async function installConsoleApiMock(
       schedulePrivilegeVerifierKeyFixture: schedulePrivilegeVerifierKey,
       processSupervisorInventoryFixture: processSupervisorInventory,
       schedulesFixture: options.schedulesOverride ?? schedules,
+      migrationLinksFixture: options.migrationLinksOverride ?? [],
+      restorePlansFixture: options.restorePlansOverride ?? [],
       storedAuthSessionFixture: options.storedAuthSession ?? false,
       summaryFixture: summary,
       suiteConfigRedactedFixture: suiteConfigRedacted,
+      suiteConfigKeysFixture: suiteConfigKeys,
       suiteConfigTomlFixture: suiteConfigToml,
       suiteConfigValidationFixture: suiteConfigValidation,
       tagsFixture: tags,
@@ -13494,9 +14020,14 @@ export async function installConsoleApiMock(
         ...(options.portSpeedRulesOverride ?? []),
         ...(options.vpsRuleValuesAdditional ?? []),
       ],
-      webhookDeliveriesFixture: webhookDeliveries,
-      webhookRulesFixture: webhookRules,
+      webhookDeliveriesFixture: options.realisticAlerts
+        ? realisticWebhookDeliveries
+        : webhookDeliveries,
+      webhookRulesFixture: options.realisticAlerts
+        ? realisticWebhooks
+        : webhookRules,
     },
   );
   await installTransferJobApiMock(page);
+  await installStoredFilesMock(page);
 }

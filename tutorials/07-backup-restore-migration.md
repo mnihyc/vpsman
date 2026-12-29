@@ -48,8 +48,8 @@ an empty `next_runs` list and an explicit `cadence_error`. If an enabled invalid
 policy becomes due, the worker creates no job, disables it, records
 `schedule.due_failed`, and emits `schedule.failed`.
 
-Use **Edit** in the UI to repair the complete policy, or pass its schedule UUID
-to the same CLI command:
+Use **Edit** on the plan in the console to repair the complete policy, or pass
+its schedule UUID to the same CLI command:
 
 ```sh
 cargo run -p vpsctl -- backup-policy-upsert \
@@ -121,8 +121,9 @@ VPSMAN_POSTGRES_URL=postgres://... \
   --backup-policy-prune-object-store-dir .tmp/objects/backups
 ```
 
-Use the explicit API/CLI/VTY/panel prune action for previews, one-off cleanup,
-or S3-backed object deletion until the worker S3 deletion adapter is selected.
+Use the explicit API/CLI/VTY prune action, or **Clean up old backups** in the
+console, for previews, one-off cleanup, or S3-backed object deletion until the
+worker S3 deletion adapter is selected.
 
 ## Request And Run A Backup
 
@@ -163,18 +164,18 @@ A selected directory captures regular files recursively. Direct backups are
 bounded configuration snapshots, not unbounded application-data backups: a
 scanned-path ceiling bounds traversal, while file count, uncompressed bytes,
 and archive bytes bound captured content.
-The backup path presets therefore cover host, service, reverse-proxy, and Docker
-daemon configuration; they do not claim to protect Docker volumes or arbitrary
-`/srv` and `/opt` data.
+The usual choices in the console therefore cover host, service, reverse-proxy,
+and Docker daemon configuration; they do not claim to protect Docker volumes or
+arbitrary `/srv` and `/opt` data. A VPS whose chosen paths hold more than the
+limit (1 MiB by default) makes no backup at all, so keep the scope small.
 
 Missing selected roots fail by default. For a reviewed cross-distribution or
-heterogeneous-fleet scope, add `--skip-missing-paths` (or select **Skip missing
-roots** in the panel). Only roots that do not exist are omitted; unreadable
-paths, traversal errors, size limits, and an empty captured scope still fail.
-The artifact status records omitted paths and reasons. The OS config, Web
-config, and Docker config backup path presets select this policy explicitly,
-while the Identity preset
-remains strict.
+heterogeneous-fleet scope, add `--skip-missing-paths`. Only roots that do not
+exist are omitted; unreadable paths, traversal errors, size limits, and an empty
+captured scope still fail. The artifact status records omitted paths and
+reasons. In the console **Skip paths a server does not have** is on for new
+backups and plans, and choosing **System settings**, **Web server** or
+**Docker** turns it on.
 
 ```sh
 cargo run -p vpsctl -- backup-run \
@@ -191,7 +192,8 @@ cargo run -p vpsctl -- backup-artifacts
 ```
 
 If the backup job completed but the artifact did not auto-link, promote the
-retained plain stdout into the object store. Use `--job-id` when multiple
+retained plain stdout into the object store (**Recover the file** in the
+console). Use `--job-id` when multiple
 completed backup jobs used the same backup scope:
 
 ```sh
@@ -336,18 +338,26 @@ cargo run -p vpsctl -- migration-link \
 Use this with `agent-identity-upsert --replace-existing-key` from `02-install-agents.md` to keep
 server-side state intact while replacing the VPS.
 
-## Panel Workflow
+## In The Console
 
-Use the Backups panel for the same sequence:
+**Backups** has the same sequence in four tabs:
 
-1. Create or inspect backup request.
-2. Choose strict roots for exact hosts or **Skip missing roots** for reviewed
-   heterogeneous scopes; directory roots capture regular files recursively.
-3. Save backup policies and use Policy prune for dry-run or confirmed
-   retention cleanup.
-4. Promote retained plain output or upload a plain backup artifact if needed.
-5. Create restore plan.
-6. Run restore with a selected completed archive upload record.
-7. Roll back restore from retained restore evidence if needed.
-8. Use Run migration restore for rebuilt targets, or link metadata only when
-   restore has already been handled.
+1. **Servers** says for every VPS whether it is protected: a backup exists that
+   can be restored, and it is recent enough for the plan. **Back up now** backs
+   up any number of VPSs once with one job.
+2. **Plans** are the backup policies. **New plan** asks what, where, when, and
+   how long to keep. **Clean up old backups** counts first and then deletes
+   exactly what it has counted.
+3. **History** lists every backup with its file. The file is stored by itself
+   when the job ends. Only when that failed, **More** offers **Recover the
+   file** from the retained job output and **Upload the file** from a copy.
+4. **Restore**: choose a backup, then **Copy and test**. The console copies the
+   file to the VPS and tests it there without writing anything. **Restore**
+   writes it into `/var/lib/vpsman/restores/<backup>/<vps>` after one more
+   question. Nothing in use is overwritten: compare, and move what you need.
+   **Undo restore** puts the files back, also when the command that ran
+   afterwards has failed.
+
+For a rebuilt VPS choose **Another server** there and tick that it replaces the
+old one; the restore then runs as `migration-run`. **Record this without
+restoring** is `migration-link`.

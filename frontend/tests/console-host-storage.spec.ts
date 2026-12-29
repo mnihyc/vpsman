@@ -1,89 +1,76 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import {
   hostStorageInventory,
   installConsoleApiMock,
 } from "./support/consoleLayoutFixtures";
-import { activate, openConsoleSubpage } from "./support/consoleNavigation";
+import { pageProblems } from "./support/pageChecks";
+import {
+  dialog,
+  EDGE,
+  openAddress,
+  refreshTwice,
+  row,
+  sentJobs,
+} from "./support/remoteTools";
 
-test("keeps read-only storage routable and refreshes an explicit mount scope", async ({
+const show = (name: string) => ({ exact: true, name }) as const;
+
+test("shows the fullest filesystem first, the disks below it, and every mount", async ({
   page,
-}, testInfo) => {
-  await installConsoleApiMock(page);
-  await page.goto("/");
-  await openConsoleSubpage(page, "Remote Operations", "Storage");
-
-  const panel = page.locator(".hostStoragePanel");
-  await expect(panel.getByText("Choose a VPS")).toBeVisible();
-  await panel.getByLabel("Storage inventory VPS").fill("edge-sfo-01");
-  await page.getByRole("option", { name: /edge-sfo-01/ }).click();
-
-  await expect(page).toHaveURL(/storage_client=agent-sfo-01/);
-  const summary = panel.getByLabel("Storage inventory summary");
-  await expect(summary.getByText("lsblk JSON", { exact: true })).toBeVisible();
-  await expect(summary.getByText("644 GB", { exact: true })).toBeVisible();
-  await expect(summary.getByText("2 measured", { exact: true })).toBeVisible();
-  await expect(summary.getByText("1", { exact: true })).toHaveCount(2);
-
-  const deviceGrid = panel.getByLabel("Block devices data grid");
-  await expect(deviceGrid.getByText("vda1", { exact: true }).first()).toBeVisible();
-  await expect(deviceGrid.getByText("vdb", { exact: true }).first()).toBeVisible();
-  await expect(deviceGrid.getByText("72%", { exact: true })).toBeVisible();
-  await expect(deviceGrid.getByText("91%", { exact: true })).toBeVisible();
-  if (testInfo.project.name.includes("mobile")) {
-    await activate(
-      deviceGrid.getByLabel("Block devices mobile card /dev/vdb"),
-    );
-  } else {
-    await activate(deviceGrid.getByText("vdb", { exact: true }).first());
-  }
-  await expect(deviceGrid.getByText("Major:minor")).toBeVisible();
-  await expect(deviceGrid.getByText("cloud-archive-001")).toBeVisible();
-  await expect(
-    deviceGrid.getByRole("button", {
-      name: "Close Block devices row details",
-    }),
-  ).toBeVisible();
-
-  await activate(
-    panel.getByRole("button", { name: "Mounts", exact: true }),
+}) => {
+  await installConsoleApiMock(page, { storedAuthSession: true });
+  // An address from before the redesign opens the same view.
+  await openAddress(
+    page,
+    `/?storage_client=${EDGE}&storage_view=mounts#/remote/storage`,
   );
-  await expect(page).toHaveURL(/storage_view=mounts/);
-  const mountGrid = panel.getByLabel("Mounted filesystems data grid");
-  await expect(
-    mountGrid.getByText("/srv/archive", { exact: true }).first(),
-  ).toBeVisible();
-  if (testInfo.project.name.includes("mobile")) {
-    await activate(
-      mountGrid.getByLabel(
-        "Mounted filesystems mobile card 37:/srv/archive",
-      ),
-    );
-  } else {
-    await activate(
-      mountGrid.getByText("/srv/archive", { exact: true }).first(),
-    );
-  }
-  await expect(mountGrid.getByText("Parent mount ID")).toBeVisible();
-  await expect(
-    mountGrid.getByText("attr2, inode64, ro").last(),
-  ).toBeVisible();
+  await expect(page).toHaveURL(
+    new RegExp(`/\\?view=mounts#/remote/storage/${EDGE}$`),
+  );
+  const rows = page.locator("[data-row-id]");
+  await expect(rows.filter({ hasText: "/srv/archive" })).toContainText("xfs");
 
-  await panel.getByLabel("Storage inventory VPS").scrollIntoViewIfNeeded();
-  await panel.getByRole("checkbox", { name: "System mounts" }).check();
-  await expect(page).toHaveURL(/storage_system=1/);
+  await page.getByRole("button", show("Filesystems")).click();
+  await expect(page).not.toHaveURL(/view=/);
+  await expect(rows.first()).toContainText("/srv/archive");
+  await expect(rows.first()).toContainText("91%");
+  await expect(rows.first()).toContainText("Read-only");
+  await expect(rows.nth(1)).toContainText("72%");
+  await rows.first().click();
+  const details = dialog(page, "/srv/archive");
+  await expect(details).toContainText("/dev/vdb");
+  await details.getByText("Technical details").click();
+  await expect(details).toContainText("cloud-archive-001");
+  expect(await pageProblems(page)).toEqual([]);
+  // A look at a disk often ends in its files.
   await expect(
-    panel.getByText(/Refresh inventory to apply the changed setting/),
-  ).toBeVisible();
-  const beforeRefresh = await storageJobRequestCount(page);
-  await panel
-    .getByRole("button", { name: "Refresh inventory", exact: true })
-    .evaluate((button) => {
-      (button as HTMLButtonElement).click();
-      (button as HTMLButtonElement).click();
-    });
-  await expect.poll(() => storageJobRequestCount(page)).toBe(beforeRefresh + 1);
-  expect(await lastStorageJobRequest(page)).toMatchObject({
-    command: "storage_inventory",
+    details.getByRole("link", { name: /files/i }),
+  ).toHaveAttribute("href", `/?path=%2Fsrv%2Farchive#/remote/files/${EDGE}`);
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("button", show("Disks")).click();
+  await expect(rows.first()).toContainText("vda");
+  await expect(rows.nth(1)).toContainText("vda1");
+  await expect(page.getByText("2 disks, 644 GB")).toBeVisible();
+  await page.reload();
+  await expect(rows.nth(1)).toContainText("vda1");
+});
+
+test("system mounts are part of what is read from the server", async ({
+  isMobile,
+  page,
+}) => {
+  test.skip(isMobile, "the request does not depend on width");
+  await installConsoleApiMock(page, { storedAuthSession: true });
+  await openAddress(page, `/?view=mounts#/remote/storage/${EDGE}`);
+  // The list is old, so it is read once by itself.
+  await expect.poll(() => sentJobs(page, "storage_inventory")).toHaveLength(1);
+  await expect(page.getByRole("button", show("Refresh"))).toBeEnabled();
+  const systemMounts = page.getByRole("switch", { name: "System mounts" });
+  await expect(systemMounts).not.toBeChecked();
+  await systemMounts.click();
+  await expect.poll(() => sentJobs(page, "storage_inventory")).toHaveLength(2);
+  expect((await sentJobs(page, "storage_inventory"))[1]).toMatchObject({
     confirmed: false,
     destructive: false,
     operation: {
@@ -92,98 +79,47 @@ test("keeps read-only storage routable and refreshes an explicit mount scope", a
       type: "storage_inventory",
     },
     privileged: false,
-    selector_expression: "id:agent-sfo-01",
-    target_client_ids: ["agent-sfo-01"],
+    selector_expression: `id:${EDGE}`,
+    target_client_ids: [EDGE],
   });
-  await expect(
-    panel.getByText(/Storage refreshed from edge-sfo-01/),
-  ).toBeVisible();
-  await expect(
-    panel.getByText(/Refresh inventory to apply the changed setting/),
-  ).toHaveCount(0);
-
-  await page.reload();
-  await expect(page.getByLabel("Storage inventory VPS")).toHaveValue(
-    /edge-sfo-01/,
-  );
-  await expect(page.getByText("System mounts", { exact: true })).toBeVisible();
-  await expect(page.getByRole("checkbox", { name: "System mounts" })).toBeChecked();
-  await expect(
-    page.getByRole("button", { name: "Mounts", exact: true }),
-  ).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByLabel("Mounted filesystems data grid")).toBeVisible();
-  await expect(page.getByLabel("Storage inventory VPS")).toBeVisible();
-  expect(
-    await page.evaluate(
-      () =>
-        document.documentElement.scrollWidth -
-        document.documentElement.clientWidth,
-    ),
-  ).toBeLessThanOrEqual(1);
-  await page.evaluate(() => document.fonts.ready);
-  await page.mouse.move(1, 1);
+  await refreshTwice(page);
+  await expect.poll(() => sentJobs(page, "storage_inventory")).toHaveLength(3);
   await page.waitForTimeout(300);
-  await page.screenshot({
-    fullPage: true,
-    path: testInfo.outputPath("host-storage.png"),
-  });
+  expect(await sentJobs(page, "storage_inventory")).toHaveLength(3);
 });
 
-test("shows legacy lsblk limitations without inventing filesystem usage", async ({
-  page,
-}) => {
-  const legacy = hostStorageInventory("agent-sfo-01");
+test("never invents how full a disk is", async ({ page }) => {
+  const legacy = hostStorageInventory(EDGE);
   legacy.capability = {
-    available_columns: [
-      "NAME",
-      "KNAME",
-      "PKNAME",
-      "TYPE",
-      "SIZE",
-      "FSTYPE",
-      "LABEL",
-      "UUID",
-      "MOUNTPOINT",
-      "RO",
-      "RM",
-      "MODEL",
-      "SERIAL",
-      "MAJ:MIN",
-    ],
+    ...legacy.capability!,
     can_report_filesystem_usage: false,
     provider: "lsblk_pairs",
     provider_version: "lsblk from util-linux 2.23.2",
     reason:
       "device inventory is supported; this lsblk version does not report FSAVAIL and FSUSE%",
-    status: "supported",
   };
   legacy.devices = legacy.devices.map((device) => ({
     ...device,
     filesystem_available_bytes: null,
     filesystem_used_percent: null,
   }));
-  await installConsoleApiMock(page, { hostStorageInventoryOverride: legacy });
-  await page.goto("/");
-  await openConsoleSubpage(page, "Remote Operations", "Storage");
-  await page.getByLabel("Storage inventory VPS").fill("edge-sfo-01");
-  await page.getByRole("option", { name: /edge-sfo-01/ }).click();
-
-  const panel = page.locator(".hostStoragePanel");
-  await expect(panel.getByText("lsblk pairs", { exact: true })).toBeVisible();
-  await expect(panel.getByText(/does not report FSAVAIL and FSUSE%/)).toBeVisible();
+  await installConsoleApiMock(page, {
+    hostStorageInventoryOverride: legacy,
+    storedAuthSession: true,
+  });
+  await openAddress(page, `/#/remote/storage/${EDGE}`);
   await expect(
-    panel.getByLabel("Storage inventory summary").getByText("Not reported"),
+    page.getByText(/does not report how full its filesystems are/),
   ).toBeVisible();
-  await expect(
-    panel.getByLabel("Block devices data grid").locator(".mutedValue"),
-  ).toHaveCount(3);
-  await expect(panel.locator(".storageUsageTrack")).toHaveCount(0);
+  await expect(page.locator("[data-row-id]").first()).toContainText(
+    "Not reported",
+  );
+  await expect(page.getByRole("meter")).toHaveCount(0);
+  await expect(page.getByText(/\d%/)).toHaveCount(0);
 });
 
-test("keeps an unsupported lsblk provider explicit and read-only", async ({
-  page,
-}) => {
-  const unsupported = hostStorageInventory("agent-sfo-01");
+test("says when a server cannot list its disks", async ({ page }) => {
+  const unsupported = hostStorageInventory(EDGE);
   unsupported.capability = {
     available_columns: [],
     can_report_filesystem_usage: false,
@@ -196,45 +132,13 @@ test("keeps an unsupported lsblk provider explicit and read-only", async ({
   unsupported.mounts = [];
   await installConsoleApiMock(page, {
     hostStorageInventoryOverride: unsupported,
+    storedAuthSession: true,
   });
-  await page.goto("/");
-  await openConsoleSubpage(page, "Remote Operations", "Storage");
-  await page.getByLabel("Storage inventory VPS").fill("edge-sfo-01");
-  await page.getByRole("option", { name: /edge-sfo-01/ }).click();
-
-  const panel = page.locator(".hostStoragePanel");
-  await expect(panel.getByText(/^Unsupported:/)).toContainText(
-    "lsblk is not installed",
-  );
-  await expect(panel.getByText("Storage inventory unsupported")).toBeVisible();
+  await openAddress(page, `/#/remote/storage/${EDGE}`);
+  await expect(page.getByText(/lsblk is not installed/)).toBeVisible();
+  await expect(row(page, "/dev/vda")).toHaveCount(0);
   await expect(
-    panel.getByRole("button", { name: /format|unmount|resize/i }),
+    page.getByRole("button", { name: /format|unmount|resize/i }),
   ).toHaveCount(0);
-  expect(await storageJobRequestCount(page)).toBe(0);
+  expect(await pageProblems(page)).toEqual([]);
 });
-
-async function lastStorageJobRequest(page: Page) {
-  return page.evaluate(() => {
-    const requests = (
-      window as unknown as {
-        __vpsmanTestRequests: { jobs: Array<Record<string, unknown>> };
-      }
-    ).__vpsmanTestRequests.jobs;
-    return requests
-      .filter((request) => request.command === "storage_inventory")
-      .at(-1);
-  });
-}
-
-async function storageJobRequestCount(page: Page) {
-  return page.evaluate(() => {
-    const requests = (
-      window as unknown as {
-        __vpsmanTestRequests: { jobs: Array<Record<string, unknown>> };
-      }
-    ).__vpsmanTestRequests.jobs;
-    return requests.filter(
-      (request) => request.command === "storage_inventory",
-    ).length;
-  });
-}

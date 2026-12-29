@@ -4,11 +4,11 @@ vpsman manages only saved tunnel declarations. It does not discover or import
 unmanaged tunnels, silently choose a runtime owner, or install host networking
 software. An operator selects one runtime ownership mode for each plan:
 
-| Ownership mode | What vpsman manages | What remains externally owned | Disable or delete |
+| Ownership mode, and **Who runs it** in the console | What vpsman manages | What remains externally owned | Disable or delete |
 | --- | --- | --- | --- |
-| **Agent builtin** | The vpsman agent's kind-specific built-in driver creates, configures, observes, and removes the exact declared endpoint. | The operator installs the required host tools or kernel support. OSPF and other routing daemons remain separate. | The agent removes only the interface, process, credentials, routes, and shaping state owned by that plan and driver. |
-| **External observed** | The agent reads the exact declared interface for status, counters, probes, and tests. | Another system owns all configuration, credentials, processes, routes, and cleanup. | vpsman stops observing; it never mutates the tunnel. |
-| **Custom adapter** | The agent invokes the selected operator-supplied lifecycle commands as bounded argv and records their results. | The adapter owns its implementation, credentials, process, routes, and daemon state. | vpsman invokes only the bound stop or cleanup command and never deletes the adapter executable. |
+| **Agent builtin**: vpsman | The vpsman agent's kind-specific built-in driver creates, configures, observes, and removes the exact declared endpoint. | The operator installs the required host tools or kernel support. OSPF and other routing daemons remain separate. | The agent removes only the interface, process, credentials, routes, and shaping state owned by that plan and driver. |
+| **External observed**: Someone else, watch only | The agent reads the exact declared interface for status, counters, probes, and tests. | Another system owns all configuration, credentials, processes, routes, and cleanup. | vpsman stops observing; it never mutates the tunnel. |
+| **Custom adapter**: My own script | The agent invokes the selected operator-supplied lifecycle commands as bounded argv and records their results. | The adapter owns its implementation, credentials, process, routes, and daemon state. | vpsman invokes only the bound stop or cleanup command and never deletes the adapter executable. |
 
 **Agent builtin** is an ownership boundary, not another name for iproute2. GRE,
 GRE6, IPIP, SIT, and FOU use the built-in iproute2 driver. WireGuard and OpenVPN fit
@@ -25,36 +25,36 @@ removes the command or routing stack it controls.
 
 ## Console Workflow
 
-Open **Network > Tunnel plans**. The registry remains visible while create or
-edit opens below it. Each plan shows:
+**Network > Tunnels** lists every saved tunnel, those with a problem first. Each
+row says how the tunnel is, which servers it connects, its latency, loss and
+speed, and its routing cost. Select several to turn them on or off, or to clear
+their results. **Clear all results** discards retained observations, also from
+earlier addresses or interfaces, without changing a tunnel; automatic monitoring
+resumes, and later tests add new results normally. **Test results** lists the
+stored tests of all tunnels, and **Cost to approve** the suggested costs that
+wait for you.
 
-- the exact endpoint VPSs and interface;
-- runtime ownership and enabled state;
-- current left/right runtime evidence derived from that declaration only;
-- optional OSPF mode and updater status;
-- edit, export, credential rotation where supported, enable, disable, and
-  retire actions;
-- a reviewed, bulk-capable **Clear evidence** action for discarding retained
-  observations from earlier topology identities without changing the plan or
-  runtime state. Automatic monitoring resumes, and later manual tests add new
-  evidence normally.
+**New tunnel** asks for the two VPSs first and suggests a name, an interface, the
+outer addresses and free tunnel addresses; whatever you type stays as it is.
+**Who runs it** selects the ownership mode, and **Routing cost** turns OSPF on,
+with the resulting cost shown beside its settings. Before anything is sent, a
+review names both servers and every setting.
 
-Choose **Create plan**, select the runtime owner, enter endpoints and addresses,
-and optionally enable OSPF. The cost preview updates beside latency, loss,
-bandwidth, and preference. To replace an existing declaration, select the plan
-and choose **Actions > Edit**; plan identity is fixed during edit so a rename
-cannot accidentally create another plan. The editor submits the displayed
-declaration revision; if another operator changes the plan first, the update is
-rejected and the editor must be reopened against current state.
+A tunnel's own page shows for each end whether the settings arrived, the
+interface is up and pings get through, what is wrong and what to do about it. It
+holds the history, a ping, a check and a speed test, and the buttons **Edit** and
+**Turn off**; replacing keys, exporting and deleting are in the menu beside them.
+Editing keeps the identity of the tunnel, also when it gets another name. If
+someone else changed it in the meantime, saving is refused and your draft stays.
 
-Runtime adapters and optional per-plan OSPF overrides live under **Network >
-Tunnel plans > Adapter definitions**. Reusable VPS-level OSPF commands live
-under **Config > Sources** as `ospf_update_command` presets. No OSPF
+Your own commands live under **Network > Adapters**, or are written with **New
+adapter** in the form that needs them. Reusable VPS-level OSPF commands live
+under **Configuration > Presets** as `ospf_update_command` presets. No OSPF
 implementation is built in.
 
-**Network > Graph** contains only endpoints referenced by saved plans. Fleet
-VPSs with no declared tunnel remain in Fleet rather than appearing as inferred
-or disconnected topology nodes.
+**Network > Map** draws the tunnels that are on, with their reported cost, and
+opens the same details beside it. VPSs without such a tunnel remain in
+**Servers** rather than appearing as inferred or disconnected nodes.
 
 ## Desired-State Convergence
 
@@ -63,16 +63,16 @@ update, enable, disable, retirement, and agent reconnect. The agent reconciles
 only those declarations and their previous exact snapshots. It never scans the
 host to decide what belongs to vpsman.
 
-Retiring a plan removes its declaration from control-plane desired state
-immediately, whether the plan is currently enabled or disabled. Both endpoints
-receive the complete desired state without that plan. Agent builtin removes
-only the old state owned by its kind-specific driver; the Custom adapter
-mode runs only its bound stop/cleanup command; External observed stops
-observation without mutating the external tunnel. If an endpoint is offline or
-managed cleanup fails, the retirement remains committed and runtime
-convergence remains visible in Jobs and **Config > Overview**. The agent reconciles the
-current plan-free desired state on reconnect; an omitted plan is not reported as
-converged until its declared cleanup succeeds.
+Deleting a tunnel retires its plan. It removes its declaration from
+control-plane desired state immediately, whether the plan is currently enabled
+or disabled. Both endpoints receive the complete desired state without that
+plan. Agent builtin removes only the old state owned by its kind-specific
+driver; the Custom adapter mode runs only its bound stop/cleanup command;
+External observed stops observation without mutating the external tunnel. If an
+endpoint is offline or managed cleanup fails, the retirement remains committed
+and runtime convergence remains visible in Jobs and **Configuration > Servers**.
+The agent reconciles the current plan-free desired state on reconnect; an
+omitted plan is not reported as converged until its declared cleanup succeeds.
 
 ## Outer Address Semantics (NAT-Safe)
 
@@ -104,8 +104,8 @@ remote destination.
 
 ## Address Allocation
 
-Allocation pools are optional. Configure persistent pools in **System > Suite
-config**, pass a pool to `tunnel-allocate`, or enter endpoint addresses
+Allocation pools are optional. Configure persistent pools in **Settings >
+Control plane**, pass a pool to `tunnel-allocate`, or enter endpoint addresses
 manually. Pools must not overlap real networks.
 
 ```sh
@@ -128,10 +128,10 @@ their claims; TCP and UDP may use the same numeric port.
 ## Agent builtin inputs and prerequisites
 
 The selected tunnel kind determines the driver and its small additional input
-set. GRE, GRE6, IPIP, SIT, FOU, WireGuard, and OpenVPN have built-in implementations.
-Selecting one never reclassifies an existing External observed or Custom
-adapter plan. Driver availability is endpoint evidence, not permission to
-install packages or change firewall policy:
+set. GRE, GRE6, IPIP, SIT, FOU, WireGuard, and OpenVPN have built-in
+implementations. Selecting one never reclassifies an existing External observed
+or Custom adapter plan. Driver availability is endpoint evidence, not permission
+to install packages or change firewall policy:
 
 | Kind | Additional plan inputs | Endpoint prerequisites and ownership |
 | --- | --- | --- |
@@ -149,11 +149,12 @@ separate: use the existing probe and observation evidence for connectivity.
 
 ### Managed link-local addresses
 
-**Manage link-local** applies to each Agent builtin endpoint independently of
-its primary or additional IPv4/IPv6 addresses. With the option on, the agent
-suppresses native automatic link-local generation and maintains one stable
-plan/endpoint link-local address plus explicitly configured link-local addresses.
-Removing the last configured IPv6 address does not deactivate management.
+**Give both ends a stable IPv6 link-local address** applies to each Agent
+builtin endpoint independently of its primary or additional IPv4/IPv6 addresses.
+With the option on, the agent suppresses native automatic link-local generation
+and maintains one stable plan/endpoint link-local address plus explicitly
+configured link-local addresses. Removing the last configured IPv6 address does
+not deactivate management.
 
 Turning the option off retains the existing behavior: remove only obsolete
 agent-owned addresses, preserve explicit addresses, and restore the recorded
@@ -185,41 +186,42 @@ VPSs. Kernel modules remain an operator prerequisite, as with other drivers.
 ### FOU encapsulated tunnel type
 
 FOU transports a selected tunnel protocol over UDP. Choose **GRE** (the default),
-**GRE6**, **IPIP**, or **SIT** in **Encapsulated tunnel**. The agent uses the same selection
+**GRE6**, **IPIP**, or **SIT** under **Packs**. The agent uses the same selection
 for its native link type and the receive port's IP protocol; protocol numbers are
 not a separate editable input.
 
-| Encapsulated tunnel | Derived IP protocol | Inner address families | Suggested MTU |
+| Packs | Derived IP protocol | Inner address families | Suggested MTU |
 | --- | ---: | --- | ---: |
 | GRE | 47 | IPv4 and IPv6 | 1468 |
 | GRE6 | 47 | IPv4 and IPv6 | 1440 |
 | IPIP | 4 | IPv4 only | 1472 |
 | SIT | 41 | IPv6 only | 1472 |
 
-These MTU suggestions assume a 1500-byte underlay and account for UDP and
-the tunnel headers. GRE6 uses IPv6 and its default encapsulation-limit option;
-the other types use IPv4. Both endpoint MTUs remain editable. Changing the type updates
-only still-derived suggestions; explicit MTUs and addresses are not silently
-rewritten. Unsupported primary or additional address families are rejected.
-GRE6 follows the explicit IPv6 underlay requirements above. Its UDP listener
-is IPv6-only and outgoing UDPv6 checksums are enabled. Existing IPv4 FOU
-listener and checksum behavior is unchanged.
-FOU listener reuse requires iproute2 with JSON support for `ip -j fou show`;
-older versions that return plain text cannot provide the required ownership evidence.
+These MTU suggestions assume a 1500-byte underlay and account for UDP and the
+tunnel headers. GRE6 uses IPv6 and its default encapsulation-limit option; the
+other types use IPv4. Both endpoint MTUs remain editable. Changing the type
+updates only still-derived suggestions; explicit MTUs and addresses are not
+silently rewritten. Unsupported primary or additional address families are
+rejected. GRE6 follows the explicit IPv6 underlay requirements above. Its UDP
+listener is IPv6-only and outgoing UDPv6 checksums are enabled. Existing IPv4
+FOU listener and checksum behavior is unchanged. FOU listener reuse requires
+iproute2 with JSON support for `ip -j fou show`; older versions that return
+plain text cannot provide the required ownership evidence.
 
-The declaration stores `runtime_control.fou.tunnel_kind` as `gre`, `gre6`, `ipip`, or
-`sit`. CLI and VTY use `--fou-tunnel-kind gre|gre6|ipip|sit`, with optional
-`--fou-port` and `--fou-peer-port`. The old `--fou-ipproto` flag and JSON `ipproto`
-input are rejected rather than interpreted as a different tunnel type.
-The hook placeholder `{fou_ipproto}` remains available as the derived value.
-Changing the type or UDP path invalidates old reachability evidence and uses the
-existing runtime identity/reconciliation lifecycle. It does not reuse a native
-link or listener whose type or receive protocol does not match.
+The declaration stores `runtime_control.fou.tunnel_kind` as `gre`, `gre6`,
+`ipip`, or `sit`. CLI and VTY use `--fou-tunnel-kind gre|gre6|ipip|sit`, with
+optional `--fou-port` and `--fou-peer-port`. The old `--fou-ipproto` flag and
+JSON `ipproto` input are rejected rather than interpreted as a different tunnel
+type. The hook placeholder `{fou_ipproto}` remains available as the derived
+value. Changing the type or UDP path invalidates old reachability evidence and
+uses the existing runtime identity/reconciliation lifecycle. It does not reuse a
+native link or listener whose type or receive protocol does not match.
 
 FOU commands and runtime configurations require agents advertising command
-protocol **7** or newer, even when GRE defaults are omitted from the declaration.
-FOU GRE6 requires protocol 11. Update both endpoint agents before enabling a FOU plan. Unrelated tunnel kinds
-retain their existing protocol requirements.
+protocol **7** or newer, even when GRE defaults are omitted from the
+declaration. FOU GRE6 requires protocol 11. Update both endpoint agents before
+enabling a FOU plan. Unrelated tunnel kinds retain their existing protocol
+requirements.
 
 ### Built-in credentials
 
@@ -232,12 +234,12 @@ cipher directive names differ. The console shows only public keys or
 certificate fingerprints and credential generation. Audit and command output
 omit private material.
 
-**Export** returns the reviewed tunnel declaration without credentials. Control
-plane backups retain the persistent database state needed for service recovery.
-**Rotate credentials** replaces both endpoint identities at one reviewed plan
-revision. An enabled plan then queues both endpoint runtime syncs; a disabled
-plan receives the new identities when next enabled. Ordinary bandwidth, MTU,
-route, or shaping edits keep the current credential generation.
+**Export as JSON** returns the reviewed tunnel declaration without credentials.
+Control plane backups retain the persistent database state needed for service
+recovery. **Replace keys** replaces both endpoint identities at one reviewed
+plan revision. An enabled plan then queues both endpoint runtime syncs; a
+disabled plan receives the new identities when next enabled. Ordinary bandwidth,
+MTU, route, or shaping edits keep the current credential generation.
 
 ```sh
 cargo run -p vpsctl -- tunnel-plan-rotate-credentials \
@@ -303,14 +305,13 @@ cargo run -p vpsctl -- tunnel-plan-delete \
   --confirmed
 ```
 
-The console exposes the same direct delete action for either lifecycle state and
-shows the frozen revision, endpoints, current state, runtime effect, and OSPF
-impact before confirmation. Deletion does not wait for an endpoint response. If
-a local mutation gate or insufficient privilege blocks managed cleanup, the
-agent retains the old plan snapshot and reports the failed removal job; the plan
-remains retired, and the endpoint retries against current desired state on its
-next reconnect or authoritative sync. Do not treat runtime removal as converged
-until both endpoint sync jobs succeed.
+**Delete tunnel** in the console does the same in either state and says first
+what happens on both servers and to the routing cost. Deletion does not wait for
+an endpoint response. If a local mutation gate or insufficient privilege blocks
+managed cleanup, the agent retains the old plan snapshot and reports the failed
+removal job; the plan remains retired, and the endpoint retries against current
+desired state on its next reconnect or authoritative sync. Do not treat runtime
+removal as converged until both endpoint sync jobs succeed.
 
 Changing an immutable runtime identity, such as interface, kind, endpoint VPS,
 or endpoint address, removes the old declared state before reconciling the new
@@ -360,9 +361,9 @@ Use a custom adapter when vpsman should start, stop, clean up, or check an
 operator-owned tunnel implementation. The executable must already exist on the
 endpoint. vpsman invokes direct argv without a shell.
 
-In **Adapter definitions**, choose **Tunnel runtime adapter** and enter each
-command as one argument per line. The form produces the following contract,
-which is also visible under **Advanced contract preview**:
+Under **Network > Adapters**, choose **New adapter > Runs a tunnel** and enter
+each command as one argument per line. The form produces the following contract,
+which is also visible under **Technical details**:
 
 ```json
 {
@@ -440,9 +441,10 @@ cargo run -p vpsctl -- tunnel-plan \
 ```
 
 An adapter definition is desired-state input, not proof that its executable is
-installed or converged. A definition referenced by a tunnel plan cannot be
-edited or deleted: create a replacement, review the plan change, and then
-verify runtime evidence. Disabling a plan runs only its declared stop/cleanup
+installed or converged. A definition that a tunnel or rule uses cannot be
+deleted. **Edit commands** names the tunnels and servers that use it before
+anything is saved; each server then cleans up with the old commands and starts
+again with the new ones. Disabling a plan runs only its declared stop/cleanup
 command and then stops telemetry. vpsman never deletes the adapter executable.
 The adapter owns any routes or daemon state its commands need; Agent builtin
 route/cleanup fields are rejected for this mode.
@@ -450,11 +452,10 @@ route/cleanup fields are rejected for this mode.
 ## Optional OSPF Cost Control
 
 Routing cost uses a second command contract, independent of tunnel ownership.
-For the normal reusable path, open **Config > Sources**, create an **OSPF
-updater command** preset, and assign it to the applicable VPSs. When one tunnel
-plan needs different commands, create a **Routing cost adapter** under
-**Adapter definitions** and select it as that endpoint's optional override.
-Both forms use the same contract:
+For the normal reusable path, open **Configuration > Presets**, create an **OSPF
+cost** preset, and use it on the applicable VPSs. When one tunnel needs
+different commands, create an adapter that **Sets a routing cost** and choose it
+for that end under **Routing cost** in the tunnel. Both use the same contract:
 
 ```json
 {
@@ -490,17 +491,19 @@ Update success or failure is its exit code; bounded stdout is retained as the
 operator-facing result message. The agent reads status before update, rejects a
 stale reviewed cost, then reads status again and accepts the job only when it
 equals `{desired_cost}`. When no cost has been recorded yet, that first status
-read establishes the baseline instead of inventing one. A changed current cost, adapter-definition hash,
-recommendation, or endpoint snapshot rejects stale confirmation.
+read establishes the baseline instead of inventing one. A changed current cost,
+adapter-definition hash, recommendation, or endpoint snapshot rejects stale
+confirmation.
 
 New OSPF plans default to Automatic control. Existing saved plans retain their
-explicit mode during migration; Reviewed remains available when cost changes
-should require manual approval. The following example explicitly chooses
-Reviewed after each endpoint resolves a configured updater
-from its effective `ospf_update_command` preset or explicit per-plan override:
+explicit mode during migration; Reviewed (**Ask me first** in the console)
+remains available when cost changes should require manual approval. The
+following example explicitly chooses Reviewed after each endpoint resolves a
+configured updater from its effective `ospf_update_command` preset or explicit
+per-plan override:
 
 First read the plan UUID and current declaration revision with `tunnel-plans`.
-The console row editor carries these fields automatically. CLI/VTY updates name
+The console carries these fields automatically. CLI/VTY updates name
 the exact plan and revision explicitly:
 
 ```sh
@@ -564,18 +567,19 @@ cargo run -p vpsctl -- tunnel-ospf-cost-update \
   --confirmed
 ```
 
-Automatic is the default when OSPF is enabled; `--ospf-mode automatic` makes that choice explicit. The server controller, not an
-agent-local loop, refreshes unverified or stale adapters, retries failed checks
-after five minutes, refreshes verified costs every ten minutes, and applies only
-after the configured minimum delta and consecutive healthy-probe count pass in
-the recent ten-minute evidence window. The delta is the larger of the two
-endpoint changes, each compared with its own target. An off-grid reported cost
-may be normalized even below the minimum delta; for example, 49 to 45 with step
-5 and minimum delta 5. A cost at a configured minimum or maximum is a valid
-boundary, even when it is off-grid. All approval, adapter, health, and freshness
-gates still apply. A degraded sample resets the healthy streak; it does not
-block the plan forever. The agent still executes only explicit server-issued status/apply
-jobs with bound adapter-definition snapshots. Those internal routing jobs cannot be
+Automatic is the default when OSPF is enabled; `--ospf-mode automatic` makes
+that choice explicit. The server controller, not an agent-local loop, refreshes
+unverified or stale adapters, retries failed checks after five minutes,
+refreshes verified costs every ten minutes, and applies only after the
+configured minimum delta and consecutive healthy-probe count pass in the recent
+ten-minute evidence window. The delta is the larger of the two endpoint changes,
+each compared with its own target. An off-grid reported cost may be normalized
+even below the minimum delta; for example, 49 to 45 with step 5 and minimum
+delta 5. A cost at a configured minimum or maximum is a valid boundary, even
+when it is off-grid. All approval, adapter, health, and freshness gates still
+apply. A degraded sample resets the healthy streak; it does not block the plan
+forever. The agent still executes only explicit server-issued status/apply jobs
+with bound adapter-definition snapshots. Those internal routing jobs cannot be
 submitted as ordinary public operator mutations; operator-reviewed jobs retain
 the approving operator's authority.
 
@@ -604,19 +608,18 @@ adjustments operate on its rounded, bounded base.
 
 Each offset defaults to 0 and accepts finite signed numbers. Each multiplier
 defaults to 1 and must be finite and positive. Addition precedes multiplication,
-then the result is rounded down to a multiple of the shared **Floor step**
-(`cost_floor`, default 5, integer 1 through 65535). Thus 49 becomes 45, while 50
-and 54 both become 50. Minimum and maximum bounds are applied last, so a boundary
-may be off-grid. Neutral offsets/multipliers and step 1 reproduce the previous
-costs. For base 49, left +28 then ×1.49 and step 5 produces 110; a neutral right
-endpoint produces 45.
+then the result is rounded down to a multiple of the shared step (`cost_floor`,
+**Steps of** in the console, default 5, integer 1 through 65535). Thus 49
+becomes 45, while 50 and 54 both become 50. Minimum and maximum bounds are
+applied last, so a boundary may be off-grid. Neutral offsets/multipliers and
+step 1 reproduce the previous costs. For base 49, left +28 then ×1.49 and step 5
+produces 110; a neutral right endpoint produces 45.
 
-The console places Floor step immediately after Preference. Add and Multiply
-controls inside the existing OSPF Advanced parameters identify their direction
-and VPS in each label. The compact preview shows both resulting targets; hover for the
-calculation and rounding explanation. Configured values and estimates remain
-separate from actual endpoint-reported costs in Details. Tunnel table and Graph
-costs continue to reflect reported values.
+In the console, **Add** and **Multiply** under **Routing cost > Fine tuning** name
+their direction in each label, and **Starts at** shows both resulting costs. The
+settings of a tunnel remain separate from the costs its ends report: the list,
+the map and **Routing cost** on the tunnel's page show reported values, with the
+calculation under **How it is worked out**.
 
 The CLI and VTY expose the same settings:
 
@@ -644,15 +647,16 @@ Recommendations and approvals bind both targets; each endpoint is verified
 against its own value. Apply still operates on both endpoints, so an unchanged
 side may run its adapter with its existing target.
 
-On upgrade, the normal server migration backfills neutral modifiers and Floor
-step 5 into existing OSPF-configured plans, including disabled plans. Other
-policies, saved control modes, preferences, health settings, and reported costs remain unchanged;
-nonmultiple recommendations intentionally adopt the new floor. Reviewed plans
-still need approval, and Automatic plans still need their usual health gates.
-Accepted pre-upgrade jobs retain their original shared target on both sides;
-old edit/approval snapshots must be refreshed after the plan revision changes.
-Update server, frontend, CLI, and agents together: plan identity includes the
-new configuration even though the endpoint adapter command protocol is unchanged.
+On upgrade, the normal server migration backfills neutral modifiers and step 5
+into existing OSPF-configured plans, including disabled plans. Other policies,
+saved control modes, preferences, health settings, and reported costs remain
+unchanged; nonmultiple recommendations intentionally adopt the new floor.
+Reviewed plans still need approval, and Automatic plans still need their usual
+health gates. Accepted pre-upgrade jobs retain their original shared target on
+both sides; old edit/approval snapshots must be refreshed after the plan
+revision changes. Update server, frontend, CLI, and agents together: plan
+identity includes the new configuration even though the endpoint adapter command
+protocol is unchanged.
 
 ## Status, Probe, And Speed Evidence
 
@@ -694,8 +698,8 @@ is disconnected. A saved enabled plan can therefore remain visible while an
 endpoint sync is failed, or be runtime-healthy while reachability is unverified.
 Inspect the endpoint sync job output for creation/cleanup errors.
 
-When application evidence is more authoritative than a probe, expand the plan
-row and record an operator assessment of connected or disconnected with a note.
+When application evidence is more authoritative than a probe, choose **Mark by
+hand** on the tunnel's page and say with a note that it works or does not.
 This audited, revision-bound annotation changes display state only. It never
 changes runtime reconciliation or automatic OSPF decisions, and plan edits,
 enable/disable changes, or retirement clear it back to automatic measurement.
@@ -728,8 +732,7 @@ enable/disable changes, or retirement clear it back to automatic measurement.
 - Reviewed mode may explicitly apply the operator-declared baseline when no
   recent probe exists, or a recommendation containing degraded recent samples;
   both cases use a warning confirmation. Automatic mode never does either.
-- Treat adapter replacements as code changes. A referenced definition is
-  immutable: create its replacement, review each explicit plan binding, and
-  recheck endpoint and routing status after the plan change.
+- Treat adapter changes as code changes. Read which tunnels and servers the
+  review names, and recheck endpoint and routing status after the change.
 - Do not expect vpsman to discover, import, install, or clean up anything that
   was not named by the saved declaration and its bound adapter commands.

@@ -24,12 +24,12 @@ export VPSMAN_SUPER_PASSWORD='<local_super_password>'
 server, frontend, and host CLI assets, validates their layouts, installs them
 under `runtime/`, generates missing compose secrets from
 `VPSMAN_SUPER_PASSWORD`, and starts compose. On success it prints the generated
-`VPSMAN_SUPER_SALT_HEX`; save that value for browser and CLI privilege unlock.
-The persistent copy is `./config/secrets/operator-privilege.env`.
+`VPSMAN_SUPER_SALT_HEX`; the browser and the CLI ask for it to unlock sensitive
+actions. The persistent copy is `./config/secrets/operator-privilege.env`.
 
-After the stack starts, open `http://127.0.0.1:5173`. The console discovers
-whether any operator exists: an empty control plane shows **Create first
-operator**, while an initialized control plane shows **Sign in**.
+After the stack starts, open `http://127.0.0.1:5173`. An empty control plane
+shows **Create the first admin account**; afterwards the console shows **Sign
+in**.
 
 If you place release assets manually, use the deployment-directory runtime
 layout. The repository template names that directory `deploy/`, but the
@@ -138,7 +138,8 @@ cargo run -p vpsman-worker
 
 Keep `VPSMAN_PRIVILEGE_VERIFIER_KEY_HEX` gateway-only. The API deliberately
 rejects that verifier key in its environment. The generated gateway public-key
-file is the value operators save once in the **Agent install command** panel.
+file is the value to save once under **Settings > Server keys > Connection
+settings**.
 
 In another shell:
 
@@ -175,5 +176,5 @@ bash scripts/smoke-frontend-live-api.sh
 ```
 
 Resource threshold alerts are issued only by enabled policy groups. Configure
-them in Observability > Alerts or with `vpsctl alert-policy`; newly provided
+them under Alerts > Rules or with `vpsctl alert-policy`; newly provided
 starter resource policies remain disabled until an operator enables them.

@@ -27,7 +27,9 @@ import {
   type SearchToken,
   termMatchTitle,
   tokenizeSearchExpression,
+  VPS_RULE_SEARCH_UNAVAILABLE_MESSAGE,
 } from "../searchExpression";
+import { searchProblem } from "../searchProblem";
 import { useVpsRuleSearchContext } from "../vpsRuleSearchContext";
 import {
   VPS_RULE_FIELD_DEFINITIONS,
@@ -63,7 +65,13 @@ type SearchExpressionInputProps = {
   placeholder: string;
   showMatchCount?: boolean;
   showVerificationMessage?: boolean;
-  suggestions?: string[];
+  /** A function is asked only while somebody types here. */
+  suggestions?: string[] | (() => string[]);
+  /**
+   * Lists suggestions in the layout instead of over it, for a popover whose
+   * next controls would otherwise be covered while typing.
+   */
+  suggestionsInline?: boolean;
   value: string;
   verification?: "checking" | "invalid" | "neutral" | "valid";
   verificationMessage?: string | null;
@@ -88,6 +96,7 @@ export function SearchExpressionInput({
   showMatchCount = false,
   showVerificationMessage = false,
   suggestions,
+  suggestionsInline = false,
   value,
   verification = "neutral",
   verificationMessage,
@@ -125,12 +134,22 @@ export function SearchExpressionInput({
     focused,
     autocompleteOpen,
   );
-  const visibleParseError =
-    parsed.error && !completingVpsRules ? parsed.error : null;
+  const visibleParseError = completingVpsRules
+    ? null
+    : searchProblem(parsed.error);
   const matchedAgents =
     agents && !visibleParseError && !ruleEvidenceUnavailable
       ? agentsMatchingExpression(agents, value, vpsRuleSearch)
       : [];
+  const offered = useMemo(
+    () =>
+      typeof suggestions === "function"
+        ? focused
+          ? suggestions()
+          : []
+        : (suggestions ?? []),
+    [focused, suggestions],
+  );
   const completion = useMemo(
     () => {
       const supplied = completionProvider?.(value, caretIndex);
@@ -150,7 +169,7 @@ export function SearchExpressionInput({
         value,
         caretIndex,
         agents ?? [],
-        suggestions ?? [],
+        offered,
         vpsNameDisplayMode,
         Boolean(agents),
         vpsRuleSearch.rules,
@@ -161,7 +180,7 @@ export function SearchExpressionInput({
       agents,
       completionProvider,
       caretIndex,
-      suggestions,
+      offered,
       value,
       vpsNameDisplayMode,
       vpsRuleSearch.available,
@@ -182,9 +201,9 @@ export function SearchExpressionInput({
   const matchSummary = visibleParseError
     ? visibleParseError
     : ruleEvidenceUnavailable
-      ? "VPS rule data unavailable"
+      ? VPS_RULE_SEARCH_UNAVAILABLE_MESSAGE
       : completingVpsRules && parsed.error
-        ? "Choose a VPS rule"
+        ? "Choose a value"
         : `${matchedAgents.length}/${agents?.length ?? 0}`;
   const metaText =
     visibleParseError || ruleEvidenceUnavailable
@@ -193,7 +212,7 @@ export function SearchExpressionInput({
   const metaTitle = visibleParseError
     ? visibleParseError
     : ruleEvidenceUnavailable
-      ? "VPS rule data is unavailable or you do not have config:read access"
+      ? `${VPS_RULE_SEARCH_UNAVAILABLE_MESSAGE}. Reading them needs the permission to see configuration.`
       : (metaDescription ?? verificationMessage ?? matchTitle ?? matchSummary);
   const showVisibleMeta = Boolean(
     (!completionProvider && (ruleEvidenceUnavailable ||
@@ -202,9 +221,16 @@ export function SearchExpressionInput({
     (showVerificationMessage && verificationMessage),
   );
   const showMeta = showVisibleMeta || Boolean(verificationMessage);
+  // What is typed in full needs no list, which would only cover the results.
+  const typedInFull =
+    visibleSuggestions.length === 1 &&
+    !visibleSuggestions[0].continueCompletion &&
+    visibleSuggestions[0].value.toLocaleLowerCase() ===
+      completion.fragment.trim().toLocaleLowerCase();
   const autocompleteVisible =
     !disabled &&
-    focused &&
+    !typedInFull &&
+    (suggestionsInline ? value.trim().length > 0 : focused) &&
     autocompleteOpen &&
     visibleSuggestions.length > 0 &&
     (completion.allowEmpty || completion.fragment.trim().length > 0);
@@ -225,7 +251,7 @@ export function SearchExpressionInput({
     if (!focused && !autocompleteOpen) {
       return;
     }
-    function handleDocumentPointerDown(event: PointerEvent) {
+    function handleOutsidePress(event: Event) {
       const container = containerRef.current;
       const menu = menuRef.current;
       if (
@@ -239,17 +265,14 @@ export function SearchExpressionInput({
       setAutocompleteOpen(false);
       setFocused(false);
     }
-    document.addEventListener("pointerdown", handleDocumentPointerDown, true);
-    return () =>
-      document.removeEventListener(
-        "pointerdown",
-        handleDocumentPointerDown,
-        true,
-      );
-  }, [autocompleteOpen, focused]);
+    // Closing an inline list moves what is below it, so wait for the click.
+    const leave = suggestionsInline ? "click" : "pointerdown";
+    document.addEventListener(leave, handleOutsidePress, true);
+    return () => document.removeEventListener(leave, handleOutsidePress, true);
+  }, [autocompleteOpen, focused, suggestionsInline]);
 
   useLayoutEffect(() => {
-    if (!autocompleteVisible) {
+    if (!autocompleteVisible || suggestionsInline) {
       setAutocompleteStyle(null);
       return;
     }
@@ -318,6 +341,7 @@ export function SearchExpressionInput({
     autocompleteVisible,
     completion.filtered.length,
     completion.fragment,
+    suggestionsInline,
     visibleSuggestions.length,
   ]);
 
@@ -511,11 +535,43 @@ export function SearchExpressionInput({
     focusInputAt(nextCaretIndex);
   }
 
-  return (
+  const suggestionList = autocompleteVisible && (
+    <div
+      aria-label={`${ariaLabel} suggestions`}
+      className="searchExpressionAutocomplete"
+      data-inline={suggestionsInline || undefined}
+      data-overlay-part={suggestionsInline ? undefined : ""}
+      id={autocompleteId}
+      ref={menuRef}
+      role="listbox"
+      style={autocompleteStyle ?? undefined}
+    >
+      {visibleSuggestions.map((suggestion, index) => (
+        <button
+          aria-selected={activeSuggestionIndex === index}
+          disabled={suggestion.disabled}
+          id={`${autocompleteId}-option-${index}`}
+          key={`${suggestion.value}:${suggestion.label}`}
+          onClick={() => applySuggestion(suggestion)}
+          onMouseDown={(event) => event.preventDefault()}
+          onMouseMove={() => setActiveSuggestionIndex(index)}
+          role="option"
+          title={suggestion.description}
+          tabIndex={-1}
+          type="button"
+        >
+          <span>{suggestion.label}</span>
+          {suggestion.detail ? <small>{suggestion.detail}</small> : null}
+        </button>
+      ))}
+    </div>
+  );
+
+  const field = (
     <div
       aria-disabled={disabled}
       className={`searchExpressionInput ${className} ${verification} ${multiline ? "multiline" : ""} ${focused ? "editing" : "previewing"} ${
-        hasTokens ? "hasTokens" : "empty"
+        hasTokens ? "hasTokens" : ""
       } ${disabled ? "disabled" : ""}`.trim()}
       ref={containerRef}
       title={tooltipMessage ?? undefined}
@@ -576,7 +632,7 @@ export function SearchExpressionInput({
           onBlur={() =>
             window.setTimeout(() => {
               if (document.activeElement !== editorRef.current) {
-                setAutocompleteOpen(false);
+                if (!suggestionsInline) setAutocompleteOpen(false);
                 setFocused(false);
               }
             }, 120)
@@ -604,42 +660,9 @@ export function SearchExpressionInput({
           value={value}
         />
       </div>
-      {autocompleteVisible && autocompleteStyle
-        ? createPortal(
-            <div
-              aria-label={`${ariaLabel} suggestions`}
-              className="searchExpressionAutocomplete"
-              id={autocompleteId}
-              ref={menuRef}
-              role="listbox"
-              style={autocompleteStyle}
-            >
-              {visibleSuggestions.map((suggestion, index) => (
-                <button
-                  aria-selected={activeSuggestionIndex === index}
-                  disabled={suggestion.disabled}
-                  id={`${autocompleteId}-option-${index}`}
-                  key={`${suggestion.value}:${suggestion.label}`}
-                  onClick={() => applySuggestion(suggestion)}
-                  onMouseDown={(event) => {
-                    event.preventDefault();
-                  }}
-                  onMouseMove={() => setActiveSuggestionIndex(index)}
-                  role="option"
-                  title={suggestion.description}
-                  tabIndex={-1}
-                  type="button"
-                >
-                  <span className="truncateValue">{suggestion.label}</span>
-                  {suggestion.detail ? (
-                    <small>{suggestion.detail}</small>
-                  ) : null}
-                </button>
-              ))}
-            </div>,
-            document.body,
-          )
-        : null}
+      {!suggestionsInline &&
+        autocompleteStyle &&
+        createPortal(suggestionList, document.body)}
       {showVisibleMeta ? (
         <span
           className={
@@ -664,6 +687,12 @@ export function SearchExpressionInput({
           : ""}
       </span>
     </div>
+  );
+  return (
+    <>
+      {field}
+      {suggestionsInline && suggestionList}
+    </>
   );
 }
 
@@ -1026,7 +1055,7 @@ function vpsRulesCategoryOption(): CompletionOption {
       category.value,
       category.label,
       category.detail,
-      "vps rules configured configuration",
+      "vps rules traffic billing quota price renewal product configured",
     ),
     continueCompletion: true,
   };
@@ -1034,8 +1063,8 @@ function vpsRulesCategoryOption(): CompletionOption {
 
 export function vpsRulesCategorySuggestion(): VpsRuleCompletionSuggestion {
   return {
-    detail: "Search directly configured VPS rules",
-    label: "VPS rules…",
+    detail: "Quota, reset day, price, renewal, product",
+    label: "Traffic & billing…",
     value: "vps.rules:",
   };
 }
@@ -1050,8 +1079,8 @@ function buildVpsRuleScopedCompletionOptions(
       {
         ...completionOption(
           scope.fragment,
-          "VPS rule data unavailable",
-          "Requires complete rule evidence and config:read access",
+          VPS_RULE_SEARCH_UNAVAILABLE_MESSAGE,
+          "Needs the permission to see configuration",
           "unavailable config read",
         ),
         disabled: true,
@@ -1066,18 +1095,18 @@ function buildVpsRuleScopedCompletionOptions(
       : [
           ruleCompletionOption(
             "vps.rules:*",
-            "Any configured rule",
-            "At least one directly configured rule",
+            "Any value",
+            "At least one of them is set",
           ),
           ruleCompletionOption(
             "vps.rules:traffic.*",
-            "Any traffic rule",
-            "Configured key wildcard",
+            "Any traffic value",
+            "Quota, reset day or interfaces are set",
           ),
           ruleCompletionOption(
             "vps.rules in [/^traffic\\./]",
-            "Traffic rule key regex",
-            "Case-sensitive regular expression",
+            "Names that match a pattern",
+            "Regular expression, upper and lower case matter",
           ),
         ];
     const keys = VPS_RULE_FIELD_DEFINITIONS.filter(
@@ -1089,7 +1118,7 @@ function buildVpsRuleScopedCompletionOptions(
       ruleCompletionOption(
         `${prefix}${definition.key}`,
         definition.label,
-        `${scope.negated ? "Rule is absent" : "Configured rule"} · ${definition.key}`,
+        `${scope.negated ? "Not set" : "Set"} · ${definition.key}`,
       ),
     );
     const normalizedFragment = key.toLowerCase();
@@ -1103,8 +1132,8 @@ function buildVpsRuleScopedCompletionOptions(
   const base = `${scope.negated ? "!" : ""}vps.rules:${key}`;
   const presence = ruleCompletionOption(
     base,
-    scope.negated ? `${definition.label} is absent` : definition.label,
-    `${scope.negated ? "Rule is absent" : "Configured rule"} · ${key}`,
+    `${definition.label} is ${scope.negated ? "not set" : "set"}`,
+    key,
   );
   if (scope.negated) return [presence];
 
@@ -1122,7 +1151,7 @@ function buildVpsRuleScopedCompletionOptions(
       return ruleCompletionOption(
         `${base} ${selectedOperator} ${quoteSelectorValue(value)}`,
         `${selectedOperator} ${value}`,
-        `${count} VPS${count === 1 ? "" : "s"} · canonical configured value`,
+        `${count} ${count === 1 ? "server" : "servers"}`,
       );
     });
   if (operator) {
@@ -1136,7 +1165,7 @@ function buildVpsRuleScopedCompletionOptions(
             ruleCompletionOption(
               `${base} ${operator} ${quoteSelectorValue(example)}`,
               `${operator} ${example}`,
-              `${definition.label} example`,
+              "Example",
             ),
           ]
         : []),
@@ -1153,7 +1182,7 @@ function buildVpsRuleScopedCompletionOptions(
           ruleCompletionOption(
             `${base} = ${quoteSelectorValue(equalityExample)}`,
             `Equals ${equalityExample}`,
-            `${definition.label} example`,
+            "Example",
           ),
         ]
       : []),
@@ -1162,19 +1191,19 @@ function buildVpsRuleScopedCompletionOptions(
           ruleCompletionOption(
             `${base} >= ${quoteSelectorValue(example)}`,
             `At least ${example}`,
-            `Typed ${definition.label.toLocaleLowerCase()} comparison`,
+            "Example",
           ),
         ]
       : []),
     ruleCompletionOption(
       `${base} = "*"`,
-      "Value wildcard…",
-      "Match the canonical configured value",
+      "Contains…",
+      "* stands for any text",
     ),
     ruleCompletionOption(
       `${base} in [/.*/]`,
-      "Value regex…",
-      "Case-sensitive canonical-value regex",
+      "Matches a pattern…",
+      "Regular expression, upper and lower case matter",
     ),
   ]);
 }

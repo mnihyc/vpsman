@@ -22,9 +22,7 @@ export async function verifyResponseSessionCurrent(response: Response): Promise<
 
 export class ApiUnauthorizedError extends Error {
   constructor() {
-    super(
-      "The operator session is absent or expired. Sign in again before retrying this action.",
-    );
+    super("Your session has ended. Sign in again, then repeat the action.");
     this.name = "ApiUnauthorizedError";
   }
 }
@@ -32,16 +30,18 @@ export class ApiUnauthorizedError extends Error {
 /** Authentication rejected the request before it could execute. */
 export class ApiAuthRecoveredError extends Error {
   constructor() {
-    super("The request was rejected while credentials changed. Your session has recovered; review and retry the action. It was not automatically resubmitted.");
+    super(
+      "Your session was renewed while this was being sent, so it was not carried out. Check it and send it again.",
+    );
     this.name = "ApiAuthRecoveredError";
   }
 }
 
 export class ApiTransportError extends Error {
   constructor(browserDetail: string | null = null, readonly transient = false) {
-    const detail = browserDetail ? ` Browser reported: ${browserDetail}.` : "";
+    const detail = browserDetail ? ` The browser says: ${browserDetail}.` : "";
     super(
-      `The control plane did not return a readable response.${detail} Check API availability, TLS, reverse-proxy routing, and same-origin/CORS configuration before retrying. No success is assumed.`,
+      `No answer from the control plane.${detail} Check your connection and that it is running, then try again. Nothing is assumed to have worked.`,
     );
     this.name = "ApiTransportError";
   }
@@ -140,48 +140,48 @@ export class LatestReadConsumer<T = void> {
   }
 }
 
+/** What to do next, in plain words. The code itself stays on the error. */
 function apiErrorGuidance(status: number, code: string): string {
   if (code === "hostname_resolution_timeout") {
-    return "The control plane DNS lookup exceeded its five-second limit; verify resolver reachability and retry.";
+    return "The control plane could not look up the name within five seconds. Check its DNS server and try again.";
   }
   if (code === "hostname_resolution_failed") {
-    return "The control plane resolver could not complete the lookup; verify the hostname and server DNS configuration before retrying.";
+    return "The control plane could not look up the name. Check the name and its DNS server, then try again.";
   }
   if (code === "hostname_resolution_no_addresses") {
-    return "The hostname returned no usable unicast IPv4 or IPv6 address; correct DNS or enter a literal target IP.";
+    return "The name has no usable IPv4 or IPv6 address. Correct the DNS record or enter an IP address.";
   }
   if (code === "hostname_invalid") {
-    return "Enter a valid DNS hostname, or use the literal target-IP field instead.";
+    return "Enter a valid DNS name, or use an IP address instead.";
   }
   if (code.includes("snapshot_stale") || code.includes("confirmation_stale")) {
-    return "The reviewed state changed; refresh it and review the action again.";
+    return "Something changed since you reviewed this. Refresh and review it again.";
   }
   if (code.includes("confirmation") || code.includes("preview_hash")) {
-    return "Review the current action snapshot before submitting it again.";
+    return "Review the action again before you send it.";
   }
   if (code.includes("capability") || code.includes("unsupported")) {
-    return "The selected VPS does not currently advertise the required capability; inspect its agent status before retrying.";
+    return "This server's agent cannot do that. Check its version and permissions.";
   }
   switch (status) {
     case 400:
-      return "Review the submitted values and correct the invalid field before retrying.";
+      return "Check the values you entered and try again.";
     case 401:
-      return "Sign in again before retrying this action.";
+      return "Sign in again, then repeat the action.";
     case 403:
-      return "The current operator scope or privilege unlock does not permit this action.";
+      return "Your account is not allowed to do this, or the console needs to be unlocked.";
     case 404:
-      return "The target no longer exists or is outside the current operator scope; refresh the page.";
+      return "It no longer exists or you have no access to it. Refresh the page.";
     case 409:
-      return "The requested change conflicts with current state; refresh and review before retrying.";
+      return "It conflicts with the current state. Refresh, check, and try again.";
     case 413:
-      return "Reduce the request or artifact size and retry.";
+      return "It is too large. Reduce the size and try again.";
     case 429:
-      return "Wait for the active limit or cooldown to clear before retrying.";
+      return "Too many requests at the moment. Wait a little and try again.";
     default:
-      if (status >= 500) {
-        return "The server did not complete the action and no success is assumed; inspect API logs and retry.";
-      }
-      return "The action did not complete; refresh current state before retrying.";
+      return status >= 500
+        ? "The control plane could not finish this. Nothing is assumed to have worked; check its log and try again."
+        : "It did not finish. Refresh to see the current state, then try again.";
   }
 }
 
@@ -413,27 +413,6 @@ export async function apiPatch<T = JsonValue>(
   return await apiJsonFromResponse<T>(response, `PATCH ${path}`);
 }
 
-export async function apiPostBinary<T = JsonValue>(
-  path: string,
-  apiToken: AuthSession | null,
-  body: Blob,
-  headers: HeadersInit,
-): Promise<T> {
-  const requestHeaders = new Headers(headers);
-  const response = await authenticatedApiFetch(path, apiToken, {
-    method: "POST",
-    headers: requestHeaders,
-    body,
-  });
-  if (response.status === 401) {
-    throw new ApiUnauthorizedError();
-  }
-  if (!response.ok) {
-    throw await apiErrorFromResponse(response);
-  }
-  return await apiJsonFromResponse<T>(response, `POST ${path}`);
-}
-
 export async function apiGet<T = JsonValue>(
   path: string,
   apiToken: AuthSession | null,
@@ -578,12 +557,10 @@ function browserErrorDetail(error: unknown): string {
 }
 
 function humanizeApiCode(code: string): string {
-  if (!code.trim()) {
-    return "Request failed";
-  }
-  return code
-    .replace(/_/g, " ")
-    .replace(/\bapi\b/i, "API")
-    .replace(/\bhttp\b/i, "HTTP")
-    .replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
+  const words = code.trim().replace(/_/g, " ");
+  if (!words) return "Request failed";
+  return (words[0].toUpperCase() + words.slice(1))
+    .replace(/\b(api|cpu|dns|http|ip|ospf|totp|url|vps)\b/gi, (word) =>
+      word.toUpperCase(),
+    );
 }

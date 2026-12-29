@@ -1,0 +1,464 @@
+import { Check, X } from "lucide-react";
+import { useMemo, useState, type ReactNode } from "react";
+import { alertState, presentFleetAlert } from "../../alertPresentation";
+import {
+  ConsoleDataGrid,
+  type ConsoleDataGridColumn,
+} from "../../components/ConsoleDataGrid";
+import { useConsole } from "../../console/ConsoleContext";
+import {
+  RouteButton,
+  useNavigation,
+  useServers,
+} from "../../console/navigation";
+import type { FleetAlertRecord } from "../../types";
+import { Button, Segmented, Select } from "../../ui/controls";
+import { Empty, Notice } from "../../ui/display";
+import { PageSummary } from "../../ui/page";
+import {
+  alertColumn,
+  categoryColumn,
+  noteColumn,
+  ruleColumn,
+  serverColumn,
+  severityColumn,
+  startedColumn,
+  stateColumn,
+} from "./alertColumns";
+import {
+  ALERT_VIEWS,
+  alertsInView,
+  byImportance,
+  countAlertViews,
+  matchesNarrow,
+  narrowFromTab,
+  type AlertView,
+} from "./alertList";
+import { AlertFilterButton } from "./AlertFilterButton";
+import { AlertSheet } from "./AlertSheet";
+import {
+  alertGrouping,
+  GROUP_OPTIONS,
+  useGrouping,
+  type AlertGrouping,
+} from "./grouping";
+import { useCurrentAlerts } from "./useCurrentAlerts";
+import { alertCount, alertGridActions, useAlertActions } from "./useAlertActions";
+import { useListState } from "./useListState";
+import { useOlderAlertSearch } from "./useOlderAlerts";
+
+const HIDDEN_AT_FIRST = { category: false, rule: false };
+
+/** Everything that is wrong right now, what needs a person first. */
+export function CurrentAlertsPage() {
+  const { dashboard, scope } = useConsole();
+  const { go, href, route, setTab } = useNavigation();
+  const { name } = useServers();
+  const all = useCurrentAlerts();
+  const [severity, setSeverity] = useListState("alerts:severity", "");
+  const [category, setCategory] = useListState("alerts:category", "");
+  const [grouping, setGrouping] = useGrouping("current");
+  const [selected, setSelected] = useState<string[]>([]);
+  const actions = useAlertActions(all, () => setSelected([]));
+  // Alerts of one rule or server: the address names it, the view stays here.
+  const narrow = useMemo(() => narrowFromTab(route.tab), [route.tab]);
+  const [narrowView, setNarrowView] = useListState<AlertView>(
+    "alerts:narrow-view",
+    "all",
+  );
+  const view = narrow ? narrowView : viewFromTab(route.tab);
+  const narrowName =
+    narrow &&
+    (narrow.kind === "server"
+      ? name(narrow.id)
+      : (dashboard.fleetAlertPolicies.find(({ id }) => id === narrow.id)?.name ??
+        "a deleted rule"));
+
+  const inScope = useMemo(() => {
+    if (!scope.active) return all;
+    const servers = new Set(scope.agents.map((agent) => agent.id));
+    return all.filter(
+      (alert) => alert.client_id !== null && servers.has(alert.client_id),
+    );
+  }, [all, scope.active, scope.agents]);
+  const filtered = useMemo(
+    () =>
+      inScope.filter(
+        (alert) =>
+          (!severity || alert.severity === severity) &&
+          (!category || alert.category === category) &&
+          (!narrow || matchesNarrow(alert, narrow)),
+      ),
+    [category, inScope, narrow, severity],
+  );
+  const counts = useMemo(() => countAlertViews(filtered), [filtered]);
+  const rows = useMemo(
+    () => alertsInView(filtered, view).sort(byImportance),
+    [filtered, view],
+  );
+  const groupBy = useMemo(() => alertGrouping(grouping, rows, name), [grouping, name, rows]);
+
+  const { allowed, busy, change } = actions;
+  const columns = useMemo<ConsoleDataGridColumn<FleetAlertRecord>[]>(
+    () => [
+      alertColumn,
+      severityColumn,
+      serverColumn(name),
+      noteColumn,
+      stateColumn((alert) =>
+        allowed ? (
+          <Button
+            disabled={busy}
+            onClick={(event) => {
+              event.stopPropagation();
+              change("acknowledge", [alert]);
+            }}
+            className="alertQuickAction"
+            icon={Check}
+            size="sm"
+            variant="quiet"
+          >
+            Acknowledge
+          </Button>
+        ) : (
+          <span className="muted">Open</span>
+        ),
+      ),
+      startedColumn,
+      categoryColumn,
+      ruleColumn,
+    ],
+    [allowed, busy, change, name],
+  );
+  const older = useOlderAlertSearch(columns);
+  const gridActions = alertGridActions(actions);
+
+  const capped = dashboard.fleetAlertsTruncated;
+  const hasOlder = dashboard.fleetAlertEventReviewHasMore;
+  const unreadable = inScope.filter(
+    (alert) => alertState(alert).key === "unreadable",
+  ).length;
+  const outOfScope = all.length - inScope.length;
+  const withoutServer = scope.active
+    ? all.filter(
+        (alert) => alert.client_id === null && presentFleetAlert(alert).actionable,
+      ).length
+    : 0;
+  const attention = countAlertViews(inScope).attention;
+  const critical = alertsInView(inScope, "attention").filter(
+    (alert) => alert.severity === "critical",
+  ).length;
+  const known = dashboard.fleetAlertsEvidenceAvailable;
+  const narrowed = Boolean(severity || category || narrow);
+  // A cut-off list without such an alert does not prove that there is none.
+  const counted = known && (attention > 0 || !capped);
+
+  return (
+    <>
+      {counted && (
+        <PageSummary>
+          {attention === 0
+            ? "Nothing needs attention"
+            : `${attention}${capped ? "+" : ""} ${attention === 1 ? "needs" : "need"} attention${critical > 0 ? `, ${critical} critical` : ""}`}
+        </PageSummary>
+      )}
+      <Notices
+        failure={actions.failure}
+        unreadable={view === "all" ? 0 : unreadable}
+        withoutServer={withoutServer}
+      />
+      <ConsoleDataGrid
+        actions={gridActions}
+        columns={columns}
+        defaultColumnVisibility={HIDDEN_AT_FIRST}
+        empty={
+          <NothingHere
+            narrowed={narrowed || outOfScope > 0}
+            onShowAll={() => {
+              setSeverity("");
+              setCategory("");
+              setTab("all");
+            }}
+            view={view}
+          />
+        }
+        fill
+        getRowId={(alert) => alert.id}
+        groupBy={groupBy}
+        itemLabel="alerts"
+        loading={!known && !dashboard.apiError}
+        onOpenRow={(alert) => go("Fleet", "alerts", { item: alert.id, tab: route.tab })}
+        onSearchStateChange={older.onSearchStateChange}
+        onSelectedIdsChange={setSelected}
+        pageResetKey={`${route.tab}:${view}:${severity}:${category}`}
+        rowActions={[
+          ...gridActions,
+          {
+            hidden: ([alert]) => !alert.client_id,
+            label: "Open server",
+            onSelect: ([alert]) =>
+              alert.client_id &&
+              go("Fleet", "instance_detail", { item: alert.client_id }),
+            separatorBefore: true,
+          },
+        ]}
+        rowHref={(alert) => href("Fleet", "alerts", { item: alert.id, tab: route.tab })}
+        rows={rows}
+        rowsTruncated={capped || hasOlder || older.searching}
+        selectedIds={selected}
+        storageKey="vpsman.grid.alerts.current"
+        title="Current alerts"
+        toolbarActions={
+          <>
+            <Segmented
+              label="Show"
+              onChange={(next) => {
+                setSelected([]);
+                if (narrow) setNarrowView(next);
+                else setTab(next === "attention" ? null : next, { replace: true });
+              }}
+              options={ALERT_VIEWS.map((option) => ({
+                ...option,
+                // A zero is a claim, so there is none before the alerts are here.
+                count: known ? counts[option.value] : undefined,
+              }))}
+              value={view}
+            />
+            {narrow && (
+              <Button
+                aria-label={`Only ${narrowName}. Show all alerts`}
+                className="alertNarrow"
+                iconRight={X}
+                onClick={() => setTab("all")}
+                pressed
+              >
+                Only {narrowName}
+              </Button>
+            )}
+            <AlertFilterButton
+              category={category}
+              onCategoryChange={setCategory}
+              onSeverityChange={setSeverity}
+              severity={severity}
+            />
+            <Select
+              aria-label="Group by"
+              onChange={(event) => setGrouping(event.target.value as AlertGrouping)}
+              options={GROUP_OPTIONS}
+              value={grouping}
+            />
+            {hasOlder && !older.query && (
+              <Button
+                busy={dashboard.fleetAlertEventReviewLoading}
+                onClick={() => void dashboard.loadOlderFleetAlertEvents()}
+                variant="quiet"
+              >
+                Load older
+              </Button>
+            )}
+          </>
+        }
+        truncatedStatus={
+          older.searching
+            ? `Searching older alerts, ${older.scanned.toLocaleString("en")} checked`
+            : capped && rows.length > 0
+              ? "The 200 most important"
+              : alertCount(rows.length)
+        }
+      />
+      <AlertSheet
+        id={route.item}
+        onClose={() => go("Fleet", "alerts", { tab: route.tab })}
+      />
+      {actions.dialogs}
+    </>
+  );
+}
+
+function viewFromTab(tab: string | null): AlertView {
+  return ALERT_VIEWS.some((option) => option.value === tab)
+    ? (tab as AlertView)
+    : "attention";
+}
+
+/** Only what makes the list incomplete, or needs a decision. */
+function Notices({
+  failure,
+  unreadable,
+  withoutServer,
+}: {
+  failure: ReactNode;
+  unreadable: number;
+  withoutServer: number;
+}) {
+  const { dashboard, scope } = useConsole();
+  const { setTab } = useNavigation();
+  const {
+    apiError,
+    fleetAlertEventReviewError,
+    fleetAlertEventReviewLimitNotice,
+    fleetAlertEventReviewLoading,
+    fleetAlertsEvidenceAvailable,
+  } = dashboard;
+  const notices = [
+    failure,
+    !fleetAlertsEvidenceAvailable && apiError && (
+      <Notice
+        action={
+          <Button onClick={() => void dashboard.loadFleet(true)} size="sm">
+            Try again
+          </Button>
+        }
+        key="ongoing"
+        title="Ongoing alerts could not be loaded"
+        tone="bad"
+      >
+        They are missing from this list. {apiError}
+      </Notice>
+    ),
+    fleetAlertEventReviewError && (
+      <Notice
+        action={
+          <Button
+            busy={fleetAlertEventReviewLoading}
+            onClick={() => void dashboard.syncFleetAlertEvents()}
+            size="sm"
+          >
+            Try again
+          </Button>
+        }
+        key="one-time"
+        title="One-time alerts could not be checked"
+        tone="bad"
+      >
+        Failed jobs and backups are hidden until they can be.{" "}
+        {fleetAlertEventReviewError}
+      </Notice>
+    ),
+    fleetAlertEventReviewLimitNotice && (
+      <Notice key="limit" tone="info">
+        {fleetAlertEventReviewLimitNotice}
+      </Notice>
+    ),
+    unreadable > 0 && (
+      <Notice
+        action={
+          <Button onClick={() => setTab("all")} size="sm">
+            Show
+          </Button>
+        }
+        key="unreadable"
+        tone="warn"
+      >
+        {alertCount(unreadable)} cannot be read, so{" "}
+        {unreadable === 1 ? "it is" : "they are"} only listed under All.
+      </Notice>
+    ),
+    withoutServer > 0 && (
+      <Notice
+        action={
+          <Button onClick={scope.clearFleetView} size="sm">
+            Show all servers
+          </Button>
+        }
+        key="scope"
+        tone="info"
+      >
+        {alertCount(withoutServer)} without a server{" "}
+        {withoutServer === 1 ? "is" : "are"} hidden while you look at some
+        servers only.
+      </Notice>
+    ),
+  ].filter(Boolean);
+  return notices.length > 0 ? (
+    <div className="pageNotice alertNotices">{notices}</div>
+  ) : null;
+}
+
+function NothingHere({
+  narrowed,
+  onShowAll,
+  view,
+}: {
+  narrowed: boolean;
+  onShowAll: () => void;
+  view: AlertView;
+}) {
+  const { agents, dashboard } = useConsole();
+  const {
+    fleetAlertPolicies,
+    fleetAlertsEvidenceAvailable,
+    fleetAlertsTruncated,
+    webhookRules,
+  } = dashboard;
+  if (!fleetAlertsEvidenceAvailable) {
+    return <Empty title="Alerts are not available right now" />;
+  }
+  if (view === "all" && !narrowed && !fleetAlertsTruncated) {
+    return (
+      <Empty
+        actions={
+          <RouteButton subpage="alert_history" view="Fleet">
+            Open history
+          </RouteButton>
+        }
+        title="No alerts right now"
+      />
+    );
+  }
+  const showAll = (view !== "attention" || narrowed) && (
+    <Button onClick={onShowAll}>Show all alerts</Button>
+  );
+  if (fleetAlertsTruncated) {
+    return (
+      <Empty actions={showAll} title="None among the loaded alerts">
+        There are more alerts than can be listed at once, so some may be missing
+        here.
+      </Empty>
+    );
+  }
+  if (showAll) return <Empty actions={showAll} title={EMPTY_TITLES[view]} />;
+  const checks = fleetAlertPolicies
+    .filter((rule) => rule.enabled)
+    .reduce((sum, rule) => sum + rule.enabled_rule_count, 0);
+  if (checks === 0) {
+    return (
+      <Empty
+        actions={
+          <RouteButton subpage="alerts" variant="primary" view="Observability">
+            Open rules
+          </RouteButton>
+        }
+        title="No rule is on"
+      >
+        Nothing is being watched, so no alert can be raised.
+      </Empty>
+    );
+  }
+  const told = webhookRules.some((webhook) => webhook.enabled);
+  return (
+    <Empty
+      actions={
+        !told && (
+          <RouteButton subpage="webhooks" tab="new" view="Observability">
+            Add webhook
+          </RouteButton>
+        )
+      }
+      title="Nothing needs attention"
+    >
+      {checks} {checks === 1 ? "check watches" : "checks watch"} {agents.length}{" "}
+      {agents.length === 1 ? "server" : "servers"}.
+      {!told &&
+        " Nobody is told when that changes. Add a webhook to get messages."}
+    </Empty>
+  );
+}
+
+const EMPTY_TITLES: Record<AlertView, string> = {
+  acknowledged: "No acknowledged alerts",
+  all: "No alerts",
+  attention: "Nothing needs attention here",
+  muted: "No muted alerts",
+  no_data: "No alerts without data",
+};

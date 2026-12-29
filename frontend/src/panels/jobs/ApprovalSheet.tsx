@@ -1,0 +1,245 @@
+import { useState } from "react";
+import { ServerNames } from "../../components/ServerPicker";
+import { useConsole } from "../../console/ConsoleContext";
+import { useNavigation, useServers } from "../../console/navigation";
+import { errorText } from "../../errorText";
+import { useOneAtATime } from "../../hooks/useOneAtATime";
+import {
+  approvalStatusLook,
+  durationText,
+  jobTypeLabel,
+  sentence,
+} from "../../jobLabels";
+import { storedOperation } from "../../operationText";
+import { serverCount } from "../../runTargets";
+import type { JobApprovalRecord } from "../../types";
+import { Button, Field, TextArea } from "../../ui/controls";
+import {
+  CodeBlock,
+  CopyValue,
+  Facts,
+  Notice,
+  Status,
+  Time,
+  toast,
+} from "../../ui/display";
+import { Sheet } from "../../ui/overlays";
+import { SubmittedRequest } from "./SubmittedRequest";
+
+const NOTE_MAX_LENGTH = 1024;
+
+/** One request for approval: what it would do, and the decision about it. */
+export function ApprovalSheet({
+  approval,
+  onClose,
+}: {
+  approval: JobApprovalRecord;
+  onClose: () => void;
+}) {
+  const { dashboard, permissions } = useConsole();
+  const { openJob } = useNavigation();
+  const once = useOneAtATime();
+  const [note, setNote] = useState("");
+  const [noteMissing, setNoteMissing] = useState(false);
+  const [deciding, setDeciding] = useState<"approve" | "reject" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const pending = approval.status === "pending";
+  const look = approvalStatusLook(approval.status);
+
+  async function decide(decision: "approve" | "reject") {
+    const reason = note.trim() || null;
+    if (decision === "reject" && !reason) {
+      setNoteMissing(true);
+      return;
+    }
+    setDeciding(decision);
+    setError(null);
+    try {
+      const { job } =
+        decision === "approve"
+          ? await dashboard.approveJobApproval(approval.id, {
+              confirmed: true,
+              reason,
+            })
+          : await dashboard.rejectJobApproval(approval.id, {
+              confirmed: true,
+              reason,
+            });
+      toast({
+        title: decision === "approve" ? "Approved" : "Rejected",
+        tone: "info",
+      });
+      onClose();
+      if (job) openJob(job.job_id);
+    } catch (failure) {
+      setError(errorText(failure));
+      setDeciding(null);
+    }
+  }
+
+  return (
+    <Sheet
+      closeDisabled={deciding !== null}
+      footer={
+        pending &&
+        permissions.runJobs && (
+          <>
+            <Button
+              busy={deciding === "reject"}
+              disabled={deciding !== null}
+              onClick={() => void once(() => decide("reject"))}
+            >
+              Reject
+            </Button>
+            <Button
+              busy={deciding === "approve"}
+              disabled={deciding !== null}
+              onClick={() => void once(() => decide("approve"))}
+              variant={approval.destructive ? "danger" : "primary"}
+            >
+              Approve and run
+            </Button>
+          </>
+        )
+      }
+      keepOnOutsideClick={note.trim() !== ""}
+      onClose={onClose}
+      open
+      size="lg"
+      title={jobTypeLabel(approval.command_type)}
+    >
+      <div className="approval">
+        <Facts
+          items={[
+            {
+              label: "Status",
+              value: <Status tone={look.tone}>{look.label}</Status>,
+            },
+            { label: "Servers", value: <ApprovalServers approval={approval} /> },
+            {
+              label: "Asked by",
+              value: `${approval.requester_username} (${approval.requester_role})`,
+            },
+            { label: "Asked", value: <Time value={approval.requested_at} /> },
+            { label: "Why", value: approval.request_reason ?? "No reason given" },
+            { label: "Risk", value: sentence(approval.risk) },
+            {
+              label: "Time limit",
+              value: durationText(approval.max_timeout_secs),
+            },
+            !pending && {
+              label: look.label,
+              value: (
+                <>
+                  <Time value={approval.decided_at} /> by{" "}
+                  {approval.decision_username ?? "an operator"}
+                </>
+              ),
+            },
+            !pending &&
+              approval.decision_reason !== null && {
+                label: "Note",
+                value: approval.decision_reason,
+              },
+            approval.status === "approved" && {
+              label: "Job",
+              value: (
+                <Button onClick={() => openJob(approval.job_id)} variant="link">
+                  Open the job
+                </Button>
+              ),
+            },
+          ]}
+        />
+        <SubmittedRequest
+          load={async () =>
+            storedOperation(
+              (await dashboard.loadJobApprovalRequest(approval.id)).operation,
+            )
+          }
+        >
+          <Facts
+            items={[
+              {
+                label: "Servers chosen by",
+                value: approval.selector_expression ? (
+                  <CodeBlock copyLabel={null} wrap>
+                    {approval.selector_expression}
+                  </CodeBlock>
+                ) : (
+                  "A fixed list"
+                ),
+              },
+              {
+                label: "Job ID",
+                value: <CopyValue label="job ID" value={approval.job_id} />,
+              },
+              {
+                label: "Approval ID",
+                value: <CopyValue label="approval ID" value={approval.id} />,
+              },
+              {
+                label: "Request hash",
+                value: (
+                  <CopyValue
+                    label="request hash"
+                    value={approval.payload_hash}
+                  />
+                ),
+              },
+              {
+                label: "Fingerprint",
+                value: (
+                  <CopyValue
+                    label="fingerprint"
+                    value={approval.request_fingerprint}
+                  />
+                ),
+              },
+            ]}
+          />
+        </SubmittedRequest>
+        {pending && permissions.runJobs && (
+          <Field
+            error={noteMissing ? "Say why it is rejected" : undefined}
+            hint="Needed to reject. It is kept with the decision."
+            label="Note"
+          >
+            <TextArea
+              disabled={deciding !== null}
+              maxLength={NOTE_MAX_LENGTH}
+              onChange={(event) => {
+                setNote(event.target.value);
+                setNoteMissing(false);
+              }}
+              rows={3}
+              value={note}
+            />
+          </Field>
+        )}
+        {error && (
+          <Notice tone="bad" title="The decision was not recorded">
+            {error}
+          </Notice>
+        )}
+      </div>
+    </Sheet>
+  );
+}
+
+/** The exact servers the approval is for, those that are gone included. */
+function ApprovalServers({ approval }: { approval: JobApprovalRecord }) {
+  const { byId, name } = useServers();
+  const ids = approval.target_client_ids;
+  if (ids.length <= 3) return <>{ids.map(name).join(", ")}</>;
+  const gone = ids.filter((id) => !byId.has(id));
+  return (
+    <>
+      <ServerNames servers={ids.flatMap((id) => byId.get(id) ?? [])}>
+        {serverCount(ids.length)}
+      </ServerNames>
+      {gone.length > 0 &&
+        `, ${gone.length} of them no longer in the inventory: ${gone.join(", ")}`}
+    </>
+  );
+}

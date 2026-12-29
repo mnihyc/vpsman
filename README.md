@@ -14,7 +14,7 @@ one operator surface for fleet inventory, reviewed job dispatch, terminal
 sessions, file transfer, backups, restores, runtime config, network topology,
 agent updates, access control, and audit evidence.
 
-![vpsman Home overview with live fleet posture and operations](docs/assets/vps-overview.png)
+![vpsman Home: the state of every server, what needs attention, recent jobs, load and traffic](docs/assets/vps-overview.png)
 
 ## Contents
 
@@ -50,13 +50,13 @@ UIs. `vpsman` targets a different operating model:
 
 | Area             | What it covers                                                                                                                                                                                                                                                                                             |
 | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Fleet operations | Inventory, tags, groups, target preview, summaries, alerts, and per-VPS detail panels.                                                                                                                                                                                                                     |
+| Fleet operations | Every server in one list with its problems first, tags with a shared order, saved filters, bulk changes over an exact list of servers, and one page per server.                                                                                                                                            |
 | Remote work      | Reviewed shell/script jobs, interactive terminal sessions, file browser, file transfer, host and managed processes, native services, read-only storage inventory, and schedules.                                                                                                                           |
 | Host maintenance | Explicit APT/DNF/YUM/Pacman update plans, stale-plan rejection, per-VPS apply evidence, and durable canary/batch job rollouts.                                                                                                                                                                             |
 | Backups          | Bounded recursive configuration snapshots, chunked artifacts, restore plans, rollback, migration links, and object-store retention.                                                                                                                                                                        |
 | Runtime config   | Immutable system presets, reusable custom presets, a typed per-VPS desired-config tree with explicit inherit/reset controls, reviewed bulk incremental patches, and visible runtime sync state.                                                                                                            |
 | Network          | Explicit NAT-safe tunnel plans, per-VPS owned nftables port forwarding, exact endpoint evidence, topology, bounded network tests, and optional daemon-neutral routing-cost adapters.                                                                                                                       |
-| Observability    | Clickable Home posture, an all-VPS visual grid with Comfortable and Compact densities, canonical per-VPS resource/network/Ping history, reusable Ping targets, managed read-only shared views, explicit freshness and coverage, alert policies, event webhooks, and bounded automatic telemetry retention. |
+| Observability    | Home with what needs attention, every server as a table or cards, charts that compare servers and tunnels, one history per server for resources, network, traffic, and Ping, reusable Ping targets, public read-only pages that expire, alert rules, webhooks, and bounded automatic telemetry retention.  |
 | Access and audit | Operator roles/scopes, searchable and revocable bearer sessions, QR-assisted TOTP enrollment, direct gateway identities, key rotation/revocation, audit logs, and evidence views.                                                                                                                          |
 | Releases         | Authoritative `version.json` metadata, GitHub release assets, compose updater, agent update jobs, and rollback-friendly deployment layout.                                                                                                                                                                 |
 
@@ -133,7 +133,7 @@ password for browser and CLI privilege unlock. Its persistent deployment copy
 is `./config/secrets/operator-privilege.env`.
 
 Open `http://127.0.0.1:5173` after first start. When no operator exists, the
-console shows **Create first operator** and creates the initial admin session
+console shows **Create the first admin account** and signs that person in
 directly in the browser. After any operator exists, the same page becomes the
 normal **Sign in** screen.
 
@@ -211,25 +211,26 @@ npm run dev -- --port 5173
 ```
 
 Open `http://127.0.0.1:5173`. The console asks the API whether an operator
-already exists, then shows either **Create first operator** for first start or
-**Sign in** for normal access. Follow the tutorials to register agents and
-dispatch work. Stop the disposable database afterward with
+already exists, then shows either **Create the first admin account** for first
+start or **Sign in** for normal access. Follow the tutorials to register agents
+and dispatch work. Stop the disposable database afterward with
 `docker stop vpsman-quickstart-postgres`.
 
 ## Add a VPS Agent
 
-The recommended path is the Access > VPS identities workflow in the web
-console:
+The recommended path is the web console, signed in as an admin:
 
-1. As an admin, save the reusable gateway public key, prioritized endpoints,
-   and install mode under **Access > Gateway sessions**.
-2. Open **Access > VPS identities**.
-3. Choose **Register VPS**.
-4. Keep the next numbered VPS ID (`v-1`, `v-2`, …) or edit it for an existing imported ID.
-5. Generate a unique Noise keypair for this VPS.
-6. Review and register the public identity.
-7. Review the saved gateway install defaults.
-8. Copy the generated one-line installer to the VPS.
+1. Choose **Add server** on **Servers** or under **Settings > Server keys**.
+2. Enter a name and tags if you like. The next free server ID (`v-1`, `v-2`, …)
+   is filled in; **Server ID and key** changes it, or takes a public key of your
+   own.
+3. Choose **Add server** and unlock if asked. The browser makes a unique key for
+   this server; only its public half is sent.
+4. The first time, enter the gateway public key and addresses, and choose **Save
+   for the next servers**.
+5. Choose how to install the agent, then **Copy command** and run it on the
+   server. It contains the private key and is shown only once.
+6. The sheet says when the server has connected.
 
 The generated command downloads the stable repository installer. That
 bootstrap reads authoritative `version.json` metadata and installs the
@@ -285,15 +286,15 @@ ordinary tags. Resolver-only selectors such as `id:<client_id>` and
 
 Jobs and schedules execute fixed, reviewed target snapshots. Selector text is
 kept as audit context, but the submitted API payload contains the concrete VPS
-IDs that were reviewed. **System > Maintenance > Stale selectors** consolidates
-deliberate target refresh for mutable Schedule and Ping snapshots. Active
-shared-view definitions are mutable only through reviewed **Edit** or their
-saved-selector-only **Update targets** shortcut. Edit can change the name,
-selector, exact frozen targets, and visible-data scope; every revision retains
-immutable approval and audit evidence.
+IDs that were reviewed. **Settings > Maintenance > Saved server lists**
+consolidates deliberate target refresh for mutable snapshots. An active shared
+page changes only through a reviewed **Edit** or through **Update servers**,
+which resolves its saved selector again. Edit can change the name, selector,
+exact frozen targets, and visible-data scope; every revision retains immutable
+approval and audit evidence.
 
-Schedules have two explicit trigger modes. **Time · cron** retains the reviewed
-recurring workflow. **Alert event** listens only to policy-confirmed
+Schedules have two explicit triggers. **At set times** runs the reviewed work
+on a recurring cron schedule. **When an alert changes** listens only to policy-confirmed
 `alert.triggered` and `alert.resolved` edges, then renders a strict argv template
 and dispatches the same fixed target snapshot. It never reacts directly to a
 raw status, job, or telemetry event, so policy Sustained/Count confirmation and
@@ -303,35 +304,34 @@ Read more in [docs/target-selectors.md](docs/target-selectors.md).
 
 ### Expected-offline suspension
 
-Fleet inventory can mark any `never`, `disconnected`, `offline`, or `stale`
-VPS as **Suspended** from the row action beside agent Stop/Restart. Suspension
-keeps the VPS and all retained history in Fleet, but removes it from monitoring
-and Network Metrics, suppresses warnings and client-scoped alert delivery, and
-neutral-skips new/unstarted work as `target_suspended`. Manual unsuspend
-restores its saved prior state; an authenticated online event also clears
-suspension. See [Operator access scopes](docs/operator-access-scopes.md) for the
-exact API, authorization, and alert boundary.
+A server that is offline, not responding, or has never connected can be marked
+**Suspended**: choose **Suspend…** in its menu under **Servers** or on its own
+page, with a reason if you like. It stays in the list with its whole history,
+but nothing is measured or raised for it, alerts about it are not delivered, and
+new or unstarted work leaves it out as `target_suspended`. **Lift suspension…**
+restores the state it had before; the suspension also ends by itself as soon as
+the server connects. See [Operator access scopes](docs/operator-access-scopes.md)
+for the exact API, authorization, and alert boundary.
 
-### Monitoring and shared views
+### Monitoring and shared pages
 
-**Fleet > Monitor** is the primary fleet overview and defaults to every matching
-VPS. Comfortable cards retain identity context and fuller histories; Compact
-cards use a materially denser metric hierarchy. Both show exact values alongside
-visual CPU, RAM, aggregate disk, load, network, configured traffic, and primary
-Ping evidence. When explicitly shared and available, the same compact surfaces
-also present billing-cycle, uptime, connection-count, swap, and normalized
-system-information evidence. Shared-but-unavailable current facts remain
-visible as `-`, while data groups outside the share's current reviewed scope remain
-absent. Selecting a card opens the canonical VPS detail with shared
-**15m**, **1h**, **8h**, **1d**, **7d**, **30d**, **90d**, **180d**, **1y**,
-**All**, and **Custom** ranges. 15m is the rolling realtime view.
+**Servers** shows every server as a table or as cards (**View**). Compact cards
+hold CPU, memory, disk, load, network speed, traffic and the primary Ping target;
+Detailed cards add short histories, connections, uptime, price and renewal.
+What is not known is shown as `–`, never as zero. A click opens the server; its
+**Metrics** tab has the charts for **15m**, **1h**, **8h**, **1d**, **7d**,
+**30d**, **90d**, **180d**, **1y**, **All** and any custom range.
 
-Private and shared VPS cards can sort by Traffic raw volume or quota ratio,
-Realtime speed, Connections, CPU utilization, and RAM, Disk, or Load in raw or
-ratio form. A metric sort compares only that selected value, highest first,
-then places missing values last and breaks ties by VPS name. Stale or warning
-state and unlimited traffic receive no implicit metric-sort rank; **Warnings
-first** remains the explicit status-aware choice.
+**Monitoring > Servers** compares servers in one chart, ranked by the value now
+or by the peak of the range: CPU, load, memory, disk, network speed, traffic and
+more. Speed and traffic can also be added up over all servers. Tick servers to
+compare just those, and keep a metric, range, order and choice of servers under
+**Views**. **Monitoring > Tunnels** does the same for latency, packet loss and
+speed of tunnels.
+
+A sort by a metric compares only that value, highest first, puts servers
+without it last and breaks ties by name. **Needs attention first** is the order
+that looks at the state.
 
 Accepted high-resolution samples default to 1 day. Authoritative resource,
 network, Ping, and reset-safe traffic history is promoted through UTC-aligned
@@ -339,28 +339,29 @@ age tiers. System metrics write only one-minute source buckets; closed buckets
 are promoted through the same age tiers, and terminal daily history is retained
 through 3,650 days. Charts never fabricate fine points.
 
-**Observability > Ping targets** manages reusable ICMP/TCP definitions, frozen
-VPS assignments, and an explicit primary target for each card.
-**Observability > Alerts** owns every alert through typed state, metric, or
-occurrence evidence. Each rule has a Trigger condition, an optional Trigger
-meta condition (Immediate by default), an optional Resolve condition, and a
-Resolve meta condition. Conditions recover automatically; occurrences expire
-automatically after their configured elapsed window and may be resolved early.
-Alert lifecycle automation emits only the generic `alert.triggered` and
-`alert.resolved` edges; either edge can reach webhooks and Alert-event
-schedules. Webhooks may also independently consume their documented raw event
-contexts.
-**Observability > Shared views** creates expiring public read-only projections,
-then retains the lifecycle needed to edit an active definition, update frozen
-targets from its saved selector, copy the URL, extend the link, or revoke it. A
-reviewed **Edit** can change the name, selector, frozen VPSs, and visible-data
-scope while preserving the bearer URL, visitor history, and unchanged VPS
-keys. **Extend** remains the only action that changes expiry. Public projections use
-persisted random share-specific VPS keys and never expose internal VPS IDs or
-network-address fields, raw host files, internal configuration, actions, jobs, terminals,
-files, backups, audit data, or operator identity. Operator-entered public labels
-remain verbatim. Visitor bootstrap/data reads live only below
-`/api/v1/public/monitoring-shares`; share management remains authenticated.
+**Monitoring > Ping targets** manages reusable ICMP/TCP checks, the fixed list
+of servers that run each one, the one target a server shows on its card, and one
+order and color for all charts.
+**Alerts** shows what is wrong now, what was wrong before (**History**), what is
+watched (**Rules**), and who is told (**Notifications**). A rule names the
+servers and one or more checks: what to watch, for how long or how often it must
+be true, and when the alert ends. Ongoing problems end by themselves; one-time
+problems, such as a failed job, end after a set time or when someone closes them
+with a reason. Each alert emits one `alert.triggered` and one `alert.resolved`
+event. Webhooks and schedules can react to both; webhooks also to job, server,
+schedule, and timer events. **Manual sends** go out only when someone presses
+**Send now**.
+**Monitoring > Shared pages** creates public read-only pages that expire. **New
+shared page** asks for the servers, what visitors see and how long the link
+works. Later a page can be edited, brought up to date with **Update servers**,
+extended or revoked, and its link copied again. **Edit** changes the name, the
+servers and what visitors see; it keeps the link, the visitor history and the
+keys of unchanged servers. Only **Extend** changes the expiry. Public pages use
+persisted random keys instead of server IDs and never expose network addresses,
+raw host files, internal configuration, actions, jobs, terminals, files, backups,
+audit data, or operator identity. Names entered by operators appear as they are.
+Visitor reads live only below `/api/v1/public/monitoring-shares`; managing
+shared pages remains authenticated.
 
 See [Telemetry metric definitions](docs/telemetry-metrics.md) for aggregation,
 retention, gaps, and source semantics.

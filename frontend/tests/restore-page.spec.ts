@@ -1,0 +1,455 @@
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import {
+  fillUnlockDialog,
+  waitForConsoleShell,
+  waitForPageReady,
+} from "./support/consoleNavigation";
+import { fleetOf } from "./support/jobFixtures";
+import { pageProblems } from "./support/pageChecks";
+import {
+  answeredBodies,
+  answerWith,
+  type SubmittedJob,
+} from "./support/runHelpers";
+import {
+  BACKUP_ID,
+  installRestoreMock,
+  savedBackup,
+  savedFile,
+} from "./support/restoreMock";
+
+const SOURCE = "agent-sfo-01";
+const OTHER = "agent-fra-02";
+const folderOn = (serverId: string) =>
+  `/var/lib/vpsman/restores/${BACKUP_ID}/${serverId}`;
+/** The file travels in parts, and each of them is a job. */
+const COPYING = { timeout: 20_000 };
+
+// Every step waits for a job, so the whole way takes its time.
+test.describe.configure({ timeout: 90_000 });
+
+test("copies a backup, tests it, restores it and takes it back", async ({
+  page,
+}) => {
+  const mock = await installRestoreMock(page);
+  await open(page, "#/backups/restore");
+  await expect(page.getByText("1 backup can be restored")).toBeVisible();
+  await page.getByRole("link", { name: /edge-sfo-01/ }).click();
+  await expect(page).toHaveURL(new RegExp(`#/backups/restore/${BACKUP_ID}$`));
+  const sheet = page.getByRole("dialog", { name: /Restore edge-sfo-01/ });
+  const steps = sheet.getByRole("list", { name: "Steps" });
+  await expect(steps).toContainText("Into /tmp, readable by root only");
+  expect(await pageProblems(page)).toEqual([]);
+
+  // One click brings the file there and reads it, without changing anything.
+  await sheet.getByRole("button", { name: "Copy and test" }).click();
+  await fillUnlockDialog(page);
+  await expect(steps).toContainText(
+    "Passed: 2 files would be restored.",
+    COPYING,
+  );
+  await expect(steps).toContainText(/Copied/);
+  const server = mock.servers.server(SOURCE);
+  const copy = `/tmp/vpsman-restore-${BACKUP_ID}.tar`;
+  expect(server.text(copy)?.length).toBe(savedFile.size_bytes);
+  expect(server.nodes.get(copy)?.mode).toBe(0o600);
+  expect(mock.jobs).toHaveLength(1);
+  expect(mock.jobs[0]).toMatchObject({
+    argv: [],
+    command: "restore",
+    confirmed: true,
+    destructive: false,
+    force_unprivileged: false,
+    max_timeout_secs: 60,
+    operation: {
+      archive_path: copy,
+      archive_sha256_hex: savedFile.sha256_hex,
+      archive_size_bytes: savedFile.size_bytes,
+      archive_transfer_session_id: expect.any(String),
+      destination_root: folderOn(SOURCE),
+      dry_run: true,
+      include_config: false,
+      paths: savedBackup.paths,
+      post_restore_argv: [],
+      source_backup_request_id: BACKUP_ID,
+      type: "restore",
+    },
+    privilege_assertion: { assertion_hex: expect.stringMatching(/^[0-9a-f]+$/) },
+    privileged: true,
+    selector_expression: `id:${SOURCE}`,
+    target_client_ids: [SOURCE],
+  });
+
+  // The copy that is there is used again.
+  await dismissToasts(page);
+  await sheet.getByRole("button", { exact: true, name: "Restore" }).click();
+  const question = page.getByRole("dialog", {
+    name: /Restore this backup on edge-sfo-01/,
+  });
+  await expect(question).toContainText(
+    "2 files go into a folder of their own. Files in use are not touched.",
+  );
+  await expect(question).toContainText(folderOn(SOURCE));
+  await expect(question).toContainText("Nothing is run");
+  expect(mock.jobs).toHaveLength(1);
+  await question.getByRole("button", { name: /^Restore on/ }).dblclick();
+  await expect(question).toBeHidden();
+  await expect(steps).toContainText("2 files restored.");
+  expect(mock.servers.sent("file_transfer_start")).toHaveLength(1);
+  expect(mock.jobs).toHaveLength(2);
+  expect(mock.jobs[1]).toMatchObject({
+    destructive: true,
+    operation: { ...mock.jobs[0].operation, dry_run: false },
+  });
+  expect(mock.jobs[1].job_id).not.toBe(mock.jobs[0].job_id);
+  expect(server.text("/etc/hosts")).toContain("::1 localhost");
+  expect(server.text(`${folderOn(SOURCE)}/etc/hosts`)).toContain("old-gateway");
+  await expect(sheet.getByRole("button", { name: "Done" })).toBeVisible();
+
+  await sheet.getByRole("button", { name: "Undo restore" }).click();
+  const undo = page.getByRole("dialog", { name: /Undo the restore on/ });
+  await undo.getByRole("button", { name: "Undo restore" }).click();
+  await expect(undo).toBeHidden();
+  await expect(steps).toContainText("Undone. 2 files put back as before.");
+  await expect(
+    sheet.getByRole("button", { name: "Undo restore" }),
+  ).toHaveCount(0);
+  expect(server.text(`${folderOn(SOURCE)}/etc/hosts`)).toBeNull();
+  expect(mock.jobs[2]).toMatchObject({
+    command: "restore_rollback",
+    confirmed: true,
+    destructive: true,
+    operation: {
+      restored_files: [
+        {
+          archive_path: "/etc/hostname",
+          destination_path: `${folderOn(SOURCE)}/etc/hostname`,
+          restored_sha256_hex: expect.stringMatching(/^[0-9a-f]{64}$/),
+          restored_size_bytes: 12,
+          rollback_path: null,
+        },
+        { archive_path: "/etc/hosts" },
+      ],
+      source_restore_job_id: mock.jobs[1].job_id,
+      type: "restore_rollback",
+    },
+    privileged: true,
+    selector_expression: `id:${SOURCE}`,
+  });
+  expect(JSON.stringify([...mock.jobs, ...mock.servers.requests])).not.toContain(
+    "local-super-password",
+  );
+});
+
+test("moves a backup to a new server and records what it replaces", async ({
+  page,
+}) => {
+  const mock = await installRestoreMock(page);
+  const sheet = await openRestore(page);
+  await sheet.getByRole("button", { name: "Another server" }).click();
+  await sheet.getByRole("button", { exact: true, name: "Other server" }).click();
+  await page.getByRole("option", { name: /core-fra-02/ }).click();
+  await expect(page).toHaveURL(new RegExp(`/${BACKUP_ID}/${OTHER}$`));
+  const steps = sheet.getByRole("list", { name: "Steps" });
+  await expect(steps).toContainText("Copy the file to core-fra-02");
+
+  await sheet
+    .getByRole("checkbox", { name: /core-fra-02 .*replaces edge-sfo-01/ })
+    .check();
+  await sheet.getByLabel("Note").fill("moved to Frankfurt");
+  await sheet.getByRole("button", { name: "Restore without a test" }).click();
+  await fillUnlockDialog(page);
+  const question = page.getByRole("dialog", {
+    name: /Restore this backup on core-fra-02/,
+  });
+  await expect(question).toContainText(
+    /core-fra-02 .*replaces edge-sfo-01/,
+    COPYING,
+  );
+  await question.getByRole("button", { name: /^Restore on/ }).click();
+  await expect(steps).toContainText("2 files restored.");
+
+  // The record names the same files and folder as the job, or it is refused.
+  expect(mock.planRequests).toEqual([
+    {
+      confirmed: true,
+      destination_root: folderOn(OTHER),
+      include_config: false,
+      note: "moved to Frankfurt",
+      paths: savedBackup.paths,
+      privilege_assertion: expect.anything(),
+      source_backup_request_id: BACKUP_ID,
+      target_client_id: OTHER,
+    },
+  ]);
+  expect(mock.linkRequests).toEqual([
+    {
+      confirmed: true,
+      note: "moved to Frankfurt",
+      privilege_assertion: expect.anything(),
+      restore_plan_id: mock.plans[0].id,
+    },
+  ]);
+  expect(mock.jobs).toHaveLength(1);
+  expect(mock.jobs[0]).toMatchObject({
+    destructive: true,
+    operation: {
+      destination_root: folderOn(OTHER),
+      include_config: false,
+      paths: savedBackup.paths,
+    },
+    target_client_ids: [OTHER],
+  });
+  expect(mock.servers.server(SOURCE).text(`/tmp/vpsman-restore-${BACKUP_ID}.tar`)).toBeNull();
+});
+
+test("keeps the files and offers the undo when the command afterwards fails", async ({
+  page,
+}) => {
+  const mock = await installRestoreMock(page);
+  mock.commandFails = true;
+  const sheet = await openRestore(page);
+  await sheet.getByText("Command afterwards").click();
+  const command = sheet.getByRole("textbox", { name: /^Command/ });
+  await command.fill("systemctl restart nginx");
+  await expect(sheet).toContainText("Start with the full path of the program");
+  const start = sheet.getByRole("button", { name: "Restore without a test" });
+  await expect(start).toHaveAttribute("aria-disabled", "true");
+  await command.fill("/usr/bin/systemctl restart 'my app'");
+  await sheet.getByLabel("Time limit", { exact: true }).fill("2");
+  await start.click();
+  await fillUnlockDialog(page);
+  const question = page.getByRole("dialog", { name: /Restore this backup/ });
+  await expect(question).toContainText(
+    "/usr/bin/systemctl restart 'my app'",
+    COPYING,
+  );
+  await question.getByRole("button", { name: /^Restore on/ }).click();
+  const steps = sheet.getByRole("list", { name: "Steps" });
+  await expect(steps).toContainText(
+    "2 files restored, but the command afterwards ended with exit code 3.",
+  );
+  await expect(steps).toContainText("Unit my-app.service not found.");
+  expect(mock.jobs[0]).toMatchObject({
+    max_timeout_secs: 120,
+    operation: {
+      post_restore_argv: ["/usr/bin/systemctl", "restart", "my app"],
+    },
+  });
+
+  // Somebody edits a restored file, so the undo leaves that one alone.
+  const hosts = `${folderOn(SOURCE)}/etc/hosts`;
+  mock.servers.server(SOURCE).file(hosts, "edited\n");
+  await sheet.getByRole("button", { name: "Undo restore" }).click();
+  await page
+    .getByRole("dialog", { name: /Undo the restore/ })
+    .getByRole("button", { name: "Undo restore" })
+    .click();
+  await expect(steps).toContainText("1 file put back, 1 not.");
+  await expect(steps).toContainText(hosts);
+  await expect(steps).toContainText("destination changed since restore");
+  expect(mock.servers.server(SOURCE).text(hosts)).toBe("edited\n");
+});
+
+test("a server that cannot be reached or written to is not offered a restore", async ({
+  page,
+}) => {
+  const servers = fleetOf(9);
+  servers[1].capabilities.can_attempt_privileged_ops = false;
+  servers[1].capabilities.effective_uid = 1000;
+  await installRestoreMock(page, {
+    agentListOverride: servers as never,
+    backupArtifactsOverride: [{ ...savedFile, client_id: "v-101" }],
+    backupsOverride: [{ ...savedBackup, client_id: "v-101" }],
+  });
+  await open(page, `#/backups/restore/${BACKUP_ID}/v-108`);
+  const sheet = page.getByRole("dialog", { name: /Restore ams-edge-01/ });
+  const start = sheet.getByRole("button", { name: "Copy and test" });
+  await expect(sheet).toContainText("It has to be online to receive the file");
+  await expect(start).toHaveAttribute("aria-disabled", "true");
+  await open(page, `#/backups/restore/${BACKUP_ID}/v-102`);
+  await expect(sheet).toContainText("does not run as root");
+  await expect(start).toHaveAttribute("aria-disabled", "true");
+  await sheet.getByRole("checkbox", { name: "Try anyway" }).check();
+  await expect(start).not.toHaveAttribute("aria-disabled", "true");
+});
+
+test("says what went wrong on the way, and goes on from there", async ({
+  page,
+}) => {
+  const mock = await installRestoreMock(page);
+  const sheet = await openRestore(page);
+  mock.servers.before = (request) => {
+    if (request.command === "file_transfer_start") {
+      throw new Error("no space left on device");
+    }
+  };
+  await sheet.getByRole("button", { name: "Copy and test" }).click();
+  await fillUnlockDialog(page);
+  await expect(sheet.getByRole("alert")).toContainText(/no space left/i);
+  expect(mock.jobs).toHaveLength(0);
+
+  // The same button tries again.
+  mock.servers.before = () => undefined;
+  await dismissToasts(page);
+  await sheet.getByRole("button", { name: "Copy and test" }).click();
+  await expect(sheet).toContainText(
+    "Passed: 2 files would be restored.",
+    COPYING,
+  );
+
+  // A restart has emptied /tmp, which only the agent notices.
+  const { nodes } = mock.servers.server(SOURCE);
+  const copyOnServer = `/tmp/vpsman-restore-${BACKUP_ID}.tar`;
+  expect(nodes.delete(copyOnServer)).toBe(true);
+  await dismissToasts(page);
+  await sheet.getByRole("button", { name: "Test again" }).click();
+  await expect(sheet.getByRole("alert")).toContainText(/no such file/i);
+  await sheet.getByRole("button", { name: "Copy again" }).click();
+  await expect.poll(() => nodes.has(copyOnServer), COPYING).toBe(true);
+  await expect(sheet.getByRole("alert")).toBeHidden();
+  await dismissToasts(page);
+  await sheet.getByRole("button", { exact: true, name: "Test" }).click();
+  await expect(sheet).toContainText("Passed: 2 files would be restored.");
+});
+
+test("a file that was sent is not sent again only because nobody has confirmed it", async ({
+  page,
+}) => {
+  const mock = await installRestoreMock(page);
+  const sheet = await openRestore(page);
+  mock.transfersFail = true;
+  await sheet.getByRole("button", { name: "Copy and test" }).click();
+  await fillUnlockDialog(page);
+  await expect(sheet).toContainText("Waiting for the control plane", COPYING);
+  await expect(sheet.getByRole("alert")).toContainText(
+    /cannot confirm it.*Transfer source failed/,
+    COPYING,
+  );
+  mock.transfersFail = false;
+  await dismissToasts(page);
+  await sheet.getByRole("button", { name: "Copy and test" }).click();
+  await expect(sheet).toContainText(
+    "Passed: 2 files would be restored.",
+    COPYING,
+  );
+  expect(mock.servers.sent("file_transfer_start")).toHaveLength(1);
+});
+
+test("a restore whose answer was lost is asked for again, not started twice", async ({
+  page,
+}) => {
+  const mock = await installRestoreMock(page);
+  const sheet = await openRestore(page);
+  await sheet.getByRole("button", { name: "Copy and test" }).click();
+  await fillUnlockDialog(page);
+  await expect(sheet).toContainText(
+    "Passed: 2 files would be restored.",
+    COPYING,
+  );
+  await dismissToasts(page);
+  const restore = sheet.getByRole("button", { exact: true, name: "Restore" });
+  const question = page.getByRole("dialog", { name: /Restore this backup/ });
+  const confirm = question.getByRole("button", { name: /^Restore on/ });
+  await answerWith(
+    page,
+    { method: "POST", path: /\/jobs$/ },
+    "no connection",
+  );
+  await restore.click();
+  await confirm.click();
+  await expect(question.getByRole("alert")).toContainText(
+    "No answer from the control plane",
+  );
+  // Even when the question was closed in between.
+  await question.getByRole("button", { name: "Cancel" }).click();
+  await restore.click();
+  await confirm.click();
+  await expect(sheet).toContainText("2 files restored.");
+  const [lost] = await answeredBodies<SubmittedJob>(page);
+  const accepted = mock.jobs.at(-1);
+  expect(accepted?.job_id).toBe(lost.job_id);
+  expect(accepted?.privilege_assertion).not.toEqual(lost.privilege_assertion);
+});
+
+test("a restore goes on after its page was left, and is listed with its result", async ({
+  page,
+}) => {
+  const mock = await installRestoreMock(page);
+  let finish = () => undefined as void;
+  mock.waitFor = new Promise((resolve) => {
+    finish = resolve;
+  });
+  const sheet = await openRestore(page);
+  await sheet.getByRole("button", { name: "Restore without a test" }).click();
+  await fillUnlockDialog(page);
+  const question = page.getByRole("dialog", { name: /Restore this backup/ });
+  await question
+    .getByRole("button", { name: /^Restore on/ })
+    .click(COPYING);
+  await expect(sheet).toContainText("It goes on when you leave this page.");
+  await sheet.getByRole("button", { name: "Close" }).click();
+  await expect(sheet).toBeHidden();
+  await expect(page).toHaveURL(/#\/backups\/restore$/);
+  finish();
+  expect(mock.jobs).toHaveLength(1);
+
+  await page.getByRole("button", { name: "Recent restores" }).click();
+  const recent = page.getByRole("group", { name: "Recent restores data grid" });
+  await expect(recent).toContainText("2 files restored");
+  await recent.locator("[data-row-id]").click();
+  const report = page.getByRole("dialog", { name: "Restore" });
+  await report.getByRole("button", { name: "Undo restore" }).click();
+  await page
+    .getByRole("dialog", { name: /Undo the restore/ })
+    .getByRole("button", { name: "Undo restore" })
+    .click();
+  await expect(report).toContainText("Undone. 2 files put back as before.");
+});
+
+test("a backup without a file cannot be restored or downloaded", async ({
+  page,
+}) => {
+  await installRestoreMock(page, {
+    backupArtifactsOverride: [
+      { ...savedFile, content_available: false, status: "missing" },
+    ],
+  });
+  await open(page, "#/backups/restore");
+  await expect(page.getByText("No backup can be restored")).toBeVisible();
+  await page.getByRole("link", { name: "Show all backups" }).click();
+  await page.getByRole("link", { name: /edge-sfo-01/ }).click();
+  const backup = page.getByRole("dialog", { name: /Backup of edge-sfo-01/ });
+  await expect(backup).toBeVisible();
+  for (const name of ["Restore", "Download"]) {
+    await expect(backup.getByRole("button", { exact: true, name })).toHaveCount(
+      0,
+    );
+  }
+  await open(page, `#/backups/restore/${BACKUP_ID}`);
+  await expect(page.getByText("This backup cannot be restored")).toBeVisible();
+});
+
+async function open(page: Page, hash: string) {
+  await page.goto(`/${hash}`);
+  await waitForConsoleShell(page);
+  await waitForPageReady(page);
+}
+
+/** They appear above the buttons at the bottom of the sheet. */
+async function dismissToasts(page: Page) {
+  const dismiss = page
+    .getByRole("region", { name: "Notifications" })
+    .getByRole("button", { name: "Dismiss" });
+  while (await dismiss.first().isVisible()) {
+    // It may leave by itself in the meantime.
+    await dismiss.first().click({ timeout: 2_000 }).catch(() => undefined);
+  }
+}
+
+async function openRestore(page: Page): Promise<Locator> {
+  await open(page, `#/backups/restore/${BACKUP_ID}`);
+  const sheet = page.getByRole("dialog", { name: /Restore edge-sfo-01/ });
+  await expect(sheet).toBeVisible();
+  return sheet;
+}

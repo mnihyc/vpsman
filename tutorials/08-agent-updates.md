@@ -45,10 +45,10 @@ accepted telemetry, update, execution, backup, or managed-tunnel settings.
 Corrupt cache data is ignored with a warning and never replaces bootstrap
 identity or gateway trust settings.
 
-Operators can enable or disable autonomous updates from the dashboard under
-Config > VPS override patch with the built-in updater patch generators.
-These generators are ordinary operator-managed records once cloned: they can be
-edited, reused for bulk patch review, or deleted if they are operator-managed.
+Operators can enable or disable autonomous updates in the console: for one VPS
+under **Configuration > Servers**, for many under **Configuration > Change
+settings**, either setting by setting or with one of the built-in templates for
+updates. A duplicated template can be edited, reused, or deleted.
 The CLI can apply the same setting with an incremental config patch:
 
 ```toml
@@ -84,7 +84,8 @@ cargo build -p vpsman-agent --release --target x86_64-unknown-linux-musl
 sha256sum ./target/x86_64-unknown-linux-musl/release/vpsman-agent
 ```
 
-Record the external release metadata in the private API:
+Record the external release metadata in the private API, here or with
+**Automation > Agent updates > Registered builds > Register build**:
 
 ```sh
 cargo run -p vpsctl -- agent-update-release-record \
@@ -130,9 +131,11 @@ job without staging.
 
 ## Dispatch A Direct Update Job
 
-The dashboard exposes this under Jobs > Dispatch > Check update, and
-Fleet > Instances > Check update opens the same dispatch flow with the selected
-VPSs prefilled and the default GitHub manifest URL selected.
+In the console, **Automation > Agent updates** lists the VPSs by the build they
+run. Choose some and use **Update agents**; the **Servers** list offers the same.
+Both open **Run** with the chosen VPSs, the default GitHub manifest URL, and
+delivery in stages. Without a choice Run asks for the VPSs and never takes all
+of them by itself.
 
 Manifest-check jobs are privileged mutating jobs when activation is enabled. They
 read the supplied external `version.json`, use the explicit release asset URLs in
@@ -148,19 +151,19 @@ cargo run -p vpsctl -- agent-update-check \
   --confirmed
 ```
 
-The CLI default checks and stages only. The dashboard exposes **Activate if
-newer** and **Restart agent** and defaults both on for fleet update shortcuts,
-so every VPS can select, verify, promote, and restart its own
-architecture-specific manifest artifact in the same reviewed job. Clear
-**Activate if newer** for a stage-only check. CLI operators add
-`--activate --restart-agent` for the same combined behavior.
+The CLI default checks and stages only. In the console **Switch to it when it is
+newer** and **Restart the agent, so it is used at once** are both on, so every
+VPS can select, verify, promote, and restart its own architecture-specific
+manifest artifact in the same reviewed job. Clear the first one for a stage-only
+check. CLI operators add `--activate --restart-agent` for the same combined
+behavior.
 
 Manual update jobs download from the supplied external HTTPS URL, verify
-SHA-256, stage the binary, and create local rollback material. Use Jobs >
-Dispatch > Manual update or the CLI when the operator wants to pin an
-exact artifact URL and digest instead of using the release manifest. The release
+SHA-256, stage the binary, and create local rollback material. Use **Run >
+Install agent build** or the CLI when the operator wants to pin an exact
+artifact URL and digest instead of using the release manifest. The release
 registry stores URL hashes for admission/audit and does not expose raw artifact
-URLs back into dispatch shortcuts.
+URLs back into Run.
 
 ```sh
 cargo run -p vpsctl -- agent-update \
@@ -185,7 +188,9 @@ cargo run -p vpsctl -- job-follow --job-id <job_uuid>
 ## Activate Or Roll Back
 
 Activation and rollback are explicit privileged jobs. Dispatch them to the
-operator-reviewed targets just like any other mutating job.
+operator-reviewed targets just like any other mutating job. In the console,
+**Roll back agents** is in the selection bar of **Automation > Agent updates**,
+and a build under **Registered builds** offers both with **Use on servers**.
 
 Activate a staged binary:
 

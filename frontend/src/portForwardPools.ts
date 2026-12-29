@@ -1,122 +1,200 @@
 import { formatPortRange, parsePortExpression } from "./portForwarding";
 import type {
-  PortForwardMode, PortForwardPool,
-  PortForwardPoolStrategy, PortForwardProtocol,
+  PortForwardMode,
+  PortForwardPool,
+  PortForwardPoolStrategy,
+  PortForwardProtocol,
   PortForwardUpstream,
 } from "./types";
 
-export const POOL_STRATEGIES: Record<PortForwardPoolStrategy, { label: string; hint: string }> = {
-  round_robin: { label: "Round-robin", hint: "Distribute new flows in rotation, taking each endpoint's weight into account." },
-  random: { label: "Random", hint: "Choose an endpoint randomly for each new flow, in proportion to its weight." },
-  source_ip_hash: { label: "Source IP hash", hint: "Keep the same source IP on the same endpoint while membership is unchanged. Clients behind one NAT share this affinity." },
-  least_connections: { label: "Least connections", hint: "Use the adapter's active connection or session counts, adjusted for each endpoint's weight." },
-  consistent_source_ip_hash: { label: "Consistent source IP hash", hint: "Keep source-IP affinity and reduce reassignment when pool membership changes." },
+/** Forwarding to several addresses: the draft, its checks and the request. */
+
+export const POOL_STRATEGIES: Record<
+  PortForwardPoolStrategy,
+  { hint: string; label: string }
+> = {
+  consistent_source_ip_hash: {
+    hint: "Like source IP hash, but fewer clients move when the list changes.",
+    label: "Consistent source IP hash",
+  },
+  least_connections: {
+    hint: "The address with the fewest open connections gets the next one, adjusted by weight.",
+    label: "Least connections",
+  },
+  random: {
+    hint: "Every new connection picks one at random, more often one with a higher weight.",
+    label: "Random",
+  },
+  round_robin: {
+    hint: "New connections go to the addresses in turn, more often to those with a higher weight.",
+    label: "Round-robin",
+  },
+  source_ip_hash: {
+    hint: "A client keeps its address as long as the list stays the same. Clients behind one NAT count as one.",
+    label: "Source IP hash",
+  },
 };
 
 export type UpstreamDraft = {
-  id: string;
   address: string;
-  hostname: string | null;
-  ports: string;
-  weight: string;
-  role: "primary" | "backup";
   enabled: boolean;
   failureMode: "default" | "off" | "temporary";
-  threshold: string;
-  window: string;
+  hostname: string | null;
+  id: string;
+  ports: string;
   retryAfter: string;
+  role: "backup" | "primary";
+  threshold: string;
+  weight: string;
+  window: string;
 };
 
 export type PoolDraft = {
-  strategy: PortForwardPoolStrategy;
-  upstreams: UpstreamDraft[];
-  retryMode: "default" | "off" | "connect_failure";
   connectTimeout: string;
   maxAttempts: string;
   retryBudget: string;
+  retryMode: "connect_failure" | "default" | "off";
+  strategy: PortForwardPoolStrategy;
+  upstreams: UpstreamDraft[];
 };
 
 export function newUpstream(values: Partial<UpstreamDraft> = {}): UpstreamDraft {
   return {
-    id: crypto.randomUUID(), address: "", hostname: null, ports: "", weight: "1",
-    role: "primary", enabled: true, failureMode: "default",
-    threshold: "1", window: "10", retryAfter: "10", ...values,
+    address: "",
+    enabled: true,
+    failureMode: "default",
+    hostname: null,
+    id: crypto.randomUUID(),
+    ports: "",
+    retryAfter: "10",
+    role: "primary",
+    threshold: "1",
+    weight: "1",
+    window: "10",
+    ...values,
   };
 }
 
 export function newPool(): PoolDraft {
-  return { strategy: "round_robin", upstreams: [newUpstream()], retryMode: "default", connectTimeout: "", maxAttempts: "", retryBudget: "" };
+  return {
+    connectTimeout: "",
+    maxAttempts: "",
+    retryBudget: "",
+    retryMode: "default",
+    strategy: "round_robin",
+    upstreams: [newUpstream()],
+  };
 }
 
 export function poolDraftFromSaved(pool: PortForwardPool): PoolDraft {
   return {
-    strategy: pool.strategy,
-    upstreams: pool.upstreams.map((row) => newUpstream({
-      id: row.id, address: row.target_ip, hostname: row.target_hostname ?? null,
-      ports: formatPortRange(row.ports), weight: String(row.weight), role: row.role,
-      enabled: row.enabled, failureMode: row.failure_policy?.mode ?? "default",
-      threshold: String(row.failure_policy?.threshold ?? 1),
-      window: String(row.failure_policy?.window_secs ?? 10),
-      retryAfter: String(row.failure_policy?.retry_after_secs ?? 10),
-    })),
-    retryMode: pool.retry_policy?.mode ?? "default",
     connectTimeout: String(pool.connect_timeout_secs ?? ""),
     maxAttempts: String(pool.retry_policy?.max_attempts ?? ""),
     retryBudget: String(pool.retry_policy?.retry_budget_secs ?? ""),
+    retryMode: pool.retry_policy?.mode ?? "default",
+    strategy: pool.strategy,
+    upstreams: pool.upstreams.map((row) =>
+      newUpstream({
+        address: row.target_ip,
+        enabled: row.enabled,
+        failureMode: row.failure_policy?.mode ?? "default",
+        hostname: row.target_hostname ?? null,
+        id: row.id,
+        ports: formatPortRange(row.ports),
+        retryAfter: String(row.failure_policy?.retry_after_secs ?? 10),
+        role: row.role,
+        threshold: String(row.failure_policy?.threshold ?? 1),
+        weight: String(row.weight),
+        window: String(row.failure_policy?.window_secs ?? 10),
+      }),
+    ),
   };
 }
 
-// Form options follow the forwarding policy, never cached host capability or
-// operator declarations about an executable's implementation.
+/**
+ * What the form offers. It follows the kind of rule alone, never what a server
+ * reported or what somebody says a script can do.
+ */
 export type PortForwardPoolOptions = {
+  /** Strategies that can keep some addresses as backups. */
+  backupStrategies: PortForwardPoolStrategy[];
+  /** A script that forwards TCP can watch and retry connections. */
+  connections: boolean;
+  /** IPv4 and IPv6 addresses side by side. */
+  mixedFamilies: boolean;
   mode: PortForwardMode;
   strategies: PortForwardPoolStrategy[];
-  address_families: Array<"ipv4" | "ipv6">;
-  mixed_families: boolean;
-  backup_strategies: PortForwardPoolStrategy[];
-  failure_exclusion?: { linked_timeout: boolean; min_endpoints: number; description: string };
-  connect_timeout?: { description: string };
-  retries?: { description: string };
 };
 
-export function poolOptions(mode: PortForwardMode, protocol: PortForwardProtocol): PortForwardPoolOptions | null {
+export function poolOptions(
+  mode: PortForwardMode,
+  protocol: PortForwardProtocol,
+): PortForwardPoolOptions | null {
   if (mode === "redirect") return null;
   const custom = mode === "custom_adapter";
-  const tcp = custom && protocol === "tcp";
   return {
+    backupStrategies: custom ? ["round_robin", "least_connections"] : [],
+    connections: custom && protocol === "tcp",
+    mixedFamilies: custom,
     mode,
-    strategies: custom ? ["round_robin", "least_connections", "source_ip_hash", "consistent_source_ip_hash", "random"] : ["round_robin", "random", "source_ip_hash"],
-    address_families: ["ipv4", "ipv6"],
-    mixed_families: custom,
-    backup_strategies: custom ? ["round_robin", "least_connections"] : [],
-    failure_exclusion: tcp ? { linked_timeout: true, min_endpoints: 2, description: "Temporary TCP connection-failure exclusion per IP:port in this rule." } : undefined,
-    connect_timeout: tcp ? { description: "Deadline per connection attempt in this rule." } : undefined,
-    retries: tcp ? { description: "Retry failed connection establishment within this rule." } : undefined,
+    strategies: custom
+      ? [
+          "round_robin",
+          "least_connections",
+          "source_ip_hash",
+          "consistent_source_ip_hash",
+          "random",
+        ]
+      : ["round_robin", "random", "source_ip_hash"],
   };
 }
 
-export function allowsBackup(draft: PoolDraft, options: PortForwardPoolOptions) {
-  return options.backup_strategies?.includes(draft.strategy) ?? false;
+export function allowsBackup(
+  draft: PoolDraft,
+  options: PortForwardPoolOptions,
+): boolean {
+  return options.backupStrategies.includes(draft.strategy);
 }
 
-export function poolFailureOptions(draft: PoolDraft, options: PortForwardPoolOptions) {
-  const failure = options.failure_exclusion;
-  if (!failure) return undefined;
-  const endpoints = draft.upstreams.reduce((count, row) => {
+/** Leaving out a failing target only makes sense when there is another one. */
+export function allowsExclusion(
+  draft: PoolDraft,
+  options: PortForwardPoolOptions,
+): boolean {
+  if (!options.connections) return false;
+  const targets = draft.upstreams.reduce((count, row) => {
     if (!literalIpFamily(row.address)) return count;
     try {
-      return count + parsePortExpression(row.ports).reduce((total, range) => total + range.end - range.start + 1, 0);
-    } catch { return count; }
+      return (
+        count +
+        parsePortExpression(row.ports).reduce(
+          (total, range) => total + range.end - range.start + 1,
+          0,
+        )
+      );
+    } catch {
+      return count;
+    }
   }, 0);
-  return endpoints >= (failure.min_endpoints ?? 1) ? failure : undefined;
+  return targets >= 2;
 }
 
 export function literalIpFamily(value: string): "ipv4" | "ipv6" | null {
   const input = value.trim();
   const ipv4 = input.split(".");
-  if (ipv4.length === 4 && ipv4.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255)) return "ipv4";
+  if (
+    ipv4.length === 4 &&
+    ipv4.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255)
+  ) {
+    return "ipv4";
+  }
   if (input.includes(":") && /^[0-9a-f:.]+$/i.test(input)) {
-    try { new URL(`http://[${input}]/`); return "ipv6"; } catch { return null; }
+    try {
+      new URL(`http://[${input}]/`);
+      return "ipv6";
+    } catch {
+      return null;
+    }
   }
   return null;
 }
@@ -124,118 +202,161 @@ export function literalIpFamily(value: string): "ipv4" | "ipv6" | null {
 export function normalizedIp(value: string): string {
   const family = literalIpFamily(value);
   if (family === "ipv4") return value.trim().split(".").map(Number).join(".");
-  if (family === "ipv6") return new URL(`http://[${value.trim()}]/`).hostname.slice(1, -1);
+  if (family === "ipv6") {
+    return new URL(`http://[${value.trim()}]/`).hostname.slice(1, -1);
+  }
   return value.trim();
 }
 
+const MAX_NUMBER = 0xffffffff;
+
 function positiveInteger(value: string, label: string): number {
-  if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) < 1 || Number(value) > 0xffffffff) {
-    throw new Error(`${label} must be a positive whole number (at most 4294967295)`);
+  if (
+    !/^\d+$/.test(value) ||
+    !Number.isSafeInteger(Number(value)) ||
+    Number(value) < 1 ||
+    Number(value) > MAX_NUMBER
+  ) {
+    throw new Error(`${label}: enter a whole number from 1 to ${MAX_NUMBER}`);
   }
   return Number(value);
 }
 
-export function upstreamError(row: UpstreamDraft, options: PortForwardPoolOptions): string | null {
+/** What is wrong with one row, or null. */
+export function upstreamError(
+  row: UpstreamDraft,
+  excludes: boolean,
+): string | null {
   try {
-    const family = literalIpFamily(row.address);
-    if (!family) throw new Error(row.address.trim() ? "Resolve the hostname and select addresses" : "Enter an IP or hostname");
-    if (!options.address_families.includes(family)) throw new Error("Address family is not supported by this forwarder");
-    const ports = parsePortExpression(row.ports, "Target port");
-    if (ports.length !== 1) throw new Error("Use one port or contiguous range per row");
+    if (!literalIpFamily(row.address)) {
+      throw new Error(
+        row.address.trim()
+          ? "Look the name up and choose its addresses"
+          : "Enter an address or a name",
+      );
+    }
+    if (parsePortExpression(row.ports).length !== 1) {
+      throw new Error("Use one port or one range in each row");
+    }
     positiveInteger(row.weight, "Weight");
-    if (options.failure_exclusion && row.failureMode === "temporary") {
-      positiveInteger(row.threshold, "Failure threshold");
-      positiveInteger(row.window, "Failure window");
-      if (!options.failure_exclusion.linked_timeout) positiveInteger(row.retryAfter, "Retry after");
+    if (excludes && row.failureMode === "temporary") {
+      positiveInteger(row.threshold, "Failures");
+      positiveInteger(row.window, "Time");
     }
     return null;
-  } catch (error) { return (error as Error).message; }
+  } catch (error) {
+    return (error as Error).message;
+  }
 }
 
-export function buildPool(incoming: string, draft: PoolDraft, options: PortForwardPoolOptions): PortForwardPool {
-  const ranges = parsePortExpression(incoming, "Incoming port");
-  if (!options.strategies.includes(draft.strategy)) throw new Error("Choose a strategy supported by this forwarder");
-  if (!draft.upstreams.length) throw new Error("Add at least one upstream");
-  if (draft.upstreams.length > 256) throw new Error("Use no more than 256 upstream rows");
-  const backup = allowsBackup(draft, options);
-  const failure = poolFailureOptions(draft, options);
-  if (!backup && draft.upstreams.some((row) => row.role === "backup")) {
-    throw new Error("This strategy cannot use backups. Change backup rows to primary with the previous forwarder or strategy, or remove those rows.");
+export function buildPool(
+  incoming: string,
+  draft: PoolDraft,
+  options: PortForwardPoolOptions,
+): PortForwardPool {
+  const ranges = parsePortExpression(incoming);
+  if (!options.strategies.includes(draft.strategy)) {
+    throw new Error("Choose how connections are spread");
   }
+  if (!draft.upstreams.length) throw new Error("Add at least one address");
+  if (draft.upstreams.length > 256) {
+    throw new Error("Use no more than 256 addresses");
+  }
+  if (
+    !allowsBackup(draft, options) &&
+    draft.upstreams.some((row) => row.role === "backup")
+  ) {
+    throw new Error(
+      "This way of spreading has no backups. Choose round-robin or least connections in a script, or remove the backup addresses",
+    );
+  }
+  const excludes = allowsExclusion(draft, options);
   const upstreams: PortForwardUpstream[] = draft.upstreams.map((row, index) => {
-    const error = upstreamError(row, { ...options, failure_exclusion: failure });
-    if (error) throw new Error(`Upstream ${index + 1}: ${error}`);
+    const error = upstreamError(row, excludes);
+    if (error) throw new Error(`Row ${index + 1}: ${error}`);
     return {
-      id: row.id, target_ip: normalizedIp(row.address), target_hostname: row.hostname,
-      ports: parsePortExpression(row.ports)[0]!, weight: Number(row.weight),
-      enabled: row.enabled, role: row.role,
-      ...(failure && row.failureMode !== "default" ? {
-        failure_policy: row.failureMode === "off" ? { mode: "off" as const } : {
-          mode: "temporary" as const, threshold: Number(row.threshold), window_secs: Number(row.window),
-          retry_after_secs: Number(failure.linked_timeout ? row.window : row.retryAfter),
-        },
-      } : {}),
+      id: row.id,
+      target_ip: normalizedIp(row.address),
+      target_hostname: row.hostname,
+      ports: parsePortExpression(row.ports)[0]!,
+      weight: Number(row.weight),
+      enabled: row.enabled,
+      role: row.role,
+      ...(excludes && row.failureMode !== "default"
+        ? {
+            failure_policy:
+              row.failureMode === "off"
+                ? { mode: "off" as const }
+                : {
+                    mode: "temporary" as const,
+                    threshold: Number(row.threshold),
+                    window_secs: Number(row.window),
+                    // Scripts count failures and keep a target out for the
+                    // same time, so there is one number for both.
+                    retry_after_secs: Number(row.window),
+                  },
+          }
+        : {}),
     };
   });
-  if (!upstreams.some((row) => row.enabled)) throw new Error("Enable at least one upstream, or remove this pool");
-  if (!upstreams.some((row) => row.role === "primary")) throw new Error("Keep at least one primary upstream");
+  if (!upstreams.some((row) => row.enabled)) {
+    throw new Error("Switch at least one address on");
+  }
+  if (!upstreams.some((row) => row.role === "primary")) {
+    throw new Error("At least one address has to be primary");
+  }
   const families = new Set(upstreams.map((row) => literalIpFamily(row.target_ip)));
-  if (!options.mixed_families && families.size > 1) throw new Error("Use one address family in this pool; create a separate rule for the other family");
-  for (let index = 0; index < upstreams.length; index++) {
-    const current = upstreams[index]!;
-    const duplicate = upstreams.slice(0, index).findIndex((other) => other.target_ip === current.target_ip
-      && other.ports.start <= current.ports.end && current.ports.start <= other.ports.end);
-    if (duplicate >= 0) throw new Error(`Upstreams ${duplicate + 1} and ${index + 1} overlap at ${current.target_ip}; adjust ports or weight instead`);
+  if (!options.mixedFamilies && families.size > 1) {
+    throw new Error(
+      "Use only IPv4 or only IPv6 addresses here, and a second rule for the others",
+    );
   }
-  const totalWeight = upstreams.filter((row) => row.enabled).reduce((sum, row) => sum + (row.ports.end - row.ports.start + 1) * row.weight, 0);
-  if (options.mode === "dnat" && totalWeight > 0xffffffff) throw new Error("Expanded endpoint weights exceed 4294967295; reduce weights proportionally");
-  const pool: PortForwardPool = { incoming: ranges, strategy: draft.strategy, upstreams };
-  if (options.connect_timeout && draft.connectTimeout) {
-    pool.connect_timeout_secs = positiveInteger(draft.connectTimeout, "Connect timeout");
+  upstreams.forEach((current, index) => {
+    const duplicate = upstreams
+      .slice(0, index)
+      .findIndex(
+        (other) =>
+          other.target_ip === current.target_ip &&
+          other.ports.start <= current.ports.end &&
+          current.ports.start <= other.ports.end,
+      );
+    if (duplicate >= 0) {
+      throw new Error(
+        `Rows ${duplicate + 1} and ${index + 1} overlap at ${current.target_ip}. Change the ports, or use the weight instead`,
+      );
+    }
+  });
+  const totalWeight = upstreams
+    .filter((row) => row.enabled)
+    .reduce(
+      (sum, row) => sum + (row.ports.end - row.ports.start + 1) * row.weight,
+      0,
+    );
+  if (options.mode === "dnat" && totalWeight > MAX_NUMBER) {
+    throw new Error(`The weights add up to more than ${MAX_NUMBER}. Use smaller ones`);
   }
-  if (options.retries && draft.retryMode !== "default") {
+  const pool: PortForwardPool = {
+    incoming: ranges,
+    strategy: draft.strategy,
+    upstreams,
+  };
+  if (!options.connections) return pool;
+  if (draft.connectTimeout) {
+    pool.connect_timeout_secs = positiveInteger(
+      draft.connectTimeout,
+      "Connect within",
+    );
+  }
+  if (draft.retryMode !== "default") {
     pool.retry_policy = { mode: draft.retryMode };
     if (draft.retryMode === "connect_failure") {
       for (const [key, value, label] of [
-        ["max_attempts", draft.maxAttempts, "Maximum attempts"],
-        ["retry_budget_secs", draft.retryBudget, "Retry budget"],
+        ["max_attempts", draft.maxAttempts, "Attempts"],
+        ["retry_budget_secs", draft.retryBudget, "Keep trying for"],
       ] as const) {
         if (value) pool.retry_policy[key] = positiveInteger(value, label);
       }
     }
   }
   return pool;
-}
-
-export function poolEndpointCount(pool: PortForwardPool) {
-  return pool.upstreams.filter((row) => row.enabled).reduce((sum, row) => sum + row.ports.end - row.ports.start + 1, 0);
-}
-
-export function failureLabel(policy: PortForwardUpstream["failure_policy"]): string {
-  if (!policy) return "Default";
-  if (policy.mode === "off") return "Automatic exclusion off";
-  return `${policy.threshold} failures / ${policy.window_secs}s → exclude ${policy.retry_after_secs}s, then retry`;
-}
-
-export function upstreamSummary(row: PortForwardUpstream) {
-  return `${row.role === "backup" ? "Backup" : "Primary"}${row.enabled ? "" : " · disabled"} · weight ${row.weight} per port${row.failure_policy ? ` · ${failureLabel(row.failure_policy)}` : ""}${row.target_hostname ? ` · ${row.target_hostname}` : ""}`;
-}
-
-export function poolSummary(pool: PortForwardPool) {
-  return `${pool.incoming.map(formatPortRange).join(",")} → ${poolEndpointCount(pool)} endpoints · ${POOL_STRATEGIES[pool.strategy].label}`;
-}
-
-export function poolTooltip(pool: PortForwardPool) {
-  return [poolSummary(pool), `Every incoming port uses this pool.${pool.upstreams.some((row) => row.role === "backup") ? " Backups are selected only when no primary is eligible." : ""}`, ...pool.upstreams.map((row) => `${upstreamAddress(row)} · ${upstreamSummary(row)}`)].join("\n");
-}
-
-export function upstreamAddress(row: PortForwardUpstream) {
-  return `${row.target_ip.includes(":") ? `[${row.target_ip}]` : row.target_ip}:${formatPortRange(row.ports)}`;
-}
-
-export function retrySummary(pool: PortForwardPool) {
-  const retry = pool.retry_policy;
-  if (!retry) return "Default";
-  if (retry.mode === "off") return "Off";
-  return `On connect failure · attempts ${retry.max_attempts ?? "default"} · budget ${retry.retry_budget_secs ? `${retry.retry_budget_secs}s` : "default"}`;
 }

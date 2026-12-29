@@ -1,0 +1,401 @@
+import { RefreshCw } from "lucide-react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { NumberedTextarea } from "../../components/NumberedTextarea";
+import { useConsole } from "../../console/ConsoleContext";
+import { useNavigation, useUnsavedGuard } from "../../console/navigation";
+import {
+  Button,
+  Checkbox,
+  Field,
+  IconButton,
+  SearchInput,
+  Segmented,
+} from "../../ui/controls";
+import { Empty, LoadingRows, Notice } from "../../ui/display";
+import { PageSummary, Section } from "../../ui/page";
+import { ChangeBar, wrongValues } from "../config/ChangeBar";
+import { hasAtPath, jsonEqual, splitPath } from "../config/jsonPaths";
+import { SettingRow } from "../config/SettingRow";
+import { formatSettingValue, settingMatches } from "../config/settingValues";
+import {
+  ControlPlaneReviewDialog,
+  settingNames,
+} from "./ControlPlaneReviewDialog";
+import {
+  CONTROL_PLANE_GROUPS,
+  CONTROL_PLANE_SETTINGS,
+  serviceNames,
+  unknownControlPlaneKeys,
+  type ControlPlaneSetting,
+} from "./controlPlaneSettings";
+import {
+  restartsFor,
+  useControlPlaneDraft,
+  type ControlPlaneDraft,
+} from "./useControlPlaneDraft";
+
+/** The control plane's own settings. Only admins may read them. */
+export function ControlPlanePage() {
+  const { permissions } = useConsole();
+  return permissions.admin ? (
+    <ControlPlaneSettings />
+  ) : (
+    <Empty title="Only admins can see the control plane settings">
+      Ask an admin if a limit is in your way.
+    </Empty>
+  );
+}
+
+function ControlPlaneSettings() {
+  const { dashboard } = useConsole();
+  const { route } = useNavigation();
+  const {
+    loadSuiteConfig,
+    suiteConfig: config,
+    suiteConfigError: loadError,
+    suiteConfigLoading: loading,
+  } = dashboard;
+  const draft = useControlPlaneDraft();
+  const [query, setQuery] = useState("");
+  const [onlyOwn, setOnlyOwn] = useState(false);
+  const [asText, setAsText] = useState(false);
+  useUnsavedGuard(
+    draft.changed,
+    "Your changes to the control plane have not been saved.",
+    // Links to a single setting stay on this page.
+    (next) => next.subpage === "suite_config",
+  );
+
+  // A text that cannot be read has no form until it is repaired.
+  const textMode = asText || draft.textProblem !== null;
+  const own = useMemo(
+    () =>
+      CONTROL_PLANE_SETTINGS.filter((spec) =>
+        differsFromDefault(spec, draft),
+      ),
+    [draft],
+  );
+  const visible = (spec: ControlPlaneSetting, group: string) =>
+    settingMatches(
+      { ...spec, keywords: `${spec.keywords ?? ""} ${group}` },
+      query,
+    ) &&
+    (!onlyOwn || own.includes(spec) || draft.edited.has(spec.key));
+
+  const loaded = config !== null;
+  useEffect(() => {
+    if (!loaded || !route.tab) return;
+    const row = document.querySelector<HTMLElement>(
+      `[data-setting="${CSS.escape(route.tab)}"]`,
+    );
+    row?.scrollIntoView({ block: "center" });
+    row?.querySelector<HTMLElement>("input, select, textarea")?.focus({
+      preventScroll: true,
+    });
+  }, [loaded, route.tab]);
+
+  const again = (
+    <Button
+      busy={loading}
+      onClick={() => void loadSuiteConfig()}
+      size="sm"
+    >
+      Try again
+    </Button>
+  );
+  if (!config) {
+    return loadError ? (
+      <div className="pageNotice">
+        <Notice
+          action={again}
+          title="The settings of the control plane cannot be read"
+          tone="bad"
+        >
+          {loadError} If the file is damaged, it has to be repaired on the host
+          of the control plane.
+        </Notice>
+      </div>
+    ) : (
+      <LoadingRows label="Loading the settings of the control plane" rows={10} />
+    );
+  }
+
+  const groups = CONTROL_PLANE_GROUPS.map((group) => ({
+    ...group,
+    settings: group.settings.filter((spec) => visible(spec, group.title)),
+  })).filter((group) => group.settings.length > 0);
+  return (
+    <div className="cfgWhole">
+      <PageSummary>
+        {config.exists
+          ? config.path
+          : `${config.path} does not exist yet. Saving creates it`}
+      </PageSummary>
+      <Messages draft={draft} loadError={loadError} retry={again} />
+      <div className="toolbar cfgServerTools">
+        {!textMode && (
+          <>
+            <div data-grow data-page-search>
+              <SearchInput
+                label="Find a setting"
+                onChange={setQuery}
+                value={query}
+              />
+            </div>
+            <Checkbox
+              checked={onlyOwn}
+              label={`Only different from the default (${own.length})`}
+              onChange={setOnlyOwn}
+            />
+          </>
+        )}
+        <span className="toolbarSpacer" />
+        <Segmented
+          label="Edit as"
+          onChange={(next) => setAsText(next === "text")}
+          options={[
+            {
+              disabled: draft.textProblem !== null,
+              label: "Form",
+              value: "form",
+            },
+            { label: "Text", value: "text" },
+          ]}
+          value={textMode ? "text" : "form"}
+        />
+        <IconButton
+          busy={loading}
+          icon={RefreshCw}
+          label="Read the file again"
+          onClick={() => void loadSuiteConfig()}
+          variant="default"
+        />
+      </div>
+      {textMode ? (
+        <FileText draft={draft} />
+      ) : groups.length === 0 ? (
+        <Empty compact title="No matching settings">
+          Try another word, or show all settings.
+        </Empty>
+      ) : (
+        groups.map((group) => (
+          <Section key={group.id} title={group.title}>
+            <div className="cfgRows">
+              {group.settings.map((spec) => (
+                <ControlPlaneRow draft={draft} key={spec.key} spec={spec} />
+              ))}
+            </div>
+          </Section>
+        ))
+      )}
+      <ControlPlaneBar draft={draft} />
+      <ControlPlaneReviewDialog draft={draft} />
+    </div>
+  );
+}
+
+function differsFromDefault(
+  spec: ControlPlaneSetting,
+  draft: ControlPlaneDraft,
+): boolean {
+  const path = splitPath(spec.key);
+  return (
+    hasAtPath(draft.values, path) &&
+    !jsonEqual(draft.wantedValue(spec.key) ?? undefined, spec.defaultValue) &&
+    // An empty text or list is the same as a missing one.
+    !(spec.defaultValue === undefined && isEmpty(draft.wantedValue(spec.key)))
+  );
+}
+
+function isEmpty(value: unknown): boolean {
+  return value === "" || (Array.isArray(value) && value.length === 0);
+}
+
+/* What the operator has to know ------------------------------------------------------ */
+
+function Messages({
+  draft,
+  loadError,
+  retry,
+}: {
+  draft: ControlPlaneDraft;
+  loadError: string | null;
+  retry: ReactNode;
+}) {
+  const unknown = unknownControlPlaneKeys(allKeys(draft.values));
+  const messages = [
+    loadError && (
+      <Notice
+        action={retry}
+        key="load"
+        title="Could not read the file again. You see the last known one."
+        tone="warn"
+      >
+        {loadError}
+      </Notice>
+    ),
+    unknown.length > 0 && (
+      <Notice
+        key="unknown"
+        title="The file has settings this console does not know"
+        tone="info"
+      >
+        They stay as they are: {unknown.join(", ")}
+      </Notice>
+    ),
+  ].filter(Boolean);
+  return messages.length > 0 ? (
+    <div className="cfgMessages">{messages}</div>
+  ) : null;
+}
+
+function allKeys(values: ControlPlaneDraft["values"], prefix = ""): string[] {
+  return Object.entries(values).flatMap(([key, value]) =>
+    value && typeof value === "object" && !Array.isArray(value)
+      ? allKeys(value as ControlPlaneDraft["values"], `${prefix}${key}.`)
+      : [`${prefix}${key}`],
+  );
+}
+
+/* The settings ------------------------------------------------------------------------ */
+
+function ControlPlaneRow({
+  draft,
+  spec,
+}: {
+  draft: ControlPlaneDraft;
+  spec: ControlPlaneSetting;
+}) {
+  const edited = draft.edited.has(spec.key);
+  const own = differsFromDefault(spec, draft);
+  const restart = spec.restart
+    ? `Takes effect after a restart of ${serviceNames(spec.restart)}.`
+    : null;
+  return (
+    <SettingRow
+      error={draft.problems[spec.key]}
+      note={
+        spec.environment
+          ? `Not used where ${spec.environment} is set, as in the container`
+          : undefined
+      }
+      onChange={(value) => draft.setValue(spec.key, value)}
+      onUndo={edited ? () => draft.undo(spec.key) : undefined}
+      onUseDefault={own ? () => draft.useDefault(spec.key) : undefined}
+      origin={
+        own && spec.defaultValue !== undefined
+          ? `Default: ${formatSettingValue(spec, spec.defaultValue)}`
+          : undefined
+      }
+      spec={{
+        ...spec,
+        help: [spec.help, restart].filter(Boolean).join(" ") || undefined,
+      }}
+      value={draft.wantedValue(spec.key)}
+      was={
+        edited
+          ? formatSettingValue(spec, draft.savedValue(spec.key))
+          : undefined
+      }
+    />
+  );
+}
+
+function FileText({ draft }: { draft: ControlPlaneDraft }) {
+  return (
+    <Section title="The whole file">
+      <Field
+        error={draft.textProblem}
+        hint="Saved exactly as it is here, with comments. It holds the address of the database, which may contain a password."
+        label="Settings as TOML"
+      >
+        <NumberedTextarea
+          onChange={(event) => draft.setText(event.target.value)}
+          rows={Math.min(40, Math.max(16, draft.text.split("\n").length + 1))}
+          spellCheck={false}
+          value={draft.text}
+        />
+      </Field>
+    </Section>
+  );
+}
+
+function ControlPlaneBar({ draft }: { draft: ControlPlaneDraft }) {
+  const count = draft.edited.size;
+  const restart = restartsFor(draft.differences, null);
+  const what =
+    count === 0
+      ? "The text changed"
+      : count === 1
+        ? "1 change"
+        : `${count} changes`;
+  return (
+    <ChangeBar
+      disabledReason={
+        draft.textProblem
+          ? "Correct the text first"
+          : draft.newer
+            ? "Decide first what to do with the newer file"
+            : wrongValues(Object.keys(draft.problems).length)
+      }
+      message={
+        restart.size > 0
+          ? `${what}, with a restart of ${serviceNames(restart.keys())}`
+          : what
+      }
+      notice={outcomeOf(draft)}
+      onDiscard={draft.discard}
+      onReview={draft.openReview}
+      open={draft.changed}
+      reviewing={draft.reviewing}
+    />
+  );
+}
+
+/** What came of the last review or save, or null when there is nothing to say. */
+function outcomeOf(draft: ControlPlaneDraft): ReactNode {
+  const { saved } = draft;
+  if (draft.newer) {
+    return (
+      <Notice
+        action={
+          <>
+            <Button onClick={draft.discard} size="sm">
+              Discard mine
+            </Button>
+            <Button onClick={draft.takeOver} size="sm">
+              Put my changes into it
+            </Button>
+          </>
+        }
+        title="Somebody else changed the file"
+        tone="warn"
+      >
+        Your changes were made on an older version, which would undo theirs.
+      </Notice>
+    );
+  }
+  if (draft.reviewError) {
+    return (
+      <Notice title="The change cannot be reviewed" tone="bad">
+        {draft.reviewError}
+      </Notice>
+    );
+  }
+  if (!saved) return null;
+  const restart = saved.restart.size > 0;
+  return (
+    <Notice
+      onDismiss={draft.dismissSaved}
+      title={
+        restart
+          ? `Saved. Restart ${serviceNames(saved.restart.keys())} to use the new values`
+          : "Saved"
+      }
+      tone={restart ? "warn" : "ok"}
+    >
+      {restart && `${settingNames([...saved.restart.values()].flat())}. `}
+      {saved.auditIncomplete && "The entry in Activity could not be completed."}
+    </Notice>
+  );
+}

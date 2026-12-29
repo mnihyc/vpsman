@@ -1,48 +1,25 @@
-import type { DispatchMode, SupervisorAction } from "./panels/jobDispatchModel";
-import type {
-  BrowserDownloadSinkMode,
-  BrowserTransferMultiTargetPolicy,
-} from "./resumableFileTransfer";
-import type { FileExistingPolicy } from "./types";
+import type { JobOperation } from "./types";
 
 export const DEFAULT_UPDATE_VERSION_URL =
   "https://github.com/mnihyc/vpsman/releases/latest/download/version.json";
 
+/**
+ * Fills in the Run page. What is left out keeps its default, or what the
+ * person had already entered. Nothing runs until they review it there.
+ */
 export type JobDispatchPreset = {
+  /** A saved command. Its operation, servers and time limit are used. */
   commandTemplateId?: string;
-  requestId: string;
-  mode: DispatchMode;
-  selectorExpression?: string;
   maxTimeoutSecs?: number;
-  fileFollowSymlinks?: boolean;
-  filePath?: string;
-  filePushMode?: string;
-  filePushPath?: string;
-  fileTransferChunkSize?: number;
-  fileTransferDownloadName?: string;
-  fileTransferDownloadSink?: BrowserDownloadSinkMode;
-  fileTransferExistingPolicy?: FileExistingPolicy;
-  fileTransferUploadFile?: File;
-  fileTransferMultiTargetPolicy?: BrowserTransferMultiTargetPolicy;
-  fileTransferRateLimit?: number;
-  fileTransferResumeToken?: string;
-  fileTransferSessionId?: string;
-  fileTransferSourceArtifactId?: string;
-  fileTransferUploadSourceKind?: "local-file" | "source-artifact";
-  supervisorAction?: SupervisorAction;
-  supervisorArgv?: string;
-  supervisorCwd?: string;
-  supervisorEnv?: string;
-  supervisorLogBytes?: number;
-  supervisorName?: string;
-  updateActivationSha256Hex?: string;
-  updateArtifactUrl?: string;
-  updateCheckActivate?: boolean;
-  updateCheckRestartAgent?: boolean;
-  updateCheckVersionUrl?: string;
-  updateRestartAgent?: boolean;
-  updateRollbackSha256Hex?: string;
-  updateSha256Hex?: string;
+  /** Opens "Command" instead of the kind that was used last. */
+  mode?: "shell";
+  /** An operation to show, ready to change. */
+  operation?: JobOperation;
+  /** Tells a repeated request from one that was already filled in. */
+  requestId: string;
+  selectorExpression?: string;
+  /** Starts with "In stages" switched on. */
+  stages?: boolean;
 };
 
 export type JobDispatchPresetInput = Omit<JobDispatchPreset, "requestId">;

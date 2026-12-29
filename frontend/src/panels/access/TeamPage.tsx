@@ -1,0 +1,390 @@
+import { Plus, RefreshCw } from "lucide-react";
+import { useMemo, useState, type ReactNode } from "react";
+import {
+  ConsoleDataGrid,
+  type ConsoleDataGridAction,
+  type ConsoleDataGridColumn,
+} from "../../components/ConsoleDataGrid";
+import { LoadProblem, NotLoaded } from "../../components/LoadProblem";
+import { useConsole } from "../../console/ConsoleContext";
+import { useNavigation } from "../../console/navigation";
+import type { OperatorView } from "../../types";
+import {
+  Button,
+  Checkbox,
+  IconButton,
+  Segmented,
+  type MenuItem,
+} from "../../ui/controls";
+import { Empty, Notice, Status, Time } from "../../ui/display";
+import { Sheet } from "../../ui/overlays";
+import { PageActions, PageSummary } from "../../ui/page";
+import { AddOperatorSheet } from "./AddOperatorSheet";
+import { OperatorSheet, TwoStepState } from "./OperatorSheet";
+import { hasDefaultPermissions, roleLabel } from "./permissions";
+import { ResetPasswordDialog } from "./ResetPasswordDialog";
+import { accessByOperator, type OperatorAccess } from "./sessions";
+import { SessionsTable } from "./SessionsTable";
+import { useRouteItem } from "./useRouteItem";
+import {
+  useSelectionAfter,
+  useTeamActions,
+  type FinishedAction,
+} from "./useTeamActions";
+
+const TABS = [
+  { label: "People", value: "people" },
+  { label: "Sessions", value: "sessions" },
+] as const;
+
+export function TeamPage() {
+  const { dashboard, permissions } = useConsole();
+  const { route, setTab } = useNavigation();
+  const item = useRouteItem("Access", "operators", route.tab);
+  const actions = useTeamActions();
+  const [adding, setAdding] = useState(false);
+  const [resetting, setResetting] = useState<OperatorView | null>(null);
+  const { operatorAuthEvents, operators, operatorSessions } = dashboard;
+  const access = useMemo(
+    () => accessByOperator(operators, operatorSessions, operatorAuthEvents),
+    [operatorAuthEvents, operatorSessions, operators],
+  );
+  if (!permissions.admin) {
+    return (
+      <Empty title="Only admins can see the team">
+        Your own sessions and two-step sign-in are under My account.
+      </Empty>
+    );
+  }
+
+  const loading = dashboard.accessLoading;
+  const refresh = () => void dashboard.loadTeam();
+  const tab = route.tab === "sessions" ? "sessions" : "people";
+  const tabs = (
+    <Segmented
+      label="Show"
+      onChange={(next) => setTab(next === "people" ? null : next)}
+      options={TABS}
+      value={tab}
+    />
+  );
+  const rowActions = teamRowActions({
+    access,
+    actions,
+    onOpen: item.open,
+    onResetPassword: setResetting,
+  });
+  const open = item.id
+    ? operators.find((operator) => operator.id === item.id)
+    : undefined;
+
+  return (
+    <>
+      <PageActions>
+        <IconButton
+          busy={loading}
+          icon={RefreshCw}
+          label="Refresh"
+          onClick={refresh}
+        />
+        <Button icon={Plus} onClick={() => setAdding(true)} variant="primary">
+          Add operator
+        </Button>
+      </PageActions>
+      <LoadProblem
+        error={dashboard.accessError}
+        busy={loading}
+        onRetry={refresh}
+      />
+      {actions.problem && (
+        <div className="pageNotice">
+          <Notice
+            onDismiss={actions.dismissProblem}
+            title={actions.problem.title}
+            tone="bad"
+          >
+            {actions.problem.lines.join(" ")}
+          </Notice>
+        </div>
+      )}
+      {tab === "people" ? (
+        <PeopleTable
+          access={access}
+          loading={loading}
+          onOpen={item.open}
+          finished={actions.finished}
+          rowActions={rowActions}
+          tabs={tabs}
+        />
+      ) : (
+        <SessionsTable
+          loading={loading}
+          onEnd={actions.endSessions}
+          finished={actions.finished}
+          tabs={tabs}
+        />
+      )}
+      {open && (
+        <OperatorSheet
+          access={access.get(open.id)}
+          actions={actions}
+          key={open.id}
+          menu={rowActions
+            .filter(
+              (action) => action.label !== "Open" && !action.hidden?.([open]),
+            )
+            .map((action): MenuItem => ({
+              label: action.label,
+              onSelect: () => action.onSelect([open]),
+              separatorBefore: action.separatorBefore,
+              tone: action.tone,
+            }))}
+          onClose={item.close}
+          onResetPassword={() => setResetting(open)}
+          operator={open}
+          own={open.id === dashboard.operator?.id}
+          signInsCut={dashboard.operatorAuthEventsTruncated}
+        />
+      )}
+      {item.id && !open && operators.length > 0 && (
+        <Sheet onClose={item.close} open title="Account">
+          <Empty title="This account does not exist">
+            The link is wrong, or it belongs to another control plane.
+          </Empty>
+        </Sheet>
+      )}
+      {resetting && (
+        <ResetPasswordDialog
+          onClose={() => setResetting(null)}
+          operator={resetting}
+        />
+      )}
+      {actions.prompt}
+      <AddOperatorSheet onClose={() => setAdding(false)} open={adding} />
+    </>
+  );
+}
+
+function teamRowActions({
+  access,
+  actions,
+  onOpen,
+  onResetPassword,
+}: {
+  access: ReadonlyMap<string, OperatorAccess>;
+  actions: ReturnType<typeof useTeamActions>;
+  onOpen: (id: string) => void;
+  onResetPassword: (operator: OperatorView) => void;
+}): ConsoleDataGridAction<OperatorView>[] {
+  const endable = (rows: OperatorView[]) =>
+    rows.flatMap(
+      (operator) =>
+        access
+          .get(operator.id)
+          ?.sessions.filter((session) => !session.current) ?? [],
+    );
+  const gone = (rows: OperatorView[]) =>
+    rows.every((operator) => operator.status === "deleted");
+  return [
+    { label: "Open", onSelect: ([operator]) => onOpen(operator.id) },
+    {
+      hidden: gone,
+      label: "Reset password",
+      onSelect: ([operator]) => onResetPassword(operator),
+    },
+    {
+      hidden: (rows) =>
+        gone(rows) || !rows.some((operator) => operator.totp_enabled),
+      label: "Reset two-step sign-in",
+      onSelect: (rows) => actions.resetTwoStep(rows),
+    },
+    {
+      hidden: (rows) => endable(rows).length === 0,
+      label: "End all sessions",
+      onSelect: (rows) => actions.endSessions(endable(rows)),
+    },
+    {
+      hidden: (rows) => !rows.some((row) => row.status === "disabled"),
+      label: "Enable",
+      onSelect: (rows) =>
+        actions.changeStatus(
+          rows.filter((row) => row.status === "disabled"),
+          "active",
+        ),
+      separatorBefore: true,
+    },
+    {
+      hidden: (rows) => !rows.some((row) => row.status === "active"),
+      label: "Disable",
+      onSelect: (rows) =>
+        actions.changeStatus(
+          rows.filter((row) => row.status === "active"),
+          "disabled",
+        ),
+      separatorBefore: true,
+      tone: "danger",
+    },
+    {
+      hidden: gone,
+      label: "Delete",
+      onSelect: (rows) => actions.changeStatus(rows, "deleted"),
+      tone: "danger",
+    },
+  ];
+}
+
+const SINGLE_ONLY = new Set(["Open", "Reset password"]);
+
+function PeopleTable({
+  access,
+  loading,
+  onOpen,
+  finished,
+  rowActions,
+  tabs,
+}: {
+  access: ReadonlyMap<string, OperatorAccess>;
+  loading: boolean;
+  onOpen: (id: string) => void;
+  finished: FinishedAction | null;
+  rowActions: ConsoleDataGridAction<OperatorView>[];
+  tabs: ReactNode;
+}) {
+  const { dashboard } = useConsole();
+  const { href } = useNavigation();
+  const [showDeleted, setShowDeleted] = useState(false);
+  const [selection, setSelection] = useSelectionAfter(finished);
+  const ownId = dashboard.operator?.id;
+  const signInsCut = dashboard.operatorAuthEventsTruncated;
+  const sessionsCut = dashboard.operatorSessionsTruncated;
+  const all = dashboard.operators;
+  const deleted = all.filter((operator) => operator.status === "deleted").length;
+  const rows = useMemo(
+    () =>
+      showDeleted ? all : all.filter((operator) => operator.status !== "deleted"),
+    [all, showDeleted],
+  );
+
+  const columns = useMemo<ConsoleDataGridColumn<OperatorView>[]>(
+    () => [
+      {
+        cell: (operator) => (
+          <>
+            {operator.username}
+            {operator.id === ownId && <span className="muted"> you</span>}
+          </>
+        ),
+        header: "Name",
+        id: "name",
+        searchValue: (operator) => `${operator.username} ${operator.id}`,
+        sortValue: (operator) => operator.username,
+        width: "fit",
+      },
+      {
+        cell: (operator) => (
+          <>
+            {roleLabel(operator.role)}
+            {!hasDefaultPermissions(operator.role, operator.scopes) && (
+              <span className="muted"> own permissions</span>
+            )}
+          </>
+        ),
+        header: "Role",
+        id: "role",
+        searchValue: (operator) =>
+          `${roleLabel(operator.role)} ${operator.scopes.join(" ")}`,
+        sortValue: (operator) => operator.role,
+        width: "fit",
+      },
+      {
+        cell: (operator) => <TwoStepState operator={operator} />,
+        header: "Two-step sign-in",
+        id: "two_step",
+        searchValue: (operator) => (operator.totp_enabled ? "On" : "Off"),
+        width: "fit",
+      },
+      {
+        align: "end",
+        cell: (operator) => {
+          const count = access.get(operator.id)?.sessions.length ?? 0;
+          if (count > 0) return `${count}${sessionsCut ? "+" : ""}`;
+          // Only the newest sessions of the whole team are loaded.
+          return <span className="muted">{sessionsCut ? "–" : "0"}</span>;
+        },
+        header: "Sessions",
+        headerTitle: "Browsers where this person is signed in",
+        id: "sessions",
+        sortValue: (operator) => access.get(operator.id)?.sessions.length ?? 0,
+        width: "fit",
+      },
+      {
+        cell: (operator) => {
+          const last = access.get(operator.id)?.lastSignIn;
+          if (last) return <Time value={last.created_at} />;
+          return (
+            <span className="muted">{signInsCut ? "Not lately" : "Never"}</span>
+          );
+        },
+        header: "Last sign-in",
+        id: "last_sign_in",
+        sortValue: (operator) =>
+          access.get(operator.id)?.lastSignIn?.created_at ?? "",
+        width: "fit",
+      },
+      {
+        cell: (operator) =>
+          operator.status === "active" ? null : (
+            <Status tone="off">
+              {operator.status === "disabled" ? "Disabled" : "Deleted"}
+            </Status>
+          ),
+        header: "State",
+        id: "state",
+        mobileState: true,
+        searchValue: (operator) => operator.status,
+        width: "grow",
+      },
+    ],
+    [access, ownId, sessionsCut, signInsCut],
+  );
+
+  return (
+    <>
+      <PageSummary>
+        {rows.length > 0 &&
+          `${rows.length} ${rows.length === 1 ? "person" : "people"}`}
+      </PageSummary>
+      <ConsoleDataGrid
+        actions={rowActions.filter((action) => !SINGLE_ONLY.has(action.label))}
+        columns={columns}
+        empty={dashboard.accessError ? <NotLoaded /> : undefined}
+        fill
+        getRowId={(operator) => operator.id}
+        itemLabel="people"
+        loading={loading}
+        onOpenRow={(operator) => onOpen(operator.id)}
+        onSelectedIdsChange={setSelection}
+        rowActions={rowActions}
+        rowHref={(operator) =>
+          href("Access", "operators", { item: operator.id })
+        }
+        rows={rows}
+        selectedIds={selection}
+        storageKey="vpsman.system.users"
+        title="Team"
+        toolbarActions={
+          <>
+            {tabs}
+            {deleted > 0 && (
+              <Checkbox
+                checked={showDeleted}
+                label={`Show ${deleted} deleted`}
+                onChange={setShowDeleted}
+              />
+            )}
+          </>
+        }
+      />
+    </>
+  );
+}

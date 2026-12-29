@@ -1,0 +1,453 @@
+import { useMemo, useState } from "react";
+import {
+  ConsoleDataGrid,
+  type ConsoleDataGridColumn,
+} from "../../components/ConsoleDataGrid";
+import { useConsole } from "../../console/ConsoleContext";
+import { NoServers } from "../../console/NoServers";
+import { useNavigation, useServers } from "../../console/navigation";
+import { useDiscard } from "../../hooks/useDiscard";
+import { useByteCountFormatter } from "../../panelDisplay";
+import { serverCount } from "../../runTargets";
+import { selectorExpressionForClientIds } from "../../searchExpression";
+import { serverTraffic, type ServerTraffic } from "../../servers/serverTraffic";
+import { Button, Segmented } from "../../ui/controls";
+import { MeterCell, Notice, Status, Time } from "../../ui/display";
+import { Sheet } from "../../ui/overlays";
+import { PageActions, PageSummary } from "../../ui/page";
+import { ChangeLink, NO_CHANGE, useMayChange } from "./mayChange";
+import { ServerTrafficForm } from "./ServerTraffic";
+import { FootProvider } from "./ReviewFoot";
+import { factsByServer, type ServerFacts } from "./trafficFacts";
+import { factText, trafficLook, trafficNeedsFixing } from "./trafficLook";
+import { TrafficManyForm } from "./TrafficManyForm";
+import { useServerFacts } from "./useServerFacts";
+
+type TrafficRow = {
+  facts: ServerFacts;
+  id: string;
+  name: string;
+  traffic: ServerTraffic;
+};
+
+const FILTERS = {
+  empty: (row: TrafficRow) => row.traffic.state === "not_set_up",
+  fix: (row: TrafficRow) => trafficNeedsFixing(row.traffic),
+} as const;
+
+type Filter = "all" | keyof typeof FILTERS;
+
+const NOTHING: Record<Exclude<Filter, "all">, string> = {
+  empty: "Every server is set up",
+  fix: "No server needs fixing",
+};
+
+/**
+ * What follows in the address is a server, or a filter such as
+ * "#/config/traffic/fix" as long as no server has that very id.
+ */
+function readAddress(
+  item: string | null,
+  isServer: (id: string) => boolean,
+): { filter: Filter; serverId: string | null } {
+  return item && item in FILTERS && !isServer(item)
+    ? { filter: item as Filter, serverId: null }
+    : { filter: "all", serverId: item };
+}
+
+/** Plans, quotas and use of every server, one line each. */
+export function TrafficPage() {
+  const { agents, dashboard, scope } = useConsole();
+  const { go, href, openServer, route } = useNavigation();
+  const { byId, name } = useServers();
+  const bytes = useByteCountFormatter();
+  const mayChange = useMayChange();
+  const [several, setSeveral] = useState<string[] | null>(null);
+  const address = readAddress(route.item, (id) => byId.has(id));
+  const [filter, setFilter] = useState(address.filter);
+  // An open server takes the place of the filter in the address, not on screen.
+  if (!address.serverId && address.filter !== filter) {
+    setFilter(address.filter);
+  }
+
+  const rows = useMemo(() => {
+    const facts = factsByServer(dashboard.vpsRuleValues);
+    const traffic = new Map(
+      dashboard.trafficAccounting.map((row) => [row.client_id, row]),
+    );
+    return scope.agents.map(
+      (agent): TrafficRow => ({
+        facts: facts.get(agent.id) ?? {},
+        id: agent.id,
+        name: name(agent.id),
+        traffic: serverTraffic(traffic.get(agent.id)),
+      }),
+    );
+  }, [
+    dashboard.trafficAccounting,
+    dashboard.vpsRuleValues,
+    name,
+    scope.agents,
+  ]);
+  const columns = useMemo(() => trafficColumns(bytes), [bytes]);
+  const fix = rows.filter(FILTERS.fix).length;
+  const listed = dashboard.fleetCoreEvidenceAvailable || agents.length > 0;
+  // Nought would claim that all is well before the traffic of any server came.
+  const counted =
+    listed &&
+    (rows.length === 0 ||
+      rows.some((row) => row.traffic.state !== "unknown"));
+  const known = (amount: number) => (counted ? amount : undefined);
+
+  return (
+    <>
+      <PageSummary>
+        {rows.length > 0 &&
+          (fix > 0
+            ? `${serverCount(fix)} ${fix === 1 ? "needs" : "need"} fixing`
+            : "Kept here only. Nothing is sent to servers")}
+      </PageSummary>
+      <PageActions>
+        <ChangeLink
+          subpage="bulk_patch"
+          tab="traffic"
+          variant="primary"
+          view="Config"
+        >
+          Change several servers
+        </ChangeLink>
+      </PageActions>
+      {!dashboard.vpsRuleEvidenceAvailable && rows.length > 0 && (
+        <div className="pageNotice">
+          <Notice title="Prices and quotas are not loaded yet" tone="warn">
+            Missing values may still exist. They appear as soon as the control
+            plane answers.
+          </Notice>
+        </div>
+      )}
+      <ConsoleDataGrid
+        actions={
+          mayChange
+            ? [
+                {
+                  label: "Change values",
+                  onSelect: (chosen) =>
+                    chosen.length === 1
+                      ? go("Config", "rules", { item: chosen[0].id })
+                      : setSeveral(chosen.map((row) => row.id)),
+                },
+              ]
+            : []
+        }
+        columns={columns}
+        defaultColumnVisibility={{
+          counted: false,
+          interfaces: false,
+          rate: false,
+          rx: false,
+          speed: false,
+          tx: false,
+          updated: false,
+        }}
+        defaultSorting={[{ desc: false, id: "state" }]}
+        empty={
+          <NoServers
+            filtered={
+              filter === "all"
+                ? null
+                : {
+                    onShowAll: () =>
+                      go("Config", "rules", { item: null, replace: true }),
+                    title: counted
+                      ? NOTHING[filter]
+                      : "The traffic of the servers is not known yet",
+                  }
+            }
+          />
+        }
+        fill
+        getRowId={(row) => row.id}
+        itemLabel="servers"
+        loading={
+          !dashboard.fleetCoreEvidenceAvailable && dashboard.apiError === null
+        }
+        onOpenRow={(row) => go("Config", "rules", { item: row.id })}
+        rowActions={[
+          {
+            label: mayChange ? "Change values" : "Show values",
+            onSelect: ([row]) => go("Config", "rules", { item: row.id }),
+          },
+          { label: "Open server", onSelect: ([row]) => openServer(row.id) },
+        ]}
+        rowHref={(row) => href("Config", "rules", { item: row.id })}
+        rows={filter === "all" ? rows : rows.filter(FILTERS[filter])}
+        storageKey="vpsman.grid.config.traffic"
+        title="Traffic and billing"
+        toolbarActions={
+          <Segmented
+            label="Show"
+            onChange={(next) =>
+              go("Config", "rules", {
+                item: next === "all" ? null : next,
+                replace: true,
+              })
+            }
+            options={[
+              {
+                count: listed ? rows.length : undefined,
+                label: "All",
+                value: "all",
+              },
+              { count: known(fix), label: "Needs fixing", value: "fix" },
+              {
+                count: known(rows.filter(FILTERS.empty).length),
+                label: "Not set up",
+                value: "empty",
+              },
+            ]}
+            value={filter}
+          />
+        }
+      />
+      {address.serverId && (
+        <ServerTrafficSheet
+          clientId={address.serverId}
+          key={address.serverId}
+          onClose={(saved) =>
+            go("Config", "rules", {
+              force: saved,
+              item: filter === "all" ? null : filter,
+            })
+          }
+        />
+      )}
+      {several && (
+        <SeveralServersSheet
+          clientIds={several}
+          onClose={() => setSeveral(null)}
+        />
+      )}
+    </>
+  );
+}
+
+function SeveralServersSheet({
+  clientIds,
+  onClose,
+}: {
+  clientIds: readonly string[];
+  onClose: () => void;
+}) {
+  const [foot, setFoot] = useState<HTMLElement | null>(null);
+  const [draft, setDraft] = useState(false);
+  const discard = useDiscard({
+    dirty: draft,
+    title: "Discard these values?",
+    unsaved: "The new traffic & billing values are not saved.",
+  });
+  const close = () => void discard(onClose);
+
+  return (
+    <Sheet
+      footer={
+        <>
+          <Button onClick={close}>Cancel</Button>
+          <div className="cfgSheetFoot" ref={setFoot} />
+        </>
+      }
+      keepOnOutsideClick
+      onClose={close}
+      open
+      title={`Traffic & billing of ${serverCount(clientIds.length)}`}
+    >
+      <FootProvider value={foot}>
+        <div className="cfgStep">
+          <TrafficManyForm
+            expression={selectorExpressionForClientIds([...clientIds])}
+            onDraft={setDraft}
+            onSaved={onClose}
+            servers={clientIds.length}
+            serversReady={() => true}
+          />
+        </div>
+      </FootProvider>
+    </Sheet>
+  );
+}
+
+function ServerTrafficSheet({
+  clientId,
+  onClose,
+}: {
+  clientId: string;
+  /** Edits that were not saved are asked about on the way out. */
+  onClose: (saved: boolean) => void;
+}) {
+  const { dashboard } = useConsole();
+  const { byId, name } = useServers();
+  const mayChange = useMayChange();
+  const form = useServerFacts(clientId);
+  const gone = dashboard.fleetCoreEvidenceAvailable && !byId.has(clientId);
+  return (
+    <Sheet
+      closeDisabled={form.saving}
+      footer={
+        <>
+          <Button
+            disabled={form.saving}
+            onClick={() => onClose(false)}
+          >
+            {form.changed ? "Cancel" : "Close"}
+          </Button>
+          <Button
+            busy={form.saving}
+            disabledReason={
+              !mayChange
+                ? NO_CHANGE
+                : form.changed
+                  ? null
+                  : "Nothing has changed"
+            }
+            onClick={() => {
+              void form.save().then((saved) => saved && onClose(true));
+            }}
+            variant="primary"
+          >
+            Save changes
+          </Button>
+        </>
+      }
+      keepOnOutsideClick
+      onClose={() => onClose(false)}
+      open
+      title={gone ? "This server is gone" : name(clientId)}
+    >
+      <ServerTrafficForm clientId={clientId} form={form} />
+    </Sheet>
+  );
+}
+
+function trafficColumns(
+  bytes: (value: number | null | undefined) => string,
+): ConsoleDataGridColumn<TrafficRow>[] {
+  const fact = (
+    id: string,
+    header: string,
+    key: keyof ServerFacts,
+    extra: Partial<ConsoleDataGridColumn<TrafficRow>> = {},
+  ): ConsoleDataGridColumn<TrafficRow> => ({
+    cell: ({ facts: { [key]: saved } }) =>
+      saved ? factText(key, saved.value_raw) : <span className="muted">–</span>,
+    header,
+    id,
+    searchValue: (row) => row.facts[key]?.value_raw,
+    width: "fit",
+    ...extra,
+  });
+  return [
+    {
+      cell: (row) => row.name,
+      header: "Server",
+      id: "server",
+      searchValue: (row) => `${row.name} ${row.id}`,
+      sortValue: (row) => row.name,
+      width: "fit",
+    },
+    {
+      cell: (row) => {
+        const look = trafficLook(row.traffic);
+        return (
+          <Status detail={row.traffic.problem ?? undefined} tone={look.tone}>
+            {look.label}
+          </Status>
+        );
+      },
+      header: "Traffic",
+      id: "state",
+      mobileState: true,
+      searchValue: (row) =>
+        `${trafficLook(row.traffic).label} ${row.traffic.problem ?? ""}`,
+      sortValue: (row) => `${stateRank(row.traffic)} ${row.name}`,
+      width: "fit",
+    },
+    {
+      align: "end",
+      cell: (row) => <UsedCell bytes={bytes} traffic={row.traffic} />,
+      header: "Used",
+      id: "used",
+      sortValue: (row) => row.traffic.percent ?? -1,
+      width: "fit",
+    },
+    fact("quota", "Quota", "traffic.quota.total", {
+      align: "end",
+      cell: (row) => quotaText(row) ?? <span className="muted">–</span>,
+      sortValue: (row) => row.traffic.quotaBytes,
+    }),
+    fact("resets", "Resets on", "traffic.reset_day", { hideBelow: 760 }),
+    fact("product", "Product", "product.name", { hideBelow: 700, width: "grow" }),
+    fact("price", "Price", "billing.price", { align: "end", hideBelow: 860 }),
+    fact("renews", "Renews on", "billing.cycle", { hideBelow: 960 }),
+    fact("speed", "Port speed", "network.port_speed", { align: "end" }),
+    fact("counted", "Counted interfaces", "traffic.selectors"),
+    fact("interfaces", "Interfaces to use", "network.interfaces"),
+    fact("rate", "Interfaces for live speed", "network.rate.interfaces"),
+    fact("rx", "Receive quota", "traffic.quota.rx", { align: "end" }),
+    fact("tx", "Send quota", "traffic.quota.tx", { align: "end" }),
+    {
+      align: "end",
+      cell: (row) => <Time empty="–" value={lastChanged(row.facts)} />,
+      header: "Changed",
+      id: "updated",
+      sortValue: (row) => lastChanged(row.facts),
+      width: "fit",
+    },
+  ];
+}
+
+function UsedCell({
+  bytes,
+  traffic,
+}: {
+  bytes: (value: number | null | undefined) => string;
+  traffic: ServerTraffic;
+}) {
+  if (traffic.usedBytes === null) return <span className="muted">–</span>;
+  if (traffic.percent === null) return <>{bytes(traffic.usedBytes)}</>;
+  return (
+    <MeterCell
+      label="Share of the quota"
+      text={bytes(traffic.usedBytes)}
+      tone={traffic.over ? "bad" : undefined}
+      value={traffic.percent}
+    />
+  );
+}
+
+function quotaText({ facts }: TrafficRow): string | null {
+  const total = facts["traffic.quota.total"]?.value_raw;
+  if (total) return factText("traffic.quota.total", total);
+  const received = facts["traffic.quota.rx"]?.value_raw;
+  const sent = facts["traffic.quota.tx"]?.value_raw;
+  const parts = [
+    received &&
+      received !== "-1" &&
+      `${factText("traffic.quota.rx", received)} received`,
+    sent && sent !== "-1" && `${factText("traffic.quota.tx", sent)} sent`,
+  ].filter(Boolean);
+  if (parts.length > 0) return parts.join(", ");
+  return received ?? sent ? "Unlimited" : null;
+}
+
+function stateRank(traffic: ServerTraffic): number {
+  if (traffic.over) return 0;
+  if (trafficNeedsFixing(traffic)) return 1;
+  return traffic.state === "counting" ? 2 : 3;
+}
+
+function lastChanged(facts: ServerFacts): string | null {
+  return Object.values(facts).reduce<string | null>(
+    (latest, row) =>
+      latest === null || row.updated_at > latest ? row.updated_at : latest,
+    null,
+  );
+}

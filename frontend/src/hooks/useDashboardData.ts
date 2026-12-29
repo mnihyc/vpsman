@@ -9,13 +9,15 @@ import {
   subscribeSessionCredentials, type AuthSession,
 } from "../authSession";
 import {
+  HOME_SNAPSHOT_PATH,
   type HomeSnapshotRecord,
   unavailableSnapshotSource,
 } from "../homeSnapshot";
+import { portForwardsAreSettling } from "../portForwardStatus";
+import { tunnelsAreSettling } from "../tunnelStatus";
 import type {
   ActiveView,
   AuthResponse,
-  DashboardRefreshIntervalSecs,
   JobDetailsInvalidationSignal,
   JobHistoryRecord,
   JobStatus,
@@ -24,10 +26,6 @@ import { parseWsEvent } from "../utils";
 import { type AccessProjection, useAccessData } from "./useAccessData";
 import { useAuditData } from "./useAuditData";
 import { type BackupProjection, useBackupsData } from "./useBackupsData";
-import {
-  dashboardPreferencesToParams,
-  useDashboardOverviewData,
-} from "./useDashboardOverviewData";
 import { useFleetData } from "./useFleetData";
 import { useInventoryData } from "./useInventoryData";
 import { type JobProjectionSource, useJobsData } from "./useJobsData";
@@ -50,35 +48,39 @@ function routeOwnsLiveJobHistory(view: ActiveView, subpage: string): boolean {
   return jobProjectionSourcesForRoute(view, subpage).includes("jobHistory");
 }
 
-function routeOwnsDashboardOverview(view: ActiveView, subpage: string): boolean {
-  return (
-    view === "Home" ||
-    (view === "Observability" &&
-      (subpage === "fleet_metrics" || subpage === "dashboards"))
-  );
-}
-
 function viewNeedsFinishedJobClassification(
   view: ActiveView,
   subpage: string,
 ): boolean {
   return (
     (view === "Fleet" &&
-      (subpage === "monitor" || subpage.startsWith("instance_detail"))) ||
-    (view === "Config" && subpage === "overview") ||
+      (subpage === "instances" || subpage.startsWith("instance_detail"))) ||
+    configShowsSyncState(view, subpage) ||
     (view === "Backups" &&
       backupProjectionSourcesForRoute(view, subpage).includes("requests")) ||
-    (view === "Network" &&
-      [
-        "overview",
-        "graph",
-        "tunnel_plans",
-        "tests",
-        "ospf",
-        "evidence",
-      ].includes(subpage)) ||
-    (view === "Observability" && subpage === "network_metrics")
+    Object.values(networkDataOnPage(view, subpage)).some(Boolean)
   );
+}
+
+/** Every configuration page but Traffic & billing, which no server receives. */
+function configShowsSyncState(view: ActiveView, subpage: string): boolean {
+  return view === "Config" && !subpage.startsWith("rules");
+}
+
+/** Which live network data a page shows. Adapters only change when somebody edits them. */
+function networkDataOnPage(
+  view: ActiveView,
+  subpage: string,
+  serverShowsNetwork = false,
+): { forwarding: boolean; tunnels: boolean } {
+  const server = serverShowsNetwork && view === "Fleet";
+  return {
+    forwarding: server || (view === "Network" && subpage === "port_forwards"),
+    tunnels:
+      server ||
+      (view === "Network" &&
+        (subpage === "graph" || subpage === "tunnel_plans")),
+  };
 }
 
 function backupArtifactProjectionSourcesForRoute(
@@ -98,70 +100,30 @@ function jobProjectionSourcesForRoute(
     return ["jobHistory", "fileTransfers", "terminalSessions"];
   }
   if (view === "Fleet") {
-    return subpage === "monitor" || subpage.startsWith("instance_detail")
-      ? ["jobHistory", "fileTransfers"]
-      : [];
-  }
-  if (view === "Config") {
-    return subpage === "overview" ? ["jobHistory"] : [];
+    // Activity of a server names the jobs its entries are about.
+    return subpage.startsWith("instance_detail") ? ["jobHistory"] : [];
   }
   if (view === "Remote Operations") {
-    if (subpage === "terminal") return ["terminalSessions"];
-    if (subpage === "files") return ["fileTransfers"];
-    if (subpage === "transfers") {
-      return ["fileTransfers", "fileTransferSources", "commandTemplates"];
-    }
-    if (subpage === "processes") {
-      return [
-        "processSupervisorInventory",
-        "fileTransferSources",
-        "commandTemplates",
-      ];
-    }
-    return [];
+    // The other tools also live on the Server page and load for themselves.
+    return subpage === "transfers"
+      ? ["fileTransfers", "fileTransferSources"]
+      : [];
   }
   if (view === "Jobs") {
-    if (subpage === "approvals") return ["jobApprovals"];
-    if (subpage === "dispatch") {
-      return ["fileTransferSources", "commandTemplates"];
-    }
-    if (subpage === "artifacts") {
-      return ["agentUpdateReleases", "fileTransferSources"];
-    }
-    return ["jobHistory"];
+    // Approvals and stages are read and reported by the page that shows them.
+    return subpage === "dispatch" ? ["commandTemplates"] : ["jobHistory"];
   }
   if (view === "Automation") {
     if (subpage === "schedules") return ["commandTemplates"];
-    // Rollout records are loaded and reported by the mounted rollout panel;
-    // route ownership covers only the job-history labels it visibly consumes.
-    if (subpage === "rollouts") return ["jobHistory"];
-    if (subpage === "agent_updates") {
-      return ["jobHistory", "agentUpdateReleases"];
-    }
-    if (subpage === "runbooks") return ["jobHistory", "commandTemplates"];
-    return [];
-  }
-  if (view === "Network") {
-    return subpage === "evidence" ? ["jobHistory"] : [];
+    return subpage === "agent_updates" ? ["agentUpdateReleases"] : [];
   }
   if (view === "Backups") {
-    return subpage === "restore" || subpage === "migration"
-      ? ["fileTransfers"]
-      : [];
+    // Restoring looks for the backup among the files already sent there.
+    return subpage === "restore" ? ["fileTransfers"] : [];
   }
   if (view === "Audit") {
-    if (subpage === "job_evidence") return ["jobHistory"];
-    if (subpage === "sessions") return ["jobHistory", "terminalSessions"];
-    return [];
-  }
-  if (view === "Access") {
-    return subpage === "overview" ? ["terminalSessions"] : [];
-  }
-  if (
-    view === "System" &&
-    (subpage === "maintenance:artifacts" || subpage === "maintenance:jobs")
-  ) {
-    return ["serverJobs"];
+    // Activity names the jobs and terminals its events are about.
+    return subpage === "events" ? ["jobHistory", "terminalSessions"] : [];
   }
   return [];
 }
@@ -172,24 +134,17 @@ function backupProjectionSourcesForRoute(
 ): BackupProjection[] {
   if (view === "Home") return ["requests", "artifacts"];
   if (view === "Fleet") {
-    if (subpage === "monitor") return ["requests"];
-    if (subpage.startsWith("instance_detail")) {
-      return ["requests", "artifacts"];
-    }
-    return [];
+    // A failed backup is one of the reasons a server needs attention.
+    return subpage === "instances" || subpage.startsWith("instance_detail")
+      ? ["requests"]
+      : [];
   }
-  if (view === "Jobs" && subpage === "artifacts") return ["artifacts"];
   if (view !== "Backups") return [];
-  if (subpage === "requests") return ["requests", "policies", "artifacts"];
   if (subpage === "policies") return ["policies"];
-  if (subpage === "artifacts") return ["artifacts", "requests"];
   if (subpage === "restore") {
-    return ["requests", "artifacts", "restorePlans"];
-  }
-  if (subpage === "migration") {
     return ["requests", "artifacts", "restorePlans", "migrationLinks"];
   }
-  return ["requests", "policies", "artifacts", "restorePlans", "migrationLinks"];
+  return ["requests", "policies", "artifacts"];
 }
 
 function accessProjectionSourcesForRoute(
@@ -197,81 +152,62 @@ function accessProjectionSourcesForRoute(
   subpage: string,
 ): AccessProjection[] {
   if (view === "Home" || view === "System") return ["profile"];
-  if (view === "Audit" && subpage === "sessions") {
-    return ["profile", "operatorSessions", "operatorAuthEvents"];
-  }
   if (view !== "Access") return [];
   if (subpage === "operators") {
+    return ["profile", "operators", "operatorSessions", "operatorAuthEvents"];
+  }
+  if (subpage === "vps_identities") {
     return [
       "profile",
       "operators",
-      "operatorSessions",
-      "operatorAuthEvents",
+      "clientKeyRevocations",
+      "keyLifecycleReport",
+      "gatewaySessions",
     ];
   }
-  if (subpage === "vps_identities") {
-    return ["profile", "clientKeyRevocations", "keyLifecycleReport"];
-  }
-  if (subpage === "gateway_sessions") {
-    return ["profile", "gatewaySessions", "keyLifecycleReport"];
-  }
-  if (subpage === "privilege_vault") return ["profile"];
-  return [
-    "profile",
-    "operators",
-    "operatorSessions",
-    "clientKeyRevocations",
-    "keyLifecycleReport",
-    "gatewaySessions",
-  ];
+  // "account" is open to everyone; the hook asks for sessions as admin only.
+  return ["profile", "operatorSessions", "operatorAuthEvents"];
 }
 
 function topologyProjectionSourcesForRoute(
   view: ActiveView,
   subpage: string,
 ): TopologySource[] {
-  if (view === "Fleet" && subpage.startsWith("instance_detail")) {
-    return ["networkObservations", "networkTrends"];
-  }
+  // The comparison of tunnels reads its measurements for its own range.
   if (view === "Observability" && subpage === "network_metrics") {
-    return [
-      "tunnelPlans",
-      "networkObservations",
-      "networkTrends",
-      "ospfRecommendations",
-    ];
+    return ["tunnelPlans"];
   }
   if (view !== "Network") return [];
-  if (subpage === "overview") {
+  if (subpage === "graph") {
     return ["tunnelPlans", "topologyGraph", "ospfUpdatePlans"];
   }
-  if (subpage === "graph") return ["topologyGraph"];
-  if (subpage === "port_forwards") return ["networkAdapterDefinitions"];
-  if (subpage === "tests") return ["tunnelPlans", "networkTrends"];
-  if (subpage === "ospf") return ["tunnelPlans", "ospfUpdatePlans"];
-  if (subpage === "evidence") {
+  if (subpage === "tunnel_plans") {
     return [
       "tunnelPlans",
-      "networkObservations",
-      "networkTrends",
-      "ospfRecommendations",
+      "topologyGraph",
       "ospfUpdatePlans",
+      "networkAdapterDefinitions",
     ];
   }
-  if (subpage === "tunnel_plans") {
-    return ["tunnelPlans", "networkAdapterDefinitions", "topologyGraph"];
+  if (subpage === "port_forwards") return ["networkAdapterDefinitions"];
+  if (subpage === "adapters") {
+    return ["networkAdapterDefinitions", "tunnelPlans"];
   }
   return [];
 }
 
-export function useDashboardData(activeView: ActiveView, activeSubpage: string) {
+export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
+  // One event open over the activity log needs nothing the log does not have.
+  const activeSubpage =
+    activeView === "Audit" ? routeSubpage.split(":")[0] : routeSubpage;
   const [apiToken, setApiToken] = useState<AuthSession | null>(() => getCurrentAuthSession());
   const activeSessionRef = useRef(apiToken);
+  /** This tab is signing out, so the end of its session is no surprise. */
+  const signingOutRef = useRef(false);
   const [authRequired, setAuthRequired] = useState(
     () => !hasStoredAuthSession(),
   );
   const [wsState, setWsState] = useState("connecting");
-  const [lastLiveEvent, setLastLiveEvent] = useState("waiting");
   const [jobDetailsInvalidation, setJobDetailsInvalidation] =
     useState<JobDetailsInvalidationSignal | null>(null);
   const [authRefreshError, setAuthRefreshError] = useState<string | null>(null);
@@ -279,11 +215,15 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
   const [documentVisible, setDocumentVisible] = useState(
     () => !documentIsHidden(),
   );
-  const dashboardOverviewReloadTimer = useRef<number | null>(null);
   const fleetReloadTimer = useRef<number | null>(null);
   const networkEvidenceReloadTimer = useRef<number | null>(null);
   const networkEvidenceReloadedAt = useRef(0);
   const hasEnabledTunnelPlansRef = useRef(false);
+  /** True while a server has been sent a change and its answer is awaited. */
+  const networkSettlingRef = useRef(false);
+  const networkReloadDueAtRef = useRef(0);
+  const serverNetworkViewersRef = useRef(0);
+  const terminalViewersRef = useRef(0);
   const refreshAuthRef = useRef<Promise<void> | null>(null);
   const authGenerationRef = useRef(0);
   const jobDetailsInvalidationGenerationRef = useRef(0);
@@ -305,7 +245,6 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
   const activeViewRef = useRef(activeView);
   const activeSubpageRef = useRef(activeSubpage);
   const hiddenFleetRefreshPendingRef = useRef(false);
-  const hiddenOverviewRefreshPendingRef = useRef(false);
   const hiddenNetworkEvidenceRefreshPendingRef = useRef(false);
   const hiddenBackupRefreshPendingRef = useRef(false);
   const hiddenAuditRefreshPendingRef = useRef(false);
@@ -325,7 +264,6 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
   const hiddenResolvedJobEffectsRef = useRef(
     new Map<string, JobHistoryRecord>(),
   );
-  const overviewVisibilityCatchupRef = useRef(false);
 
   if (homeVisitRef.current.token !== apiToken) {
     homeVisitRef.current = { token: apiToken, active: false, sequence: 0 };
@@ -363,12 +301,18 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
 
   const adoptSession = useCallback((session: AuthSession | null) => {
     if (activeSessionRef.current === session) return;
+    const ended =
+      activeSessionRef.current !== null && !session && !signingOutRef.current;
     activeSessionRef.current = session;
     authGenerationRef.current += 1;
     refreshAuthRef.current = null;
     clearDashboardDataRef.current();
     setAuthRefreshError(null);
-    setLogoutWarning(null);
+    setLogoutWarning(
+      ended
+        ? "Your session has ended. Sign in again to continue where you left off."
+        : null,
+    );
     setWsState(session ? "connecting" : "auth required");
     setApiToken(session);
     setAuthRequired(!session);
@@ -389,7 +333,7 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
       }
     }).catch((error) => {
       if (!disposed) {
-        setAuthRefreshError(error instanceof Error ? error.message : "Session initialization failed.");
+        setAuthRefreshError(error instanceof Error ? error.message : "The saved session could not be read.");
         if (!getCurrentAuthSession()) setAuthRequired(true);
       }
     });
@@ -446,8 +390,8 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
         if (readSessionCredentials(session)?.revision !== credentials.revision) return;
         setAuthRefreshError(
           error instanceof Error
-            ? `Session refresh failed: ${error.message}`
-            : "Session refresh failed without usable error detail. Retry after checking API availability.",
+            ? error.message
+            : "The control plane gave no answer.",
         );
       })
       .finally(() => {
@@ -476,7 +420,6 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
   const activeAccessLoading =
     (activeView === "Home" && access.accessLoading) ||
     access.accessSourcesLoading(activeAccessProjectionSources);
-  const dashboardOverview = useDashboardOverviewData(apiToken, requireAuth);
   const fleet = useFleetData(apiToken, requireAuth);
   const audit = useAuditData(apiToken, requireAuth);
   const inventory = useInventoryData(
@@ -531,6 +474,15 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
     audit.loadAuditLogs,
     topology.loadNetworkAdapterDefinitions,
   );
+  useEffect(() => {
+    networkSettlingRef.current =
+      tunnelsAreSettling(topology.tunnelPlans, topology.topologyGraph) ||
+      portForwardsAreSettling(portForwarding.portForwardRules);
+  }, [
+    portForwarding.portForwardRules,
+    topology.topologyGraph,
+    topology.tunnelPlans,
+  ]);
   const backups = useBackupsData(apiToken, requireAuth, audit.loadAuditLogs);
   const activeBackupProjectionSources = backupProjectionSourcesForRoute(
     activeView,
@@ -539,11 +491,6 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
   const activeBackupsError = backups.backupSourcesError(
     activeBackupProjectionSources,
   );
-  const activeBackupsLoading =
-    ((activeView === "Home" ||
-      (activeView === "Backups" && activeSubpage === "overview")) &&
-      backups.backupsLoading) ||
-    backups.backupSourcesLoading(activeBackupProjectionSources);
   const clearDashboardData = useCallback(() => {
     homeSnapshotGenerationRef.current += 1;
     homeSnapshotStartedKeyRef.current = "";
@@ -554,7 +501,6 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
     setHomeSnapshotPendingKey("");
     setHomeMonitoringCards(null);
     hiddenFleetRefreshPendingRef.current = false;
-    hiddenOverviewRefreshPendingRef.current = false;
     hiddenNetworkEvidenceRefreshPendingRef.current = false;
     hiddenBackupRefreshPendingRef.current = false;
     hiddenAuditRefreshPendingRef.current = false;
@@ -566,21 +512,14 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
     hiddenJobDetailIdsRef.current.clear();
     hiddenJobHistoryEventsRef.current.clear();
     hiddenResolvedJobEffectsRef.current.clear();
-    overviewVisibilityCatchupRef.current = false;
-    for (const timer of [
-      dashboardOverviewReloadTimer,
-      fleetReloadTimer,
-      networkEvidenceReloadTimer,
-    ]) {
+    for (const timer of [fleetReloadTimer, networkEvidenceReloadTimer]) {
       if (timer.current !== null) {
         window.clearTimeout(timer.current);
         timer.current = null;
       }
     }
-    setLastLiveEvent("waiting");
     setJobDetailsInvalidation(null);
     access.clearAccess();
-    dashboardOverview.clearDashboardOverview();
     fleet.clearFleet();
     audit.clearAudits();
     inventory.clearInventory();
@@ -594,7 +533,6 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
     access.clearAccess,
     audit.clearAudits,
     backups.clearBackups,
-    dashboardOverview.clearDashboardOverview,
     fleet.clearFleet,
     inventory.clearInventory,
     jobs.clearJobs,
@@ -605,23 +543,6 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
   ]);
   clearDashboardDataRef.current = clearDashboardData;
 
-  const scheduleDashboardOverviewReload = useCallback(() => {
-    if (documentIsHidden()) {
-      hiddenOverviewRefreshPendingRef.current = true;
-      return;
-    }
-    if (dashboardOverviewReloadTimer.current !== null) {
-      window.clearTimeout(dashboardOverviewReloadTimer.current);
-    }
-    dashboardOverviewReloadTimer.current = window.setTimeout(() => {
-      dashboardOverviewReloadTimer.current = null;
-      if (documentIsHidden()) {
-        hiddenOverviewRefreshPendingRef.current = true;
-        return;
-      }
-      void dashboardOverview.loadDashboardOverview();
-    }, 250);
-  }, [dashboardOverview.loadDashboardOverview]);
   const scheduleFleetReload = useCallback(() => {
     if (documentIsHidden()) {
       hiddenFleetRefreshPendingRef.current = true;
@@ -639,40 +560,83 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
       void fleet.loadFleet(true);
     }, 750);
   }, [fleet.loadFleet]);
+  const refreshNetworkOnPage = useCallback(() => {
+    const shown = networkDataOnPage(
+      activeViewRef.current,
+      activeSubpageRef.current,
+      serverNetworkViewersRef.current > 0,
+    );
+    networkEvidenceReloadedAt.current = Date.now();
+    if (shown.tunnels && hasEnabledTunnelPlansRef.current) {
+      void topology.refreshTunnelResults();
+    }
+    if (shown.forwarding) void portForwarding.loadPortForwardRules();
+  }, [
+    portForwarding.loadPortForwardRules,
+    topology.refreshTunnelResults,
+  ]);
   const scheduleNetworkEvidenceReload = useCallback(() => {
-    if (!hasEnabledTunnelPlansRef.current) {
+    const shown = networkDataOnPage(
+      activeViewRef.current,
+      activeSubpageRef.current,
+      serverNetworkViewersRef.current > 0,
+    );
+    if (
+      !shown.forwarding &&
+      !(shown.tunnels && hasEnabledTunnelPlansRef.current)
+    ) {
       return;
     }
     if (documentIsHidden()) {
       hiddenNetworkEvidenceRefreshPendingRef.current = true;
       return;
     }
+    // Once a minute is enough for measurements. While a change is on its way
+    // to a server, the person is waiting for exactly this answer.
+    const dueAt = Math.max(
+      Date.now(),
+      networkEvidenceReloadedAt.current +
+        (networkSettlingRef.current ? 8_000 : 60_000),
+    );
     if (networkEvidenceReloadTimer.current !== null) {
-      return;
+      if (networkReloadDueAtRef.current <= dueAt) return;
+      window.clearTimeout(networkEvidenceReloadTimer.current);
     }
-    const elapsed = Date.now() - networkEvidenceReloadedAt.current;
-    const delay = Math.max(0, 60_000 - elapsed);
+    networkReloadDueAtRef.current = dueAt;
     networkEvidenceReloadTimer.current = window.setTimeout(() => {
       networkEvidenceReloadTimer.current = null;
       if (documentIsHidden()) {
         hiddenNetworkEvidenceRefreshPendingRef.current = true;
         return;
       }
-      const currentView = activeViewRef.current;
-      if (currentView !== "Network" && currentView !== "Observability") {
-        return;
-      }
-      const currentSubpage = activeSubpageRef.current;
-      if (
-        currentView === "Observability" &&
-        currentSubpage !== "network_metrics"
-      ) {
-        return;
-      }
-      networkEvidenceReloadedAt.current = Date.now();
-      void topology.refreshRenderedNetworkEvidence(currentSubpage);
-    }, delay);
-  }, [topology.refreshRenderedNetworkEvidence]);
+      refreshNetworkOnPage();
+    }, dueAt - Date.now());
+  }, [refreshNetworkOnPage]);
+  /** Loads tunnels and forwarding rules and keeps them fresh until released. */
+  const watchServerNetwork = useCallback(() => {
+    serverNetworkViewersRef.current += 1;
+    if (documentIsHidden()) {
+      hiddenNetworkEvidenceRefreshPendingRef.current = true;
+    } else {
+      void topology.loadTunnelNetwork();
+      void portForwarding.loadPortForwardRules();
+    }
+    return () => {
+      serverNetworkViewersRef.current -= 1;
+    };
+  }, [portForwarding.loadPortForwardRules, topology.loadTunnelNetwork]);
+  /** Loads the terminals and keeps their list live until released. */
+  const watchTerminalSessions = useCallback(() => {
+    terminalViewersRef.current += 1;
+    if (documentIsHidden()) {
+      hiddenTerminalRefreshPendingRef.current = true;
+    } else {
+      void jobs.loadTerminalSessions();
+    }
+    return () => {
+      terminalViewersRef.current -= 1;
+    };
+  }, [jobs.loadTerminalSessions]);
 
   const refreshBackupArtifactProjectionsForRoute = useCallback(
     (view: ActiveView, subpage: string) => {
@@ -700,22 +664,14 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
       const currentSubpage = activeSubpageRef.current;
       if (
         job.command_type === "runtime_config_sync" &&
-        ((currentView === "Config" && currentSubpage === "overview") ||
+        (configShowsSyncState(currentView, currentSubpage) ||
           (currentView === "Fleet" &&
-            currentSubpage.startsWith("instance_detail")) ||
-          (currentView === "Network" && currentSubpage === "graph"))
+            currentSubpage.startsWith("instance_detail")))
       ) {
         void inventory.loadRuntimeConfigApplyStates();
       }
       if (
-        job.command_type === "runtime_config_sync" &&
-        currentView === "Network" &&
-        currentSubpage === "tunnel_plans"
-      ) {
-        void topology.loadTunnelPlans();
-      }
-      if (
-        job.command_type === "backup" &&
+        ["backup", "scheduled_backup"].includes(job.command_type) &&
         [
           "partial_success",
           "rejected",
@@ -731,38 +687,28 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
       ) {
         void backups.loadBackupRequests();
       }
-      if (
-        ((currentView === "Network" &&
-          [
-            "overview",
-            "graph",
-            "tunnel_plans",
-            "tests",
-            "ospf",
-            "evidence",
-          ].includes(currentSubpage)) ||
-          (currentView === "Observability" &&
-            currentSubpage === "network_metrics"))
-      ) {
-        void topology.refreshNetworkJobEvidence(
-          job.command_type,
-          currentSubpage,
-        );
+      const shown = networkDataOnPage(
+        currentView,
+        currentSubpage,
+        serverNetworkViewersRef.current > 0,
+      );
+      if (shown.tunnels) {
+        void topology.refreshAfterNetworkJob(job.command_type);
+      }
+      if (shown.forwarding && job.command_type === "runtime_config_sync") {
+        void portForwarding.loadPortForwardRules();
       }
     },
     [
       backups.loadBackupRequests,
       inventory.loadRuntimeConfigApplyStates,
-      topology.loadTunnelPlans,
-      topology.refreshNetworkJobEvidence,
+      portForwarding.loadPortForwardRules,
+      topology.refreshAfterNetworkJob,
     ],
   );
 
   useEffect(
     () => () => {
-      if (dashboardOverviewReloadTimer.current !== null) {
-        window.clearTimeout(dashboardOverviewReloadTimer.current);
-      }
       if (fleetReloadTimer.current !== null) {
         window.clearTimeout(fleetReloadTimer.current);
       }
@@ -784,19 +730,7 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
         hiddenFleetRefreshPendingRef.current = Boolean(
           apiToken && !homeSnapshotDeferred,
         );
-        hiddenOverviewRefreshPendingRef.current = Boolean(
-          apiToken &&
-          !homeSnapshotDeferred &&
-          routeOwnsDashboardOverview(
-            activeViewRef.current,
-            activeSubpageRef.current,
-          ),
-        );
-        for (const timer of [
-          dashboardOverviewReloadTimer,
-          fleetReloadTimer,
-          networkEvidenceReloadTimer,
-        ]) {
+        for (const timer of [fleetReloadTimer, networkEvidenceReloadTimer]) {
           if (timer.current !== null) {
             if (timer === networkEvidenceReloadTimer) {
               hiddenNetworkEvidenceRefreshPendingRef.current = true;
@@ -820,24 +754,6 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
         hiddenFleetRefreshPendingRef.current = false;
         void fleet.loadFleet(true);
       }
-      const overviewRefreshPending = hiddenOverviewRefreshPendingRef.current;
-      const currentRouteOwnsOverview = routeOwnsDashboardOverview(
-        activeViewRef.current,
-        activeSubpageRef.current,
-      );
-      if (!currentRouteOwnsOverview) {
-        hiddenOverviewRefreshPendingRef.current = false;
-      }
-      if (
-        !homeSnapshotInFlight &&
-        overviewRefreshPending &&
-        apiToken &&
-        currentRouteOwnsOverview
-      ) {
-        hiddenOverviewRefreshPendingRef.current = false;
-        overviewVisibilityCatchupRef.current = true;
-        void dashboardOverview.loadDashboardOverview();
-      }
       const currentView = activeViewRef.current;
       const currentSubpage = activeSubpageRef.current;
       const currentVisitWasHydrated =
@@ -845,26 +761,18 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
       if (hiddenTerminalRefreshPendingRef.current && apiToken) {
         hiddenTerminalRefreshPendingRef.current = false;
         if (
-          currentVisitWasHydrated &&
-          jobProjectionSourcesForRoute(currentView, currentSubpage).includes(
-            "terminalSessions",
-          )
+          terminalViewersRef.current > 0 ||
+          (currentVisitWasHydrated &&
+            jobProjectionSourcesForRoute(currentView, currentSubpage).includes(
+              "terminalSessions",
+            ))
         ) {
           void jobs.loadTerminalSessions();
         }
       }
       if (hiddenNetworkEvidenceRefreshPendingRef.current && apiToken) {
         hiddenNetworkEvidenceRefreshPendingRef.current = false;
-        if (
-          currentVisitWasHydrated &&
-          hasEnabledTunnelPlansRef.current &&
-          (currentView === "Network" ||
-            (currentView === "Observability" &&
-              currentSubpage === "network_metrics"))
-        ) {
-          networkEvidenceReloadedAt.current = Date.now();
-          void topology.refreshRenderedNetworkEvidence(currentSubpage);
-        }
+        if (currentVisitWasHydrated) refreshNetworkOnPage();
       }
       if (hiddenBackupRefreshPendingRef.current && apiToken) {
         hiddenBackupRefreshPendingRef.current = false;
@@ -885,9 +793,7 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
         hiddenOperatorProfileRefreshPendingRef.current = false;
         const newVisitHydratesProfile =
           !currentVisitWasHydrated &&
-          (currentView === "Access" ||
-            currentView === "System" ||
-            (currentView === "Audit" && currentSubpage === "sessions"));
+          (currentView === "Access" || currentView === "System");
         if (!newVisitHydratesProfile) {
           void access.loadCurrentOperatorProfile();
         }
@@ -933,16 +839,15 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
     access.loadCurrentOperatorProfile,
     audit.loadAuditLogs,
     backups.loadBackupRequests,
-    dashboardOverview.loadDashboardOverview,
     fleet.loadFleet,
     homeSnapshotSettledKey,
     homeVisitKey,
     jobs.refreshJobHistoryAfterEvent,
     jobs.loadTerminalSessions,
+    refreshNetworkOnPage,
     refreshRenderedJobEffects,
     refreshBackupArtifactProjectionsForRoute,
     routeVisitKey,
-    topology.refreshRenderedNetworkEvidence,
   ]);
 
   useEffect(() => {
@@ -968,8 +873,6 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
       access: access.beginHomeOperatorHydration(),
       audit: audit.beginHomeAuditHydration(),
       backups: backups.beginHomeBackupsHydration(),
-      dashboardOverview:
-        dashboardOverview.beginHomeDashboardOverviewHydration(),
       fleet: fleet.beginHomeFleetHydration(),
       jobs: jobs.beginHomeJobsHydration(),
       schedules: schedules.beginHomeSchedulesHydration(),
@@ -984,14 +887,7 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
         `${apiToken.epoch}:${homeVisitRef.current.sequence}` === homeVisitKey
       );
     };
-    const params = dashboardPreferencesToParams(
-      dashboardOverview.dashboardPreferences,
-    );
-    params.set("include_system_history", "false");
-    void apiGet<HomeSnapshotRecord>(
-      `/api/v1/home/snapshot?${params.toString()}`,
-      apiToken,
-    )
+    void apiGet<HomeSnapshotRecord>(HOME_SNAPSHOT_PATH, apiToken)
       .then((snapshot) => {
         if (!requestIsCurrent()) {
           return;
@@ -1018,10 +914,6 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
         system.hydrateHomeSystemDashboard(
           hydrationFences.system,
           snapshot.system_dashboard,
-        );
-        dashboardOverview.hydrateHomeDashboardOverview(
-          hydrationFences.dashboardOverview,
-          snapshot.dashboard_overview,
         );
         setHomeSnapshotSettledKey(homeVisitKey);
       })
@@ -1075,10 +967,6 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
           hydrationFences.system,
           unavailableSnapshotSource(message),
         );
-        dashboardOverview.hydrateHomeDashboardOverview(
-          hydrationFences.dashboardOverview,
-          unavailableSnapshotSource(message),
-        );
         setHomeSnapshotSettledKey(homeVisitKey);
       })
       .finally(() => {
@@ -1096,9 +984,6 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
     audit.hydrateHomeAudit,
     backups.beginHomeBackupsHydration,
     backups.hydrateHomeBackups,
-    dashboardOverview.beginHomeDashboardOverviewHydration,
-    dashboardOverview.dashboardPreferences,
-    dashboardOverview.hydrateHomeDashboardOverview,
     documentVisible,
     fleet.beginHomeFleetHydration,
     fleet.hydrateHomeFleet,
@@ -1116,9 +1001,7 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
 
   useEffect(() => {
     const routeOwnsProfile =
-      activeView === "Access" ||
-      activeView === "System" ||
-      (activeView === "Audit" && activeSubpage === "sessions");
+      activeView === "Access" || activeView === "System";
     if (!apiToken) {
       globalProfileHydrationTokenRef.current = null;
       return;
@@ -1214,74 +1097,6 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
   ]);
 
   useEffect(() => {
-    if (
-      !apiToken ||
-      !documentVisible ||
-      !routeOwnsDashboardOverview(activeView, activeSubpage)
-    ) {
-      return;
-    }
-    let disposed = false;
-    let timer: number | null = null;
-
-    async function loadAndSchedule() {
-      if (documentIsHidden()) {
-        hiddenOverviewRefreshPendingRef.current = true;
-        return;
-      }
-      await dashboardOverview.loadDashboardOverview();
-      if (disposed || documentIsHidden()) {
-        if (!disposed) hiddenOverviewRefreshPendingRef.current = true;
-        return;
-      }
-      timer = window.setTimeout(
-        loadAndSchedule,
-        dashboardRefreshIntervalMs(
-          dashboardOverview.dashboardPreferences.refreshIntervalSecs,
-        ),
-      );
-    }
-
-    if (overviewVisibilityCatchupRef.current) {
-      overviewVisibilityCatchupRef.current = false;
-      timer = window.setTimeout(
-        loadAndSchedule,
-        dashboardRefreshIntervalMs(
-          dashboardOverview.dashboardPreferences.refreshIntervalSecs,
-        ),
-      );
-    } else if (homeSnapshotOwnsVisit) {
-      if (homeSnapshotSettledKey !== homeVisitKey) {
-        return;
-      }
-      timer = window.setTimeout(
-        loadAndSchedule,
-        dashboardRefreshIntervalMs(
-          dashboardOverview.dashboardPreferences.refreshIntervalSecs,
-        ),
-      );
-    } else {
-      void loadAndSchedule();
-    }
-    return () => {
-      disposed = true;
-      if (timer !== null) {
-        window.clearTimeout(timer);
-      }
-    };
-  }, [
-    activeView,
-    activeSubpage,
-    apiToken,
-    documentVisible,
-    dashboardOverview.dashboardPreferences.refreshIntervalSecs,
-    dashboardOverview.loadDashboardOverview,
-    homeSnapshotOwnsVisit,
-    homeSnapshotSettledKey,
-    homeVisitKey,
-  ]);
-
-  useEffect(() => {
     if (!apiToken || !documentVisible) {
       return;
     }
@@ -1294,189 +1109,147 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
     } else if (activeView === "Fleet") {
       if (activeSubpage === "instances") {
         void inventory.loadTagOrder();
-      } else if (activeSubpage === "monitor") {
+        void backups.loadBackupRequests();
+      } else if (
+        activeSubpage === "alerts" ||
+        activeSubpage === "alert_history"
+      ) {
+        // Closing an alert says which schedules it may start.
+        void schedules.loadSchedules();
+      } else if (activeSubpage === "groups") {
+        void inventory.loadTagOrder();
+        // Shows which schedules choose their servers by a tag.
+        void schedules.loadSchedules();
+      } else if (activeSubpage.startsWith("instance_detail")) {
+        // Its tabs read the rest themselves, about this server only.
+        void inventory.loadRuntimeConfigApplyStates();
         void jobs.loadJobHistory();
         void backups.loadBackupRequests();
-        void jobs.loadFileTransfers();
-      } else if (activeSubpage.startsWith("group")) {
-        void inventory.loadTagOrder();
-        if (activeSubpage === "group_assignments") {
-          void schedules.loadSchedules();
-        }
-      } else if (activeSubpage.startsWith("instance_detail")) {
-        void inventory.loadRuntimeConfigApplyStates();
-        void jobs.loadJobHistory();
-        void jobs.loadFileTransfers();
-        void backups.loadBackupRequestArtifactProjections();
-        void audit.loadAuditLogs();
-        void topology.loadNetworkObservations();
-        void topology.loadNetworkTrends();
       }
     } else if (activeView === "Config") {
-      if (activeSubpage === "overview") {
+      if (configShowsSyncState(activeView, activeSubpage)) {
         void inventory.loadRuntimeConfigApplyStates();
-        void inventory.loadRuntimeConfigPatchGenerators();
-        void jobs.loadJobHistory();
+      }
+      if (activeSubpage === "overview") {
+        void inventory.loadConfigurationSources();
+      } else if (activeSubpage === "sources") {
+        void inventory.loadConfigurationInventory();
       } else if (activeSubpage === "bulk_patch") {
+        void inventory.loadConfigurationPresets();
         void inventory.loadRuntimeConfigPatchGenerators();
       }
     } else if (activeView === "Remote Operations") {
-      if (activeSubpage === "terminal") {
-        void jobs.loadTerminalSessions();
-      } else if (activeSubpage === "files") {
+      if (activeSubpage === "transfers") {
         void jobs.loadFileTransfers();
-      } else if (
-        activeSubpage === "transfers" ||
-        activeSubpage === "processes"
-      ) {
-        if (activeSubpage === "transfers") void jobs.loadFileTransfers();
-        if (activeSubpage === "processes") {
-          void jobs.loadProcessSupervisorInventory();
-        }
         void jobs.loadFileTransferSources();
-        void jobs.loadCommandTemplates();
       }
     } else if (activeView === "Jobs") {
-      if (activeSubpage === "history" || activeSubpage === "scheduled_runs") {
-        void jobs.loadJobHistory();
-        if (activeSubpage === "scheduled_runs") {
-          void schedules.loadSchedules();
-        }
-      } else if (activeSubpage === "approvals") {
-        void jobs.loadJobApprovals();
-      } else if (activeSubpage === "dispatch") {
+      if (activeSubpage === "dispatch") {
         void jobs.loadCommandTemplates();
-        void jobs.loadFileTransferSources();
-      } else if (activeSubpage === "artifacts") {
-        void jobs.loadAgentUpdateReleases();
-        void jobs.loadFileTransferSources();
       } else {
         void jobs.loadJobHistory();
-      }
-      if (activeSubpage === "artifacts") {
-        void backups.loadBackupArtifacts();
       }
     } else if (activeView === "Automation") {
       if (activeSubpage === "schedules") {
         void schedules.loadSchedules();
         void jobs.loadCommandTemplates();
-      } else if (activeSubpage === "rollouts") {
-        void jobs.loadJobHistory();
       } else if (activeSubpage === "agent_updates") {
-        void jobs.loadJobHistory();
         void jobs.loadAgentUpdateReleases();
-      } else if (activeSubpage === "runbooks") {
-        void jobs.loadJobHistory();
-        void jobs.loadCommandTemplates();
       }
     } else if (activeView === "Network") {
-      // The mounted Network subpage owns its exact projection sources.
-      if (activeSubpage === "evidence") void jobs.loadJobHistory();
+      networkEvidenceReloadedAt.current = Date.now();
+      if (activeSubpage === "graph") {
+        void topology.loadTunnelNetwork();
+      } else if (activeSubpage === "tunnel_plans") {
+        void topology.loadTunnelNetwork();
+        void topology.loadNetworkAdapterDefinitions();
+      } else if (activeSubpage === "port_forwards") {
+        void portForwarding.loadPortForwardRules();
+        void topology.loadNetworkAdapterDefinitions();
+      } else if (activeSubpage === "adapters") {
+        void topology.loadNetworkAdapterDefinitions();
+        void topology.loadTunnelPlans();
+        void portForwarding.loadPortForwardRules();
+      }
     } else if (activeView === "Backups") {
-      if (activeSubpage === "overview") {
-        void backups.loadBackups();
-      } else if (activeSubpage === "requests") {
-        void backups.loadBackupRequests();
-        void backups.loadBackupPolicies();
-        void backups.loadBackupArtifacts();
-      } else if (activeSubpage === "policies") {
-        void backups.loadBackupPolicies();
-      } else if (activeSubpage === "artifacts") {
-        void backups.loadBackupArtifacts();
-        void backups.loadBackupRequests();
-      } else if (activeSubpage === "restore") {
-        void backups.loadBackupRequests();
-        void backups.loadBackupArtifacts();
-        void backups.loadRestorePlans();
-        void jobs.loadFileTransfers();
-      } else if (activeSubpage === "migration") {
-        void backups.loadBackupRequests();
-        void backups.loadBackupArtifacts();
+      if (activeSubpage !== "policies") {
+        void backups.loadBackupRequestArtifactProjections();
+      }
+      if (activeSubpage === "restore") {
         void backups.loadRestorePlans();
         void backups.loadMigrationLinks();
         void jobs.loadFileTransfers();
+      } else {
+        void backups.loadBackupPolicies();
+        // A plan is a schedule; its pause and its last job are only there.
+        void schedules.loadSchedules();
       }
     } else if (activeView === "Observability") {
       if (activeSubpage === "network_metrics") {
         void topology.loadTunnelPlans();
-        void topology.loadOspfRecommendations();
+      } else if (
+        activeSubpage.startsWith("alerts") ||
+        activeSubpage === "webhooks"
+      ) {
+        void schedules.loadSchedules();
       }
     } else if (activeView === "Audit") {
       if (activeSubpage === "retention_export") {
-        void audit.loadAudits();
+        void audit.loadRetentionPolicies();
       } else {
         void audit.loadAuditLogs();
-      }
-      if (activeSubpage === "job_evidence" || activeSubpage === "sessions") {
         void jobs.loadJobHistory();
-      }
-      if (activeSubpage === "sessions") {
         void jobs.loadTerminalSessions();
-        void access.loadAccessAuditSessions();
       }
     } else if (activeView === "Access") {
       if (activeSubpage === "operators") {
-        void access.loadAccessOperators();
+        void access.loadTeam();
       } else if (activeSubpage === "vps_identities") {
-        void access.loadAccessVpsIdentities();
-      } else if (activeSubpage === "gateway_sessions") {
-        void access.loadAccessGatewaySessions();
-      } else if (activeSubpage === "privilege_vault") {
-        void access.loadCurrentOperatorProfile();
+        void access.loadServerKeys();
       } else {
-        void access.loadAccessOverview();
+        void access.loadAccount();
       }
-      if (activeSubpage === "overview") void jobs.loadTerminalSessions();
     } else if (activeView === "System") {
       void access.loadCurrentOperatorProfile();
       if (activeSubpage === "overview" || activeSubpage === "capacity") {
         void system.loadSystemDashboard();
-      } else if (activeSubpage === "preferences") {
-        void inventory.loadTagOrder();
-      } else if (
-        activeSubpage === "maintenance:artifacts" ||
-        activeSubpage === "maintenance:jobs"
-      ) {
-        void jobs.loadServerJobs();
       }
     }
   }, [
-    access.loadAccessAuditSessions,
-    access.loadAccessGatewaySessions,
-    access.loadAccessOperators,
-    access.loadAccessOverview,
-    access.loadAccessVpsIdentities,
+    access.loadAccount,
+    access.loadServerKeys,
+    access.loadTeam,
     access.loadCurrentOperatorProfile,
     activeSubpage,
     activeView,
     apiToken,
     documentVisible,
     audit.loadAuditLogs,
-    audit.loadAudits,
+    audit.loadRetentionPolicies,
     backups.loadBackupArtifacts,
     backups.loadBackupPolicies,
     backups.loadBackupRequestArtifactProjections,
     backups.loadBackupRequests,
-    backups.loadBackups,
     backups.loadMigrationLinks,
     backups.loadRestorePlans,
     inventory.loadTagOrder,
+    inventory.loadConfigurationInventory,
+    inventory.loadConfigurationPresets,
+    inventory.loadConfigurationSources,
     inventory.loadRuntimeConfigApplyStates,
     inventory.loadRuntimeConfigPatchGenerators,
     jobs.loadFileTransfers,
     jobs.loadAgentUpdateReleases,
     jobs.loadCommandTemplates,
     jobs.loadFileTransferSources,
-    jobs.loadJobApprovals,
     jobs.loadJobHistory,
     jobs.loadProcessSupervisorInventory,
-    jobs.loadServerJobs,
     jobs.loadTerminalSessions,
     schedules.loadSchedules,
+    portForwarding.loadPortForwardRules,
     system.loadSystemDashboard,
-    topology.loadNetworkObservations,
-    topology.loadNetworkTrends,
-    topology.loadOspfRecommendations,
+    topology.loadNetworkAdapterDefinitions,
+    topology.loadTunnelNetwork,
     topology.loadTunnelPlans,
     routeVisitKey,
   ]);
@@ -1546,6 +1319,7 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
             } else {
               void fleet.loadFleetTelemetry(true);
               if (
+                terminalViewersRef.current > 0 ||
                 jobProjectionSourcesForRoute(
                   activeViewRef.current,
                   activeSubpageRef.current,
@@ -1590,10 +1364,11 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
         if (
           event.type === "terminal_output_recorded" &&
           event.terminal_seq === null &&
-          jobProjectionSourcesForRoute(
-            currentView,
-            activeSubpageRef.current,
-          ).includes("terminalSessions")
+          (terminalViewersRef.current > 0 ||
+            jobProjectionSourcesForRoute(
+              currentView,
+              activeSubpageRef.current,
+            ).includes("terminalSessions"))
         ) {
           if (documentIsHidden()) {
             hiddenTerminalRefreshPendingRef.current = true;
@@ -1601,13 +1376,6 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
             void jobs.refreshTerminalSessionAfterEvent(event);
           }
         }
-        setLastLiveEvent(
-          event.type === "fleet_telemetry_invalidated"
-            ? "telemetry_updated"
-            : event.type === "job_details_invalidated"
-              ? "job_output_recorded"
-              : event.type,
-        );
         if (event.type === "fleet_snapshot") {
           fleet.replaceFleetSnapshot(event.summary, event.agents);
           return;
@@ -1618,22 +1386,7 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
           } else {
             void fleet.loadFleetTelemetry(true);
           }
-          const currentSubpage = activeSubpageRef.current;
-          if (
-            (currentView === "Network" &&
-              [
-                "overview",
-                "graph",
-                "tunnel_plans",
-                "tests",
-                "ospf",
-                "evidence",
-              ].includes(currentSubpage)) ||
-            (currentView === "Observability" &&
-              currentSubpage === "network_metrics")
-          ) {
-            scheduleNetworkEvidenceReload();
-          }
+          scheduleNetworkEvidenceReload();
         } else if (event.type === "fleet_state_invalidated") {
           // Suspension and deletion responses update the initiating view
           // immediately. They also change dependent alert/job state, so this
@@ -1646,15 +1399,6 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
           event.type === "job_rejected"
         ) {
           scheduleFleetReload();
-        }
-        if (
-          routeOwnsDashboardOverview(
-            currentView,
-            activeSubpageRef.current,
-          ) &&
-          (event.type === "agent_updated" || event.type === "job_rejected")
-        ) {
-          scheduleDashboardOverviewReload();
         }
         if (event.type === "job_rejected") {
           jobs.reconcileJobStatusEvent(
@@ -1764,14 +1508,6 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
               void audit.loadAuditLogs();
             }
           }
-          if (
-            routeOwnsDashboardOverview(
-              currentView,
-              activeSubpageRef.current,
-            )
-          ) {
-            scheduleDashboardOverviewReload();
-          }
         }
         if (event.type === "backup_artifact_recorded") {
           const currentSubpage = activeSubpageRef.current;
@@ -1795,14 +1531,6 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
             } else {
               void audit.loadAuditLogs();
             }
-          }
-          if (
-            routeOwnsDashboardOverview(
-              currentView,
-              activeSubpageRef.current,
-            )
-          ) {
-            scheduleDashboardOverviewReload();
           }
         }
       });
@@ -1834,14 +1562,12 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
     audit.loadAuditLogs,
     fleet.replaceFleetSnapshot,
     fleet.loadFleetTelemetry,
-    dashboardOverview.loadDashboardOverview,
     jobs.reconcileJobStatusEvent,
     jobs.refreshJobHistoryAfterEvent,
     jobs.refreshTerminalSessionAfterEvent,
     jobs.loadTerminalSessions,
     refreshRenderedJobEffects,
     refreshBackupArtifactProjectionsForRoute,
-    scheduleDashboardOverviewReload,
     scheduleFleetReload,
     scheduleNetworkEvidenceReload,
   ]);
@@ -1856,13 +1582,18 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
 
   const clearSession = useCallback(() => {
     if (apiToken) {
-      void logoutAuthSession(apiToken).catch(() => {
-        if (!getCurrentAuthSession()) {
-          setLogoutWarning(
-            "Signed out locally, but the server could not revoke this session. It may remain active until it expires; sign in again to review Audit > Sessions when the API is available.",
-          );
-        }
-      });
+      signingOutRef.current = true;
+      void logoutAuthSession(apiToken)
+        .catch(() => {
+          if (!getCurrentAuthSession()) {
+            setLogoutWarning(
+              "You are signed out here, but the control plane did not confirm it. The session may stay valid until it expires. Once the connection is back, an admin can end it under Settings, Team.",
+            );
+          }
+        })
+        .finally(() => {
+          signingOutRef.current = false;
+        });
     }
   }, [apiToken]);
 
@@ -1874,43 +1605,39 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
     apiToken,
     applyConfigurationSourceOverride:
       inventory.applyConfigurationSourceOverride,
-    assignTag: inventory.assignTag,
     bulkMutateTags: inventory.bulkMutateTags,
     auditError: audit.auditError,
-    auditEvidenceAvailable: audit.auditEvidenceAvailable,
     auditLoading: audit.auditLoading,
     audits: audit.audits,
     auditsTruncated: audit.auditsTruncated,
-    historyExport: audit.historyExport,
-    historyPruneResult: audit.historyPruneResult,
     historyRetentionPolicies: audit.historyRetentionPolicies,
     authRequired,
     authRefreshError,
     backupArtifacts: backups.backupArtifacts,
     backupArtifactsTruncated: backups.backupArtifactsTruncated,
     backupPolicies: backups.backupPolicies,
+    backupPoliciesEvidenceAvailable: backups.backupPoliciesEvidenceAvailable,
     backupPoliciesTruncated: backups.backupPoliciesTruncated,
     backups: backups.backups,
     backupsTruncated: backups.backupsTruncated,
     migrationLinks: backups.migrationLinks,
     restorePlans: backups.restorePlans,
     backupsError: activeBackupsError,
+    backupSourcesError: backups.backupSourcesError,
     backupsEvidenceAvailable: backups.backupsEvidenceAvailable,
-    backupsLoading: activeBackupsLoading,
     clearSession,
     clearTunnelPlanEvidence: topology.clearTunnelPlanEvidence,
     clientKeyRevocations: access.clientKeyRevocations,
-    clearOperatorTotp: access.clearOperatorTotp,
     clearOperatorTotps: access.clearOperatorTotps,
     cloneConfigurationPreset: inventory.cloneConfigurationPreset,
     configurationPresets: inventory.configurationPresets,
-    configurationPresetsEvidenceAvailable:
-      inventory.configurationPresetsEvidenceAvailable,
     configurationPresetsError: inventory.configurationPresetsError,
+    configurationPresetsLoadedAt: inventory.configurationPresetsLoadedAt,
     configurationPresetsLoading: inventory.configurationPresetsLoading,
     configurationSourcesEvidenceAvailable:
       inventory.configurationSourcesEvidenceAvailable,
     configurationSourcesError: inventory.configurationSourcesError,
+    configurationSourcesLoadedAt: inventory.configurationSourcesLoadedAt,
     configurationSourcesLoading: inventory.configurationSourcesLoading,
     configurationSources: inventory.configurationSources,
     confirmTotp: access.confirmTotp,
@@ -1918,7 +1645,6 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
     createOperator: access.createOperator,
     updateAgentAlias: fleet.updateAgentAlias,
     upsertAgentIdentity: access.upsertAgentIdentity,
-    createBackupRequest: backups.createBackupRequest,
     createBackupPolicy: backups.createBackupPolicy,
     updateBackupPolicy: backups.updateBackupPolicy,
     createFileTransferHandoff: jobs.createFileTransferHandoff,
@@ -1931,7 +1657,6 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
     uploadBackupArtifact: backups.uploadBackupArtifact,
     uploadBackupArtifactChunked: backups.uploadBackupArtifactChunked,
     createJob: jobs.createJob,
-    createJobApproval: jobs.createJobApproval,
     approveJobApproval: jobs.approveJobApproval,
     rejectJobApproval: jobs.rejectJobApproval,
     retryAuthRefresh: refreshStoredAuth,
@@ -1971,17 +1696,23 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
     initialHomeSnapshotPending:
       homeSnapshotOwnsVisit && homeSnapshotPendingKey === homeVisitKey,
     jobs: jobs.jobs,
-    jobsTruncated: jobs.jobsTruncated,
     jobApprovals: jobs.jobApprovals,
     commandTemplates: jobs.commandTemplates,
     commandTemplatesTruncated: jobs.commandTemplatesTruncated,
     deleteCommandTemplate: jobs.deleteCommandTemplate,
     agentUpdateReleases: jobs.agentUpdateReleases,
     agentUpdateReleasesTruncated: jobs.agentUpdateReleasesTruncated,
+    /** For parts of a page that load more than the route itself. */
+    jobSourcesError: jobs.jobSourcesError,
+    jobSourcesLoading: jobs.jobSourcesLoading,
     jobsError: activeJobsError,
     jobsEvidenceAvailable: jobs.jobsEvidenceAvailable,
     jobsLoading: activeJobsLoading,
     keyLifecycleReport: access.keyLifecycleReport,
+    /** Also on pages that do not show the keys themselves. */
+    keyLifecycleReportLoading: access.accessSourcesLoading([
+      "keyLifecycleReport",
+    ]),
     processSupervisorInventory: jobs.processSupervisorInventory,
     processSupervisorInventoryTruncated:
       jobs.processSupervisorInventoryTruncated,
@@ -1990,7 +1721,6 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
     fileTransfers: jobs.fileTransfers,
     fileTransfersTruncated: jobs.fileTransfersTruncated,
     fileTransferSources: jobs.fileTransferSources,
-    fileTransferSourcesTruncated: jobs.fileTransferSourcesTruncated,
     terminalSessions: jobs.terminalSessions,
     terminalSessionsTruncated: jobs.terminalSessionsTruncated,
     jobRolloutsTruncated: jobs.jobRolloutsTruncated,
@@ -2006,7 +1736,6 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
       fleet.fleetAlertHistoryEvidenceAvailable,
     fleetAlertEventReviewItems: fleet.fleetAlertEventReviewItems,
     fleetAlertEventReviewHasMore: fleet.fleetAlertEventReviewHasMore,
-    fleetAlertEventReviewStarted: fleet.fleetAlertEventReviewStarted,
     fleetAlertEventReviewLoading: fleet.fleetAlertEventReviewLoading,
     fleetAlertEventReviewError: fleet.fleetAlertEventReviewError,
     fleetAlertEventReviewLimitNotice: fleet.fleetAlertEventReviewLimitNotice,
@@ -2021,44 +1750,30 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
     searchOlderFleetAlertEvents: fleet.searchOlderFleetAlertEvents,
     syncFleetAlertEvents: fleet.syncFleetAlertEvents,
     fleetAlertPolicies: fleet.fleetAlertPolicies,
-    configPolicyEvidenceAvailable: fleet.configPolicyEvidenceAvailable,
     vpsRuleEvidenceAvailable: fleet.vpsRuleEvidenceAvailable,
     fleetCoreEvidenceAvailable: fleet.fleetCoreEvidenceAvailable,
+    fleetMetricsKnown: fleet.fleetMetricsKnown,
     vpsRuleValues: fleet.vpsRuleValues,
     trafficAccounting: fleet.trafficAccounting,
-    policyAlerts: fleet.policyAlerts,
-    policyAlertsTruncated: fleet.policyAlertsTruncated,
-    policyAlertsEvidenceAvailable: fleet.policyAlertsEvidenceAvailable,
-    currentPolicyAlerts: fleet.currentPolicyAlerts,
-    currentPolicyAlertsTruncated: fleet.currentPolicyAlertsTruncated,
-    currentPolicyAlertsEvidenceAvailable:
-      fleet.currentPolicyAlertsEvidenceAvailable,
     fleetAlertNotificationChannels: fleet.fleetAlertNotificationChannels,
     fleetAlertNotifications: fleet.fleetAlertNotifications,
     fleetAlertNotificationsTruncated: fleet.fleetAlertNotificationsTruncated,
     webhookRules: fleet.webhookRules,
     webhookRuleDeliveries: fleet.webhookRuleDeliveries,
     webhookRuleDeliveriesTruncated: fleet.webhookRuleDeliveriesTruncated,
-    lastLiveEvent,
     jobDetailsInvalidation,
-    loadAudits: audit.loadAudits,
     loadAuditLogs: audit.loadAuditLogs,
     loadAuditEvent: audit.loadAuditEvent,
     loadHistoryExport: audit.loadHistoryExport,
-    loadBackupArtifacts: backups.loadBackupArtifacts,
+    loadRetentionPolicies: audit.loadRetentionPolicies,
+    queryAuditLogs: audit.queryAuditLogs,
     loadBackupPolicies: backups.loadBackupPolicies,
-    loadBackupRequests: backups.loadBackupRequests,
-    loadBackups: backups.loadBackups,
-    loadMigrationLinks: backups.loadMigrationLinks,
-    loadRestorePlans: backups.loadRestorePlans,
-    loadAccessAuditSessions: access.loadAccessAuditSessions,
-    loadAccessGatewaySessions: access.loadAccessGatewaySessions,
-    loadAccessOperators: access.loadAccessOperators,
-    loadAccessOverview: access.loadAccessOverview,
-    loadAccessVpsIdentities: access.loadAccessVpsIdentities,
-    loadCurrentOperator: access.loadCurrentOperator,
-    loadCurrentOperatorProfile: access.loadCurrentOperatorProfile,
-    downloadFileTransferHandoff: jobs.downloadFileTransferHandoff,
+    loadBackupRequestArtifactProjections:
+      backups.loadBackupRequestArtifactProjections,
+    loadAccount: access.loadAccount,
+    loadServerKeyReport: access.loadServerKeyReport,
+    loadServerKeys: access.loadServerKeys,
+    loadTeam: access.loadTeam,
     downloadFileTransferSource: jobs.downloadFileTransferSource,
     downloadFileDownloadBundle: jobs.downloadFileDownloadBundle,
     downloadJobOutputChunk: jobs.downloadJobOutputChunk,
@@ -2080,12 +1795,9 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
     loadFileTransfers: jobs.loadFileTransfers,
     loadFileTransferSources: jobs.loadFileTransferSources,
     loadJobApprovals: jobs.loadJobApprovals,
-    loadJobHistory: jobs.loadJobHistory,
-    loadJobs: jobs.loadJobs,
     loadProcessSupervisorInventory: jobs.loadProcessSupervisorInventory,
     loadServerJobs: jobs.loadServerJobs,
     loadTerminalSessions: jobs.loadTerminalSessions,
-    loadTerminalReplay: jobs.loadTerminalReplay,
     loadAgentUpdateReleases: jobs.loadAgentUpdateReleases,
     loadJobTargets: jobs.loadJobTargets,
     loadHostProcessInventory: jobs.loadHostProcessInventory,
@@ -2114,22 +1826,23 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
     cancelServerJob: jobs.cancelServerJob,
     cancelJob: jobs.cancelJob,
     previewArtifactCleanup: jobs.previewArtifactCleanup,
-    loadTagInventory: inventory.loadTagInventory,
     loadTagOrder: inventory.loadTagOrder,
     deleteConfigurationPreset: inventory.deleteConfigurationPreset,
     loadConfigurationInventory: inventory.loadConfigurationInventory,
+    loadConfigurationPresets: inventory.loadConfigurationPresets,
     loadConfigurationSources: inventory.loadConfigurationSources,
+    loadServerConfigurationSources: inventory.loadServerConfigurationSources,
     loadRuntimeConfigApplyStates: inventory.loadRuntimeConfigApplyStates,
     loadRuntimeConfigPatchGenerators:
       inventory.loadRuntimeConfigPatchGenerators,
+    loadFleet: fleet.loadFleet,
     loadSchedules: schedules.loadSchedules,
-    loadNetworkObservations: topology.loadNetworkObservations,
     queryNetworkObservations: topology.queryNetworkObservations,
+    queryNetworkTrends: topology.queryNetworkTrends,
     loadNetworkAdapterDefinitions: topology.loadNetworkAdapterDefinitions,
-    loadNetworkTrends: topology.loadNetworkTrends,
-    loadOspfRecommendations: topology.loadOspfRecommendations,
-    loadOspfUpdatePlans: topology.loadOspfUpdatePlans,
     loadTopologyGraph: topology.loadTopologyGraph,
+    loadTunnelNetwork: topology.loadTunnelNetwork,
+    refreshTunnelResults: topology.refreshTunnelResults,
     loadTunnelPlans: topology.loadTunnelPlans,
     loadPortForwardRules: portForwarding.loadPortForwardRules,
     setTunnelPlanEnabled: topology.setTunnelPlanEnabled,
@@ -2139,10 +1852,7 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
     updateNetworkAdapterDetails: topology.updateNetworkAdapterDetails,
     updateTunnelPlanOspfCost: topology.updateTunnelPlanOspfCost,
     updateTunnelPlan: topology.updateTunnelPlan,
-    networkObservations: topology.networkObservations,
     networkAdapterDefinitions: topology.networkAdapterDefinitions,
-    networkTrends: topology.networkTrends,
-    ospfRecommendations: topology.ospfRecommendations,
     ospfUpdatePlans: topology.ospfUpdatePlans,
     operator: access.operator,
     operatorAuthEvents: access.operatorAuthEvents,
@@ -2150,20 +1860,10 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
     operators: access.operators,
     operatorSessions: access.operatorSessions,
     operatorSessionsTruncated: access.operatorSessionsTruncated,
-    preferencesError: access.preferencesError,
     preferencesSaving: access.preferencesSaving,
     deleteRuntimeConfigPatchGenerator:
       inventory.deleteRuntimeConfigPatchGenerator,
     deleteTag: inventory.deleteTag,
-    dashboardOverview: dashboardOverview.dashboardOverview,
-    dashboardOverviewError: dashboardOverview.dashboardOverviewError,
-    dashboardOverviewLoading: dashboardOverview.dashboardOverviewLoading,
-    dashboardOverviewWindow: dashboardOverview.dashboardOverviewWindow,
-    dashboardPreferences: dashboardOverview.dashboardPreferences,
-    loadDashboardOverview: dashboardOverview.loadDashboardOverview,
-    setDashboardOverviewWindow: dashboardOverview.setDashboardOverviewWindow,
-    updateDashboardPreferences: dashboardOverview.updateDashboardPreferences,
-    loadEffectiveAgentConfig: inventory.loadEffectiveAgentConfig,
     loadRuntimeConfigClientWorkspace:
       inventory.loadRuntimeConfigClientWorkspace,
     previewRuntimeConfigOverride: inventory.previewRuntimeConfigOverride,
@@ -2180,7 +1880,6 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
     resolveManyJobTargets: inventory.resolveManyJobTargets,
     resolveJobTargets: inventory.resolveJobTargets,
     revokeClientKey: access.revokeClientKey,
-    revokeOperatorSession: access.revokeOperatorSession,
     revokeOperatorSessions: access.revokeOperatorSessions,
     resetOperatorPassword: access.resetOperatorPassword,
     pruneHistoryRetention: audit.pruneHistoryRetention,
@@ -2189,6 +1888,7 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
     schedulesTruncated: schedules.schedulesTruncated,
     schedulesError: schedules.schedulesError,
     schedulesEvidenceAvailable: schedules.schedulesEvidenceAvailable,
+    schedulesKnown: schedules.schedulesKnown,
     schedulesLoading: schedules.schedulesLoading,
     summary: fleet.summary,
     systemDashboard: system.systemDashboard,
@@ -2199,7 +1899,6 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
     logoutWarning,
     setSystemDashboardPointDensity: system.setSystemDashboardPointDensity,
     setSystemDashboardWindow: system.setSystemDashboardWindow,
-    setOperatorStatus: access.setOperatorStatus,
     setOperatorStatuses: access.setOperatorStatuses,
     loadSystemDashboard: system.loadSystemDashboard,
     suiteConfig: system.suiteConfig,
@@ -2213,32 +1912,31 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
     telemetryUptimes: fleet.telemetryUptimes,
     tags: inventory.tags,
     namespaceNaturalSortEnabled: inventory.namespaceNaturalSortEnabled,
-    tagsError: inventory.tagsError,
-    tagsLoading: inventory.tagsLoading,
     tagInventoryEvidenceAvailable: inventory.tagInventoryEvidenceAvailable,
     tagOrderError: inventory.tagOrderError,
-    tagOrderLoading: inventory.tagOrderLoading,
     runtimeConfigApplyEvidenceAvailable:
       inventory.runtimeConfigApplyEvidenceAvailable,
     runtimeConfigApplyError: inventory.runtimeConfigApplyError,
-    runtimeConfigApplyLoading: inventory.runtimeConfigApplyLoading,
     runtimeConfigApplyStates: inventory.runtimeConfigApplyStates,
     runtimeConfigPatchGenerators: inventory.runtimeConfigPatchGenerators,
     runtimeConfigPatchGeneratorsError:
       inventory.runtimeConfigPatchGeneratorsError,
-    runtimeConfigPatchGeneratorsEvidenceAvailable:
-      inventory.runtimeConfigPatchGeneratorsEvidenceAvailable,
-    runtimeConfigPatchGeneratorsLoading:
-      inventory.runtimeConfigPatchGeneratorsLoading,
+    runtimeConfigPatchGeneratorsKnown:
+      inventory.runtimeConfigPatchGeneratorsKnown,
     telemetryRollups: fleet.telemetryRollups,
     topologyError: activeTopologyError,
     topologyGraph: topology.topologyGraph,
+    topologyGraphQuery: topology.topologyGraphQuery,
+    topologyLoadedAt: topology.topologyLoadedAt,
     topologyLoading: activeTopologyLoading,
     tunnelPlanCorruptions: topology.tunnelPlanCorruptions,
     tunnelPlans: topology.tunnelPlans,
     portForwardRules: portForwarding.portForwardRules,
     portForwardError: portForwarding.portForwardError,
+    portForwardLoadedAt: portForwarding.portForwardLoadedAt,
     portForwardLoading: portForwarding.portForwardLoading,
+    watchServerNetwork,
+    watchTerminalSessions,
     updateConfigurationPreset: inventory.updateConfigurationPreset,
     updateOperator: access.updateOperator,
     upsertRuntimeConfigPatchGenerator:
@@ -2254,10 +1952,4 @@ export function useDashboardData(activeView: ActiveView, activeSubpage: string) 
     updateOperatorPreferences: access.updateOperatorPreferences,
     wsState,
   };
-}
-
-function dashboardRefreshIntervalMs(
-  value: DashboardRefreshIntervalSecs,
-): number {
-  return value * 1000;
 }

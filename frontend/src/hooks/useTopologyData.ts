@@ -9,7 +9,6 @@ import {
   isApiUnauthorized,
   LatestReadConsumer,
 } from "../api";
-import { TOPOLOGY_EVIDENCE_LIMIT } from "../constants";
 import type {
   AllocateTunnelEndpointsRequest,
   AllocateTunnelEndpointsResponse,
@@ -23,9 +22,7 @@ import type {
   NetworkAdapterPreviewResponse,
   UpdateNetworkAdapterDefinitionRequest,
   UpdateNetworkAdapterDetailsRequest,
-  NetworkObservationRecord,
   NetworkObservationTrendRecord,
-  NetworkOspfRecommendationRecord,
   NetworkOspfUpdatePlanRecord,
   TunnelPlanExport,
   TunnelPlanInput,
@@ -43,10 +40,12 @@ import type {
   UpdateTunnelPlanOspfCostRequest,
   UpdateTunnelPlanRequest,
 } from "../types";
+import { errorText } from "../errorText";
 import { retainMutationSuccessAfterRefresh } from "../utils";
 import {
   buildNetworkEvidenceSearch,
   decodeNetworkObservations,
+  readNetworkRange,
   type CompactNetworkObservations,
   type NetworkEvidenceQuery,
 } from "../networkEvidence";
@@ -54,23 +53,22 @@ import {
 const TOPOLOGY_SOURCE_ORDER = [
   "tunnelPlans",
   "networkAdapterDefinitions",
-  "networkObservations",
-  "networkTrends",
-  "ospfRecommendations",
   "ospfUpdatePlans",
   "topologyGraph",
 ] as const;
 
 export type TopologySource = (typeof TOPOLOGY_SOURCE_ORDER)[number];
 
+const SIGN_IN_AGAIN = "Sign in again.";
+
+/** As many as there can be tunnels, so no tunnel misses its routing cost. */
+const ROUTING_LIMIT = 1_000;
+
 const TOPOLOGY_SOURCE_LABELS: Record<TopologySource, string> = {
-  tunnelPlans: "Tunnel plans",
-  networkAdapterDefinitions: "Network adapter definitions",
-  networkObservations: "Network observations",
-  networkTrends: "Network trends",
-  ospfRecommendations: "OSPF recommendations",
-  ospfUpdatePlans: "OSPF update plans",
-  topologyGraph: "Topology graph",
+  tunnelPlans: "Tunnels",
+  networkAdapterDefinitions: "Adapters",
+  ospfUpdatePlans: "Routing costs",
+  topologyGraph: "Live tunnel state",
 };
 
 export function useTopologyData(
@@ -88,15 +86,6 @@ export function useTopologyData(
   const [tunnelPlanCorruptions, setTunnelPlanCorruptions] = useState<
     TunnelPlanCorruptRecord[]
   >([]);
-  const [networkObservations, setNetworkObservations] = useState<
-    NetworkObservationRecord[]
-  >([]);
-  const [networkTrends, setNetworkTrends] = useState<
-    NetworkObservationTrendRecord[]
-  >([]);
-  const [ospfRecommendations, setOspfRecommendations] = useState<
-    NetworkOspfRecommendationRecord[]
-  >([]);
   const [ospfUpdatePlans, setOspfUpdatePlans] = useState<
     NetworkOspfUpdatePlanRecord[]
   >([]);
@@ -106,17 +95,18 @@ export function useTopologyData(
   const [topologyLoading, setTopologyLoading] = useState(false);
   const [topologySourceLoadingVersion, setTopologySourceLoadingVersion] =
     useState(0);
+  /** When each source last answered. Missing means it has not loaded yet. */
+  const [topologyLoadedAt, setTopologyLoadedAt] = useState<
+    Partial<Record<TopologySource, number>>
+  >({});
   const topologyErrors = useRef<Partial<Record<TopologySource, string>>>({});
   const topologyPendingLoads = useRef(new Set<string>());
-  const networkObservationQuery = useRef<NetworkEvidenceQuery>({});
-  const networkTrendQuery = useRef<NetworkEvidenceQuery>({});
-  const topologyGraphQuery = useRef<NetworkEvidenceQuery>({});
+  const [topologyGraphQuery, setTopologyGraphQuery] =
+    useState<NetworkEvidenceQuery>(() => ({ window: readNetworkRange() }));
+  const topologyGraphQueryRef = useRef(topologyGraphQuery);
   const topologyLoadGenerations = useRef<Record<TopologySource, number>>({
     tunnelPlans: 0,
     networkAdapterDefinitions: 0,
-    networkObservations: 0,
-    networkTrends: 0,
-    ospfRecommendations: 0,
     ospfUpdatePlans: 0,
     topologyGraph: 0,
   });
@@ -125,9 +115,6 @@ export function useTopologyData(
   >({
     tunnelPlans: new LatestReadConsumer(),
     networkAdapterDefinitions: new LatestReadConsumer(),
-    networkObservations: new LatestReadConsumer(),
-    networkTrends: new LatestReadConsumer(),
-    ospfRecommendations: new LatestReadConsumer(),
     ospfUpdatePlans: new LatestReadConsumer(),
     topologyGraph: new LatestReadConsumer(),
   });
@@ -188,7 +175,6 @@ export function useTopologyData(
       request: () => Promise<T>,
       apply: (value: T) => void,
       reset: () => void,
-      fallback: string,
       rethrow = false,
     ) => {
       if (apiTokenRef.current !== apiToken) {
@@ -206,6 +192,10 @@ export function useTopologyData(
               return;
             }
             apply(value);
+            setTopologyLoadedAt((current) => ({
+              ...current,
+              [source]: Date.now(),
+            }));
             delete topologyErrors.current[source];
             setTopologyError(summarizeTopologyErrors(topologyErrors.current));
           } catch (error) {
@@ -218,10 +208,9 @@ export function useTopologyData(
             if (isApiUnauthorized(error)) {
               onUnauthorized();
               reset();
-              topologyErrors.current[source] = "Operator login required";
+              topologyErrors.current[source] = SIGN_IN_AGAIN;
             } else {
-              topologyErrors.current[source] =
-                error instanceof Error ? error.message : fallback;
+              topologyErrors.current[source] = errorText(error);
             }
             setTopologyError(summarizeTopologyErrors(topologyErrors.current));
             throw error;
@@ -248,7 +237,6 @@ export function useTopologyData(
           setTunnelPlans([]);
           setTunnelPlanCorruptions([]);
         },
-        "Tunnel plans unavailable",
       ),
     [apiToken, loadTopologySource],
   );
@@ -262,21 +250,6 @@ export function useTopologyData(
     [apiToken],
   );
 
-  const loadNetworkObservations = useCallback(
-    (query: NetworkEvidenceQuery = {}, rethrow = false) => {
-      networkObservationQuery.current = copyNetworkEvidenceQuery(query);
-      return loadTopologySource(
-        "networkObservations",
-        () => queryNetworkObservations(query),
-        setNetworkObservations,
-        () => setNetworkObservations([]),
-        "Network observations unavailable",
-        rethrow,
-      );
-    },
-    [loadTopologySource, queryNetworkObservations],
-  );
-
   const loadNetworkAdapterDefinitions = useCallback(
     () =>
       loadTopologySource(
@@ -288,7 +261,6 @@ export function useTopologyData(
           ),
         setNetworkAdapterDefinitions,
         () => setNetworkAdapterDefinitions([]),
-        "Network adapter definitions unavailable",
       ),
     [apiToken, loadTopologySource],
   );
@@ -302,223 +274,87 @@ export function useTopologyData(
     [apiToken],
   );
 
-  const loadNetworkTrends = useCallback(
-    (query: NetworkEvidenceQuery = {}, rethrow = false) => {
-      networkTrendQuery.current = copyNetworkEvidenceQuery(query);
-      return loadTopologySource(
-        "networkTrends",
-        () => queryNetworkTrends(query),
-        setNetworkTrends,
-        () => setNetworkTrends([]),
-        "Network trends unavailable",
-        rethrow,
-      );
-    },
-    [loadTopologySource, queryNetworkTrends],
-  );
-
-  const loadOspfRecommendations = useCallback(
-    (rethrow = false) =>
-      loadTopologySource(
-        "ospfRecommendations",
-        () =>
-          apiGet<NetworkOspfRecommendationRecord[]>(
-            `/api/v1/network/ospf-recommendations?limit=${TOPOLOGY_EVIDENCE_LIMIT}`,
-            apiToken,
-          ),
-        setOspfRecommendations,
-        () => setOspfRecommendations([]),
-        "OSPF recommendations unavailable",
-        rethrow,
-      ),
-    [apiToken, loadTopologySource],
-  );
-
   const loadOspfUpdatePlans = useCallback(
     (rethrow = false) =>
       loadTopologySource(
         "ospfUpdatePlans",
         () =>
           apiGet<NetworkOspfUpdatePlanRecord[]>(
-            `/api/v1/network/ospf-update-plans?limit=${TOPOLOGY_EVIDENCE_LIMIT}`,
+            `/api/v1/network/ospf-update-plans?limit=${ROUTING_LIMIT}`,
             apiToken,
           ),
         setOspfUpdatePlans,
         () => setOspfUpdatePlans([]),
-        "OSPF update plans unavailable",
         rethrow,
       ),
     [apiToken, loadTopologySource],
   );
 
+  /** Without a query it reloads the range that is already chosen. */
   const loadTopologyGraph = useCallback(
-    (query: NetworkEvidenceQuery = {}, rethrow = false) => {
-      topologyGraphQuery.current = copyNetworkEvidenceQuery(query);
+    (query: NetworkEvidenceQuery | null = null, rethrow = false) => {
+      if (query) {
+        topologyGraphQueryRef.current = copyNetworkEvidenceQuery(query);
+        setTopologyGraphQuery(topologyGraphQueryRef.current);
+      }
+      const chosen = topologyGraphQueryRef.current;
       return loadTopologySource(
         "topologyGraph",
         () =>
           apiGet<TopologyGraph>(
             `/api/v1/network/topology-graph?${buildNetworkEvidenceSearch({
-              ...query,
-              limit: query.limit ?? 240,
+              ...chosen,
+              limit: chosen.limit ?? 240,
             })}`,
             apiToken,
           ),
         setTopologyGraph,
         () => setTopologyGraph(emptyTopologyGraph()),
-        "Topology graph unavailable",
         rethrow,
       );
     },
     [apiToken, loadTopologySource],
   );
 
-  const refreshRecentNetworkObservations = useCallback(
-    (query: NetworkEvidenceQuery) => {
-      if (query.window === "custom") {
-        return Promise.resolve();
-      }
-      const recentQuery: NetworkEvidenceQuery = {
-        ...query,
-        endAt: undefined,
-        limit: 10_000,
-        startAt: undefined,
-        window: "15m",
-      };
-      return loadTopologySource(
-        "networkObservations",
-        () => queryNetworkObservations(recentQuery),
-        (recent) =>
-          setNetworkObservations((current) =>
-            mergeRecentNetworkObservations(current, recent, query),
-          ),
-        () => setNetworkObservations([]),
-        "Network observations unavailable",
-      );
-    },
-    [loadTopologySource, queryNetworkObservations],
-  );
-
-  const refreshNetworkEvidence = useCallback(
-    async (includeTopologyGraph: boolean) => {
-      const observationQuery = networkObservationQuery.current;
-      const trendQuery = networkTrendQuery.current;
-      const refreshShortRangeTrends = matchesLiveEvidenceWindow(
-        trendQuery.window,
-      );
-      await Promise.all([
-        refreshRecentNetworkObservations(observationQuery),
-        ...(refreshShortRangeTrends ? [loadNetworkTrends(trendQuery)] : []),
-        loadOspfRecommendations(),
+  /** What every tunnel screen shows: the tunnels, their live state and costs. */
+  const loadTunnelNetwork = useCallback(
+    () =>
+      Promise.all([
+        loadTunnelPlans(),
+        loadTopologyGraph(),
         loadOspfUpdatePlans(),
-        ...(includeTopologyGraph &&
-        topologyGraphQuery.current.window !== "custom"
-          ? [loadTopologyGraph(topologyGraphQuery.current)]
-          : []),
-      ]);
-    },
-    [
-      loadNetworkTrends,
-      loadOspfRecommendations,
-      loadOspfUpdatePlans,
-      loadTopologyGraph,
-      refreshRecentNetworkObservations,
-    ],
+      ]).then(() => undefined),
+    [loadOspfUpdatePlans, loadTopologyGraph, loadTunnelPlans],
   );
 
-  const refreshRenderedNetworkEvidence = useCallback(
-    async (subpage: string) => {
-      const observationQuery = networkObservationQuery.current;
-      const trendQuery = networkTrendQuery.current;
-      const liveTrend = matchesLiveEvidenceWindow(trendQuery.window);
-      const liveGraph = topologyGraphQuery.current.window !== "custom";
-      if (subpage === "network_metrics") {
-        await Promise.all([
-          refreshRecentNetworkObservations(observationQuery),
-          ...(liveTrend ? [loadNetworkTrends(trendQuery)] : []),
-          loadOspfRecommendations(),
-        ]);
-      } else if (subpage === "evidence") {
-        await Promise.all([
-          refreshRecentNetworkObservations(observationQuery),
-          ...(liveTrend ? [loadNetworkTrends(trendQuery)] : []),
-          loadOspfRecommendations(),
-          loadOspfUpdatePlans(),
-        ]);
-      } else if (subpage === "tests") {
-        if (liveTrend) await loadNetworkTrends(trendQuery);
-      } else if (subpage === "ospf") {
-        await loadOspfUpdatePlans();
-      } else if (subpage === "overview") {
-        await Promise.all([
-          loadOspfUpdatePlans(),
-          ...(liveGraph ? [loadTopologyGraph(topologyGraphQuery.current)] : []),
-        ]);
-      } else if (subpage === "graph" || subpage === "tunnel_plans") {
-        if (liveGraph) await loadTopologyGraph(topologyGraphQuery.current);
-      }
-    },
-    [
-      loadNetworkTrends,
-      loadOspfRecommendations,
-      loadOspfUpdatePlans,
-      loadTopologyGraph,
-      refreshRecentNetworkObservations,
-    ],
-  );
+  /** New results arrived. A custom range has a fixed end, so it stays as it is. */
+  const refreshTunnelResults = useCallback(async () => {
+    await Promise.all([
+      loadOspfUpdatePlans(),
+      ...(topologyGraphQueryRef.current.window === "custom"
+        ? []
+        : [loadTopologyGraph()]),
+    ]);
+  }, [loadOspfUpdatePlans, loadTopologyGraph]);
 
-  const refreshNetworkJobEvidence = useCallback(
-    async (commandType: string, subpage: string) => {
-      if (
-        commandType === "network_status" ||
-        commandType === "network_probe" ||
-        commandType === "network_speed_test"
-      ) {
-        const observationQuery = networkObservationQuery.current;
-        const trendQuery = networkTrendQuery.current;
-        await Promise.all([
-          ...(["network_metrics", "evidence"].includes(subpage)
-            ? [refreshRecentNetworkObservations(observationQuery)]
-            : []),
-          ...(["network_metrics", "evidence", "tests"].includes(subpage) &&
-          matchesLiveEvidenceWindow(trendQuery.window)
-            ? [loadNetworkTrends(trendQuery)]
-            : []),
-          ...(["overview", "graph", "tunnel_plans"].includes(subpage) &&
-          topologyGraphQuery.current.window !== "custom"
-            ? [loadTopologyGraph(topologyGraphQuery.current)]
-            : []),
-        ]);
-        return;
-      }
-      if (
-        commandType === "network_routing_status" ||
-        commandType === "network_routing_apply"
-      ) {
-        await Promise.all([
-          ...(subpage === "graph"
-            ? [loadTopologyGraph(topologyGraphQuery.current)]
-            : []),
-          ...(["overview", "tunnel_plans", "ospf", "evidence"].includes(subpage)
-            ? [loadTunnelPlans()]
-            : []),
-          ...(["network_metrics", "evidence"].includes(subpage)
-            ? [loadOspfRecommendations()]
-            : []),
-          ...(["overview", "ospf", "evidence"].includes(subpage)
-            ? [loadOspfUpdatePlans()]
-            : []),
-        ]);
+  /** Reloads what a finished job may have changed on the open page. */
+  const refreshAfterNetworkJob = useCallback(
+    async (commandType: string) => {
+      switch (commandType) {
+        case "network_probe":
+        case "network_speed_test":
+        case "network_status":
+          await refreshTunnelResults();
+          break;
+        // Reported costs are current state, not history: any range shows them.
+        case "network_routing_apply":
+        case "network_routing_status":
+        case "runtime_config_sync":
+          await loadTunnelNetwork();
+          break;
       }
     },
-    [
-      loadNetworkTrends,
-      loadOspfRecommendations,
-      loadOspfUpdatePlans,
-      loadTopologyGraph,
-      loadTunnelPlans,
-      refreshRecentNetworkObservations,
-    ],
+    [loadTunnelNetwork, refreshTunnelResults],
   );
 
   const previewTunnelPlan = useCallback(
@@ -532,6 +368,34 @@ export function useTopologyData(
     [apiToken],
   );
 
+  /**
+   * The change is saved, whatever happens to the refresh: pages that cannot
+   * load say so themselves. Only the tunnels are worth waiting for.
+   */
+  const refreshAfterTunnelChange = useCallback(
+    ({ settings = true }: { settings?: boolean } = {}) => {
+      void Promise.allSettled([
+        onAuditChanged(),
+        ...(settings ? [onRuntimeConfigChanged()] : []),
+      ]);
+      return loadTunnelNetwork();
+    },
+    [loadTunnelNetwork, onAuditChanged, onRuntimeConfigChanged],
+  );
+
+  /** Shows a saved tunnel at once. Reads that began before it are dropped. */
+  const showSavedTunnel = useCallback(
+    (saved: TunnelPlanRecord) => {
+      if (apiTokenRef.current !== apiToken) return;
+      setTunnelPlans((current) => [
+        saved,
+        ...current.filter(({ id }) => id !== saved.id),
+      ]);
+      void refreshAfterTunnelChange();
+    },
+    [apiToken, refreshAfterTunnelChange],
+  );
+
   const createTunnelPlan = useCallback(
     async (request: CreateTunnelPlanRequest) => {
       const response = await apiPost<TunnelPlanMutationResponse>(
@@ -539,23 +403,10 @@ export function useTopologyData(
         apiToken,
         request,
       );
-      await Promise.all([
-        loadTunnelPlans(),
-        loadTopologyGraph(),
-        loadOspfUpdatePlans(),
-        onAuditChanged(),
-        onRuntimeConfigChanged(),
-      ]);
+      showSavedTunnel(response.plan);
       return response;
     },
-    [
-      apiToken,
-      loadOspfUpdatePlans,
-      loadTopologyGraph,
-      loadTunnelPlans,
-      onAuditChanged,
-      onRuntimeConfigChanged,
-    ],
+    [apiToken, showSavedTunnel],
   );
 
   const createNetworkAdapterDefinition = useCallback(
@@ -644,23 +495,10 @@ export function useTopologyData(
         apiToken,
         request,
       );
-      await Promise.all([
-        loadTunnelPlans(),
-        loadTopologyGraph(),
-        loadOspfUpdatePlans(),
-        onAuditChanged(),
-        onRuntimeConfigChanged(),
-      ]);
+      showSavedTunnel(response.plan);
       return response;
     },
-    [
-      apiToken,
-      loadOspfUpdatePlans,
-      loadTopologyGraph,
-      loadTunnelPlans,
-      onAuditChanged,
-      onRuntimeConfigChanged,
-    ],
+    [apiToken, showSavedTunnel],
   );
 
   const rotateTunnelPlanCredentials = useCallback(
@@ -670,23 +508,10 @@ export function useTopologyData(
         apiToken,
         { confirmed: true, expected_revision: target.expected_revision },
       );
-      await Promise.all([
-        loadTunnelPlans(),
-        loadTopologyGraph(),
-        loadOspfUpdatePlans(),
-        onAuditChanged(),
-        onRuntimeConfigChanged(),
-      ]);
+      await refreshAfterTunnelChange();
       return response;
     },
-    [
-      apiToken,
-      loadOspfUpdatePlans,
-      loadTopologyGraph,
-      loadTunnelPlans,
-      onAuditChanged,
-      onRuntimeConfigChanged,
-    ],
+    [apiToken, refreshAfterTunnelChange],
   );
 
   const allocateTunnelEndpoints = useCallback(
@@ -722,23 +547,10 @@ export function useTopologyData(
           })),
         },
       );
-      await Promise.allSettled([
-        loadTunnelPlans(),
-        loadTopologyGraph(),
-        loadOspfUpdatePlans(),
-        onAuditChanged(),
-        onRuntimeConfigChanged(),
-      ]);
+      await refreshAfterTunnelChange();
       return response;
     },
-    [
-      apiToken,
-      loadOspfUpdatePlans,
-      loadTopologyGraph,
-      loadTunnelPlans,
-      onAuditChanged,
-      onRuntimeConfigChanged,
-    ],
+    [apiToken, refreshAfterTunnelChange],
   );
 
   const deleteTunnelPlan = useCallback(
@@ -748,23 +560,10 @@ export function useTopologyData(
         apiToken,
         { confirmed: true, expected_revision: target.expected_revision },
       );
-      await Promise.all([
-        loadTunnelPlans(),
-        loadTopologyGraph(),
-        loadOspfUpdatePlans(),
-        onAuditChanged(),
-        onRuntimeConfigChanged(),
-      ]);
+      await refreshAfterTunnelChange();
       return response;
     },
-    [
-      apiToken,
-      loadOspfUpdatePlans,
-      loadTopologyGraph,
-      loadTunnelPlans,
-      onAuditChanged,
-      onRuntimeConfigChanged,
-    ],
+    [apiToken, refreshAfterTunnelChange],
   );
 
   const clearTunnelPlanEvidence = useCallback(
@@ -783,41 +582,22 @@ export function useTopologyData(
         request,
       );
       const refreshes = await Promise.allSettled([
-        loadNetworkObservations(networkObservationQuery.current, true),
-        loadNetworkTrends(networkTrendQuery.current, true),
-        loadOspfRecommendations(true),
         loadOspfUpdatePlans(true),
-        loadTopologyGraph(topologyGraphQuery.current, true),
+        loadTopologyGraph(null, true),
         onAuditChanged(),
       ]);
-      const labels = [
-        "network observations",
-        "network trends",
-        "OSPF recommendations",
-        "OSPF update plans",
-        "topology graph",
-        "audit log",
-      ];
+      const labels = ["Routing costs", "Live tunnel state", "Activity"];
       return {
         ...response,
         refresh_warnings: refreshes.flatMap((result, index) =>
           result.status === "rejected"
-            ? [
-                `${labels[index]}: ${
-                  result.reason instanceof Error
-                    ? result.reason.message
-                    : "refresh failed"
-                }`,
-              ]
+            ? [`${labels[index]}: ${errorText(result.reason)}`]
             : [],
         ),
       };
     },
     [
       apiToken,
-      loadNetworkObservations,
-      loadNetworkTrends,
-      loadOspfRecommendations,
       loadOspfUpdatePlans,
       loadTopologyGraph,
       onAuditChanged,
@@ -834,13 +614,9 @@ export function useTopologyData(
         apiToken,
         request,
       );
-      await Promise.all([
-        loadTunnelPlans(),
-        loadTopologyGraph(),
-        onAuditChanged(),
-      ]);
+      await refreshAfterTunnelChange({ settings: false });
     },
-    [apiToken, loadTopologyGraph, loadTunnelPlans, onAuditChanged],
+    [apiToken, refreshAfterTunnelChange],
   );
 
   const updateTunnelPlanOspfCost = useCallback(
@@ -850,21 +626,10 @@ export function useTopologyData(
         apiToken,
         request,
       );
-      await Promise.all([
-        loadTunnelPlans(),
-        loadTopologyGraph(),
-        loadOspfUpdatePlans(),
-        onAuditChanged(),
-      ]);
+      await refreshAfterTunnelChange({ settings: false });
       return response;
     },
-    [
-      apiToken,
-      loadOspfUpdatePlans,
-      loadTopologyGraph,
-      loadTunnelPlans,
-      onAuditChanged,
-    ],
+    [apiToken, refreshAfterTunnelChange],
   );
 
   const refreshTunnelPlanOspfStatus = useCallback(
@@ -874,21 +639,10 @@ export function useTopologyData(
         apiToken,
         {},
       );
-      await Promise.all([
-        loadTunnelPlans(),
-        loadTopologyGraph(),
-        loadOspfUpdatePlans(),
-        onAuditChanged(),
-      ]);
+      await refreshAfterTunnelChange({ settings: false });
       return response;
     },
-    [
-      apiToken,
-      loadOspfUpdatePlans,
-      loadTopologyGraph,
-      loadTunnelPlans,
-      onAuditChanged,
-    ],
+    [apiToken, refreshAfterTunnelChange],
   );
 
   const clearTopology = useCallback(() => {
@@ -902,12 +656,10 @@ export function useTopologyData(
     setTunnelPlans([]);
     setNetworkAdapterDefinitions([]);
     setTunnelPlanCorruptions([]);
-    setNetworkObservations([]);
-    setNetworkTrends([]);
-    setOspfRecommendations([]);
     setOspfUpdatePlans([]);
     setTopologyGraph(emptyTopologyGraph());
     setTopologyError(null);
+    setTopologyLoadedAt({});
     setTopologyLoading(false);
     setTopologySourceLoadingVersion((version) => version + 1);
   }, []);
@@ -922,22 +674,15 @@ export function useTopologyData(
     deleteNetworkAdapterDefinition,
     deleteTunnelPlan,
     exportTunnelPlan,
-    loadNetworkObservations,
     loadNetworkAdapterDefinitions,
-    loadNetworkTrends,
-    loadOspfRecommendations,
-    loadOspfUpdatePlans,
     loadTopologyGraph,
+    loadTunnelNetwork,
     loadTunnelPlans,
-    networkObservations,
     networkAdapterDefinitions,
     queryNetworkObservations,
     queryNetworkTrends,
-    refreshNetworkEvidence,
-    refreshRenderedNetworkEvidence,
-    refreshNetworkJobEvidence,
-    networkTrends,
-    ospfRecommendations,
+    refreshAfterNetworkJob,
+    refreshTunnelResults,
     ospfUpdatePlans,
     refreshTunnelPlanOspfStatus,
     rotateTunnelPlanCredentials,
@@ -950,6 +695,8 @@ export function useTopologyData(
     updateTunnelPlan,
     topologyError,
     topologyGraph,
+    topologyGraphQuery,
+    topologyLoadedAt,
     topologyLoading,
     topologySourcesError,
     topologySourcesLoading,
@@ -977,73 +724,6 @@ function emptyTopologyGraph(): TopologyGraph {
   };
 }
 
-function matchesLiveEvidenceWindow(
-  window: NetworkEvidenceQuery["window"],
-): boolean {
-  return window === undefined || ["15m", "1h", "8h", "1d"].includes(window);
-}
-
-function mergeRecentNetworkObservations(
-  current: NetworkObservationRecord[],
-  recent: NetworkObservationRecord[],
-  query: NetworkEvidenceQuery,
-): NetworkObservationRecord[] {
-  const byId = new Map(
-    current.map((observation) => [observation.id, observation]),
-  );
-  for (const observation of recent) {
-    byId.set(observation.id, observation);
-  }
-  const merged = Array.from(byId.values()).sort(
-    (left, right) =>
-      Date.parse(right.observed_at) - Date.parse(left.observed_at) ||
-      left.id.localeCompare(right.id),
-  );
-  const windowSecs = evidenceWindowSecs(query.window);
-  const newestMillis = merged.reduce(
-    (latest, observation) =>
-      Math.max(latest, Date.parse(observation.observed_at)),
-    Number.NEGATIVE_INFINITY,
-  );
-  const retained =
-    windowSecs === null || !Number.isFinite(newestMillis)
-      ? merged
-      : merged.filter(
-          (observation) =>
-            Date.parse(observation.observed_at) >=
-            newestMillis - windowSecs * 1_000,
-        );
-  return retained.slice(0, query.limit ?? 100_000);
-}
-
-function evidenceWindowSecs(
-  window: NetworkEvidenceQuery["window"],
-): number | null {
-  switch (window ?? "1d") {
-    case "15m":
-      return 15 * 60;
-    case "1h":
-      return 60 * 60;
-    case "8h":
-      return 8 * 60 * 60;
-    case "1d":
-      return 24 * 60 * 60;
-    case "7d":
-      return 7 * 24 * 60 * 60;
-    case "30d":
-      return 30 * 24 * 60 * 60;
-    case "90d":
-      return 90 * 24 * 60 * 60;
-    case "180d":
-      return 180 * 24 * 60 * 60;
-    case "1y":
-      return 365 * 24 * 60 * 60;
-    case "all":
-    case "custom":
-      return null;
-  }
-}
-
 function isCorruptTunnelPlan(
   plan: TunnelPlanListItem,
 ): plan is TunnelPlanCorruptRecord {
@@ -1063,8 +743,8 @@ function summarizeTopologyErrors(
     const message = errors[source];
     return message ? [{ label: TOPOLOGY_SOURCE_LABELS[source], message }] : [];
   });
-  if (entries.some((entry) => entry.message === "Operator login required")) {
-    return "Operator login required";
+  if (entries.some((entry) => entry.message === SIGN_IN_AGAIN)) {
+    return SIGN_IN_AGAIN;
   }
   const labelsByMessage = new Map<string, string[]>();
   for (const entry of entries) {

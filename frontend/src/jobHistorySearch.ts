@@ -21,7 +21,7 @@ export type JobSearchPage = {
   as_of: string;
 };
 
-export const JOB_SEARCH_HELP = 'Search all retained jobs. Combine conditions with &&, ||, ! and parentheses. Examples: type = runtime_config_sync && status = failed; created_at >= now-24h; duration > 30s; target = v-11. Use target_result = "id = v-11 && status = failed" to match one VPS result. Hover a hint for field details.';
+export const JOB_SEARCH_HELP = 'Searches every job that is kept. Combine conditions with &&, ||, ! and parentheses. Examples: type = shell_script && status = failed; created_at >= now-24h; duration > 30s; target = v-11. Use target_result = "id = v-11 && status = failed" for the result on one server.';
 
 const REMOTE_VALUE_FIELDS = new Set(["target", "actor", "actor_id", "schedule", "schedule_id"]);
 

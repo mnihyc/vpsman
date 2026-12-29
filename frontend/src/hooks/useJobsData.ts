@@ -24,7 +24,6 @@ import type {
   AgentUpdateReleaseRecord,
   CommandTemplateRecord,
   CancelJobResponse,
-  CreateJobApprovalRequest,
   CreateAgentUpdateReleaseRequest,
   CreateJobRequest,
   CreateJobResponse,
@@ -60,7 +59,6 @@ import type {
   UploadFileTransferSourceArtifactRequest,
 } from "../typesFileTransfer";
 import type {
-  TerminalReplayRecord,
   TerminalSessionRecord,
 } from "../typesTerminal";
 
@@ -115,7 +113,6 @@ export function useJobsData(
   const [commandTemplates, setCommandTemplates] = useState<
     CommandTemplateRecord[]
   >([]);
-  const [jobsTruncated, setJobsTruncated] = useState(false);
   const [jobRolloutsTruncated, setJobRolloutsTruncated] = useState(false);
   const [agentUpdateReleasesTruncated, setAgentUpdateReleasesTruncated] =
     useState(false);
@@ -124,8 +121,6 @@ export function useJobsData(
     setProcessSupervisorInventoryTruncated,
   ] = useState(false);
   const [fileTransfersTruncated, setFileTransfersTruncated] = useState(false);
-  const [fileTransferSourcesTruncated, setFileTransferSourcesTruncated] =
-    useState(false);
   const [terminalSessionsTruncated, setTerminalSessionsTruncated] =
     useState(false);
   const [commandTemplatesTruncated, setCommandTemplatesTruncated] =
@@ -147,7 +142,6 @@ export function useJobsData(
     >(),
   );
   const jobRolloutsRef = useRef<JobRolloutRecord[]>([]);
-  const jobsLoadConsumer = useRef(new LatestReadConsumer());
   const jobHistoryLoadConsumer = useRef(
     new LatestReadConsumer<JobHistoryRecord[]>(),
   );
@@ -291,7 +285,6 @@ export function useJobsData(
         );
         jobsRef.current = merged.records;
         setJobs(merged.records);
-        setJobsTruncated(merged.truncated);
         jobHistoryEvidenceAvailable.current = true;
         setProjectionError(jobSourceErrors.current, "jobHistory", null);
         publishJobsEvidence();
@@ -371,7 +364,6 @@ export function useJobsData(
           );
           jobsRef.current = merged.records;
           setJobs(merged.records);
-          setJobsTruncated(merged.truncated);
           jobHistoryEvidenceAvailable.current = true;
           setProjectionError(jobSourceErrors.current, "jobHistory", null);
         } else {
@@ -539,7 +531,6 @@ export function useJobsData(
         FLEET_DETAIL_LIMIT,
       );
       setFileTransferSources(merged.records);
-      setFileTransferSourcesTruncated(merged.truncated);
     } catch (error) {
       if (
         fileTransferSourcesLoadGeneration.current !== generation ||
@@ -1138,49 +1129,6 @@ export function useJobsData(
     [loadCommandTemplates, trackJobSourceLoad],
   );
 
-  const loadJobs = useCallback(async () => {
-    if (currentApiToken.current !== apiToken) {
-      return;
-    }
-    const loadingGeneration = ++jobsLoadGeneration.current;
-    setJobsLoading(true);
-    try {
-      await jobsLoadConsumer.current.enqueue(async () => {
-        await Promise.allSettled([
-          trackedLoadJobHistory(),
-          trackedLoadJobApprovals(),
-          trackedLoadJobRollouts(),
-          trackedLoadAgentUpdateReleases(),
-          trackedLoadProcessSupervisorInventory(),
-          trackedLoadFileTransfers(),
-          trackedLoadFileTransferSources(),
-          trackedLoadTerminalSessions(),
-          trackedLoadServerJobs(),
-          trackedLoadCommandTemplates(),
-        ]);
-      });
-    } finally {
-      if (
-        jobsLoadGeneration.current === loadingGeneration &&
-        currentApiToken.current === apiToken
-      ) {
-        setJobsLoading(false);
-      }
-    }
-  }, [
-    apiToken,
-    trackedLoadAgentUpdateReleases,
-    trackedLoadCommandTemplates,
-    trackedLoadFileTransfers,
-    trackedLoadFileTransferSources,
-    trackedLoadJobApprovals,
-    trackedLoadJobHistory,
-    trackedLoadJobRollouts,
-    trackedLoadProcessSupervisorInventory,
-    trackedLoadServerJobs,
-    trackedLoadTerminalSessions,
-  ]);
-
   const loadJobTargets = useCallback(
     async (jobId: string) => {
       try {
@@ -1302,9 +1250,6 @@ export function useJobsData(
           );
           jobsRef.current = merged.records;
           setJobs(merged.records);
-          if (merged.insertedBeyondBound) {
-            setJobsTruncated(true);
-          }
           return refreshed;
         } catch (error) {
           if (currentApiToken.current === apiToken && isApiUnauthorized(error)) {
@@ -1418,7 +1363,11 @@ export function useJobsData(
   );
 
   const loadJobOutputs = useCallback(
-    async (jobId: string) => {
+    async (
+      jobId: string,
+      clientId?: string,
+      stream?: JobOutputRecord["stream"],
+    ) => {
       try {
         const outputs: JobOutputRecord[] = [];
         let cursor: string | null = null;
@@ -1427,6 +1376,12 @@ export function useJobsData(
             limit: "1000",
             include_data: "true",
           });
+          if (clientId) {
+            params.set("client_id", clientId);
+          }
+          if (stream) {
+            params.set("stream", stream);
+          }
           if (cursor) {
             params.set("cursor", cursor);
           }
@@ -1669,17 +1624,6 @@ export function useJobsData(
     [apiToken, loadFileTransfers, onUnauthorized],
   );
 
-  const downloadFileTransferHandoff = useCallback(
-    async (downloadPath: string) => {
-      try {
-        return await apiGetBlob(downloadPath, apiToken);
-      } catch (error) {
-        return rethrowDirectRequestError(error);
-      }
-    },
-    [apiToken, rethrowDirectRequestError],
-  );
-
   const saveFileTransferHandoff = useCallback(
     async (
       downloadPath: string,
@@ -1727,9 +1671,6 @@ export function useJobsData(
             compareCreatedRecords,
             FLEET_DETAIL_LIMIT,
           );
-          if (merged.insertedBeyondBound) {
-            setFileTransferSourcesTruncated(true);
-          }
           return merged.records;
         });
         return response;
@@ -1751,28 +1692,6 @@ export function useJobsData(
     async (downloadPath: string) => {
       try {
         return await apiGetBlob(downloadPath, apiToken);
-      } catch (error) {
-        return rethrowDirectRequestError(error);
-      }
-    },
-    [apiToken, rethrowDirectRequestError],
-  );
-
-  const loadTerminalReplay = useCallback(
-    async (clientId: string, sessionId: string, fromSeq?: number) => {
-      try {
-        const query = new URLSearchParams({
-          include_data: "true",
-          limit: "200",
-          max_bytes: String(1024 * 1024),
-        });
-        if (fromSeq !== undefined) {
-          query.set("from_seq", String(Math.max(1, Math.trunc(fromSeq))));
-        }
-        return await apiGet<TerminalReplayRecord>(
-          `/api/v1/terminal-sessions/${encodeURIComponent(clientId)}/${encodeURIComponent(sessionId)}/replay?${query}`,
-          apiToken,
-        );
       } catch (error) {
         return rethrowDirectRequestError(error);
       }
@@ -1812,28 +1731,6 @@ export function useJobsData(
       return response;
     },
     [apiToken, onAuditChanged, onFleetChanged, refreshJobRecord],
-  );
-
-  const createJobApproval = useCallback(
-    async (request: CreateJobApprovalRequest) => {
-      const operationGeneration = jobApprovalMutationGeneration.current + 1;
-      jobApprovalMutationGeneration.current = operationGeneration;
-      const response = await apiPost<JobApprovalRecord>(
-        "/api/v1/job-approvals",
-        apiToken,
-        request,
-      );
-      if (
-        currentApiToken.current !== apiToken ||
-        jobApprovalMutationGeneration.current !== operationGeneration
-      ) {
-        return response;
-      }
-      upsertJobApproval(response);
-      void onAuditChanged();
-      return response;
-    },
-    [apiToken, onAuditChanged, upsertJobApproval],
   );
 
   const approveJobApproval = useCallback(
@@ -2030,7 +1927,6 @@ export function useJobsData(
 
   const clearJobs = useCallback(() => {
     jobsLoadGeneration.current += 1;
-    jobsLoadConsumer.current.discardPending();
     jobHistoryLoadGeneration.current += 1;
     jobHistoryLoadConsumer.current.discardPending([]);
     jobApprovalsLoadGeneration.current += 1;
@@ -2077,12 +1973,10 @@ export function useJobsData(
     setTerminalSessions([]);
     setServerJobs([]);
     setCommandTemplates([]);
-    setJobsTruncated(false);
     setJobRolloutsTruncated(false);
     setAgentUpdateReleasesTruncated(false);
     setProcessSupervisorInventoryTruncated(false);
     setFileTransfersTruncated(false);
-    setFileTransferSourcesTruncated(false);
     setTerminalSessionsTruncated(false);
     setCommandTemplatesTruncated(false);
     setJobsError(null);
@@ -2097,7 +1991,6 @@ export function useJobsData(
     beginHomeJobsHydration,
     createAgentUpdateRelease,
     createJob,
-    createJobApproval,
     approveJobApproval,
     rejectJobApproval,
     commandTemplates,
@@ -2107,13 +2000,11 @@ export function useJobsData(
     fileTransfers,
     fileTransfersTruncated,
     fileTransferSources,
-    fileTransferSourcesTruncated,
     jobApprovals,
     jobRollouts,
     jobRolloutsTruncated,
     jobs,
     hydrateHomeJobs,
-    jobsTruncated,
     jobsError,
     jobsEvidenceAvailable,
     jobsLoading,
@@ -2144,7 +2035,6 @@ export function useJobsData(
     downloadJobOutputArchive,
     downloadJobArchive,
     downloadJobTargetStatuses,
-    downloadFileTransferHandoff,
     downloadFileTransferSource,
     saveFileTransferHandoff,
     loadJobOutputs,
@@ -2162,11 +2052,9 @@ export function useJobsData(
     loadFileTransferSources: trackedLoadFileTransferSources,
     loadJobApprovals: trackedLoadJobApprovals,
     loadJobHistory: trackedLoadJobHistory,
-    loadJobs,
     loadProcessSupervisorInventory: trackedLoadProcessSupervisorInventory,
     loadAgentUpdateReleases: trackedLoadAgentUpdateReleases,
     loadServerJobs: trackedLoadServerJobs,
-    loadTerminalReplay,
     loadTerminalSessions: trackedLoadTerminalSessions,
     refreshTerminalSessionAfterEvent,
     updateJobRollout,

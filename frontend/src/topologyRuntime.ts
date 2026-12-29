@@ -13,7 +13,6 @@ import type {
   RuntimeTunnelWireguardOptions,
   TunnelKind,
   TunnelAdditionalAddresses,
-  TunnelPlanInput,
   TunnelOspfConfig,
 } from "./types";
 import {
@@ -46,7 +45,7 @@ export function additionalAddressesFromDraft(draft: TunnelAdditionalAddressDraft
   };
 }
 
-export type TunnelAllocationDraft = {
+type TunnelAllocationDraft = {
   includeIpv4: boolean;
   includeIpv6: boolean;
   ipv4Pool: string;
@@ -91,28 +90,6 @@ export function isTunnelLinkLocal(address: string): boolean {
   return /^fe[89ab][0-9a-f]:/i.test(address.trim());
 }
 
-export function tunnelLinkLocalSummary(
-  input: Pick<TunnelPlanInput, "ipv6_tunnel" | "additional_addresses" | "manage_link_local">,
-  side: "left" | "right",
-): string {
-  const addresses = [input.ipv6_tunnel?.[side], ...(input.additional_addresses?.[side].ipv6 ?? [])]
-    .filter((address): address is string => Boolean(address));
-  const manual = addresses.filter(isTunnelLinkLocal);
-  if (input.manage_link_local === false) {
-    return `Off · native behavior${manual.length ? `; explicit ${manual.join(", ")}` : ""}`;
-  }
-  return `On · automatic link-local${manual.length ? `; explicit ${manual.join(", ")}` : ""}`;
-}
-
-export function additionalAddressChanges(current: string[], previous: string[] = []): string {
-  const added = current.filter((address) => !previous.includes(address));
-  const removed = previous.filter((address) => !current.includes(address));
-  return [
-    added.length ? `Add ${added.join(", ")}` : null,
-    removed.length ? `Remove ${removed.join(", ")}` : null,
-  ].filter(Boolean).join("; ") || (current.join(", ") || "None");
-}
-
 export const DEFAULT_RUNTIME_FOU_OPTIONS: RuntimeTunnelFouOptions = FOU_TUNNEL_DEFAULTS;
 export const DEFAULT_RUNTIME_WIREGUARD_OPTIONS: RuntimeTunnelWireguardOptions = {
   endpoint_mode: "both",
@@ -139,7 +116,7 @@ const OSPF_LOSS_WEIGHT = 400;
 const OSPF_MIN_COST = 5;
 const OSPF_MAX_COST = 65535;
 
-export type RuntimeControlFormValues = {
+type RuntimeControlFormValues = {
   leftAdapterDefinitionId?: string;
   rightAdapterDefinitionId?: string;
   ingressKbps: string;
@@ -158,15 +135,7 @@ export type RuntimeControlFormValues = {
   openvpnPort?: string;
 };
 
-export function validateTunnelPlanName(name: string): string | null {
-  if (!name.trim()) return "Plan name is required";
-  if (new TextEncoder().encode(name).byteLength > MAX_TUNNEL_PLAN_NAME_BYTES) {
-    return "Plan name must be 128 UTF-8 bytes or fewer";
-  }
-  return null;
-}
-
-export type RuntimeTopologyFormValues = {
+type RuntimeTopologyFormValues = {
   version?: string | null;
   desiredText: string;
   staleText: string;
@@ -258,25 +227,7 @@ export function buildRuntimeTopology(
   };
 }
 
-export function isDefaultRuntimeTopology(
-  topology: RuntimeTunnelTopologyIntent,
-): boolean {
-  return (
-    !topology.version &&
-    (topology.desired_interfaces?.length ?? 0) === 0 &&
-    (topology.stale_interfaces?.length ?? 0) === 0 &&
-    (topology.routes?.length ?? 0) === 0 &&
-    (topology.stale_routes?.length ?? 0) === 0
-  );
-}
-
-export const OSPF_COST_MODEL_DETAIL =
-  "The base cost uses latency, loss, bandwidth and preference with the configured weights, rounding and bounds. Each endpoint then applies (base + Add) × Multiply, rounds down to a multiple of Floor step, and keeps the minimum/maximum bounds. L is Left → Right; R is Right → Left. Manual speed-test evidence can downgrade effective bandwidth; bandwidth tests never run automatically.";
-
-export const OSPF_COST_MODEL_SUMMARY =
-  "Latency/loss plus a bounded sqrt bandwidth penalty; evidence is explicit and automatic changes are controlled by the server per plan.";
-
-export function normalizeTunnelBandwidthMbps(value: unknown): number {
+function normalizeTunnelBandwidthMbps(value: unknown): number {
   const numeric = Number(value);
   if (!Number.isFinite(numeric)) {
     return DEFAULT_TUNNEL_BANDWIDTH_MBPS;
@@ -313,31 +264,6 @@ export function defaultAgentTunnelMtu(
     case "custom":
       return null;
   }
-}
-
-export function fouRuntimeFacts(
-  options: RuntimeTunnelFouOptions = DEFAULT_RUNTIME_FOU_OPTIONS,
-): { label: string; value: string }[] {
-  return [
-    {
-      label: "FOU tunnel",
-      value: `${options.tunnel_kind.toUpperCase()} over UDP · IP protocol ${FOU_TUNNEL_KIND_DETAILS[options.tunnel_kind].ip_protocol}`,
-    },
-    { label: "FOU receive port", value: `${options.port} UDP (both VPSs)` },
-    { label: "FOU peer port", value: `${options.peer_port} UDP` },
-  ];
-}
-
-export function validateFouAddressFamilies(
-  kind: RuntimeTunnelFouKind,
-  ipv4: boolean,
-  ipv6: boolean,
-): string | null {
-  const details = FOU_TUNNEL_KIND_DETAILS[kind];
-  if (!details) return "FOU tunnel type must be GRE, GRE6, IPIP, or SIT";
-  if (ipv4 && !details.ipv4) return "FOU SIT carries IPv6 only; remove IPv4 addresses or select GRE";
-  if (ipv6 && !details.ipv6) return "FOU IPIP carries IPv4 only; remove IPv6 addresses or select GRE";
-  return null;
 }
 
 export function isDerivedAgentTunnelMtu(
@@ -449,185 +375,6 @@ function adjustOspfCost(
   return Number(floored > BigInt(policy.max_cost)
     ? BigInt(policy.max_cost)
     : floored < BigInt(policy.min_cost) ? BigInt(policy.min_cost) : floored);
-}
-
-export function formatOspfCostPair(left: number | null | undefined, right: number | null | undefined): string {
-  return `L ${left ?? "?"} / R ${right ?? "?"}`;
-}
-
-export function runtimeManagerLabel(
-  manager: RuntimeTunnelManager | string | null | undefined,
-): string {
-  if (manager === "external_observed") {
-    return "External observed";
-  }
-  if (manager === "custom_adapter") {
-    return "Custom adapter";
-  }
-  if (manager === "agent_builtin" || !manager) {
-    return "Agent builtin";
-  }
-  return readableTelemetryToken(manager);
-}
-
-export function latencyStatusLabel(status: string | null | undefined): string {
-  switch (status) {
-    case "healthy":
-      return "Healthy";
-    case "down":
-      return "Probe failed";
-    case "missed":
-      return "Probe missed";
-    case "unconfigured":
-      return "Not configured";
-    case "disabled":
-      return "Off";
-    case "pending":
-      return "Pending";
-    case "no_latency":
-    case null:
-    case undefined:
-      return "No samples";
-    default:
-      return readableTelemetryToken(status);
-  }
-}
-
-export function ospfStatusLabel(
-  status: string | null | undefined,
-  enabled?: boolean | null,
-): string {
-  switch (status) {
-    case "verified":
-      return "Verified";
-    case "unverified":
-      return "Check required";
-    case "stale":
-      return "Stale";
-    case "partial":
-      return "Partial";
-    case "failed":
-      return "Failed";
-    case "disabled":
-      return "Off";
-    case "pending":
-      return "Pending";
-    case null:
-    case undefined:
-      return enabled ? "Pending" : "Off";
-    default:
-      return readableTelemetryToken(status);
-  }
-}
-
-export function telemetryReasonLabel(
-  reason: string | null | undefined,
-): string {
-  if (!reason) {
-    return "";
-  }
-  const [key, suffix] = reason.split(":", 2);
-  const label = telemetryReasonLabelByKey(key);
-  return suffix ? `${label} (${suffix})` : label;
-}
-
-export function telemetrySourceLabel(
-  source: string | null | undefined,
-): string {
-  switch (source) {
-    case "approved_runtime_status_telemetry":
-      return "Agent telemetry";
-    case "sysfs_proc_net_dev":
-      return "Kernel counters";
-    case "interface_counters":
-      return "Interface counters";
-    case null:
-    case undefined:
-      return "Source unknown";
-    default:
-      return readableTelemetryToken(source);
-  }
-}
-
-export function mutationPolicyLabel(policy: string | null | undefined): string {
-  switch (policy) {
-    case "managed_desired":
-      return "Managed desired";
-    case "observe_only_saved_plan":
-      return "Observed only";
-    case "unmanaged_observed":
-      return "Observed";
-    case null:
-    case undefined:
-      return "Policy unknown";
-    default:
-      return readableTelemetryToken(policy);
-  }
-}
-
-export function trafficStatusLabel(status: string | null | undefined): string {
-  if (!status || status === "ok") {
-    return "OK";
-  }
-  return readableTelemetryToken(status);
-}
-
-export function readableTelemetryToken(value: string): string {
-  const normalized = value.replace(/[_-]+/g, " ").trim();
-  if (!normalized) {
-    return "Unknown";
-  }
-  if (normalized.length <= 3) {
-    return normalized.toUpperCase();
-  }
-  return normalized[0].toUpperCase() + normalized.slice(1);
-}
-
-function telemetryReasonLabelByKey(key: string): string {
-  switch (key) {
-    case "probe_ok":
-      return "Probe OK";
-    case "latency_probe_missing_healthy_sample":
-      return "Waiting for healthy probes";
-    case "latency_probe_disabled":
-      return "Latency monitor off";
-    case "adapter_status_failed":
-      return "Adapter status failed";
-    case "adapter_status_ok":
-      return "Adapter healthy";
-    case "traffic_accounting_unavailable":
-      return "Traffic counters unavailable";
-    default:
-      return readableTelemetryToken(key);
-  }
-}
-
-export function endpointSideLabel(side: string | null | undefined): string {
-  switch (side) {
-    case "left":
-      return "Left side";
-    case "right":
-      return "Right side";
-    case null:
-    case undefined:
-      return "Endpoint";
-    default:
-      return readableTelemetryToken(side);
-  }
-}
-
-export function addressFamilyLabel(family: string | null | undefined): string {
-  switch (family) {
-    case "ipv4":
-      return "IPv4";
-    case "ipv6":
-      return "IPv6";
-    case null:
-    case undefined:
-      return "IP family";
-    default:
-      return readableTelemetryToken(family);
-  }
 }
 
 function splitList(value: string): string[] {

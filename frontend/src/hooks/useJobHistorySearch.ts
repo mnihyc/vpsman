@@ -7,6 +7,7 @@ import {
   JOB_SEARCH_HELP, jobSearchCompletion, lookupKey,
   type JobSearchField, type JobSearchPage, type JobSearchValue,
 } from "../jobHistorySearch";
+import { composeJobQuery } from "../panels/jobs/jobQuery";
 import { parseSearchExpression } from "../searchExpression";
 import type { JobDetailsInvalidationSignal, JobHistoryRecord } from "../types";
 
@@ -19,6 +20,8 @@ export function useJobHistorySearch(
   enabled: boolean,
   recentJobs: JobHistoryRecord[],
   invalidation: JobDetailsInvalidationSignal | null,
+  /** Conditions of the page, on top of what the person typed. */
+  filterFor: (typed: string) => string | null,
 ) {
   const [request, setRequest] = useState<ConsoleDataGridRemoteRequest | null>(null);
   const requested = useRef<ConsoleDataGridRemoteRequest | null>(null);
@@ -30,6 +33,7 @@ export function useJobHistorySearch(
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [total, setTotal] = useState(0);
   const [refreshVersion, setRefreshVersion] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
   const [fields, setFields] = useState<JobSearchField[]>([]);
   const [lookup, setLookup] = useState<SearchCompletion["lookup"]>();
   const [hintValues, setHintValues] = useState(new Map<string, JobSearchValue[]>());
@@ -39,7 +43,11 @@ export function useJobHistorySearch(
   const active = useRef<AbortController | null>(null);
   const reads = useRef(new LatestReadConsumer<void>());
   const previousQuery = useRef<string | null>(null);
-  const selection = JSON.stringify([apiToken?.epoch, enabled, request, pageIndex]);
+  // Reading the same selection again is not a new search: the count stays and
+  // paging goes on, and an error stays until a read succeeds.
+  const asked = useRef<string | null>(null);
+  const filter = filterFor(request?.query ?? "");
+  const selection = JSON.stringify([apiToken?.epoch, enabled, filter, request, pageIndex]);
   const desiredSelection = useRef(selection);
   desiredSelection.current = selection;
 
@@ -61,12 +69,29 @@ export function useJobHistorySearch(
     setPageIndex(index);
   }, []);
   const refresh = useCallback(() => setRefreshVersion((value) => value + 1), []);
+  const refreshNow = useCallback(() => {
+    setRefreshing(true);
+    refresh();
+  }, [refresh]);
+
+  // Another filter is another list: its pages start over.
+  const filtered = useRef(filter);
+  useEffect(() => {
+    if (filtered.current === filter) return;
+    filtered.current = filter;
+    generation.current += 1;
+    active.current?.abort();
+    cursors.current = [null];
+    setPageIndex(0);
+    setNextCursor(null);
+  }, [filter]);
 
   useEffect(() => {
     generation.current += 1;
     active.current?.abort();
     reads.current.discardPending();
     cursors.current = [null];
+    asked.current = null;
     setPageIndex(0);
     setRows([]);
     setTotal(0);
@@ -87,16 +112,24 @@ export function useJobHistorySearch(
     if (!enabled || !apiToken || !request) {
       active.current?.abort();
       setLoading(false);
+      setRefreshing(false);
       return;
     }
     const parsed = parseSearchExpression(request.query);
-    setError(parsed.error);
-    setQueryError(parsed.error);
     if (parsed.error) {
+      asked.current = null;
+      setError(parsed.error);
+      setQueryError(parsed.error);
       setLoading(false);
+      setRefreshing(false);
       return;
     }
-    setLoading(true);
+    if (asked.current !== selection) {
+      asked.current = selection;
+      setError(null);
+      setQueryError(null);
+      setLoading(true);
+    }
     const typing = previousQuery.current !== request.query;
     previousQuery.current = request.query;
     const timer = window.setTimeout(() => {
@@ -106,7 +139,7 @@ export function useJobHistorySearch(
         active.current = controller;
         try {
           const page = await apiPost<JobSearchPage>("/api/v1/jobs/search", apiToken, {
-            q: request.query, sort: request.sorting, limit: request.pageSize,
+            q: composeJobQuery(request.query, [filter]), sort: request.sorting, limit: request.pageSize,
             cursor: cursors.current[pageIndex] ?? null,
           }, controller.signal);
           if (generation.current !== revision || desiredSelection.current !== selection || controller.signal.aborted) return;
@@ -128,24 +161,27 @@ export function useJobHistorySearch(
           if (generation.current !== revision || desiredSelection.current !== selection || controller.signal.aborted) return;
           const message = cause instanceof ApiResponseError
             ? cause.detail ?? cause.message
-            : cause instanceof Error ? cause.message : "Job history could not be searched.";
+            : cause instanceof Error ? cause.message : "The jobs could not be searched.";
           setError(message);
           setQueryError(cause instanceof ApiResponseError && cause.code === "invalid_job_search" ? message : null);
         } finally {
-          if (generation.current === revision && desiredSelection.current === selection) setLoading(false);
+          if (generation.current === revision && desiredSelection.current === selection) {
+            setLoading(false);
+            setRefreshing(false);
+          }
           if (active.current === controller) active.current = null;
         }
       });
     }, typing ? SEARCH_TYPING_DELAY_MS : 0);
     return () => window.clearTimeout(timer);
-  }, [selection, apiToken, enabled, request, pageIndex, recentJobs, invalidation?.generation, refreshVersion, onPageChange]);
+  }, [selection, apiToken, enabled, filter, request, pageIndex, recentJobs, invalidation?.generation, refreshVersion, onPageChange]);
 
   useEffect(() => {
     if (!enabled || !apiToken || fields.length) return;
     let current = true;
     void apiGet<JobSearchField[]>("/api/v1/jobs/search/fields", apiToken).then((values) => {
       if (current) { setFields(values); setHintError(null); }
-    }).catch(() => { if (current) setHintError("Search hints are unavailable; Refresh to retry."); });
+    }).catch(() => { if (current) setHintError("Search suggestions could not be loaded. Refresh to try again."); });
     return () => { current = false; };
   }, [apiToken, enabled, refreshVersion, fields.length]);
 
@@ -170,5 +206,5 @@ export function useJobHistorySearch(
     onRequest, onPageChange, pageIndex, hasNextPage: Boolean(nextCursor), total, loading,
     error, queryError, help: hintError ?? JOB_SEARCH_HELP, completionProvider, onCompletionLookup,
   }), [onRequest, onPageChange, pageIndex, nextCursor, total, loading, error, queryError, hintError, completionProvider, onCompletionLookup]);
-  return { rows, remote, refresh, loading };
+  return { rows, remote, refresh, refreshing, refreshNow };
 }

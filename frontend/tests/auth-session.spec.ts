@@ -1,7 +1,21 @@
-import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
-import { expectPrivilegeVerifiedForViewport } from "./support/consoleNavigation";
+import {
+  expect as playwrightExpect,
+  test,
+  type BrowserContext,
+  type Page,
+} from "@playwright/test";
+import {
+  expectPrivilegeVerifiedForViewport,
+  unlockPrivilegeFromTop,
+} from "./support/consoleNavigation";
 import { readCanonicalAuthSession } from "./support/authSessionStorage";
 import { NETWORK_OBSERVATION_FIELDS } from "../src/networkEvidence";
+
+// Most tests here load the console two or three times. The development server
+// sends every module on its own, so a busy machine needs far more than the
+// usual five seconds before the first request leaves the browser.
+const expect = playwrightExpect.configure({ timeout: 40_000 });
+test.describe.configure({ timeout: 150_000 });
 
 const accessToken = "a".repeat(64);
 const refreshToken = "b".repeat(64);
@@ -21,73 +35,44 @@ const preferences = {
   vps_name_display_mode: "name_id_suffix",
 };
 
-async function activate(locator: Locator) {
-  await locator.evaluate((element) => (element as HTMLElement).click());
-}
-
-async function expectAuthenticatedConsoleShell(
-  page: Page,
-  expected = { heading: "Home", mobileRoute: "Home::overview" },
-) {
-  const desktopNav = page.getByRole("navigation", {
-    name: "Primary console navigation",
-  });
-  const mobileRoute = page.getByRole("combobox", {
-    name: "Console page",
-    exact: true,
-  });
-  await expect
-    .poll(
-      async () =>
-        (await desktopNav.isVisible().catch(() => false)) ||
-        (await mobileRoute.isVisible().catch(() => false)),
-    )
-    .toBe(true);
-  if (await mobileRoute.isVisible().catch(() => false)) {
-    await expect(mobileRoute).toHaveValue(expected.mobileRoute);
-  }
+async function expectConsole(page: Page, heading = "Home") {
+  await expect(page.locator(".app")).toBeVisible();
   await expect(
-    page.getByRole("heading", {
-      level: 1,
-      name: expected.heading,
-      exact: true,
-    }),
+    page.getByRole("heading", { exact: true, level: 1, name: heading }),
   ).toBeVisible();
 }
 
-async function expectOperatorAccessShell(page: Page) {
-  const heading = page.getByRole("heading", { name: "Sign in" });
-  const authForm = page.getByLabel("Operator authentication");
-
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    const rendered = await heading
-      .waitFor({ state: "visible", timeout: attempt === 0 ? 8000 : 15000 })
-      .then(() => true)
-      .catch(() => false);
-    if (rendered) {
-      await expect(authForm).toBeVisible();
-      await expect(
-        page.getByRole("navigation", { name: "Primary console navigation" }),
-      ).toHaveCount(0);
-      return;
-    }
-
-    const hasMountedRoot = await page
-      .locator("#root")
-      .evaluate((root) => (root.textContent ?? "").trim().length > 0)
-      .catch(() => false);
-    if (hasMountedRoot || attempt > 0) {
-      break;
-    }
-
-    await page.reload({ waitUntil: "domcontentloaded" });
-  }
-
-  await expect(heading).toBeVisible({ timeout: 15000 });
-  await expect(authForm).toBeVisible();
+async function expectSignIn(page: Page) {
   await expect(
-    page.getByRole("navigation", { name: "Primary console navigation" }),
-  ).toHaveCount(0);
+    page.getByRole("heading", { exact: true, name: "Sign in" }),
+  ).toBeVisible();
+  await expect(page.getByRole("form", { name: "Sign in" })).toBeVisible();
+  await expect(page.locator(".app")).toHaveCount(0);
+}
+
+async function signIn(page: Page) {
+  await page.getByLabel("Username").fill("session-admin");
+  await page.getByLabel("Password").fill("session-password-123");
+  await page.getByRole("button", { exact: true, name: "Sign in" }).click();
+}
+
+/** Shown on every page while the session cannot be renewed. */
+const renewalNotice = (page: Page) =>
+  page
+    .getByRole("alert")
+    .filter({ hasText: "Your session could not be renewed" });
+
+const unlockDialog = (page: Page) =>
+  page.getByRole("dialog", { name: /unlock/i });
+
+const loading = (page: Page) =>
+  page.getByRole("status", { name: /^Loading|^Connecting/ });
+
+/** Opens a page of the console without reloading the browser. */
+async function goTo(page: Page, address: string) {
+  await page.evaluate((hash) => {
+    window.location.hash = hash;
+  }, address);
 }
 
 test("keeps ordinary bearer login authenticated across browser reload", async ({
@@ -96,10 +81,7 @@ test("keeps ordinary bearer login authenticated across browser reload", async ({
   await installAuthSessionApiMock(page);
   await page.goto("/");
 
-  await expectOperatorAccessShell(page);
-  await expect(
-    page.getByText("Sign in with an existing operator account."),
-  ).toBeVisible();
+  await expectSignIn(page);
   await page.getByLabel("Username").fill("session-admin");
   const password = page.getByLabel("Password");
   await password.fill("session-password-123");
@@ -115,15 +97,15 @@ test("keeps ordinary bearer login authenticated across browser reload", async ({
         ),
       ),
   ).toBe(false);
-  await activate(page.getByRole("button", { name: "Sign in" }));
+  await page.getByRole("button", { exact: true, name: "Sign in" }).click();
 
-  await expectAuthenticatedConsoleShell(page);
+  await expectConsole(page);
   const storage = await readSessionStorage(page);
   expect(storage.access).toBe(accessToken);
   expect(storage.refresh).toBe(refreshToken);
 
   await page.reload();
-  await expectAuthenticatedConsoleShell(page);
+  await expectConsole(page);
   await expect(
     page.getByRole("heading", { name: "Sign in", exact: true }),
   ).toHaveCount(0);
@@ -176,20 +158,18 @@ test("shares one single-use renewal across two tabs and does not renew on tab sw
   });
 
   await page.goto("/");
-  await page.getByLabel("Username").fill("session-admin");
-  await page.getByLabel("Password").fill("session-password-123");
   const firstSnapshot = page.waitForResponse("**/api/v1/home/snapshot**");
-  await activate(page.getByRole("button", { name: "Sign in" }));
+  await signIn(page);
   await firstSnapshot;
-  await expectAuthenticatedConsoleShell(page);
-  await expect(page.getByTitle("Refresh dashboard telemetry", { exact: true })).toBeEnabled();
+  await expectConsole(page);
+  await expect(loading(page)).toHaveCount(0);
   const originalEpoch = await page.evaluate(() => JSON.parse(localStorage.getItem("vpsman.authSession.v1")!).epoch);
   const secondTab = await context.newPage();
   const secondSnapshot = secondTab.waitForResponse("**/api/v1/home/snapshot**");
   await secondTab.goto("/");
   await secondSnapshot;
-  await expectAuthenticatedConsoleShell(secondTab);
-  await expect(secondTab.getByTitle("Refresh dashboard telemetry", { exact: true })).toBeEnabled();
+  await expectConsole(secondTab);
+  await expect(loading(secondTab)).toHaveCount(0);
   const initialHomeReads = homeReads;
   await Promise.all([setHidden(page, true), setHidden(secondTab, true)]);
   authMock.expireAccess();
@@ -204,7 +184,7 @@ test("shares one single-use renewal across two tabs and does not renew on tab sw
   expect(refreshTokens).toEqual([refreshToken]);
   expect(homeReads).toBe(initialHomeReads);
   for (const tab of [page, secondTab]) {
-    await expectAuthenticatedConsoleShell(tab);
+    await expectConsole(tab);
     expect(await readSessionStorage(tab)).toEqual({ access: rotatedAccessToken, refresh: rotatedRefreshToken });
     expect(await tab.evaluate(() => JSON.parse(localStorage.getItem("vpsman.authSession.v1")!).epoch)).toBe(originalEpoch);
   }
@@ -222,7 +202,7 @@ test("shares one single-use renewal across two tabs and does not renew on tab sw
     await tab.bringToFront();
     await setHidden(tab, false);
     await resumedRead;
-    await expectAuthenticatedConsoleShell(tab);
+    await expectConsole(tab);
     expect(refreshTokens).toEqual([refreshToken]);
   }
   await secondTab.close();
@@ -241,7 +221,7 @@ test("refreshes a stored session before returning to sign in", async ({
   await installAuthSessionApiMock(page);
 
   await page.goto("/");
-  await expectAuthenticatedConsoleShell(page);
+  await expectConsole(page);
 
   await expect.poll(() => readSessionStorage(page)).toEqual({
     access: rotatedAccessToken,
@@ -287,9 +267,7 @@ test("keeps a stored session visible and retryable when refresh is temporarily u
   });
 
   await page.goto("/");
-  const refreshNotice = page.getByRole("alert").filter({
-    hasText: "Session refresh unavailable",
-  });
+  const refreshNotice = renewalNotice(page);
   await expect(refreshNotice).toBeVisible();
   expect(await readSessionStorage(page)).toEqual({
     access: expiredAccessToken,
@@ -297,8 +275,8 @@ test("keeps a stored session visible and retryable when refresh is temporarily u
   });
 
   refreshAvailable = true;
-  await activate(refreshNotice.getByRole("button", { name: "Retry" }));
-  await expectAuthenticatedConsoleShell(page);
+  await refreshNotice.getByRole("button", { name: "Try again" }).click();
+  await expectConsole(page);
   await expect(refreshNotice).toHaveCount(0);
   expect(await readSessionStorage(page)).toEqual({
     access: rotatedAccessToken,
@@ -312,74 +290,41 @@ test("sign out revokes the bearer session and clears privilege before reauthenti
   await installAuthSessionApiMock(page);
   await page.goto("/");
 
-  await page.getByLabel("Username").fill("session-admin");
-  await page.getByLabel("Password").fill("session-password-123");
-  await activate(page.getByRole("button", { name: "Sign in" }));
-  await expectAuthenticatedConsoleShell(page);
+  await signIn(page);
+  await expectConsole(page);
 
-  await activate(
-    page
-      .locator(".topbar")
-      .getByRole("button", { name: "Open privilege unlock" }),
-  );
-  const unlock = page.getByRole("dialog", { name: "Unlock privilege" });
-  await unlock.getByLabel(/super password/i).fill("local-super-password");
-  await unlock
-    .getByLabel(/privilege salt/i)
-    .fill("00112233445566778899aabbccddeeff");
-  await activate(
-    unlock
-      .getByLabel("Unlock with privilege material")
-      .getByRole("button", { name: "Unlock", exact: true }),
-  );
-  await expectPrivilegeVerifiedForViewport(page);
-
-  await activate(
-    page.locator(".topbar").getByRole("button", { name: "Open sessions" }),
-  );
-  await expect(page).toHaveURL(/#\/audit\/sessions$/);
-  await expect(
-    page.getByRole("heading", {
-      level: 1,
-      name: "Session evidence",
-      exact: true,
-    }),
-  ).toBeVisible();
+  await unlockPrivilegeFromTop(page);
+  await goTo(page, "#/settings/account");
+  await expect(page.getByRole("main")).toContainText("Unlocked on this browser");
   expect(await readSessionStorage(page)).toEqual({
     access: accessToken,
     refresh: refreshToken,
   });
 
   const logoutRequest = page.waitForRequest("**/api/v1/auth/logout");
-  await activate(
-    page
-      .locator(".auditSessionEvidencePanel")
-      .getByRole("button", { name: "Sign out", exact: true }),
-  );
+  await page
+    .getByRole("main")
+    .getByRole("button", { name: "Sign out" })
+    .click();
   const request = await logoutRequest;
   expect(request.method()).toBe("POST");
   expect(request.headers().authorization).toBe(`Bearer ${accessToken}`);
-  await expectOperatorAccessShell(page);
+  await expectSignIn(page);
+  // They know why; only an end they did not ask for is explained.
+  await expect(page.getByRole("main")).not.toContainText("session has ended");
   expect(await readSessionStorage(page)).toEqual({
     access: null,
     refresh: null,
   });
 
-  await page.getByLabel("Username").fill("session-admin");
-  await page.getByLabel("Password").fill("session-password-123");
-  await activate(page.getByRole("button", { name: "Sign in" }));
-  await expectAuthenticatedConsoleShell(page, {
-    heading: "Session evidence",
-    mobileRoute: "Audit::sessions",
-  });
-  await expect(
-    page
-      .locator(".topbar")
-      .getByRole("button", { name: "Open privilege unlock" }),
-  ).toBeVisible();
-  await expect(
-    page.getByLabel("Privilege verified for this browser"),
-  ).toHaveCount(0);
+  await signIn(page);
+  // The person returns to where they were, but has to unlock again.
+  await expectConsole(page, "Settings");
+  await expect(page).toHaveURL(/#\/settings\/account$/);
+  await expect(page.getByRole("main")).toContainText("Locked. Running jobs");
+  expect(
+    await page.evaluate(() => localStorage.getItem("vpsman.privilegeGrant")),
+  ).toBeNull();
 });
 
 test("sign out clears local authentication when server revocation fails", async ({
@@ -396,26 +341,18 @@ test("sign out clears local authentication when server revocation fails", async 
   });
   await page.goto("/");
 
-  await page.getByLabel("Username").fill("session-admin");
-  await page.getByLabel("Password").fill("session-password-123");
-  await activate(page.getByRole("button", { name: "Sign in" }));
-  await expectAuthenticatedConsoleShell(page);
-  await activate(
-    page.locator(".topbar").getByRole("button", { name: "Open sessions" }),
-  );
-  await expect(page).toHaveURL(/#\/audit\/sessions$/);
-  await activate(
-    page
-      .locator(".auditSessionEvidencePanel")
-      .getByRole("button", { name: "Sign out", exact: true }),
-  );
+  await signIn(page);
+  await expectConsole(page);
+  await goTo(page, "#/settings/account");
+  await page
+    .getByRole("main")
+    .getByRole("button", { name: "Sign out" })
+    .click();
 
-  await expectOperatorAccessShell(page);
-  await expect(
-    page.getByText(
-      /Signed out locally, but the server could not revoke this session.*Audit > Sessions/,
-    ),
-  ).toBeVisible();
+  await expectSignIn(page);
+  await expect(page.getByRole("main")).toContainText(
+    "You are signed out here, but the control plane did not confirm it.",
+  );
   expect(await readSessionStorage(page)).toEqual({
     access: null,
     refresh: null,
@@ -424,10 +361,10 @@ test("sign out clears local authentication when server revocation fails", async 
 
 async function signInForRecovery(page: Page) {
   await page.goto("/");
-  await page.getByLabel("Username").fill("session-admin");
-  await page.getByLabel("Password").fill("session-password-123");
-  await activate(page.getByRole("button", { name: "Sign in", exact: true }));
-  await expectAuthenticatedConsoleShell(page);
+  await signIn(page);
+  await expectConsole(page);
+  // The first reads of this page must not be counted as those after a reload.
+  await page.waitForLoadState("networkidle");
 }
 
 async function savePrivilegeGrant(page: Page) {
@@ -498,8 +435,9 @@ test("restores saved privilege after expired canonical credentials without openi
   authMock.expireAccess();
   try {
     await page.reload();
+    await expectConsole(page);
     await expectPrivilegeVerifiedForViewport(page);
-    await expect(page.getByRole("dialog", { name: "Unlock privilege" })).toHaveCount(0);
+    await expect(unlockDialog(page)).toHaveCount(0);
     expect(refreshes).toBe(1);
     expect(assertions).toHaveLength(2);
     expect(assertions[0].nonce_hex).toBeTruthy();
@@ -536,20 +474,20 @@ test("retains pending privilege restoration while renewal is unavailable and res
   });
   authMock.expireAccess();
   await page.reload();
-  const notice = page.getByRole("alert").filter({ hasText: "Session refresh unavailable" });
+  const notice = renewalNotice(page);
   await expect(notice).toBeVisible();
-  await expect(page.getByRole("dialog", { name: "Unlock privilege" })).toHaveCount(0);
+  await expect(unlockDialog(page)).toHaveCount(0);
   expect(await page.evaluate(() => Boolean(localStorage.getItem("vpsman.privilegeGrant")))).toBe(true);
   expect(refreshes).toBe(1);
   available = true;
   await resumeSessionPage(page, "online");
   await expect(notice).toHaveCount(0);
   await expectPrivilegeVerifiedForViewport(page);
-  await expect(page.getByRole("dialog", { name: "Unlock privilege" })).toHaveCount(0);
+  await expect(unlockDialog(page)).toHaveCount(0);
   expect(refreshes).toBe(2);
   expect(verifications).toBeGreaterThanOrEqual(1);
   await expect.poll(() => snapshots).toBe(2);
-  await expect(page.locator(".shell")).not.toContainText("Home snapshot: Session renewal");
+  await expect(page.locator(".app")).not.toContainText("answered with error");
   await page.screenshot({ path: testInfo.outputPath("privilege-reconnected.png") });
 });
 
@@ -573,14 +511,17 @@ for (const trigger of ["visible", "online", "pageshow", "reload"]) {
       });
       authMock.expireAccess();
       await page.reload();
-      const notice = page.getByRole("alert").filter({ hasText: "Session refresh unavailable" });
+      const notice = renewalNotice(page);
       await expect(notice).toBeVisible();
       expect(refreshes).toBe(1);
       await page.clock.setSystemTime(new Date(Date.now() + 3 * 86_400_000));
       unavailable = false;
       await resumeSessionPage(page, trigger);
       if (revoked) {
-        await expectOperatorAccessShell(page);
+        await expectSignIn(page);
+        await expect(page.getByRole("main")).toContainText(
+          "Your session has ended.",
+        );
         expect((await readCanonicalAuthSession(page))?.status).toBe("ended");
       } else {
         await expect(notice).toHaveCount(0);
@@ -588,7 +529,7 @@ for (const trigger of ["visible", "online", "pageshow", "reload"]) {
           access: rotatedAccessToken, refresh: rotatedRefreshToken,
         });
         expect((await readCanonicalAuthSession(page))?.epoch).toBe(initial?.epoch);
-        await expectAuthenticatedConsoleShell(page);
+        await expectConsole(page);
       }
       expect(refreshes).toBe(2);
     });
@@ -610,7 +551,7 @@ test("resolves a renewed read's 401 through refresh and returns the UI to Sign i
     await route.fulfill({ status: auth ? 200 : 401, json: auth ?? { error: "invalid_refresh_token" } });
   });
   await page.reload();
-  await expectOperatorAccessShell(page);
+  await expectSignIn(page);
   expect(rejectedReads).toBe(2);
   expect(refreshes).toBe(2);
   expect((await readCanonicalAuthSession(page))?.status).toBe("ended");
@@ -626,7 +567,7 @@ test("reload reopens an unavailable attempt once while ordinary reads keep shari
   });
   authMock.expireAccess();
   await page.reload();
-  const notice = page.getByRole("alert").filter({ hasText: "Session refresh unavailable" });
+  const notice = renewalNotice(page);
   await expect(notice).toBeVisible();
   const firstFailure = (await readCanonicalAuthSession(page))?.attempt?.id;
   expect(refreshes).toBe(1);
@@ -634,14 +575,14 @@ test("reload reopens an unavailable attempt once while ordinary reads keep shari
   await expect.poll(async () => (await readCanonicalAuthSession(page))?.attempt?.id).not.toBe(firstFailure);
   await expect(notice).toBeVisible();
   expect(refreshes).toBe(2);
-  const refresh = page.getByTitle("Refresh dashboard telemetry", { exact: true });
-  await expect(refresh).toBeEnabled();
+  await expect(loading(page)).toHaveCount(0);
+  // An ordinary read meets the same failure and does not try to renew again.
   const read = page.waitForResponse(response =>
     response.request().method() === "GET" &&
-    new URL(response.url()).pathname.startsWith("/api/v1/") && response.status() === 401);
-  await activate(refresh);
+    new URL(response.url()).pathname === "/api/v1/audit" && response.status() === 401);
+  await goTo(page, "#/activity");
   await read;
-  await expect(refresh).toBeEnabled();
+  await expect(page.getByRole("main")).toContainText("Not everything could be loaded");
   expect(refreshes).toBe(2);
 });
 
@@ -701,8 +642,8 @@ test("late renewal failure cannot strand saved privilege after another tab alrea
     await expect.poll(async () => (await readCanonicalAuthSession(peer))?.revision).toBe(1);
     await page.evaluate(() => (window as typeof window & { __releaseFailure: () => void }).__releaseFailure());
     await expectPrivilegeVerifiedForViewport(page);
-    await expect(page.getByRole("dialog", { name: "Unlock privilege" })).toHaveCount(0);
-    await expect(page.locator(".shell")).not.toContainText("Home snapshot: Session renewal");
+    await expect(unlockDialog(page)).toHaveCount(0);
+    await expect(page.locator(".app")).not.toContainText("answered with error");
     expect(refreshes).toBe(2);
     expect((await readCanonicalAuthSession(page))?.revision).toBe(1);
   } finally {
@@ -725,7 +666,7 @@ test("a disconnected refresh preserves the login and resumes on the online event
   });
   authMock.expireAccess();
   await page.reload();
-  const notice = page.getByRole("alert").filter({ hasText: "Session refresh unavailable" });
+  const notice = renewalNotice(page);
   await expect(notice).toBeVisible();
   expect(await readCanonicalAuthSession(page)).toMatchObject({
     epoch: initial?.epoch, status: "active", accessToken, refreshToken,
@@ -735,15 +676,15 @@ test("a disconnected refresh preserves the login and resumes on the online event
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await expect(notice).toHaveCount(0);
   await expect.poll(async () => (await readCanonicalAuthSession(page))?.revision).toBe(1);
-  await expect(page.locator(".shell")).not.toContainText("Home snapshot:");
+  await expect(page.locator(".app")).not.toContainText("answered with error");
   expect((await readCanonicalAuthSession(page))?.epoch).toBe(initial?.epoch);
   expect(refreshes).toBe(2);
 });
 
 for (const { trigger, lateOutcome, newerOutcome } of [
-  { trigger: "manual Retry", lateOutcome: "failure", newerOutcome: "success" },
-  { trigger: "manual Retry", lateOutcome: "success", newerOutcome: "failure" },
-  { trigger: "manual Retry", lateOutcome: "failure", newerOutcome: "failure" },
+  { trigger: "manual retry", lateOutcome: "failure", newerOutcome: "success" },
+  { trigger: "manual retry", lateOutcome: "success", newerOutcome: "failure" },
+  { trigger: "manual retry", lateOutcome: "failure", newerOutcome: "failure" },
   { trigger: "online recovery", lateOutcome: "failure", newerOutcome: "failure" },
 ] as const) {
   test(`a late ${trigger} ${lateOutcome} cannot overwrite a newer cross-tab ${newerOutcome}`, async ({ page, context }) => {
@@ -765,7 +706,7 @@ for (const { trigger, lateOutcome, newerOutcome } of [
     try {
       authMock.expireAccess();
       await page.reload();
-      const notice = page.getByRole("alert").filter({ hasText: "Session refresh unavailable" });
+      const notice = renewalNotice(page);
       await expect(notice).toBeVisible();
       expect(refreshes).toBe(1);
       await page.evaluate(outcome => {
@@ -789,8 +730,8 @@ for (const { trigger, lateOutcome, newerOutcome } of [
         }) as LockManager["request"];
       }, lateOutcome);
       available = lateOutcome === "success";
-      if (trigger === "manual Retry") {
-        await notice.getByRole("button", { name: "Retry", exact: true }).click();
+      if (trigger === "manual retry") {
+        await notice.getByRole("button", { name: "Try again" }).click();
       } else {
         await page.evaluate(() => window.dispatchEvent(new Event("online")));
       }
@@ -844,7 +785,7 @@ for (const { trigger, lateOutcome, newerOutcome } of [
   });
 }
 
-test("Retry joining an unsettled failure keeps the notice available for another attempt", async ({ page, context }) => {
+test("a retry joining an unsettled failure keeps the notice available for another attempt", async ({ page, context }) => {
   const authMock = await installAuthSessionApiMock(context);
   await signInForRecovery(page);
   let available = false;
@@ -856,7 +797,7 @@ test("Retry joining an unsettled failure keeps the notice available for another 
   });
   authMock.expireAccess();
   await page.reload();
-  const notice = page.getByRole("alert").filter({ hasText: "Session refresh unavailable" });
+  const notice = renewalNotice(page);
   await expect(notice).toBeVisible();
   await page.evaluate(async () => {
     const state = window as typeof window & {
@@ -887,7 +828,7 @@ test("Retry joining an unsettled failure keeps the notice available for another 
   try {
     await page.waitForFunction(() => (window as typeof window & { __failureHeld?: boolean }).__failureHeld);
     expect(refreshes).toBe(2);
-    await notice.getByRole("button", { name: "Retry", exact: true }).click();
+    await notice.getByRole("button", { name: "Try again" }).click();
     await page.evaluate(async () => {
       const state = window as typeof window & { __releaseFailure: () => void; __pendingFailure: Promise<void> };
       state.__releaseFailure();
@@ -898,7 +839,7 @@ test("Retry joining an unsettled failure keeps the notice available for another 
     await expect(notice).toContainText("503");
     expect(refreshes).toBe(2);
     available = true;
-    await notice.getByRole("button", { name: "Retry", exact: true }).click();
+    await notice.getByRole("button", { name: "Try again" }).click();
     await expect(notice).toHaveCount(0);
     await expect.poll(async () => (await readCanonicalAuthSession(page))?.revision).toBe(1);
     expect(refreshes).toBe(3);

@@ -1,0 +1,380 @@
+/* Home: areas separated by hairlines, never by boxes. */
+.home {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(480px, 100%), 1fr));
+  overflow: hidden;
+}
+
+/* Each block draws its own right and bottom hairline; the outer ones are cut. */
+.homeBlock {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: var(--s4) var(--gutter) var(--s5);
+  box-shadow:
+    1px 0 0 var(--line),
+    0 1px 0 var(--line);
+}
+
+.homeBlock[data-wide="true"] {
+  grid-column: 1 / -1;
+}
+
+.homeBlock > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  min-height: var(--ctl-sm);
+  margin-bottom: var(--s2);
+}
+
+.homeBlock > header > h2 {
+  font-size: var(--fs-lg);
+}
+
+.homeBlock > header > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  font-size: var(--fs-sm);
+}
+
+.homeNote {
+  color: var(--ink-3);
+  font-size: var(--fs-sm);
+  text-align: right;
+}
+
+.homeCalm {
+  padding: var(--s2) 0;
+  color: var(--ink-3);
+  font-size: var(--fs-sm);
+}
+
+.homeLine {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.homeLine > strong {
+  flex: 0 1 auto;
+}
+
+.homeLine > span {
+  flex: 0 100 auto;
+}
+
+.homeValue {
+  flex: none;
+  min-width: 56px;
+  text-align: right;
+}
+
+.homeValue[data-tone="bad"] {
+  color: var(--bad-ink);
+  font-weight: var(--fw-bold);
+}
+
+.homeBlock .listRow > .meter {
+  flex: none;
+  width: 90px;
+}
+
+.homeBlock .listRow > .status {
+  flex: none;
+}
+
+.homeBlock .listRowMeta {
+  min-width: 64px;
+  text-align: right;
+}
+
+/* Names line up and are never cut before the reason is. */
+.attentionRows {
+  grid-template-columns: auto fit-content(60%) minmax(0, 1fr) auto;
+  column-gap: 12px;
+}
+
+.attentionRows > .listRow {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+
+.attentionRows .listRow > strong,
+.attentionRows .listRow > span:not(.listRowMeta, .dot) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.homeBlock .listRow[data-highlighted="true"] {
+  background: var(--hover);
+}
+
+/* Fleet board ----------------------------------------------------------------- */
+
+.boardControls {
+  display: flex;
+  gap: var(--s2);
+}
+
+.boardControls .select {
+  width: auto;
+}
+
+.board {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s4) var(--s5);
+}
+
+.boardGroup {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+}
+
+.boardGroupLabel {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+}
+
+.boardGroupLabel > small {
+  color: var(--ink-3);
+}
+
+.boardCells {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.boardCell {
+  display: block;
+  width: var(--cell);
+  height: var(--cell);
+  border-radius: 4px;
+  background: var(--press);
+  transition: transform var(--fast);
+}
+
+.boardCell[data-tone="bad"],
+.boardSwatch[data-tone="bad"] {
+  background: var(--bad);
+}
+
+.boardCell[data-tone="warn"],
+.boardSwatch[data-tone="warn"] {
+  background: var(--warn);
+}
+
+.boardCell[data-tone="off"],
+.boardSwatch[data-tone="off"] {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+.boardCell[data-tone="ok"],
+.boardSwatch[data-tone="ok"] {
+  background: color-mix(in oklab, var(--ok) 26%, var(--surface));
+}
+
+.boardCell[data-shade="share"] {
+  background: color-mix(
+    in oklab,
+    var(--accent) calc(8% + var(--share) * 0.92),
+    var(--surface)
+  );
+}
+
+.boardCell[data-shade="none"],
+.boardSwatch[data-shade="none"] {
+  background: repeating-linear-gradient(
+    135deg,
+    var(--line) 0 2px,
+    transparent 2px 5px
+  );
+}
+
+.boardCell:hover,
+.boardCell[data-highlighted="true"] {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+
+.boardCell:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* A small fleet has room for names, so nobody has to hover. */
+.board[data-named="true"] .boardGroup {
+  flex: 1 1 260px;
+}
+
+.board[data-named="true"] .boardCells {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 6px;
+}
+
+.board[data-named="true"] .boardCell {
+  display: grid;
+  align-content: center;
+  width: auto;
+  height: auto;
+  min-height: 48px;
+  padding: 6px 10px 6px 13px;
+  overflow: hidden;
+  border-radius: var(--r);
+  background: var(--sunken);
+  box-shadow: inset 4px 0 0 var(--line-strong);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.board[data-named="true"] .boardCell > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.board[data-named="true"] .boardCell > small {
+  color: var(--ink-3);
+}
+
+.board[data-named="true"] .boardCell[data-tone="ok"] {
+  box-shadow: inset 4px 0 0 var(--ok);
+}
+
+.board[data-named="true"] .boardCell[data-tone="warn"] {
+  background: var(--warn-soft);
+  box-shadow: inset 4px 0 0 var(--warn);
+}
+
+.board[data-named="true"] .boardCell[data-tone="bad"] {
+  background: var(--bad-soft);
+  box-shadow: inset 4px 0 0 var(--bad);
+}
+
+.board[data-named="true"] .boardCell[data-shade="share"] {
+  background: linear-gradient(
+    to right,
+    var(--accent-soft) var(--share),
+    var(--sunken) var(--share)
+  );
+  box-shadow: none;
+}
+
+.boardKey {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  margin-top: var(--s3);
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+}
+
+.boardKeyItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.boardSwatch {
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+}
+
+.boardScale {
+  width: 120px;
+  height: 8px;
+  margin: 0 -8px;
+  border-radius: 4px;
+  background: linear-gradient(
+    to right,
+    color-mix(in oklab, var(--accent) 8%, var(--surface)),
+    var(--accent)
+  );
+}
+
+.boardCard {
+  position: fixed;
+  z-index: var(--z-popover);
+  display: grid;
+  gap: 6px;
+  padding: 11px 13px;
+  border-radius: 9px;
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+  font-size: var(--fs-sm);
+  pointer-events: none;
+}
+
+.boardCard > strong {
+  overflow-wrap: anywhere;
+}
+
+.boardCardState {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.boardCardState[data-tone="bad"] {
+  color: var(--bad-ink);
+}
+
+.boardCardState[data-tone="warn"] {
+  color: var(--warn-ink);
+}
+
+.boardCard dl > div {
+  display: grid;
+  grid-template-columns: 62px 1fr;
+  align-items: center;
+}
+
+.boardCard dt {
+  color: var(--ink-3);
+}
+
+.boardCard dd {
+  display: grid;
+  grid-template-columns: 1fr 40px;
+  align-items: center;
+  gap: 8px;
+}
+
+.boardCard dd .num {
+  text-align: right;
+}
+
+@media (max-width: 720px) {
+  .attentionRows {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .attentionRows .listRow > :nth-child(3) {
+    grid-column: 2;
+    grid-row: 2;
+  }
+
+  .attentionRows .listRow > .listRowMeta {
+    grid-row: 1;
+    grid-column: 3;
+  }
+
+  .homeBlock .listRow > .meter {
+    width: 56px;
+  }
+}

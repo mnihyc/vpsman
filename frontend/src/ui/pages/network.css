@@ -1,0 +1,1048 @@
+/* Network: map, tunnels, port forwarding, adapters. */
+
+/* Messages above a table or a page. */
+.netNotices {
+  display: grid;
+  gap: var(--s2);
+  padding: var(--s4) var(--gutter) 0;
+}
+
+/* Several short sentences in one message, each on its own line. */
+.netLines {
+  display: grid;
+  gap: 2px;
+}
+
+.netLines > a {
+  justify-self: start;
+  padding-block: 3px;
+}
+
+/* A quiet second fact in the same cell or line. */
+.netAside {
+  margin-left: 8px;
+  color: var(--ink-3);
+  font-weight: var(--fw);
+}
+
+.netPair {
+  white-space: nowrap;
+}
+
+.netInline {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  min-width: 0;
+}
+
+/* A link that stands alone, not inside a sentence, is a full-size target. */
+.netInline > a,
+.netTarget > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+}
+
+.netNames {
+  columns: 2 220px;
+  max-height: 240px;
+  margin: 0;
+  padding-left: 18px;
+  overflow-y: auto;
+}
+
+.netForm {
+  display: grid;
+  gap: var(--s4);
+}
+
+/* Placeholders inside a form line up with the text around them. */
+:is(.netLookup, .netFoldBody) .loadingRows > div {
+  padding-inline: 0;
+}
+
+.select.netRange {
+  width: auto;
+}
+
+/* One tunnel ----------------------------------------------------------------- */
+
+.netEnds {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
+  gap: var(--s4);
+}
+
+.netEnds .jobHeld {
+  margin-top: var(--s3);
+}
+
+/* Values that are links or can be copied are taller than their labels. */
+.netEnds .facts,
+.netMapPanel .facts,
+.netRouting .facts {
+  align-items: baseline;
+}
+
+/* Commands and what they printed. Long ones wrap, so nothing hides sideways. */
+.netRaw {
+  max-height: 260px;
+  margin: 0;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-xs);
+  white-space: pre-wrap;
+}
+
+.netHistory {
+  display: grid;
+  gap: var(--s4);
+  min-width: 0;
+}
+
+.netHistoryHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s4);
+}
+
+.netHistoryHead > h2 {
+  font-size: var(--fs-lg);
+}
+
+/* What can be done comes first on a phone, and beside the charts elsewhere. */
+.netOverview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 360px);
+  align-items: start;
+  gap: var(--s6);
+}
+
+.netSide {
+  display: grid;
+  grid-area: 1 / 2;
+  gap: var(--s4);
+  min-width: 0;
+}
+
+@media (max-width: 1100px) {
+  .netOverview {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .netSide {
+    grid-area: auto;
+  }
+}
+
+.netTest,
+.netRouting {
+  display: grid;
+  gap: var(--s3);
+}
+
+.netTestRow {
+  display: flex;
+  gap: var(--s2);
+}
+
+.netTestRow > .select {
+  flex: 1;
+}
+
+.netTestRow > .btn {
+  flex: none;
+}
+
+.netTestOptions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--s3);
+}
+
+.netResults {
+  display: grid;
+  gap: var(--s3);
+  padding-top: var(--s3);
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-sm);
+}
+
+.netResult {
+  display: grid;
+  gap: 3px;
+}
+
+/* What went wrong can take a whole sentence. */
+.netResult > .status {
+  align-items: baseline;
+  white-space: normal;
+}
+
+.netResultHead,
+.netSpeed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+/* The ground of a curve, so that a steady value is not a line in the air. */
+:is(.netCurve, .netSpeed) > .sparkline {
+  flex: none;
+  border-bottom: 1px solid var(--line-strong);
+}
+
+/* A value with its recent course beside it. */
+.netCurve {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+}
+
+.netResultHead > strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.netResultHead > a {
+  flex: none;
+  padding-block: 3px;
+}
+
+.netCost {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+}
+
+.netCost > b {
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-bold);
+}
+
+/* Groups differ a lot in length, so they flow like text instead of a grid. */
+.netSettings {
+  columns: 3 340px;
+  column-gap: var(--s6);
+}
+
+.netSettings > div {
+  padding-bottom: var(--s5);
+  break-inside: avoid;
+}
+
+.netSettings h3 {
+  margin-bottom: var(--s2);
+  font-size: var(--fs-md);
+}
+
+.netSettings dd {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+/* Adapters ------------------------------------------------------------------- */
+
+.netCommand {
+  display: grid;
+  gap: var(--s2);
+}
+
+.netCommandTitle {
+  margin-bottom: var(--s2);
+  font-size: var(--fs-md);
+}
+
+.netPairFields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  align-items: start;
+  gap: var(--s3);
+}
+
+.netWord {
+  margin-right: 10px;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.netAffected {
+  display: grid;
+  max-height: 320px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.netAffected > li {
+  display: grid;
+  gap: 1px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-sm);
+}
+
+/* Tunnel editor -------------------------------------------------------------- */
+
+.netEditor {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.netEditor > .section {
+  flex: 1;
+  width: 100%;
+}
+
+.netEditorStart,
+.netEditorPair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--s4);
+}
+
+.netEditorAddress {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(120px, 0.5fr);
+  align-items: start;
+  gap: var(--s3);
+}
+
+.netEditorQuad {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
+  align-items: start;
+  gap: var(--s3);
+}
+
+.netEditorLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+}
+
+/* A server that connects from another address than the field above it says. */
+.netMoved {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  margin-top: calc(var(--s2) * -1);
+}
+
+.netEditorCheck {
+  padding-top: var(--s5);
+}
+
+.netEditorCost strong {
+  font-size: var(--fs-lg);
+}
+
+.netAdapterSelect {
+  display: grid;
+  gap: var(--s1);
+}
+
+.netFolds {
+  margin-top: var(--s5);
+  border-top: 1px solid var(--line);
+}
+
+.netFold {
+  border-bottom: 1px solid var(--line);
+}
+
+.netFold > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 44px;
+  padding: 6px 0;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  list-style: none;
+}
+
+.netFold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.netFold > summary:hover > strong {
+  color: var(--accent-ink);
+}
+
+.netFold > summary > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--ink-3);
+  transition: transform var(--fast);
+}
+
+.netFold[open] > summary > svg {
+  transform: rotate(90deg);
+}
+
+.netFold > summary > strong {
+  flex: none;
+  width: 190px;
+}
+
+.netFoldSummary {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
+
+.netFoldProblem {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  color: var(--bad-ink);
+}
+
+.netFoldBody {
+  padding: var(--s2) 0 var(--s5) 24px;
+}
+
+/* What was, and what will be. */
+.netChanges {
+  display: grid;
+  margin: 0 0 var(--s3);
+}
+
+.netChanges > div {
+  display: grid;
+  grid-template-columns: minmax(130px, 0.4fr) minmax(0, 1fr);
+  gap: var(--s3);
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-sm);
+}
+
+.netChanges dt {
+  color: var(--ink-3);
+}
+
+.netChanges dd {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.netBefore {
+  color: var(--ink-3);
+  text-decoration: line-through;
+}
+
+@media (max-width: 720px) {
+  .netEditorStart,
+  .netEditorPair,
+  .netEditorAddress,
+  .netChanges > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .netFold > summary {
+    flex-wrap: wrap;
+  }
+
+  .netFold > summary > strong {
+    width: auto;
+  }
+
+  .netFoldSummary {
+    flex-basis: 100%;
+    padding-left: 24px;
+  }
+
+  .netFoldBody {
+    padding-left: 0;
+  }
+}
+
+/* Port forwarding ------------------------------------------------------------- */
+
+.netPorts,
+.netTargetFields {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--s3) var(--s4);
+}
+
+.netTargetFields {
+  grid-template-columns: minmax(0, 1fr) minmax(110px, 0.35fr);
+}
+
+.netTargetFields:has(> .netBesideField) {
+  grid-template-columns: minmax(0, 1fr) auto minmax(110px, 0.35fr);
+}
+
+.netNarrow {
+  justify-items: start;
+}
+
+/* Four equal answers: two by two reads better than three and one. */
+.netChoices > .choiceCards {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* Lines up with the input of the field beside it, below that field's label. */
+.netBesideField {
+  margin-top: 24px;
+}
+
+.netFootNote {
+  margin-right: auto;
+  color: var(--bad-ink);
+  font-size: var(--fs-sm);
+}
+
+.netMultiline {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.netFactNote {
+  display: block;
+  color: var(--ink-3);
+}
+
+.netLookup {
+  display: grid;
+  gap: var(--s3);
+  margin: 0;
+  padding: var(--s3);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--sunken);
+}
+
+.netLookup > legend {
+  padding: 0 4px;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+}
+
+.netLookupList {
+  display: grid;
+  gap: var(--s2);
+  max-height: 260px;
+  overflow: auto;
+}
+
+.netPool {
+  display: grid;
+}
+
+.netPoolRow {
+  display: grid;
+  grid-template-columns: minmax(150px, 1fr) minmax(90px, 0.5fr) 76px 32px 32px;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.netPoolRow[data-roles] {
+  grid-template-columns:
+    minmax(140px, 1fr) minmax(80px, 0.5fr) 68px 104px 32px 32px;
+}
+
+.netPoolHead {
+  padding-bottom: 4px;
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+}
+
+.netPoolItem {
+  display: grid;
+  gap: var(--s2);
+  padding: 6px 0;
+}
+
+.netPoolGroup + .netPoolGroup {
+  border-top: 1px solid var(--line);
+}
+
+/* A name owns the addresses below it. Only those move in, so that the columns
+   stay in line. */
+.netPoolGroup[data-named] .netPoolCell:first-child,
+.netPoolGroup[data-named] .disclosure {
+  padding-left: var(--s4);
+}
+
+.netPoolGroup[data-named] > .netLookup {
+  margin: 0 0 var(--s2) var(--s4);
+}
+
+.netPoolName {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  padding: 6px 0;
+  font-size: var(--fs-sm);
+}
+
+.netPoolName > .muted {
+  flex: 1;
+}
+
+.netPoolAddress {
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.netPoolItem[data-off] .netPoolAddress {
+  color: var(--ink-3);
+}
+
+.netPoolOn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+}
+
+.netTargets > h3 {
+  margin-bottom: var(--s2);
+}
+
+.netTargets ul {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.netTargets ul[data-named] {
+  padding-left: var(--s4);
+}
+
+.netTargets li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--s4);
+  min-height: 34px;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-sm);
+}
+
+.netTargetAddress {
+  min-width: 170px;
+  overflow-wrap: anywhere;
+}
+
+.netTargets li > .status {
+  margin-left: auto;
+}
+
+@media (max-width: 720px) {
+  .netPorts,
+  .netTargetFields,
+  .netTargetFields:has(> .netBesideField) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .netBesideField {
+    margin-top: 0;
+  }
+
+  .netPoolHead {
+    display: none;
+  }
+
+  .netPoolRow,
+  .netPoolRow[data-roles] {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) 40px;
+  }
+
+  .netPoolCell {
+    display: grid;
+    gap: 2px;
+  }
+
+  .netPoolCell::before {
+    content: attr(data-label);
+    color: var(--ink-3);
+    font-size: var(--fs-xs);
+  }
+
+  /* The address takes the first line, together with the button to remove it. */
+  .netPoolCell:first-child {
+    grid-column: 1 / 3;
+  }
+
+  .netPoolRow > .btn {
+    grid-area: 1 / 3;
+    align-self: end;
+  }
+
+  .netPoolCell[data-label="Role"] {
+    grid-row: 3;
+  }
+
+  .netPoolOn {
+    grid-area: 2 / 3;
+    align-content: center;
+    justify-items: center;
+  }
+
+  .netPoolGroup[data-named] .netPoolCell:first-child,
+  .netPoolGroup[data-named] .disclosure {
+    padding-left: 0;
+  }
+
+  .netPoolGroup[data-named] > .netPoolItem {
+    padding-left: var(--s3);
+    border-left: 2px solid var(--line);
+  }
+}
+
+/* Map ------------------------------------------------------------------------- */
+
+.netMapBar {
+  flex: none;
+  border-bottom: 1px solid var(--line);
+}
+
+.netMapBody {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+/* First in the page, so that the keyboard reaches the list before the map. */
+.netMapSide {
+  order: 1;
+  flex: none;
+  width: 372px;
+  overflow: auto;
+  border-left: 1px solid var(--line);
+  overscroll-behavior: contain;
+}
+
+.netMapHead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+  padding: var(--s3) var(--s4) var(--s2);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.netMapHead > .btn {
+  margin-left: -8px;
+}
+
+.netMapHead > h2 {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.netMapPanel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s4);
+  padding: var(--s4);
+}
+
+.netMapRows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.netMapPanel .netMapRows {
+  margin: 0 calc(-1 * var(--s4));
+  border-top: 1px solid var(--line);
+}
+
+.netMapRows button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  width: 100%;
+  padding: 10px var(--s4);
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  color: var(--ink);
+  font-size: var(--fs-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.netMapRows button:hover {
+  background: var(--sunken);
+}
+
+.netMapRowName,
+.netMapRowState {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+
+.netMapRowState {
+  flex-wrap: wrap;
+  gap: 0 var(--s3);
+}
+
+.netMapRowName > strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.netMapRowName > span {
+  flex: none;
+}
+
+.netMapRowState > .num {
+  flex: none;
+  color: var(--ink-3);
+}
+
+.netCanvas {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--sunken);
+}
+
+.netCanvas > svg:not(.netMini) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.netCanvas > svg[data-dragging],
+.netCanvas > svg[data-dragging] .netNode {
+  cursor: grabbing;
+}
+
+.netLine {
+  cursor: pointer;
+  outline: 0;
+}
+
+.netLineHit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 16;
+}
+
+.netLineShown {
+  fill: none;
+  stroke: var(--ink-3);
+  stroke-dasharray: 3 5;
+  stroke-width: 2;
+}
+
+.netLine[data-state="healthy"] .netLineShown,
+.netLineShown[data-state="healthy"] {
+  stroke: var(--ok);
+  stroke-dasharray: none;
+  stroke-width: 1.5;
+}
+
+.netLine[data-state="problem"] .netLineShown,
+.netLineShown[data-state="problem"] {
+  stroke: var(--warn);
+  stroke-dasharray: 6 5;
+  stroke-width: 2.5;
+}
+
+.netLine[data-faded]:not(:hover, :focus-visible),
+.netLabel[data-faded]:not(:hover) {
+  opacity: 0.2;
+}
+
+/* Being chosen makes a line stronger, it never changes what its color says. */
+.netLine:hover .netLineShown,
+.netLine:focus-visible .netLineShown,
+.netLine[aria-pressed="true"] .netLineShown {
+  stroke-width: 4;
+}
+
+.netLabel {
+  cursor: pointer;
+}
+
+.netLabel line {
+  stroke: var(--line-strong);
+}
+
+.netLabel rect {
+  fill: var(--surface);
+  stroke: var(--line);
+}
+
+.netLabel[data-chosen] rect,
+.netLine:focus-visible rect {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.netLabel text {
+  fill: var(--ink);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+  dominant-baseline: central;
+  text-anchor: middle;
+}
+
+.netNode {
+  cursor: grab;
+  outline: 0;
+}
+
+.netNode > rect {
+  fill: var(--surface);
+  stroke: var(--line-strong);
+}
+
+.netNode:hover > rect {
+  stroke: var(--ink-3);
+}
+
+.netNode:focus-visible > rect,
+.netNode[aria-pressed="true"] > rect {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.netNode > circle {
+  fill: var(--ink-3);
+}
+
+.netNode[data-state="bad"] > circle {
+  fill: var(--bad);
+}
+
+.netNode[data-state="warn"] > circle {
+  fill: var(--warn);
+}
+
+.netNode text {
+  fill: var(--ink-3);
+  font-size: var(--fs-xs);
+  dominant-baseline: central;
+}
+
+.netNode .netNodeName {
+  fill: var(--ink);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-bold);
+}
+
+.netZoom {
+  position: absolute;
+  right: var(--s3);
+  bottom: var(--s3);
+  display: flex;
+  align-items: center;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface);
+}
+
+.netZoom > .num {
+  min-width: 44px;
+  font-size: var(--fs-xs);
+  text-align: center;
+}
+
+.netMini {
+  position: absolute;
+  bottom: var(--s3);
+  left: var(--s3);
+  width: min(200px, 34%);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface);
+  cursor: pointer;
+  touch-action: none;
+}
+
+.netMini path {
+  fill: none;
+  stroke: var(--ink-3);
+  stroke-opacity: 0.6;
+  stroke-width: 6;
+}
+
+.netMini path[data-state="healthy"] {
+  stroke: var(--ok);
+}
+
+.netMini path[data-state="problem"] {
+  stroke: var(--warn);
+  stroke-opacity: 1;
+  stroke-width: 12;
+}
+
+.netMini rect {
+  fill: var(--off);
+}
+
+.netMini .netMiniWindow {
+  fill: var(--accent);
+  fill-opacity: 0.12;
+  stroke: var(--accent);
+  stroke-width: 10;
+}
+
+.netMapKey {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 2px var(--s5);
+  margin: 0;
+  padding: 7px var(--gutter);
+  border-top: 1px solid var(--line);
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+  list-style: none;
+}
+
+.netMapKey > li {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+
+@media (max-width: 900px) {
+  .netMapSide {
+    flex: 1;
+    order: 0;
+    width: auto;
+    border-left: 0;
+  }
+}

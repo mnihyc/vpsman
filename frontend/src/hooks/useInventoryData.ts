@@ -27,7 +27,6 @@ import type {
   ConfigurationSourceOverrideRequest,
   ConfigurationSourceView,
   CreateConfigurationPresetRequest,
-  EffectiveAgentConfigResponse,
   PreviewRuntimeConfigBulkOverrideRequest,
   PreviewRuntimeConfigOverrideRequest,
   PreviewConfigurationPresetRequest,
@@ -49,6 +48,7 @@ import type {
   UpdateConfigurationPresetResponse,
   UpsertRuntimeConfigPatchGeneratorRequest,
 } from "../types";
+import { errorText } from "../errorText";
 import { retainMutationSuccessAfterRefresh } from "../utils";
 
 export function useInventoryData(
@@ -75,7 +75,6 @@ export function useInventoryData(
     runtimeConfigPatchGeneratorsError,
     setRuntimeConfigPatchGeneratorsError,
   ] = useState<string | null>(null);
-  const [tagsError, setTagsError] = useState<string | null>(null);
   const [runtimeConfigApplyError, setRuntimeConfigApplyError] = useState<
     string | null
   >(null);
@@ -85,36 +84,28 @@ export function useInventoryData(
   const [configurationSourcesError, setConfigurationSourcesError] = useState<
     string | null
   >(null);
-  const [tagsLoading, setTagsLoading] = useState(false);
-  const [tagOrderLoading, setTagOrderLoading] = useState(false);
   const [
-    runtimeConfigPatchGeneratorsLoading,
-    setRuntimeConfigPatchGeneratorsLoading,
+    runtimeConfigPatchGeneratorsKnown,
+    setRuntimeConfigPatchGeneratorsKnown,
   ] = useState(false);
   const [configurationPresetsLoading, setConfigurationPresetsLoading] =
     useState(false);
   const [configurationSourcesLoading, setConfigurationSourcesLoading] =
     useState(false);
-  const [runtimeConfigApplyLoading, setRuntimeConfigApplyLoading] =
-    useState(false);
   const [tagInventoryEvidenceAvailable, setTagInventoryEvidenceAvailable] =
     useState(false);
-  const [
-    runtimeConfigPatchGeneratorsEvidenceAvailable,
-    setRuntimeConfigPatchGeneratorsEvidenceAvailable,
-  ] = useState(false);
   const [
     runtimeConfigApplyEvidenceAvailable,
     setRuntimeConfigApplyEvidenceAvailable,
   ] = useState(false);
   const [
-    configurationPresetsEvidenceAvailable,
-    setConfigurationPresetsEvidenceAvailable,
-  ] = useState(false);
-  const [
     configurationSourcesEvidenceAvailable,
     setConfigurationSourcesEvidenceAvailable,
   ] = useState(false);
+  const [configurationPresetsLoadedAt, setConfigurationPresetsLoadedAt] =
+    useState<string | null>(null);
+  const [configurationSourcesLoadedAt, setConfigurationSourcesLoadedAt] =
+    useState<string | null>(null);
   const tagOrderLoadConsumer = useRef(new LatestReadConsumer());
   const patchGeneratorLoadConsumer = useRef(new LatestReadConsumer());
   const runtimeConfigApplyLoadConsumer = useRef(new LatestReadConsumer());
@@ -128,69 +119,12 @@ export function useInventoryData(
   } | null>(null);
   const tagOrderLoadGeneration = useRef(0);
   const patchGeneratorLoadGeneration = useRef(0);
-  const tagOrderSourceAvailable = useRef(false);
-  const patchGeneratorSourceAvailable = useRef(false);
-  const tagOrderSourceError = useRef<string | null>(null);
-  const patchGeneratorSourceError = useRef<string | null>(null);
-  const tagLoadSequence = useRef(0);
-  const tagOrderLoadsPending = useRef(new Set<number>());
-  const patchGeneratorLoadsPending = useRef(new Set<number>());
   const configurationPresetsLoadGeneration = useRef(0);
   const configurationSourcesLoadGeneration = useRef(0);
   const runtimeConfigApplyLoadGeneration = useRef(0);
   const tagOrderMutationGeneration = useRef(0);
   const currentApiToken = useRef(apiToken);
   currentApiToken.current = apiToken;
-
-  const publishTagInventoryState = useCallback(() => {
-    setRuntimeConfigPatchGeneratorsEvidenceAvailable(
-      patchGeneratorSourceAvailable.current,
-    );
-    setTagOrderError(tagOrderSourceError.current);
-    setRuntimeConfigPatchGeneratorsError(patchGeneratorSourceError.current);
-    setTagInventoryEvidenceAvailable(
-      tagOrderSourceAvailable.current && patchGeneratorSourceAvailable.current,
-    );
-    const errors = [
-      tagOrderSourceError.current,
-      patchGeneratorSourceError.current,
-    ].filter((message): message is string => message !== null);
-    setTagsError(errors.length > 0 ? errors.join("; ") : null);
-  }, []);
-
-  const beginTagLoad = useCallback((source: "tagOrder" | "patchGenerators") => {
-    const operation = ++tagLoadSequence.current;
-    const pending =
-      source === "tagOrder"
-        ? tagOrderLoadsPending.current
-        : patchGeneratorLoadsPending.current;
-    pending.add(operation);
-    setTagOrderLoading(tagOrderLoadsPending.current.size > 0);
-    setRuntimeConfigPatchGeneratorsLoading(
-      patchGeneratorLoadsPending.current.size > 0,
-    );
-    setTagsLoading(true);
-    return operation;
-  }, []);
-
-  const finishTagLoad = useCallback(
-    (source: "tagOrder" | "patchGenerators", operation: number) => {
-      const pending =
-        source === "tagOrder"
-          ? tagOrderLoadsPending.current
-          : patchGeneratorLoadsPending.current;
-      pending.delete(operation);
-      setTagOrderLoading(tagOrderLoadsPending.current.size > 0);
-      setRuntimeConfigPatchGeneratorsLoading(
-        patchGeneratorLoadsPending.current.size > 0,
-      );
-      setTagsLoading(
-        tagOrderLoadsPending.current.size > 0 ||
-          patchGeneratorLoadsPending.current.size > 0,
-      );
-    },
-    [],
-  );
 
   const loadTagOrder = useCallback((): Promise<void> => {
     if (currentApiToken.current !== apiToken) {
@@ -199,57 +133,42 @@ export function useInventoryData(
     const generation = tagOrderLoadGeneration.current + 1;
     tagOrderLoadGeneration.current = generation;
     const mutationGeneration = tagOrderMutationGeneration.current;
-    const tagLoadOperation = beginTagLoad("tagOrder");
-    tagOrderSourceError.current = null;
-    publishTagInventoryState();
-    return tagOrderLoadConsumer.current
-      .enqueue(async () => {
-        try {
-          const state = await apiGet<TagOrderState>(
-            "/api/v1/tags/order",
-            apiToken,
-          );
-          if (
-            currentApiToken.current !== apiToken ||
-            tagOrderLoadGeneration.current !== generation ||
-            tagOrderMutationGeneration.current !== mutationGeneration
-          ) {
-            return;
-          }
-          setTags(state.tags);
-          setNamespaceNaturalSortEnabled(state.namespace_natural_sort_enabled);
-          tagOrderSourceAvailable.current = true;
-          tagOrderSourceError.current = null;
-          publishTagInventoryState();
-        } catch (error) {
-          if (
-            currentApiToken.current !== apiToken ||
-            tagOrderLoadGeneration.current !== generation
-          ) {
-            return;
-          }
-          if (isApiUnauthorized(error)) {
-            onUnauthorized();
-            setTags([]);
-            setNamespaceNaturalSortEnabled(false);
-            tagOrderSourceAvailable.current = false;
-            tagOrderSourceError.current = "Operator login required";
-            publishTagInventoryState();
-            return;
-          }
-          tagOrderSourceAvailable.current = false;
-          tagOrderSourceError.current = inventorySourceFailure("Tags", error);
-          publishTagInventoryState();
+    setTagOrderError(null);
+    return tagOrderLoadConsumer.current.enqueue(async () => {
+      const isLatest = () =>
+        currentApiToken.current === apiToken &&
+        tagOrderLoadGeneration.current === generation;
+      try {
+        const state = await apiGet<TagOrderState>(
+          "/api/v1/tags/order",
+          apiToken,
+        );
+        // An order saved meanwhile is newer than this answer.
+        if (
+          !isLatest() ||
+          tagOrderMutationGeneration.current !== mutationGeneration
+        ) {
+          return;
         }
-      })
-      .finally(() => finishTagLoad("tagOrder", tagLoadOperation));
-  }, [
-    apiToken,
-    beginTagLoad,
-    finishTagLoad,
-    onUnauthorized,
-    publishTagInventoryState,
-  ]);
+        setTags(state.tags);
+        setNamespaceNaturalSortEnabled(state.namespace_natural_sort_enabled);
+        setTagInventoryEvidenceAvailable(true);
+      } catch (error) {
+        if (!isLatest()) {
+          return;
+        }
+        setTagInventoryEvidenceAvailable(false);
+        if (isApiUnauthorized(error)) {
+          onUnauthorized();
+          setTags([]);
+          setNamespaceNaturalSortEnabled(false);
+          setTagOrderError("Operator login required");
+          return;
+        }
+        setTagOrderError(errorText(error));
+      }
+    });
+  }, [apiToken, onUnauthorized]);
 
   const loadRuntimeConfigPatchGenerators = useCallback((): Promise<void> => {
     if (currentApiToken.current !== apiToken) {
@@ -257,62 +176,36 @@ export function useInventoryData(
     }
     const generation = patchGeneratorLoadGeneration.current + 1;
     patchGeneratorLoadGeneration.current = generation;
-    const tagLoadOperation = beginTagLoad("patchGenerators");
-    patchGeneratorSourceError.current = null;
-    publishTagInventoryState();
-    return patchGeneratorLoadConsumer.current
-      .enqueue(async () => {
-        try {
-          const records = await apiGet<RuntimeConfigPatchGeneratorRecord[]>(
-            "/api/v1/runtime-config/patch-generators",
-            apiToken,
-          );
-          if (
-            currentApiToken.current !== apiToken ||
-            patchGeneratorLoadGeneration.current !== generation
-          ) {
-            return;
-          }
+    setRuntimeConfigPatchGeneratorsError(null);
+    return patchGeneratorLoadConsumer.current.enqueue(async () => {
+      const isLatest = () =>
+        currentApiToken.current === apiToken &&
+        patchGeneratorLoadGeneration.current === generation;
+      try {
+        const records = await apiGet<RuntimeConfigPatchGeneratorRecord[]>(
+          "/api/v1/runtime-config/patch-generators",
+          apiToken,
+        );
+        if (isLatest()) {
           setRuntimeConfigPatchGenerators(records);
-          patchGeneratorSourceAvailable.current = true;
-          patchGeneratorSourceError.current = null;
-          publishTagInventoryState();
-        } catch (error) {
-          if (
-            currentApiToken.current !== apiToken ||
-            patchGeneratorLoadGeneration.current !== generation
-          ) {
-            return;
-          }
-          if (isApiUnauthorized(error)) {
-            onUnauthorized();
-            setRuntimeConfigPatchGenerators([]);
-            patchGeneratorSourceAvailable.current = false;
-            patchGeneratorSourceError.current = "Operator login required";
-            publishTagInventoryState();
-            return;
-          }
-          patchGeneratorSourceAvailable.current = false;
-          patchGeneratorSourceError.current = inventorySourceFailure(
-            "Runtime configuration patch generators",
-            error,
-          );
-          publishTagInventoryState();
+          setRuntimeConfigPatchGeneratorsKnown(true);
         }
-      })
-      .finally(() => finishTagLoad("patchGenerators", tagLoadOperation));
-  }, [
-    apiToken,
-    beginTagLoad,
-    finishTagLoad,
-    onUnauthorized,
-    publishTagInventoryState,
-  ]);
-
-  const refreshTagOrderAfterMutation = useCallback(
-    () => loadTagOrder(),
-    [loadTagOrder],
-  );
+      } catch (error) {
+        if (!isLatest()) {
+          return;
+        }
+        if (isApiUnauthorized(error)) {
+          onUnauthorized();
+          setRuntimeConfigPatchGenerators([]);
+          setRuntimeConfigPatchGeneratorsError("Operator login required");
+          return;
+        }
+        setRuntimeConfigPatchGeneratorsError(
+          error instanceof Error ? error.message : "Something went wrong",
+        );
+      }
+    });
+  }, [apiToken, onUnauthorized]);
 
   const loadConfigurationPresets = useCallback(
     async (forceFresh = false) => {
@@ -330,7 +223,6 @@ export function useInventoryData(
       const request = (async () => {
         setConfigurationPresetsError(null);
         setConfigurationPresetsLoading(true);
-        setConfigurationPresetsEvidenceAvailable(false);
         try {
           const presets = await apiGet<ConfigurationPresetRecord[]>(
             "/api/v1/configuration-presets",
@@ -344,7 +236,7 @@ export function useInventoryData(
           }
           setConfigurationPresets(presets);
           setConfigurationPresetsError(null);
-          setConfigurationPresetsEvidenceAvailable(true);
+          setConfigurationPresetsLoadedAt(new Date().toISOString());
         } catch (error) {
           if (
             configurationPresetsLoadGeneration.current !== generation ||
@@ -355,17 +247,9 @@ export function useInventoryData(
           if (isApiUnauthorized(error)) {
             onUnauthorized();
             setConfigurationPresets([]);
-            setConfigurationPresetsEvidenceAvailable(false);
-            setConfigurationPresetsError("Operator login required");
-            throw new Error("Operator login required");
+            setConfigurationPresetsLoadedAt(null);
           }
-          setConfigurationPresetsError(
-            error instanceof Error
-              ? `Configuration presets: ${error.message}`
-              : "Configuration presets unavailable",
-          );
-          setConfigurationPresetsEvidenceAvailable(false);
-          throw error;
+          setConfigurationPresetsError(errorText(error));
         } finally {
           if (
             configurationPresetsLoadGeneration.current === generation &&
@@ -418,6 +302,7 @@ export function useInventoryData(
           setConfigurationSources(sources);
           setConfigurationSourcesError(null);
           setConfigurationSourcesEvidenceAvailable(true);
+          setConfigurationSourcesLoadedAt(new Date().toISOString());
         } catch (error) {
           if (
             configurationSourcesLoadGeneration.current !== generation ||
@@ -428,17 +313,10 @@ export function useInventoryData(
           if (isApiUnauthorized(error)) {
             onUnauthorized();
             setConfigurationSources([]);
-            setConfigurationSourcesEvidenceAvailable(false);
-            setConfigurationSourcesError("Operator login required");
-            throw new Error("Operator login required");
+            setConfigurationSourcesLoadedAt(null);
           }
-          setConfigurationSourcesError(
-            error instanceof Error
-              ? `Configuration sources: ${error.message}`
-              : "Configuration sources unavailable",
-          );
+          setConfigurationSourcesError(errorText(error));
           setConfigurationSourcesEvidenceAvailable(false);
-          throw error;
         } finally {
           if (
             configurationSourcesLoadGeneration.current === generation &&
@@ -460,23 +338,25 @@ export function useInventoryData(
     [apiToken, onUnauthorized],
   );
 
-  // Presets are authoring catalog data; sources are effective per-VPS evidence.
-  // Compose them only for workflows that render or mutate both resources.
+  // Presets are the catalog; sources say what each server uses. Read both
+  // only where both are shown or changed, because sources are expensive.
   const loadConfigurationInventory = useCallback(
     async (forceFresh = false) => {
-      const results = await Promise.allSettled([
+      await Promise.all([
         loadConfigurationPresets(forceFresh),
         loadConfigurationSources(forceFresh),
       ]);
-      const failure = results.find(
-        (result): result is PromiseRejectedResult =>
-          result.status === "rejected",
-      );
-      if (failure) {
-        throw failure.reason;
-      }
     },
     [loadConfigurationPresets, loadConfigurationSources],
+  );
+
+  const loadServerConfigurationSources = useCallback(
+    async (clientId: string) =>
+      apiGet<ConfigurationSourceView[]>(
+        `/api/v1/configuration-sources?client_id=${encodeURIComponent(clientId)}`,
+        apiToken,
+      ),
+    [apiToken],
   );
 
   const loadRuntimeConfigApplyStates = useCallback((): Promise<void> => {
@@ -486,7 +366,6 @@ export function useInventoryData(
     const generation = runtimeConfigApplyLoadGeneration.current + 1;
     runtimeConfigApplyLoadGeneration.current = generation;
     setRuntimeConfigApplyError(null);
-    setRuntimeConfigApplyLoading(true);
     return runtimeConfigApplyLoadConsumer.current.enqueue(async () => {
       try {
         const records = await apiGet<RuntimeConfigApplyStateRecord[]>(
@@ -522,38 +401,9 @@ export function useInventoryData(
             ? error.message
             : "Runtime configuration apply state unavailable",
         );
-      } finally {
-        if (
-          runtimeConfigApplyLoadGeneration.current === generation &&
-          currentApiToken.current === apiToken
-        ) {
-          setRuntimeConfigApplyLoading(false);
-        }
       }
     });
   }, [apiToken, onUnauthorized]);
-
-  // Aggregate consumers compose the exact source owners. This keeps each
-  // transport generation-fenced and coalesced in one place regardless of
-  // whether a page requests the aggregate or an individual source.
-  const loadTagInventory = useCallback(
-    async (_forceFresh = false): Promise<void> => {
-      if (currentApiToken.current !== apiToken) {
-        return;
-      }
-      await Promise.all([
-        loadTagOrder(),
-        loadRuntimeConfigApplyStates(),
-        loadRuntimeConfigPatchGenerators(),
-      ]);
-    },
-    [
-      apiToken,
-      loadRuntimeConfigApplyStates,
-      loadRuntimeConfigPatchGenerators,
-      loadTagOrder,
-    ],
-  );
 
   const createTag = useCallback(
     async (name: string, privilegeAssertion: PrivilegeAssertion) => {
@@ -565,9 +415,9 @@ export function useInventoryData(
       if (currentApiToken.current !== apiToken) {
         return;
       }
-      await refreshTagOrderAfterMutation();
+      await loadTagOrder();
     },
-    [apiToken, refreshTagOrderAfterMutation],
+    [apiToken, loadTagOrder],
   );
 
   const updateTagOrder = useCallback(
@@ -588,39 +438,11 @@ export function useInventoryData(
       tagOrderMutationGeneration.current = operationGeneration + 1;
       setTags(response.tags);
       setNamespaceNaturalSortEnabled(response.namespace_natural_sort_enabled);
-      tagOrderSourceAvailable.current = true;
-      tagOrderSourceError.current = null;
-      publishTagInventoryState();
+      setTagInventoryEvidenceAvailable(true);
+      setTagOrderError(null);
       return response;
     },
-    [apiToken, publishTagInventoryState],
-  );
-
-  const assignTag = useCallback(
-    async (
-      clientId: string,
-      tag: string,
-      privilegeAssertion: PrivilegeAssertion,
-    ) => {
-      const response = await apiPost<TagMutationResponse>(
-        `/api/v1/agents/${encodeURIComponent(clientId)}/tags`,
-        apiToken,
-        {
-          confirmed: true,
-          privilege_assertion: privilegeAssertion,
-          tag,
-        },
-      );
-      if (currentApiToken.current !== apiToken) {
-        return response;
-      }
-      if (!response.confirmation_required) {
-        onAgentTagsChanged(response);
-        await refreshTagOrderAfterMutation();
-      }
-      return response;
-    },
-    [apiToken, onAgentTagsChanged, refreshTagOrderAfterMutation],
+    [apiToken],
   );
 
   const bulkMutateTags = useCallback(
@@ -633,11 +455,11 @@ export function useInventoryData(
       }
       if (!response.confirmation_required) {
         onAgentTagsChanged(response);
-        await refreshTagOrderAfterMutation();
+        await loadTagOrder();
       }
       return response;
     },
-    [apiToken, onAgentTagsChanged, refreshTagOrderAfterMutation],
+    [apiToken, onAgentTagsChanged, loadTagOrder],
   );
 
   const deleteTag = useCallback(
@@ -661,11 +483,11 @@ export function useInventoryData(
       }
       if (!response.confirmation_required) {
         onAgentTagsChanged(response);
-        await refreshTagOrderAfterMutation();
+        await loadTagOrder();
       }
       return response;
     },
-    [apiToken, onAgentTagsChanged, refreshTagOrderAfterMutation],
+    [apiToken, onAgentTagsChanged, loadTagOrder],
   );
 
   const createConfigurationPreset = useCallback(
@@ -774,15 +596,6 @@ export function useInventoryData(
       return response;
     },
     [apiToken, loadConfigurationInventory],
-  );
-
-  const loadEffectiveAgentConfig = useCallback(
-    async (clientId: string) =>
-      apiGet<EffectiveAgentConfigResponse>(
-        `/api/v1/effective-agent-config?client_id=${encodeURIComponent(clientId)}`,
-        apiToken,
-      ),
-    [apiToken],
   );
 
   const loadRuntimeConfigClientWorkspace = useCallback(
@@ -932,12 +745,6 @@ export function useInventoryData(
     loadConfigurationPresetsInFlight.current = null;
     loadConfigurationSourcesInFlight.current = null;
     currentApiToken.current = null;
-    tagOrderSourceAvailable.current = false;
-    patchGeneratorSourceAvailable.current = false;
-    tagOrderSourceError.current = null;
-    patchGeneratorSourceError.current = null;
-    tagOrderLoadsPending.current.clear();
-    patchGeneratorLoadsPending.current.clear();
     setTags([]);
     setNamespaceNaturalSortEnabled(false);
     setConfigurationPresets([]);
@@ -946,37 +753,33 @@ export function useInventoryData(
     setRuntimeConfigPatchGenerators([]);
     setTagOrderError(null);
     setRuntimeConfigPatchGeneratorsError(null);
-    setTagsError(null);
     setConfigurationPresetsError(null);
-    setConfigurationPresetsEvidenceAvailable(false);
     setConfigurationSourcesError(null);
     setConfigurationSourcesEvidenceAvailable(false);
+    setConfigurationPresetsLoadedAt(null);
+    setConfigurationSourcesLoadedAt(null);
     setRuntimeConfigApplyError(null);
     setTagInventoryEvidenceAvailable(false);
-    setRuntimeConfigPatchGeneratorsEvidenceAvailable(false);
     setRuntimeConfigApplyEvidenceAvailable(false);
-    setRuntimeConfigApplyLoading(false);
     setConfigurationPresetsLoading(false);
     setConfigurationSourcesLoading(false);
-    setTagsLoading(false);
-    setTagOrderLoading(false);
-    setRuntimeConfigPatchGeneratorsLoading(false);
+    setRuntimeConfigPatchGeneratorsKnown(false);
   }, []);
 
   return {
     applyConfigurationSourceOverride,
     applyRuntimeConfigBulkOverride,
     applyRuntimeConfigOverride,
-    assignTag,
     bulkMutateTags,
     clearInventory,
     cloneConfigurationPreset,
     configurationPresets,
-    configurationPresetsEvidenceAvailable,
     configurationPresetsError,
+    configurationPresetsLoadedAt,
     configurationPresetsLoading,
     configurationSourcesEvidenceAvailable,
     configurationSourcesError,
+    configurationSourcesLoadedAt,
     configurationSourcesLoading,
     configurationSources,
     createConfigurationPreset,
@@ -984,23 +787,21 @@ export function useInventoryData(
     deleteConfigurationPreset,
     deleteRuntimeConfigPatchGenerator,
     deleteTag,
-    loadEffectiveAgentConfig,
     loadRuntimeConfigClientWorkspace,
-    loadTagInventory,
     loadTagOrder,
     loadConfigurationInventory,
+    loadConfigurationPresets,
     loadConfigurationSources,
+    loadServerConfigurationSources,
     loadRuntimeConfigApplyStates,
     loadRuntimeConfigPatchGenerators,
     namespaceNaturalSortEnabled,
     runtimeConfigApplyEvidenceAvailable,
     runtimeConfigApplyError,
-    runtimeConfigApplyLoading,
     runtimeConfigApplyStates,
     runtimeConfigPatchGenerators,
     runtimeConfigPatchGeneratorsError,
-    runtimeConfigPatchGeneratorsEvidenceAvailable,
-    runtimeConfigPatchGeneratorsLoading,
+    runtimeConfigPatchGeneratorsKnown,
     previewConfigurationPreset,
     previewConfigurationSourceOverride,
     previewRuntimeConfigBulkOverride,
@@ -1011,18 +812,9 @@ export function useInventoryData(
     resolveJobTargets,
     tagInventoryEvidenceAvailable,
     tagOrderError,
-    tagOrderLoading,
     tags,
-    tagsError,
-    tagsLoading,
     updateTagOrder,
     updateConfigurationPreset,
     upsertRuntimeConfigPatchGenerator,
   };
-}
-
-function inventorySourceFailure(label: string, error: unknown): string {
-  return `${label}: ${
-    error instanceof Error ? error.message : "source unavailable"
-  }`;
 }

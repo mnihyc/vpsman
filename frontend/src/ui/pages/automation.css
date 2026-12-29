@@ -1,0 +1,213 @@
+/* Schedules, OS updates, agent updates. Also the timing control that backup
+   plans share. Classes start with "auto". */
+
+/* Forms -------------------------------------------------------------------- */
+
+.autoForm {
+  display: grid;
+  gap: var(--s5);
+}
+
+.autoFormPart {
+  display: grid;
+  gap: var(--s3);
+  padding-top: var(--s4);
+  border-top: 1px solid var(--line);
+}
+
+.autoFormPart > h3 {
+  font-size: var(--fs-lg);
+}
+
+.autoPart,
+.autoCadence,
+.autoCommand {
+  display: grid;
+  gap: var(--s3);
+  justify-items: stretch;
+}
+
+/* A choice is as wide as its words, not as wide as the form. */
+.autoPart > .segmented,
+.autoCadence > .segmented,
+.autoDays {
+  justify-self: start;
+  max-width: 100%;
+}
+
+.autoCommand {
+  gap: var(--s2);
+}
+
+.autoHint {
+  color: var(--ink-3);
+  font-size: var(--fs-sm);
+  text-wrap: pretty;
+}
+
+.autoHint > .btn {
+  vertical-align: baseline;
+}
+
+.autoLabelRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  margin-bottom: calc(-1 * var(--s2));
+}
+
+.autoNextRuns {
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.autoArguments {
+  display: grid;
+  gap: 4px;
+  font-size: var(--fs-sm);
+}
+
+.autoArguments > li {
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr);
+  gap: var(--s2);
+}
+
+.autoArguments code {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* Reviews --------------------------------------------------------------------- */
+
+.autoDelta {
+  display: block;
+  color: var(--ink-2);
+}
+
+.autoExamples {
+  display: grid;
+  gap: var(--s2);
+}
+
+.autoExamples > li {
+  display: grid;
+  gap: 1px;
+}
+
+.autoExamples code {
+  overflow-wrap: anywhere;
+}
+
+.autoChanges {
+  display: grid;
+  max-height: 46vh;
+  overflow-y: auto;
+}
+
+.autoChanges > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px var(--s3);
+  padding: var(--s2) 0;
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-sm);
+}
+
+.autoChanges p {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+}
+
+/* Lists and sheets ---------------------------------------------------------------- */
+
+.autoLastRun {
+  display: inline-flex;
+  gap: var(--s2);
+}
+
+.autoSheet {
+  display: grid;
+  gap: var(--s5);
+  align-content: start;
+}
+
+.autoSheet > section {
+  display: grid;
+  gap: var(--s2);
+}
+
+.autoSheet h3 {
+  font-size: var(--fs-lg);
+}
+
+.autoSheet .facts > dd {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+}
+
+.autoSheet .facts .codeBlock {
+  justify-self: stretch;
+}
+
+/* A link that stands alone is easy to hit, without moving the lines apart. */
+.autoSheet .facts > dd > a {
+  margin-block: -3px;
+  padding-block: 3px;
+}
+
+.autoStatus {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+}
+
+.autoStatus > p {
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+.autoStatusLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+}
+
+/* Jobs that were just started, one line each. */
+.autoOutcomes {
+  display: grid;
+  gap: var(--s2);
+}
+
+/* A table inside a sheet runs from edge to edge, like one on a page. */
+.autoBleed {
+  margin-inline: calc(-1 * var(--s5));
+}
+
+@media (max-width: 720px) {
+  .autoBleed {
+    margin-inline: calc(-1 * var(--s4));
+  }
+}
+
+/* OS updates ------------------------------------------------------------------------ */
+
+.autoNext {
+  margin-right: auto;
+  color: var(--ink-3);
+  font-size: var(--fs-sm);
+}
+
+@media (max-width: 720px) {
+  .autoNext {
+    flex-basis: 100%;
+  }
+}
+
+.autoPackageNames {
+  overflow-wrap: anywhere;
+}

@@ -1,16 +1,12 @@
 import { expect, test } from "@playwright/test";
 import { presentFleetAlert } from "../src/alertPresentation";
 import {
-  applyResolvedPolicyAlertHistory,
   applyFleetAlertStates,
-  policyAlertEpisodeId,
   reconcileFleetAlertEventReviewItems,
-  withoutResolvedPolicyAlertEpisodes,
 } from "../src/hooks/useFleetData";
 import type {
   FleetAlertRecord,
   FleetAlertStateRecord,
-  PolicyAlertRecord,
 } from "../src/types";
 
 const baseAlert: FleetAlertRecord = {
@@ -119,67 +115,14 @@ test("current occurrence sync resets an over-bound retained tail to a contiguous
   expect(repeated.items).toHaveLength(200);
 });
 
-test("maps only canonical policy alert public identities to episode rows", () => {
-  expect(policyAlertEpisodeId("policy-alert:episode-01")).toBe("episode-01");
-  expect(policyAlertEpisodeId("policy-alert:")).toBeNull();
-  expect(policyAlertEpisodeId("operational-alert:episode-01")).toBeNull();
-
-  const policyAlert: PolicyAlertRecord = {
-    actual_value: 0.91,
-    category: "resource",
-    client_id: "fixture-client-01",
-    created_at: "2026-08-18T10:00:00Z",
-    detail: "Fixture occurrence evidence",
-    id: "episode-01",
-    last_confirmed_at: "2026-08-18T10:01:00Z",
-    lifecycle_state: "persisting",
-    observed_at: "2026-08-18T10:01:00Z",
-    payload: {},
-    policy_group_id: "group-01",
-    policy_rule_id: "rule-01",
-    resolution_reason: null,
-    resolved_at: null,
-    severity: "warning",
-    threshold_value: 0.9,
-    title: "Fixture occurrence",
-    trigger_generation: 1,
-  };
-  const resolved: FleetAlertRecord = {
-    ...baseAlert,
-    id: "policy-alert:episode-01",
-    lifecycle: {
-      ...baseAlert.lifecycle,
-      last_confirmed_at: "2026-08-18T10:02:00Z",
-      resolution_reason: "operator_resolved",
-      resolved_at: "2026-08-18T10:03:00Z",
-      state: "resolved",
-    },
-    observed_at: "2026-08-18T10:02:00Z",
-    record_kind: "event",
-  };
-  expect(withoutResolvedPolicyAlertEpisodes([policyAlert], [resolved])).toEqual(
-    [],
-  );
-  expect(applyResolvedPolicyAlertHistory([policyAlert], [resolved])).toEqual([
-    expect.objectContaining({
-      id: "episode-01",
-      last_confirmed_at: "2026-08-18T10:02:00Z",
-      lifecycle_state: "resolved",
-      observed_at: "2026-08-18T10:02:00Z",
-      resolution_reason: "operator_resolved",
-      resolved_at: "2026-08-18T10:03:00Z",
-    }),
-  ]);
-});
-
 test("presents lifecycle and operator triage as independent state machines", () => {
   expect(presentFleetAlert(baseAlert)).toMatchObject({
     actionable: true,
     active: true,
     current: true,
-    lifecycleLabel: "Triggered",
+    lifecycleState: "triggered",
     malformed: false,
-    recordKindLabel: "Condition",
+    recordKind: "condition",
     resolvableIncident: false,
   });
 
@@ -188,9 +131,9 @@ test("presents lifecycle and operator triage as independent state machines", () 
     actionable: false,
     active: false,
     current: true,
-    lifecycleLabel: "Unknown",
+    lifecycleState: "unknown",
     malformed: false,
-    operatorLabel: "Open",
+    operatorState: "open",
     resolvableIncident: false,
   });
 
@@ -202,7 +145,7 @@ test("presents lifecycle and operator triage as independent state machines", () 
   expect(presentFleetAlert(recovered)).toMatchObject({
     active: false,
     current: false,
-    lifecycleLabel: "Resolved",
+    lifecycleState: "resolved",
     malformed: false,
     resolvableIncident: false,
   });
@@ -227,7 +170,7 @@ test("presents lifecycle and operator triage as independent state machines", () 
     actionable: true,
     active: true,
     current: true,
-    recordKindLabel: "Occurrence",
+    recordKind: "event",
     resolvableIncident: true,
   });
 
@@ -246,7 +189,7 @@ test("presents lifecycle and operator triage as independent state machines", () 
     actionable: false,
     active: false,
     current: false,
-    lifecycleLabel: "Resolved",
+    lifecycleState: "resolved",
     malformed: false,
     resolvableIncident: false,
   });

@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useReducer,
   useRef,
   useState,
   type Dispatch,
@@ -79,15 +80,32 @@ export function replaceHistoryEntry(url: string): void {
   window.history.replaceState(historyStateWithEntryId(entryId), "", url);
 }
 
-function initialValue<T>(value: T | (() => T)): T {
-  return typeof value === "function" ? (value as () => T)() : value;
+type Initial<T> = T | ((shown?: T) => T);
+
+function initialValue<T>(value: Initial<T>, shown?: T): T {
+  return typeof value === "function"
+    ? (value as (shown?: T) => T)(shown)
+    : value;
 }
 
+/**
+ * State that belongs to one browser history entry, so Back brings it back. A
+ * function as `initial` also receives what is shown right now when the same
+ * component moves on to a new entry, and can keep it.
+ */
 export function useHistoryEntryState<T>(
   slot: string,
-  initial: T | (() => T),
+  initial: Initial<T>,
   enabled = true,
 ): [T, Dispatch<SetStateAction<T>>] {
+  // Two steps can have the same address. Then nothing but this event tells that
+  // Back was pressed, and what belongs to that step has to be shown.
+  const [, notice] = useReducer((times: number) => times + 1, 0);
+  useEffect(() => {
+    if (!enabled) return undefined;
+    window.addEventListener("popstate", notice);
+    return () => window.removeEventListener("popstate", notice);
+  }, [enabled]);
   const currentEntryId = enabled ? ensureHistoryEntryId() : null;
   const activeEntryRef = useRef({ entryId: currentEntryId, slot });
   const initialRef = useRef(initial);
@@ -118,7 +136,10 @@ export function useHistoryEntryState<T>(
     const stored = currentEntryId ? entryState.get(currentEntryId) : null;
     const resolved = stored?.has(slot)
       ? (stored.get(slot) as T)
-      : initialValue(initialRef.current);
+      : initialValue(
+          initialRef.current,
+          active.slot === slot ? valueRef.current : undefined,
+        );
     if (currentEntryId && !stored?.has(slot)) {
       const snapshot = stored ?? new Map<string, unknown>();
       snapshot.set(slot, resolved);

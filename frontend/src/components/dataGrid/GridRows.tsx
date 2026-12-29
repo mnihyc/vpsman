@@ -1,0 +1,438 @@
+import * as ContextMenu from "@radix-ui/react-context-menu";
+import type { Row } from "@tanstack/react-table";
+import { type Cell } from "@tanstack/react-table";
+import { ChevronRight, Ellipsis } from "lucide-react";
+import { Fragment, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { IconButton, Menu, type MenuItem } from "../../ui/controls";
+import { gridControlId, type GridGroup } from "./gridState";
+import type { ConsoleDataGridColumn, GridCardState } from "./types";
+
+/** Everything the three ways of drawing rows share. */
+export type GridRowModel<T> = {
+  activate: (row: Row<T>) => void;
+  actionable: boolean;
+  collapsed: ReadonlySet<string>;
+  columnOf: (id: string) => ConsoleDataGridColumn<T> | undefined;
+  controlId: string;
+  focusedId: string | null;
+  groupOf: (row: Row<T>) => GridGroup<T> | null;
+  hasMenu: boolean;
+  menuItems: (row: Row<T>) => MenuItem[];
+  onFocusRow: (id: string) => void;
+  onKeyDown: (event: KeyboardEvent<HTMLElement>, row: Row<T>) => void;
+  onSelectGroup: (group: GridGroup<T>, selected: boolean) => void;
+  onSelectRow: (row: Row<T>, extend: boolean) => void;
+  onToggleGroup: (id: string) => void;
+  openId: string | null;
+  primaryId: string | undefined;
+  rowHref?: (row: T) => string;
+  rows: Row<T>[];
+  selectable: boolean;
+  selectedInGroup: (group: GridGroup<T>) => number;
+  title: string;
+};
+
+/** Rows with their group headings; a collapsed group keeps only its heading. */
+function GroupedRows<T>({
+  model,
+  render,
+}: {
+  model: GridRowModel<T>;
+  render: (row: Row<T>) => ReactNode;
+}) {
+  let previous: string | null = null;
+  return (
+    <>
+      {model.rows.map((row) => {
+        const group = model.groupOf(row);
+        const starts = group !== null && group.id !== previous;
+        previous = group?.id ?? null;
+        return (
+          <Fragment key={row.id}>
+            {starts && <GroupHeading group={group} model={model} />}
+            {!(group && model.collapsed.has(group.id)) && render(row)}
+          </Fragment>
+        );
+      })}
+    </>
+  );
+}
+
+function GroupHeading<T>({
+  group,
+  model,
+}: {
+  group: GridGroup<T>;
+  model: GridRowModel<T>;
+}) {
+  const open = !model.collapsed.has(group.id);
+  const selected = model.selectedInGroup(group);
+  return (
+    <div className="gridGroupRow" role="row">
+      <div className="gridGroupCell" role="gridcell">
+        {model.selectable && (
+          <label className="gridGroupSelect">
+            <input
+              aria-label={`Select group ${group.id}`}
+              checked={selected > 0 && selected === group.rows.length}
+              onChange={(event) =>
+                model.onSelectGroup(group, event.target.checked)
+              }
+              ref={(input) => {
+                if (input) {
+                  input.indeterminate =
+                    selected > 0 && selected < group.rows.length;
+                }
+              }}
+              type="checkbox"
+            />
+          </label>
+        )}
+        <button
+          aria-expanded={open}
+          className="gridGroupToggle"
+          onClick={() => model.onToggleGroup(group.id)}
+          type="button"
+        >
+          <ChevronRight aria-hidden />
+          <strong>{group.label}</strong>
+          <span className="muted num">{group.rows.length}</span>
+        </button>
+        {group.detail && <span className="muted">{group.detail}</span>}
+      </div>
+    </div>
+  );
+}
+
+export function GridTableRows<T>({ model }: { model: GridRowModel<T> }) {
+  const focusable = model.rows.some((row) => row.id === model.focusedId);
+  return (
+    <div className="gridBody" role="rowgroup">
+      <GroupedRows
+        model={model}
+        render={(row) => (
+          <RowContextMenu items={model.hasMenu ? model.menuItems(row) : []}>
+            <div
+              aria-selected={
+                model.selectable ? row.getIsSelected() : undefined
+              }
+              className={row.getIsSelected() ? "gridRow selected" : "gridRow"}
+              data-actionable={model.actionable || undefined}
+              data-open={row.id === model.openId || undefined}
+              data-row-id={row.id}
+              onClick={() => model.actionable && model.activate(row)}
+              onFocus={() => model.onFocusRow(row.id)}
+              onKeyDown={(event) => model.onKeyDown(event, row)}
+              role="row"
+              tabIndex={
+                !model.actionable && !model.selectable
+                  ? undefined
+                  : (focusable
+                        ? row.id === model.focusedId
+                        : row === model.rows[0])
+                    ? 0
+                    : -1
+              }
+            >
+              {model.selectable && (
+                <div className="gridCell gridPinned" role="gridcell">
+                  <SelectBox model={model} row={row} tabbable={false} />
+                </div>
+              )}
+              {row.getVisibleCells().map((cell) => (
+                <TableCell cell={cell} key={cell.id} model={model} row={row} />
+              ))}
+              {model.hasMenu && (
+                <div className="gridCell gridRowMenu" role="gridcell">
+                  <RowMenu model={model} row={row} tabbable={false} />
+                </div>
+              )}
+            </div>
+          </RowContextMenu>
+        )}
+      />
+    </div>
+  );
+}
+
+function TableCell<T>({
+  cell,
+  model,
+  row,
+}: {
+  cell: Cell<T, unknown>;
+  model: GridRowModel<T>;
+  row: Row<T>;
+}) {
+  const column = model.columnOf(cell.column.id);
+  const authored = column?.tooltip?.(row.original);
+  return (
+    <div
+      className={
+        cell.column.id === model.primaryId ? "gridCell gridPrimary" : "gridCell"
+      }
+      data-align={column?.align}
+      data-column={cell.column.id}
+      data-grow={column?.width === "grow" || undefined}
+      role="gridcell"
+    >
+      <div
+        className="gridCellContent"
+        data-truncate={authored === undefined ? "" : undefined}
+        title={authored?.trim() || undefined}
+      >
+        <CellContent cell={cell} model={model} row={row} />
+      </div>
+    </div>
+  );
+}
+
+/** Phone layout: one block per row with the name on top. */
+export function GridPhoneRows<T>({ model }: { model: GridRowModel<T> }) {
+  return (
+    <div className="gridBody gridCards" role="list">
+      <GroupedRows
+        model={model}
+        render={(row) => {
+          const cells = row.getVisibleCells();
+          const primary =
+            cells.find((cell) => cell.column.id === model.primaryId) ??
+            cells[0];
+          const state = cells.find(
+            (cell) =>
+              cell !== primary && model.columnOf(cell.column.id)?.mobileState,
+          );
+          return (
+            <div
+              className={row.getIsSelected() ? "gridCard selected" : "gridCard"}
+              data-actionable={model.actionable || undefined}
+              data-row-id={row.id}
+              onClick={() => model.actionable && model.activate(row)}
+              onKeyDown={(event) => model.onKeyDown(event, row)}
+              role="listitem"
+              tabIndex={model.actionable ? 0 : undefined}
+            >
+              <div className="gridCardHead">
+                {model.selectable && (
+                  <label
+                    className="gridCardSelect"
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    <SelectBox model={model} row={row} tabbable />
+                  </label>
+                )}
+                <div className="gridCardTitle">
+                  {primary && (
+                    <strong>
+                      <CellContent cell={primary} model={model} row={row} />
+                    </strong>
+                  )}
+                  {state && (
+                    <div>
+                      <CellContent cell={state} model={model} row={row} />
+                    </div>
+                  )}
+                </div>
+                {model.hasMenu && <RowMenu model={model} row={row} tabbable />}
+              </div>
+              <dl className="gridCardFields">
+                {cells
+                  .filter((cell) => cell !== primary && cell !== state)
+                  .map((cell) => (
+                    <div key={cell.id}>
+                      <dt>{model.columnOf(cell.column.id)?.header}</dt>
+                      <dd>
+                        <CellContent cell={cell} model={model} row={row} />
+                      </dd>
+                    </div>
+                  ))}
+              </dl>
+            </div>
+          );
+        }}
+      />
+    </div>
+  );
+}
+
+/** Cards designed by the page, on the same rows, order and selection. */
+export function GridBoard<T>({
+  model,
+  renderCard,
+}: {
+  model: GridRowModel<T>;
+  renderCard: (row: T, state: GridCardState) => ReactNode;
+}) {
+  return (
+    <div className="gridBody gridBoard" role="list">
+      <GroupedRows
+        model={model}
+        render={(row) => (
+          <RowContextMenu items={model.hasMenu ? model.menuItems(row) : []}>
+            <div
+              className={
+                row.getIsSelected() ? "gridBoardItem selected" : "gridBoardItem"
+              }
+              data-actionable={model.actionable || undefined}
+              data-row-id={row.id}
+              onClick={() => model.actionable && model.activate(row)}
+              onKeyDown={(event) => model.onKeyDown(event, row)}
+              role="listitem"
+              tabIndex={model.actionable ? 0 : undefined}
+            >
+              {renderCard(row.original, {
+                menu: model.hasMenu ? (
+                  <RowMenu model={model} row={row} tabbable />
+                ) : null,
+                selected: row.getIsSelected(),
+                toggle: model.selectable
+                  ? () => model.onSelectRow(row, false)
+                  : undefined,
+              })}
+            </div>
+          </RowContextMenu>
+        )}
+      />
+    </div>
+  );
+}
+
+function CellContent<T>({
+  cell,
+  model,
+  row,
+}: {
+  cell: Cell<T, unknown>;
+  model: GridRowModel<T>;
+  row: Row<T>;
+}) {
+  // Called, not rendered as a component of its own: a page may hand over new
+  // columns at any refresh, and its buttons have to live through that.
+  const content = model.columnOf(cell.column.id)?.cell(row.original);
+  if (cell.column.id !== model.primaryId || !model.rowHref) return <>{content}</>;
+  return (
+    <a
+      className="gridRowLink"
+      href={model.rowHref(row.original)}
+      onClick={(event) => {
+        event.stopPropagation();
+        if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+        event.preventDefault();
+        model.activate(row);
+      }}
+      tabIndex={-1}
+    >
+      {content}
+    </a>
+  );
+}
+
+function SelectBox<T>({
+  model,
+  row,
+  tabbable,
+}: {
+  model: GridRowModel<T>;
+  row: Row<T>;
+  tabbable: boolean;
+}) {
+  return (
+    <input
+      aria-label={`Select ${model.title} row ${row.id}`}
+      checked={row.getIsSelected()}
+      id={`${model.controlId}-select-${gridControlId(row.id)}`}
+      onChange={() => undefined}
+      onClick={(event) => {
+        event.stopPropagation();
+        model.onSelectRow(row, event.shiftKey);
+      }}
+      tabIndex={tabbable ? 0 : -1}
+      type="checkbox"
+    />
+  );
+}
+
+function RowMenu<T>({
+  model,
+  row,
+  tabbable,
+}: {
+  model: GridRowModel<T>;
+  row: Row<T>;
+  tabbable: boolean;
+}) {
+  const items = model.menuItems(row);
+  if (items.length === 0) return null;
+  return (
+    <span onClick={(event) => event.stopPropagation()}>
+      <Menu
+        items={items}
+        label={`Actions for ${row.id}`}
+        trigger={
+          <IconButton
+            icon={Ellipsis}
+            label={`Actions for ${model.title} row ${row.id}`}
+            size="sm"
+            tabIndex={tabbable ? 0 : -1}
+            tooltip="Actions"
+          />
+        }
+      />
+    </span>
+  );
+}
+
+function RowContextMenu({
+  children,
+  items,
+}: {
+  children: ReactNode;
+  items: MenuItem[];
+}) {
+  if (items.length === 0) return children;
+  return (
+    <ContextMenu.Root>
+      <ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger>
+      <ContextMenu.Portal>
+        <ContextMenu.Content
+          className="menu"
+          collisionPadding={12}
+          data-overlay-part=""
+          loop
+        >
+          {items.map((item, index) => (
+            <Fragment key={item.key ?? item.label}>
+              {item.separatorBefore && index > 0 && (
+                <ContextMenu.Separator className="menuSeparator" />
+              )}
+              <ContextMenu.Item
+                className="menuItem"
+                data-tone={item.tone}
+                disabled={item.disabled || Boolean(item.disabledReason)}
+                onSelect={() => item.onSelect?.()}
+              >
+                <span className="menuItemText">
+                  <span>{item.label}</span>
+                  {item.disabledReason && <small>{item.disabledReason}</small>}
+                </span>
+              </ContextMenu.Item>
+            </Fragment>
+          ))}
+        </ContextMenu.Content>
+      </ContextMenu.Portal>
+    </ContextMenu.Root>
+  );
+}
+
+/** Shows the full text of a cut-off cell, looked up only while it is hovered. */
+export function revealCutText(event: MouseEvent<HTMLElement>): void {
+  const cell = (event.target as HTMLElement).closest<HTMLElement>(
+    "[data-truncate]",
+  );
+  if (!cell) return;
+  if (cell.scrollWidth > cell.clientWidth + 1) {
+    cell.title = (cell.textContent ?? "").trim();
+  } else {
+    cell.removeAttribute("title");
+  }
+}

@@ -17,6 +17,12 @@ test.beforeEach(({}, testInfo) => {
   );
 });
 
+function boardServers(page: Page) {
+  return page
+    .getByRole("region", { exact: true, name: "Fleet" })
+    .getByRole("link");
+}
+
 async function trackedGetPaths(page: Page): Promise<string[]> {
   return page.evaluate(() => {
     const trackedWindow = window as typeof window & {
@@ -45,12 +51,7 @@ test("initial Home hydrates from one request and navigation loads owned data", a
   await page.goto("/");
   await waitForConsoleShell(page);
 
-  await expect(
-    page.getByRole("heading", { name: "Fleet command home", exact: true }),
-  ).toBeVisible();
-  await expect(page.getByLabel("Home fleet posture")).toContainText(
-    "0/3 visible live",
-  );
+  await expect(boardServers(page)).toHaveCount(3);
   await expect
     .poll(() => trackedGetPaths(page))
     .toEqual(["/api/v1/home/snapshot"]);
@@ -73,32 +74,23 @@ test("initial Home hydrates from one request and navigation loads owned data", a
   ).toBe("false");
 
   await clearTrackedRequests(page);
-  await page.locator('button[title="Refresh dashboard telemetry"]').click();
+  await openConsoleSubpage(page, "Jobs", "History");
+  // The list loads what it shows, not what other pages about jobs show.
   await expect
     .poll(() => trackedGetPaths(page))
-    .toEqual(["/api/v1/dashboard/overview"]);
-
-  await clearTrackedRequests(page);
-  await openConsoleSubpage(page, "Jobs", "History");
-  const jobsLoaderPaths = [
-    "/api/v1/jobs",
-    "/api/v1/job-approvals",
-    "/api/v1/job-rollouts",
-    "/api/v1/agent-update-releases",
-    "/api/v1/process-supervisor/inventory",
-    "/api/v1/file-transfers",
-    "/api/v1/file-transfer-sources",
-    "/api/v1/terminal-sessions",
-    "/api/v1/server-jobs",
-    "/api/v1/command-templates",
-  ];
-  await expect
-    .poll(async () =>
-      (await trackedGetPaths(page)).filter((path) =>
-        jobsLoaderPaths.includes(path),
-      ),
-    )
-    .toEqual(["/api/v1/jobs"]);
+    .toEqual(
+      expect.arrayContaining([
+        "/api/v1/jobs",
+        "/api/v1/job-approvals",
+        "/api/v1/job-rollouts",
+      ]),
+    );
+  await page.waitForTimeout(300);
+  const others =
+    /agent-update-releases|command-templates|file-transfer|process-supervisor|server-jobs|terminal-sessions/;
+  expect((await trackedGetPaths(page)).filter((path) => others.test(path))).toEqual(
+    [],
+  );
 
   await clearTrackedRequests(page);
   await openConsoleSubpage(page, "System", "Overview");
@@ -109,7 +101,6 @@ test("initial Home hydrates from one request and navigation loads owned data", a
       ).length,
     )
     .toBe(1);
-  await expect(page.getByText(/rollup series; latest sample/)).toBeVisible();
 });
 
 test("one failed Home source stays local without launching legacy fallbacks", async ({
@@ -122,17 +113,11 @@ test("one failed Home source stays local without launching legacy fallbacks", as
   await page.goto("/");
   await waitForConsoleShell(page);
 
+  // Prices and quotas are missing then; servers and their state are not.
+  await expect(boardServers(page)).toHaveCount(3);
   await expect(
-    page.getByRole("heading", { name: "Fleet command home", exact: true }),
-  ).toBeVisible();
-  await expect(page.getByLabel("Home fleet posture")).toContainText(
-    "0/3 visible live",
-  );
-  await expect(
-    page.getByRole("alert").filter({
-      hasText: "Monitoring cards: home_snapshot_monitoring_cards_unavailable",
-    }),
-  ).toBeVisible();
+    page.getByRole("region", { name: "Needs attention" }),
+  ).toContainText("core-fra-02");
   await expect
     .poll(() => trackedGetPaths(page))
     .toEqual(["/api/v1/home/snapshot"]);

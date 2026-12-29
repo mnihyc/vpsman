@@ -1,11 +1,83 @@
 import { expect, type Locator, type Page } from "@playwright/test";
-import { defaultSubpages, viewLabel, viewSubpages } from "../../src/constants";
+import {
+  pageForRoute,
+  resolveRoute,
+  routeHash,
+  sectionForPage,
+} from "../../src/console/routes";
 import type { ActiveView } from "../../src/types";
 
-const WORKSPACE_ROUTE_READY_TIMEOUT_MS = 60_000;
-const CONSOLE_SHELL_LOAD_ATTEMPTS = 3;
-const CONSOLE_READINESS_SELECTOR =
-  ".shell:visible, #boot-recovery[data-state=error]:visible";
+const PAGE_READY_TIMEOUT_MS = 60_000;
+const SHELL_LOAD_ATTEMPTS = 3;
+const SIGN_IN_HEADING = /^(Sign in|Create )/;
+
+/** Labels pages had before the redesign, for specs that still use them. */
+const FORMER_LABELS: Record<string, string> = {
+  "Access/Gateway sessions": "gateway_sessions",
+  "Access/Operators": "operators",
+  "Access/Overview": "overview",
+  "Access/Privilege vault": "privilege_vault",
+  "Access/VPS identities": "vps_identities",
+  "Audit/Events": "events",
+  "Audit/Job evidence": "job_evidence",
+  "Audit/Retention & export": "retention_export",
+  "Audit/Sessions": "sessions",
+  "Automation/Agent updates": "agent_updates",
+  "Automation/OS updates": "os_updates",
+  "Automation/Rollouts": "rollouts",
+  "Automation/Runbooks": "runbooks",
+  "Automation/Schedules": "schedules",
+  "Backups/Artifacts": "artifacts",
+  "Backups/Migration": "migration",
+  "Backups/Overview": "overview",
+  "Backups/Policies": "policies",
+  "Backups/Requests": "requests",
+  "Backups/Restore": "restore",
+  "Config/Overview": "overview",
+  "Config/Per-VPS": "per_vps",
+  "Config/Rules": "rules",
+  "Config/Sources": "sources",
+  "Config/VPS override patch": "bulk_patch",
+  "Fleet/Alerts": "alerts",
+  "Fleet/Assignments": "group_assignments",
+  "Fleet/Bulk groups": "group_bulk",
+  "Fleet/Groups": "groups",
+  "Fleet/Instance detail": "instance_detail",
+  "Fleet/Instances": "instances",
+  "Fleet/Monitor": "monitor",
+  "Home/Overview": "overview",
+  "Jobs/Approvals": "approvals",
+  "Jobs/Artifacts": "artifacts",
+  "Jobs/Dispatch": "dispatch",
+  "Jobs/History": "history",
+  "Jobs/Scheduled runs": "scheduled_runs",
+  "Network/Evidence": "evidence",
+  "Network/Graph": "graph",
+  "Network/OSPF": "ospf",
+  "Network/Overview": "overview",
+  "Network/Port forwards": "port_forwards",
+  "Network/Tests": "tests",
+  "Network/Tunnel plans": "tunnel_plans",
+  "Observability/Alerts": "alerts",
+  "Observability/Dashboards": "dashboards",
+  "Observability/Event webhooks": "webhooks",
+  "Observability/Fleet metrics": "fleet_metrics",
+  "Observability/Network metrics": "network_metrics",
+  "Observability/Ping targets": "ping_targets",
+  "Observability/Shared views": "shared_views",
+  "Remote Operations/Bulk files": "bulk_files",
+  "Remote Operations/Files": "files",
+  "Remote Operations/Processes": "processes",
+  "Remote Operations/Services": "services",
+  "Remote Operations/Storage": "storage",
+  "Remote Operations/Terminal": "terminal",
+  "Remote Operations/Transfers": "transfers",
+  "System/Capacity": "capacity",
+  "System/Maintenance": "maintenance",
+  "System/Overview": "overview",
+  "System/Preferences": "preferences",
+  "System/Suite config": "suite_config",
+};
 
 export async function activate(locator: Locator) {
   await expect(locator).toBeVisible({ timeout: 10_000 });
@@ -13,37 +85,24 @@ export async function activate(locator: Locator) {
   await locator.evaluate((element) => (element as HTMLElement).click());
 }
 
+/** Waits for the signed-in console, signing in to the mock when asked. */
 export async function waitForConsoleShell(page: Page, timeout = 10_000) {
-  if (page.url() === "about:blank") {
-    await reloadConsole(page);
-  }
+  if (page.url() === "about:blank") await reloadConsole(page);
+  const ready = page
+    .locator(".app:visible, #boot-recovery[data-state=error]:visible")
+    .or(page.getByRole("heading", { name: SIGN_IN_HEADING }))
+    .first();
   let lastError: unknown;
-  let startupRecoveryUsed = false;
-  for (let attempt = 0; attempt < CONSOLE_SHELL_LOAD_ATTEMPTS; attempt += 1) {
+  for (let attempt = 0; attempt < SHELL_LOAD_ATTEMPTS; attempt += 1) {
     try {
-      await expect(consoleReadinessLocator(page)).toBeVisible({ timeout });
-      if (await recoverTransientStartupFailure(page, !startupRecoveryUsed)) {
-        startupRecoveryUsed = true;
-        continue;
-      }
-      if (await isOperatorAccessVisible(page)) {
-        if (await loginMockConsoleSession(page)) {
-          return;
-        }
-        throw new Error(
-          "Console shell is unavailable because the authenticated session was lost",
-        );
-      }
-      if (await page.locator(".shell").isVisible()) {
-        return;
-      }
-      throw new Error("Console readiness state could not be classified");
+      await expect(ready).toBeVisible({ timeout });
+      if (await page.locator(".app").isVisible()) return;
+      if (await retryFailedStartup(page, attempt === 0)) continue;
+      if (await signInToMock(page)) return;
+      throw new Error("The console asks for a sign-in the mock cannot do");
     } catch (error) {
       lastError = error;
-      if (
-        attempt + 1 < CONSOLE_SHELL_LOAD_ATTEMPTS &&
-        (await isBlankConsoleDocument(page))
-      ) {
+      if (attempt + 1 < SHELL_LOAD_ATTEMPTS && (await isBlank(page))) {
         await reloadConsole(page);
         continue;
       }
@@ -53,398 +112,183 @@ export async function waitForConsoleShell(page: Page, timeout = 10_000) {
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 
-function consoleReadinessLocator(page: Page) {
-  return page
-    .locator(CONSOLE_READINESS_SELECTOR)
-    .or(page.getByRole("heading", { exact: true, name: "Sign in" }))
-    .or(
-      page.getByRole("heading", {
-        exact: true,
-        name: "Create first operator",
-      }),
-    )
-    .first();
-}
-
-async function recoverTransientStartupFailure(
-  page: Page,
-  allowRecovery: boolean,
-) {
-  const recovery = page.locator("#boot-recovery[data-state=error]");
-  if (!(await recovery.isVisible().catch(() => false))) {
-    return false;
-  }
-
-  const detail =
-    (await recovery.locator("#boot-error").textContent().catch(() => null))
-      ?.trim() ?? "";
-  const transient =
-    /failed to fetch dynamically imported module/i.test(detail) ||
-    /error loading dynamically imported module/i.test(detail) ||
-    /importing a module script failed/i.test(detail) ||
-    /unable to preload (?:css|module)/i.test(detail) ||
-    /console startup timed out/i.test(detail) ||
-    /^load failed$/i.test(detail);
-  if (!transient || !allowRecovery) {
-    throw new Error(
-      `Console startup failed${detail ? `: ${detail}` : " without technical details"}`,
-    );
-  }
-
-  await recovery.getByRole("link", { name: "Reload console" }).click();
-  await page.waitForLoadState("domcontentloaded").catch(() => undefined);
-  return true;
-}
-
-async function isOperatorAccessVisible(page: Page) {
-  const signInVisible = await page
-    .getByRole("heading", { exact: true, name: "Sign in" })
-    .isVisible()
-    .catch(() => false);
-  if (signInVisible) return true;
-  return page
-    .getByRole("heading", { exact: true, name: "Create first operator" })
-    .isVisible()
-    .catch(() => false);
-}
-
+/**
+ * Opens a page by its internal ids or by the labels it had before the
+ * redesign, and waits until it has rendered. Clicking through the sidebar and
+ * tabs is covered by the navigation spec.
+ */
 export async function openConsoleSubpage(
   page: Page,
   view: string,
   subpage: string,
-  expectedHeaderTitle?: string,
 ) {
-  const destination = releaseNavigationDestination(view, subpage);
-  const viewDisplayLabel = destination.labelView;
-  const viewRoute = destination.view;
-  const subpageId = destination.subpage;
-  const subpageLabel = destination.label;
-  const headerTitle = expectedHeaderTitle ?? subpageLabel;
-  const mobileValue = `${viewRoute}::${subpageId}`;
-
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    if (attempt > 0) await page.waitForTimeout(750);
-    await waitForConsoleShell(page);
-    const headerCrumb = page
-      .locator(".consoleHeader")
-      .getByText(`vpsman / ${viewDisplayLabel} / ${headerTitle}`);
-    const routeReached = async (timeout = 500) =>
-      expect(headerCrumb)
-        .toBeVisible({ timeout })
-        .then(() => true)
-        .catch(() => false);
-    const mobilePageMenu = page.locator(".mobilePageMenu");
-    const mobilePageSelector = page.locator(".mobilePageSelector");
-    if (await mobilePageMenu.isVisible()) {
-      if (!(await mobilePageSelector.isVisible())) {
-        await mobilePageMenu.getByLabel("Open mobile page navigation").click();
-      }
-      await mobilePageSelector.selectOption({ value: mobileValue });
-      await expect(mobilePageSelector).toHaveValue(mobileValue);
-      await expect(headerCrumb).toBeVisible({
-        timeout: 10_000,
-      });
-      const routeState = await waitForWorkspaceRouteReady(page);
-      if (routeState === "ready") {
-        return;
-      }
-      if (routeState === "error") {
-        if (await recoverWorkspaceRouteError(page, attempt)) {
-          continue;
-        }
-        throw new Error(
-          await workspaceRouteErrorMessage(page, viewDisplayLabel, subpageLabel),
-        );
-      }
-      continue;
-    }
-    if (await mobilePageSelector.isVisible()) {
-      await mobilePageSelector.selectOption({ value: mobileValue });
-      await expect(mobilePageSelector).toHaveValue(mobileValue);
-      await expect(headerCrumb).toBeVisible({
-        timeout: 10_000,
-      });
-      const routeState = await waitForWorkspaceRouteReady(page);
-      if (routeState === "ready") {
-        return;
-      }
-      if (routeState === "error") {
-        if (await recoverWorkspaceRouteError(page, attempt)) {
-          continue;
-        }
-        throw new Error(
-          await workspaceRouteErrorMessage(page, viewDisplayLabel, subpageLabel),
-        );
-      }
-      continue;
-    }
-
-    const nav = page.getByRole("navigation", {
-      name: "Primary console navigation",
-    });
-    await expect(nav).toBeVisible({ timeout: 10_000 });
-    await activate(
-      nav.getByRole("button", { name: viewDisplayLabel, exact: true }).first(),
-    );
-    if (
-      subpageId !== defaultSubpages[viewRoute as ActiveView] ||
-      !(await routeReached())
-    ) {
-      const subpageGroup = nav.getByLabel(`${viewDisplayLabel} sections`);
-      const subpageButton = subpageGroup.getByRole("button", {
-        name: subpageLabel,
-        exact: true,
-      });
-      if ((await subpageButton.count()) > 0) {
-        try {
-          await activate(subpageButton);
-        } catch (error) {
-          if (!(await routeReached())) {
-            throw error;
-          }
-        }
-      }
-      await expect(headerCrumb).toBeVisible({
-        timeout: 10_000,
-      });
-    }
-    const routeState = await waitForWorkspaceRouteReady(page);
-    if (routeState === "ready") {
-      return;
-    }
-    if (routeState === "error") {
-      if (await recoverWorkspaceRouteError(page, attempt)) {
-        continue;
-      }
-      throw new Error(
-        await workspaceRouteErrorMessage(page, viewDisplayLabel, subpageLabel),
-      );
-    }
-  }
-  throw new Error(`Workspace route did not become ready: ${viewDisplayLabel} / ${subpageLabel}`);
+  await waitForConsoleShell(page);
+  const route = resolveRoute(
+    view as ActiveView,
+    FORMER_LABELS[`${view}/${subpage}`] ?? subpage,
+  );
+  await page.evaluate((hash) => {
+    window.location.hash = hash;
+  }, routeHash(route));
+  const target = pageForRoute(route);
+  const heading = sectionForPage(target).label;
+  await expect(
+    page.getByRole("heading", { level: 1, name: heading }),
+  ).toBeVisible({ timeout: 10_000 });
+  await waitForPageReady(page);
 }
 
-export async function activateSystemMaintenanceSubpanel(
-  page: Page,
-  label: "Artifact cleanup" | "Maintenance jobs" | "Stale selectors",
-) {
-  const navigation = page.getByRole("navigation", {
-    name: "System maintenance subpanels",
-  });
-  const button = navigation.getByRole("button", { name: label, exact: true });
-  await activate(button);
-  await expect(button).toHaveClass(/\bactive\b/);
+/** The page module has loaded and its first data is on screen. */
+export async function waitForPageReady(page: Page) {
+  await expect(
+    page.getByRole("status", { name: "Loading the page" }),
+  ).toHaveCount(0, { timeout: PAGE_READY_TIMEOUT_MS });
+  const failure = page.locator(".pageError");
+  if (await failure.isVisible()) {
+    throw new Error(`Page failed to render: ${await failure.innerText()}`);
+  }
 }
 
-async function recoverWorkspaceRouteError(page: Page, attempt: number) {
-  if (attempt >= 2) {
-    return false;
-  }
-  const reloadButton = page
-    .locator(".workspaceRouteError")
-    .getByRole("button", { name: "Reload console" })
-    .first();
-  if (await reloadButton.isVisible().catch(() => false)) {
-    await reloadButton.click();
-  } else {
-    await reloadConsole(page);
-  }
-  await page.waitForLoadState("domcontentloaded").catch(() => undefined);
-  return true;
+/**
+ * Closes the sheet of an object through its button. Esc right after a question
+ * was answered may still reach that question while it fades out.
+ */
+export async function closeSheet(page: Page, name: string | RegExp) {
+  const sheet = page.getByRole("dialog", { name });
+  await sheet.getByRole("button", { exact: true, name: "Close" }).click();
+  await expect(sheet).toBeHidden();
 }
 
 export async function unlockPrivilegeFromTop(page: Page) {
   await waitForConsoleShell(page);
-  const topbar = page.locator(".topbar");
-  const verified = topbar.getByLabel("Privilege verified for this browser");
-  if ((await verified.count()) === 0) {
-    await activate(
-      topbar.getByRole("button", { name: "Open privilege unlock" }),
-    );
-    const dialog = page.getByRole("dialog", { name: "Unlock privilege" });
-    await expect(dialog).toBeVisible();
-    await dialog.getByLabel(/super password/i).fill("local-super-password");
-    await dialog
-      .getByLabel(/(privilege salt|verifier salt hex)/i)
-      .fill("00112233445566778899aabbccddeeff");
-    await activate(
-      dialog
-        .getByLabel("Unlock with privilege material")
-        .getByRole("button", { name: /Unlock( privilege)?/ }),
-    );
-    await expect(dialog).toBeHidden();
-  }
+  if (await isUnlocked(page)) return;
+  await withSidebar(page, (sidebar) =>
+    activate(sidebar.getByRole("button", { name: /^Locked/ })),
+  );
+  await fillUnlockDialog(page);
   await expectPrivilegeVerifiedForViewport(page);
-  await expect(
-    topbar.getByRole("button", { name: "Lock privilege" }),
-  ).toHaveCount(0);
+}
+
+/** Completes the unlock dialog, wherever it was opened from. */
+export async function fillUnlockDialog(page: Page) {
+  const dialog = page.getByRole("dialog", { name: /unlock/i });
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel(/super password/i).fill("local-super-password");
+  await dialog.getByLabel(/salt/i).fill("00112233445566778899aabbccddeeff");
+  await activate(dialog.getByRole("button", { exact: true, name: "Unlock" }));
+  await expect(dialog).toBeHidden();
 }
 
 export async function expectPrivilegeVerifiedForViewport(page: Page) {
-  const verified = page
-    .locator(".topbar")
-    .getByLabel("Privilege verified for this browser");
-  await expect(verified).toHaveCount(1);
-  if ((page.viewportSize()?.width ?? Number.POSITIVE_INFINITY) <= 1080) {
-    await expect(verified).toBeHidden();
-    return;
-  }
-  await expect(verified).toBeVisible();
+  await withSidebar(page, (sidebar) =>
+    expect(sidebar.getByRole("button", { name: /^Unlocked/ })).toBeVisible(),
+  );
 }
 
 export async function lockPrivilegeFromVault(page: Page) {
-  const returnUrl = page.url();
-  await openConsoleSubpage(page, "Access", "Privilege vault");
-  const vault = page.locator(".controlPanel").filter({
-    has: page.getByRole("heading", { level: 2, name: "Privilege vault" }),
-  });
-  await activate(vault.getByRole("button", { name: "Lock now" }));
-  const prompt = page.getByLabel("Confirm privilege lock");
-  await expect(prompt).toBeVisible();
-  await activate(
-    prompt.getByRole("button", { name: "Lock privilege", exact: true }),
+  await withSidebar(page, (sidebar) =>
+    activate(sidebar.getByRole("button", { name: /^Unlocked/ })),
   );
-  await expect(
-    page.locator(".topbar").getByRole("button", {
-      name: "Open privilege unlock",
-    }),
-  ).toBeVisible();
-  await expect(page.getByLabel("Privilege vault state")).toContainText(
-    "Locked",
+  const prompt = page.getByRole("dialog", { name: "Lock sensitive actions?" });
+  await activate(prompt.getByRole("button", { exact: true, name: "Lock" }));
+  await expect(prompt).toBeHidden();
+  await withSidebar(page, (sidebar) =>
+    expect(sidebar.getByRole("button", { name: /^Locked/ })).toBeVisible(),
   );
-  for (
-    let attempt = 0;
-    page.url() !== returnUrl && attempt < 3;
-    attempt += 1
-  ) {
-    await page.goBack();
-    await waitForConsoleShell(page);
-  }
-  await expect(page).toHaveURL(returnUrl);
 }
 
-async function loginMockConsoleSession(page: Page) {
-  const mockInstalled = await page
-    .evaluate(() => Boolean((window as typeof window & { __vpsmanTestRequests?: unknown }).__vpsmanTestRequests))
+async function isUnlocked(page: Page) {
+  return withSidebar(page, (sidebar) =>
+    sidebar.getByRole("button", { name: /^Unlocked/ }).isVisible(),
+  );
+}
+
+/** On a phone the sidebar is behind "More"; open it for the check. */
+async function withSidebar<T>(
+  page: Page,
+  use: (sidebar: Locator) => Promise<T>,
+): Promise<T> {
+  const docked = page.locator(".app > .sidebar");
+  if (await docked.isVisible()) return use(docked);
+  await page
+    .getByRole("navigation", { name: "Shortcuts" })
+    .getByRole("button", { name: "More" })
+    .click();
+  const menu = page.locator(".mobileMenu");
+  await expect(menu).toBeVisible();
+  const result = await use(menu.locator(".sidebar"));
+  // Choosing something closes the menu by itself; only looking does not.
+  const chose = await expect(menu)
+    .toBeHidden({ timeout: 400 })
+    .then(() => true)
     .catch(() => false);
-  if (!mockInstalled) {
-    return false;
+  if (!chose) {
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
   }
-  await page.getByLabel("Username").fill("console-admin");
-  await page.getByLabel("Password").fill("local-super-password");
-  await activate(page.getByRole("button", { name: "Sign in" }));
-  await expect(page.locator(".shell")).toBeVisible({ timeout: 10_000 });
+  return result;
+}
+
+async function retryFailedStartup(page: Page, allowed: boolean) {
+  const recovery = page.locator("#boot-recovery[data-state=error]");
+  if (!(await recovery.isVisible().catch(() => false))) return false;
+  const detail =
+    (await recovery.locator("#boot-error").textContent())?.trim() ?? "";
+  const transient =
+    /dynamically imported module|importing a module script|unable to preload|startup timed out|^load failed$/i.test(
+      detail,
+    );
+  if (!transient || !allowed) {
+    throw new Error(`The console did not start: ${detail || "no details"}`);
+  }
+  await recovery.getByRole("link", { name: "Reload" }).click();
+  await page.waitForLoadState("domcontentloaded").catch(() => undefined);
   return true;
 }
 
-async function isBlankConsoleDocument(page: Page) {
-  return page
-    .evaluate(() => {
-      const hasConsoleSurface = Boolean(
-        document.querySelector(".shell, .authOnlyShell"),
-      );
-      return !hasConsoleSurface && document.body.innerText.trim().length === 0;
-    })
+async function signInToMock(page: Page) {
+  const mocked = await page
+    .evaluate(() =>
+      Boolean(
+        (window as typeof window & { __vpsmanTestRequests?: unknown })
+          .__vpsmanTestRequests,
+      ),
+    )
     .catch(() => false);
+  if (!mocked) return false;
+  await page.getByLabel("Username").fill("console-admin");
+  await page.getByLabel("Password").fill("local-super-password");
+  await activate(page.getByRole("button", { name: "Sign in" }));
+  await expect(page.locator(".app")).toBeVisible({ timeout: 10_000 });
+  return true;
 }
 
-function releaseNavigationDestination(view: string, subpage: string) {
-  const subpages = viewSubpages[view as ActiveView] ?? [];
-  const match =
-    subpages.find((item) => item.id === subpage) ??
-    subpages.find((item) => item.label === subpage);
-  return {
-    label: match?.label ?? subpage,
-    labelView: viewLabel(view as ActiveView),
-    subpage: match?.id ?? subpage,
-    view,
-  };
+async function isBlank(page: Page) {
+  return page
+    .evaluate(
+      () =>
+        !document.querySelector(".app, h1") &&
+        document.body.innerText.trim().length === 0,
+    )
+    .catch(() => false);
 }
 
 async function reloadConsole(page: Page) {
   let lastError: unknown;
-  if (page.url() === "about:blank") {
-    for (let attempt = 0; attempt < 4; attempt += 1) {
-      try {
-        await page.goto("/", { waitUntil: "domcontentloaded" });
-        return;
-      } catch (error) {
-        lastError = error;
-        if (!isTransientNavigationError(error)) {
-          break;
-        }
-        await page.waitForTimeout(500 * (attempt + 1));
-      }
-    }
-    throw lastError instanceof Error ? lastError : new Error(String(lastError));
-  }
   for (let attempt = 0; attempt < 4; attempt += 1) {
     try {
-      await page.reload({ waitUntil: "domcontentloaded" });
+      if (page.url() === "about:blank") {
+        await page.goto("/", { waitUntil: "domcontentloaded" });
+      } else {
+        await page.reload({ waitUntil: "domcontentloaded" });
+      }
       return;
     } catch (error) {
       lastError = error;
-      if (!isTransientNavigationError(error)) {
-        break;
-      }
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/ERR_NETWORK_CHANGED|ERR_ABORTED/.test(message)) break;
       await page.waitForTimeout(500 * (attempt + 1));
     }
   }
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
-}
-
-function isTransientNavigationError(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error);
-  return (
-    message.includes("net::ERR_NETWORK_CHANGED") ||
-    message.includes("net::ERR_ABORTED")
-  );
-}
-
-async function waitForWorkspaceRouteReady(
-  page: Page,
-  timeout = WORKSPACE_ROUTE_READY_TIMEOUT_MS,
-): Promise<"error" | "loading" | "ready"> {
-  const deadline = Date.now() + timeout;
-  while (Date.now() < deadline) {
-    const routeError = page.locator(".workspaceRouteError");
-    if (
-      (await routeError.count()) > 0 &&
-      (await routeError.first().isVisible())
-    ) {
-      return "error";
-    }
-    const loading = page.locator(".emptyState.compactEmpty", {
-      hasText: /Loading .* workspace/i,
-    });
-    if ((await loading.count()) === 0 || !(await loading.first().isVisible())) {
-      await page.waitForTimeout(500);
-      if (
-        (await routeError.count()) > 0 &&
-        (await routeError.first().isVisible())
-      ) {
-        return "error";
-      }
-      if ((await loading.count()) > 0 && (await loading.first().isVisible())) {
-        continue;
-      }
-      return "ready";
-    }
-    await page.waitForTimeout(250);
-  }
-  return "loading";
-}
-
-async function workspaceRouteErrorMessage(
-  page: Page,
-  viewLabel: string,
-  subpageLabel: string,
-) {
-  const routeErrorText =
-    (await page
-      .locator(".workspaceRouteError")
-      .first()
-      .innerText()
-      .catch(() => "")) || "Workspace route recovery panel is visible";
-  return `Workspace route failed to render: ${viewLabel} / ${subpageLabel}\n${routeErrorText}`;
 }

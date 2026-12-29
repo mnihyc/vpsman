@@ -1,474 +1,764 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { expect, test, type Page } from "@playwright/test";
+import type { JobOperation } from "../src/types";
 import { installConsoleApiMock } from "./support/consoleLayoutFixtures";
-import { openConsoleSubpage, unlockPrivilegeFromTop } from "./support/consoleNavigation";
+import {
+  fillUnlockDialog,
+  waitForConsoleShell,
+  waitForPageReady,
+} from "./support/consoleNavigation";
+import { pageProblems } from "./support/pageChecks";
+import {
+  installRemoteServers,
+  type RemoteServers,
+} from "./support/remoteServerMock";
 
-test.beforeEach(async ({ page }) => {
-  await installConsoleApiMock(page);
-});
+const SERVER = "agent-sfo-01";
 
-async function activate(locator: Locator) {
-  await expect(locator).toBeVisible();
-  await expect(locator).toBeEnabled();
-  await locator.evaluate((element) => (element as HTMLElement).click());
+type Operation<Type extends JobOperation["type"]> = Extract<
+  JobOperation,
+  { type: Type }
+>;
+
+const sha256 = (data: Buffer | string) =>
+  createHash("sha256").update(data).digest("hex");
+
+/** Opens a folder of the first server, unlocked, as after a click on a link. */
+async function openFiles(page: Page, search = "") {
+  await installConsoleApiMock(page, { storedAuthSession: true });
+  const servers = await installRemoteServers(page);
+  await page.goto(`/${search}#/remote/files/${SERVER}`);
+  await waitForConsoleShell(page);
+  await waitForPageReady(page);
+  await page
+    .locator(".pageBody")
+    .getByRole("button", { exact: true, name: "Unlock" })
+    .click();
+  await fillUnlockDialog(page);
+  return { server: servers.server(SERVER), servers };
 }
 
-async function expectFocusedCommandPopover(page: Page) {
-  const popover = page.locator(".fileCommandPopover");
-  await expect(popover).toBeFocused();
-  await expect
-    .poll(async () =>
-      popover.evaluate((element) => {
-        const rect = element.getBoundingClientRect();
-        const topbar = document.querySelector<HTMLElement>(".topbar");
-        const visibleTop = topbar?.getBoundingClientRect().bottom ?? 0;
-        return rect.top >= visibleTop - 1 && rect.bottom <= window.innerHeight + 1;
-      }),
-    )
-    .toBe(true);
+/** Rows are known by their whole path, so this cannot match a longer name. */
+const row = (page: Page, name: string) =>
+  page.locator(`[data-row-id$="/${name}"]`);
+const editor = (page: Page) => page.getByRole("textbox", { name: /^Text of/ });
+/** The editor itself is loaded with the first file. */
+const EDITOR_LOADS = { timeout: 20_000 };
+const dialog = (page: Page, name: string | RegExp) =>
+  page.getByRole("dialog", { name });
+
+function sent<Type extends JobOperation["type"]>(
+  servers: RemoteServers,
+  type: Type,
+): Operation<Type>[] {
+  return servers.sent(type) as Operation<Type>[];
 }
 
-async function expectWorkspaceFeedbackVisible(page: Page, message: string) {
-  const feedback = page.locator(".fileBrowserWorkspace > .fileBrowserActionFeedback");
-  await expect(feedback).toContainText(message);
-  await expect
-    .poll(async () =>
-      feedback.evaluate((element) => {
-        const rect = element.getBoundingClientRect();
-        const topbar = document.querySelector<HTMLElement>(".topbar");
-        const visibleTop = topbar?.getBoundingClientRect().bottom ?? 0;
-        return rect.top >= visibleTop - 1 && rect.bottom <= window.innerHeight + 1;
-      }),
-    )
-    .toBe(true);
+async function choose(page: Page, name: string, action: string) {
+  await row(page, name).hover();
+  await row(page, name)
+    .getByRole("button", { name: /^Actions for/ })
+    .click();
+  await page.getByRole("menuitem", { exact: true, name: action }).click();
 }
 
-async function unlockPrivilege(page: Page, subpage: string) {
-  await unlockPrivilegeFromTop(page);
-  await openConsoleSubpage(page, "Remote Operations", subpage);
+async function typeAtTheStart(page: Page, text: string) {
+  await editor(page).click();
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.type(text);
 }
 
-async function openAppConfig(page: Page) {
-  const appConfig = page.getByRole("button", { name: /app\.conf/ });
-  if (!(await appConfig.isVisible().catch(() => false))) {
-    await page.getByRole("button", { name: /etc dir/ }).dblclick();
-    await expect(appConfig).toBeVisible();
-  }
-  await appConfig.dblclick();
+async function expectNoProblems(page: Page) {
+  expect(await pageProblems(page)).toEqual([]);
 }
 
-test("browses a VPS filesystem and saves a highlighted text file", async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name.includes("mobile"), "file browser is a dense desktop operations panel");
+test.describe("files of one server", () => {
+  test.beforeEach(({ isMobile }) => {
+    test.skip(isMobile, "requests and guards do not depend on width");
+  });
 
-  await page.goto("/");
-  await page.evaluate(() => localStorage.removeItem("vpsman.fileBrowser.state"));
-  await openConsoleSubpage(page, "Remote Operations", "Files");
-  await expect(page.getByRole("heading", { name: "File browser", exact: true })).toBeVisible();
-  await expect(page.getByText("Unlock to browse this VPS.")).toBeVisible();
-  await expect(page.locator(".codeMirrorShell")).toHaveCount(0);
-  await unlockPrivilege(page, "Files");
-  await expect(page.getByText("Refresh the selected directory.")).toBeVisible();
-  const targetPicker = page.getByRole("combobox", { name: "File browser target VPS" });
-  await expect(targetPicker).toHaveValue("edge-sfo-01 (fo01)");
-  await targetPicker.fill("sfo");
-  await expect(page.getByRole("option", { name: /edge-sfo-01.*agent-sfo-01/ })).toBeVisible();
-  await page.getByRole("option", { name: /edge-sfo-01.*agent-sfo-01/ }).click();
-  await expect(targetPicker).toHaveValue("edge-sfo-01 (fo01)");
-  await targetPicker.fill("not-a-real-vps");
-  await targetPicker.blur();
-  await expect(targetPicker).toHaveValue("edge-sfo-01 (fo01)");
+  test("asks for the unlock first, then reads folders as signed jobs for this server only", async ({
+    page,
+  }) => {
+    const { servers } = await openFiles(page, "?path=/srv/app");
+    await expect(row(page, "app.py")).toBeVisible();
+    // Hidden files stay out until they are asked for.
+    await expect(row(page, ".env")).toHaveCount(0);
+    expect(servers.requests).toHaveLength(1);
+    expect(servers.requests[0]).toMatchObject({
+      command: "file_list_dir",
+      confirmed: true,
+      destructive: false,
+      force_unprivileged: false,
+      operation: {
+        limit: 75,
+        offset: 0,
+        path: "/srv/app",
+        show_hidden: false,
+        type: "file_list_dir",
+      },
+      privileged: true,
+      selector_expression: "id:agent-sfo-01",
+      target_client_ids: [SERVER],
+    });
+    expect(servers.requests[0].privilege_assertion).toBeTruthy();
 
-  await activate(page.getByRole("button", { name: "Refresh", exact: true }));
-  await expect(page.getByRole("button", { name: /etc dir/ })).toBeVisible();
-  const etcRow = page.getByRole("button", { name: /etc dir/ });
-  const listRequestsBeforeExpand = await page.evaluate(() =>
-    (window as any).__vpsmanTestRequests.fileBrowserJobs.filter(
-      (request: any) => request.operation?.type === "file_list_dir",
-    ).length,
-  );
-  await etcRow.locator(".fileTreeExpander").click();
-  await expect(page.getByRole("button", { name: /app\.conf/ })).toBeVisible();
-  await expect
-    .poll(() =>
-      page.evaluate(() =>
-        (window as any).__vpsmanTestRequests.fileBrowserJobs.filter(
-          (request: any) => request.operation?.type === "file_list_dir",
-        ).length,
+    await page.getByRole("switch", { name: "Hidden files" }).click();
+    await expect(row(page, ".env")).toBeVisible();
+    expect(sent(servers, "file_list_dir").at(-1)).toMatchObject({
+      show_hidden: true,
+    });
+
+    // The way up and the tree lead to other folders, Back returns.
+    await page.getByRole("button", { name: "Up one folder" }).click();
+    await expect(row(page, "current")).toContainText("to app");
+    // Only the way to this folder is known until somebody asks for the rest.
+    await expect(page.getByRole("treeitem", { name: "etc" })).toHaveCount(0);
+    await page
+      .getByRole("treeitem", { exact: true, name: "Show all folders in /" })
+      .click();
+    await page.getByRole("treeitem", { name: "etc" }).click();
+    await expect(row(page, "nginx")).toBeVisible();
+    await page.goBack();
+    await expect(row(page, "current")).toBeVisible();
+    await expect(page).toHaveURL(/path=%2Fsrv(&|#)/);
+    // The console goes on where it was when the tool is opened again.
+    await page.goto(`/#/remote/files/${SERVER}`);
+    await page.reload();
+    await waitForPageReady(page);
+    await expect(
+      page.getByRole("button", { exact: true, name: "srv" }),
+    ).toBeVisible();
+  });
+
+  test("saves exactly what was edited over exactly the version that was opened", async ({
+    page,
+  }) => {
+    const { server, servers } = await openFiles(page, "?path=/srv/app");
+    const windows = "[service]\r\nname=app\r\n";
+    await expect(row(page, "app.py")).toBeVisible();
+    server.file("/srv/app/windows.ini", windows, { mode: 0o640 });
+    await page.getByRole("button", { exact: true, name: "Refresh" }).click();
+    await row(page, "windows.ini").click();
+    await expect(editor(page)).toContainText("name=app", EDITOR_LOADS);
+    await expect(page).toHaveURL(/file=%2Fsrv%2Fapp%2Fwindows.ini/);
+    const save = page.getByRole("button", { exact: true, name: "Save" });
+    await expect(save).toHaveAttribute("aria-disabled", "true");
+
+    await typeAtTheStart(page, "# note\n");
+    await page.keyboard.press("Control+s");
+    const review = dialog(page, "Save changes to windows.ini?");
+    await expect(review).toContainText("1 line added.");
+    await expect(review).toContainText("Added: # note");
+    expect(sent(servers, "file_write_text")).toEqual([]);
+    // Enter saves.
+    await page.keyboard.press("Enter");
+    await expect(page.getByText("Saved windows.ini")).toBeVisible();
+    await expect(review).toBeHidden();
+
+    const edited = `# note\r\n${windows}`;
+    expect(server.text("/srv/app/windows.ini")).toBe(edited);
+    expect(sent(servers, "file_write_text")).toEqual([
+      {
+        content_base64: Buffer.from(edited).toString("base64"),
+        expected_sha256_hex: sha256(windows),
+        mode: 0o640,
+        path: "/srv/app/windows.ini",
+        policy: "fail",
+        sha256_hex: sha256(edited),
+        size_bytes: edited.length,
+        type: "file_write_text",
+      },
+    ]);
+    expect(servers.requests.at(-1)).toMatchObject({
+      confirmed: true,
+      destructive: true,
+      privileged: true,
+    });
+    await expect(save).toHaveAttribute("aria-disabled", "true");
+  });
+
+  test("never overwrites what somebody else has changed without showing it", async ({
+    page,
+  }) => {
+    const { server, servers } = await openFiles(page, "?path=/srv/app");
+    const path = "/srv/app/config.yaml";
+    await row(page, "config.yaml").click();
+    await expect(editor(page)).toContainText("workers: 4", EDITOR_LOADS);
+    await typeAtTheStart(page, "# mine\n");
+    server.file(path, "workers: 8\n");
+    await page.getByRole("button", { exact: true, name: "Save" }).click();
+    await page.getByRole("button", { name: "Save changes" }).click();
+
+    const conflict = dialog(page, "config.yaml was changed on the server");
+    await expect(conflict).toContainText("Removed: workers: 8");
+    await expect(conflict).toContainText("Added: # mine");
+    expect(server.text(path)).toBe("workers: 8\n");
+    await conflict.getByRole("button", { name: "Keep editing mine" }).click();
+    await expect(editor(page)).toContainText("# mine");
+
+    // The next save names the version that was just shown, and only that one.
+    server.file(path, "workers: 16\n");
+    await editor(page).click();
+    await page.keyboard.press("Control+s");
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(conflict).toContainText("Removed: workers: 16");
+    await conflict.getByRole("button", { name: "Replace with mine" }).click();
+    await expect(page.getByText("Saved config.yaml")).toBeVisible();
+    expect(
+      sent(servers, "file_write_text").map(
+        (operation) => operation.expected_sha256_hex,
       ),
-    )
-    .toBe(listRequestsBeforeExpand + 1);
-  await etcRow.locator(".fileTreeExpander").click();
-  await expect(page.getByRole("button", { name: /app\.conf/ })).toBeHidden();
-  await etcRow.locator(".fileTreeExpander").click();
-  await expect(page.getByRole("button", { name: /app\.conf/ })).toBeVisible();
-  expect(
-    await page.evaluate(() =>
-      (window as any).__vpsmanTestRequests.fileBrowserJobs.filter(
-        (request: any) => request.operation?.type === "file_list_dir",
-      ).length,
-    ),
-  ).toBe(listRequestsBeforeExpand + 1);
-  await openAppConfig(page);
-  await expect(page.locator(".codeMirrorShell")).toContainText("listen=443");
-  const editorPane = page.locator(".fileEditorPane");
-  await expect(editorPane).toBeFocused();
-  await expect(editorPane.locator("strong", { hasText: "/etc/app.conf" })).toHaveAttribute(
-    "title",
-    "/etc/app.conf",
-  );
-  await expect(page.getByRole("button", { name: "Review save", exact: true })).toHaveAttribute(
-    "title",
-    "Review file changes before saving.",
-  );
-  await expect
-    .poll(async () =>
-      editorPane.evaluate((element) => {
-        const topbar = document.querySelector<HTMLElement>(".topbar");
-        return element.getBoundingClientRect().top - (topbar?.getBoundingClientRect().bottom ?? 0);
-      }),
-    )
-    .toBeGreaterThanOrEqual(-1);
+    ).toEqual([
+      sha256("listen: 0.0.0.0:3000\nworkers: 4\n"),
+      sha256("workers: 8\n"),
+      sha256("workers: 16\n"),
+    ]);
+    expect(server.text(path)).toMatch(/^# mine\n/);
 
-  const editor = page.locator(".cm-content").first();
-  await editor.click();
-  await page.keyboard.press(process.platform === "darwin" ? "Meta+A" : "Control+A");
-  await page.keyboard.type("listen=8443\n");
-  await activate(page.getByRole("button", { name: "Review save", exact: true }));
-  const savePrompt = page.locator(".confirmationPrompt").last();
-  await expect(savePrompt.getByRole("button", { name: "Save file", exact: true })).toBeVisible();
-  await expect(savePrompt).toContainText("Diff");
-  await expect(savePrompt.locator(".fileDiffPreview")).toContainText("+ listen=8443");
-  await activate(
-    savePrompt.getByRole("button", { name: "Save file", exact: true }),
-  );
-
-  await expect(page.getByText("Save /etc/app.conf completed", { exact: true })).toBeVisible();
-  await expectWorkspaceFeedbackVisible(page, "Save /etc/app.conf completed");
-  await activate(
-    page
-      .getByLabel("Selected file actions")
-      .getByRole("button", { name: "Upload here" }),
-  );
-  await expectFocusedCommandPopover(page);
-  await expect(page.getByRole("button", { name: "Close upload form" })).toHaveAttribute(
-    "title",
-    "Close upload form",
-  );
-  await page.getByLabel("Single file upload").setInputFiles({
-    name: "upload.conf",
-    mimeType: "text/plain",
-    buffer: Buffer.from("listen=9443\n"),
+    await typeAtTheStart(page, "# again\n");
+    server.file(path, "theirs: true\n");
+    await page.keyboard.press("Control+s");
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await conflict
+      .getByRole("button", { name: "Use the server's version" })
+      .click();
+    await expect(editor(page)).toHaveText(/^theirs: true/);
+    expect(server.text(path)).toBe("theirs: true\n");
   });
-  await activate(page.getByRole("button", { name: "Review upload", exact: true }));
-  const uploadPrompt = page.locator(".confirmationPrompt").last();
-  await expect(uploadPrompt).toContainText("Target VPS");
-  await expect(uploadPrompt).toContainText("edge-sfo-01 (fo01)");
-  await expect(uploadPrompt).toContainText("Existing file");
-  await expect(uploadPrompt).toContainText("Skip upload if the file already exists");
-  await activate(uploadPrompt.getByRole("button", { name: "Upload file", exact: true }));
 
-  await activate(page.getByTitle("Create file or folder"));
-  await expectFocusedCommandPopover(page);
-  await expect(page.getByRole("button", { name: "Close create form" })).toHaveAttribute(
-    "title",
-    "Close create form",
-  );
-  await page.locator(".fileCommandPopover").getByLabel("Name").fill("new.conf");
-  await expect(page.locator(".fileCommandPopover").getByLabel("Type")).toHaveValue("file");
-  await expect(page.locator(".fileCommandPopover").getByRole("button", { name: "Review file write" })).toBeVisible();
-  await page.getByLabel("New file text content").fill("listen=9443\n");
-  await activate(page.locator(".fileCommandPopover").getByRole("button", { name: "Review file write" }));
-  const writePrompt = page.locator(".confirmationPrompt");
-  await expect(writePrompt.getByText("Write text", { exact: true })).toBeVisible();
-  await expect(writePrompt).toContainText("Target VPS");
-  await expect(writePrompt).toContainText("edge-sfo-01 (fo01)");
-  await expect(writePrompt).toContainText("/etc/new.conf");
-  await expect(writePrompt).toContainText("Policy");
-  await activate(
-    page
-      .locator(".confirmationPrompt")
-      .getByRole("button", { name: "Write file", exact: true }),
-  );
+  test("reads large folders in pages, and larger texts complete", async ({
+    page,
+  }) => {
+    const { server, servers } = await openFiles(page, "?path=/var/log/journal");
+    // Four jobs: the first page alone, then the others side by side.
+    await expect(page.getByText("Showing 300 of 420")).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.getByRole("button", { name: "Load more" }).click();
+    await expect(page.getByText("1–100 of 420")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Load more" })).toHaveCount(0);
+    const pages = sent(servers, "file_list_dir");
+    expect(Math.max(...pages.map((page) => page.limit))).toBeLessThanOrEqual(75);
+    expect(pages.reduce((sum, page) => sum + page.limit, 0)).toBe(420);
 
-  await activate(page.getByTitle("Create file or folder"));
-  await page.locator(".fileCommandPopover").getByLabel("Name").fill("conf.d");
-  await page.locator(".fileCommandPopover").getByLabel("Type").selectOption("directory");
-  await expect(page.locator(".fileCommandPopover").getByLabel("Mode")).toHaveValue("0755");
-  await expect(page.getByLabel("New file text content")).toHaveCount(0);
-  await page.locator(".fileCommandPopover").getByLabel("Create parents").check();
-  await activate(page.locator(".fileCommandPopover").getByRole("button", { name: "Review folder create" }));
-  await expect(
-    page.locator(".confirmationPrompt strong").filter({ hasText: /^Create folder$/ }),
-  ).toBeVisible();
-  const folderPrompt = page.locator(".confirmationPrompt");
-  await expect(folderPrompt).toContainText("Target VPS");
-  await expect(folderPrompt).toContainText("edge-sfo-01 (fo01)");
-  await expect(folderPrompt).toContainText("/etc/conf.d");
-  await expect(folderPrompt).toContainText("Recursive");
-  await expect(folderPrompt).toContainText("Include child paths");
-  await activate(
-    page
-      .locator(".confirmationPrompt")
-      .getByRole("button", { name: "Create folder", exact: true }),
-  );
-
-  const requests = await page.evaluate(() => (window as any).__vpsmanTestRequests.fileBrowserJobs);
-  expect(requests.some((request: any) => request.operation?.type === "file_list_dir")).toBe(true);
-  const list = requests.find((request: any) => request.operation?.type === "file_list_dir");
-  expect(list.selector_expression).toBe("id:agent-sfo-01");
-  const listJob = await page.evaluate(() => {
-    const requests = (window as any).__vpsmanTestRequests.jobs;
-    return requests.find((request: any) => request.operation?.type === "file_list_dir");
-  });
-  expect(listJob.target_client_ids).toEqual(["agent-sfo-01"]);
-  const save = requests.find((request: any) => request.operation?.type === "file_write_text");
-  expect(save.operation.path).toBe("/etc/app.conf");
-  expect(save.operation.expected_sha256_hex).toMatch(/^[a-f0-9]{64}$/);
-  const upload = requests.find((request: any) => request.operation?.type === "file_push");
-  expect(upload.operation.path).toBe("/etc/upload.conf");
-  expect(upload.operation.existing_policy).toBe("skip");
-  const createdFile = requests.find((request: any) => request.operation?.type === "file_write_text" && request.operation?.path === "/etc/new.conf");
-  expect(createdFile.operation.create).toBe(true);
-  expect(createdFile.operation.size_bytes).toBe(12);
-  const createdFolder = requests.find((request: any) => request.operation?.type === "file_mkdir" && request.operation?.path === "/etc/conf.d");
-  expect(createdFolder.operation.mode).toBe(0o755);
-  expect(createdFolder.operation.recursive).toBe(true);
-});
-
-test("single-file operation confirmation closes on operation edits", async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name.includes("mobile"), "file browser is a dense desktop operations panel");
-
-  await page.goto("/");
-  await page.evaluate(() => localStorage.removeItem("vpsman.fileBrowser.state"));
-  await openConsoleSubpage(page, "Remote Operations", "Files");
-  await unlockPrivilege(page, "Files");
-  await activate(page.getByRole("button", { name: "Refresh", exact: true }));
-  await expect(page.getByRole("button", { name: /etc dir/ })).toBeVisible();
-
-  await activate(page.getByTitle("Create file or folder"));
-  const popover = page.locator(".fileCommandPopover");
-  await popover.getByLabel("Name").fill("stale-a.conf");
-  await activate(popover.getByRole("button", { name: "Review file write" }));
-  await expect(page.locator(".confirmationPrompt").getByText("Write text", { exact: true })).toBeVisible();
-
-  await popover.getByLabel("Name").fill("stale-b.conf");
-  await expect(page.locator(".confirmationPrompt").getByText("Write text", { exact: true })).toBeHidden();
-  await activate(popover.getByRole("button", { name: "Review file write" }));
-  await expect(page.locator(".confirmationPrompt").getByText("Write text", { exact: true })).toBeVisible();
-  await activate(
-    page
-      .locator(".confirmationPrompt")
-      .getByRole("button", { name: "Write file", exact: true }),
-  );
-
-  const createdFile = await page.evaluate(() => {
-    const requests = (window as any).__vpsmanTestRequests.fileBrowserJobs;
-    return requests.find(
-      (request: any) =>
-        request.operation?.type === "file_write_text" &&
-        request.operation?.path === "/stale-b.conf",
+    // 139 KB arrive as parts of 64 KiB, which the list of outputs cuts.
+    await page.goto(`/?path=/srv/app#/remote/files/${SERVER}`);
+    await row(page, "access.log").click();
+    await expect(editor(page)).toContainText("/page/0 ", EDITOR_LOADS);
+    // Only the lines in sight are in the page. While the editor still measures
+    // them, the first jump may stop a little short.
+    await expect(async () => {
+      await page.keyboard.press("Control+End");
+      await expect(editor(page)).toContainText("/page/2399 ", { timeout: 1_000 });
+    }).toPass();
+    expect(sent(servers, "file_read_text")).toEqual([]);
+    expect(sent(servers, "file_download")).toEqual([
+      {
+        follow_symlinks: false,
+        max_bytes: 1024 * 1024,
+        path: "/srv/app/access.log",
+        type: "file_download",
+      },
+    ]);
+    // Nothing in between is missing: only the new line is new.
+    const before = server.text("/srv/app/access.log")!;
+    await page.keyboard.type("last\n");
+    await page.keyboard.press("Control+s");
+    await expect(dialog(page, "Save changes to access.log?")).toContainText(
+      "1 line added.",
     );
+    await page.keyboard.press("Enter");
+    await expect(page.getByText("Saved access.log")).toBeVisible();
+    expect(server.text("/srv/app/access.log")).toBe(`${before}last\n`);
   });
-  expect(createdFile).toMatchObject({
-    operation: {
+
+  test("a folder whose names do not fit is read again in smaller pages", async ({
+    page,
+  }) => {
+    const { server, servers } = await openFiles(page, "?path=/tmp");
+    await expect(page.getByText("This folder is empty")).toBeVisible();
+    for (let index = 0; index < 70; index += 1) {
+      server.file(`/tmp/${String(index).padStart(3, "0")}-${"x".repeat(200)}`);
+    }
+    await page.getByRole("button", { exact: true, name: "Refresh" }).click();
+    await expect(page.locator("[data-row-id]")).toHaveCount(70, {
+      timeout: 20_000,
+    });
+    const limits = sent(servers, "file_list_dir").map((page) => page.limit);
+    expect(limits.slice(0, 3)).toEqual([75, 75, 20]);
+  });
+
+  test("a link is opened where it leads, because saving through links is refused", async ({
+    page,
+  }) => {
+    const { server, servers } = await openFiles(
+      page,
+      "?path=/etc/nginx/sites-enabled",
+    );
+    await row(page, "default").click();
+    await expect(editor(page)).toContainText("listen 80;", EDITOR_LOADS);
+    await expect(
+      page.getByText("opened through /etc/nginx/sites-enabled/default"),
+    ).toBeVisible();
+    await typeAtTheStart(page, "# site\n");
+    await page.keyboard.press("Control+s");
+    await expect(dialog(page, "Save changes to default?")).toBeVisible();
+    await page.keyboard.press("Enter");
+    await expect(page.getByText("Saved default")).toBeVisible();
+    expect(sent(servers, "file_write_text")[0].path).toBe(
+      "/etc/nginx/sites-available/default",
+    );
+    expect(server.text("/etc/nginx/sites-available/default")).toMatch(
+      /^# site\n/,
+    );
+
+    await page.getByRole("button", { exact: true, name: "/" }).click();
+    await row(page, "srv").click();
+    await row(page, "current").click();
+    await expect(row(page, "app.py")).toBeVisible();
+    await expect(page).toHaveURL(/path=%2Fsrv%2Fcurrent/);
+    await page.goBack();
+    await row(page, "gone").click();
+    await expect(page.getByText("Could not open gone")).toBeVisible();
+    await expect(
+      page.getByText(
+        "This link points to /srv/nothing-here, which does not exist.",
+      ),
+    ).toBeVisible();
+  });
+
+  test("says why something cannot be opened", async ({ page }) => {
+    await openFiles(page, "?path=/root");
+    await row(page, "blocked").click();
+    await expect(page.getByText("Could not read /root/blocked")).toBeVisible();
+    await expect(
+      page.getByText("The agent is not allowed to do this on the server."),
+    ).toBeVisible();
+    // Nothing can be put into a folder that cannot be read.
+    await expect(page.getByRole("button", { name: "Upload" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Go up" }).click();
+    await expect(row(page, "blocked")).toBeVisible();
+
+    await page.getByRole("button", { exact: true, name: "/" }).click();
+    await row(page, "srv").click();
+    await row(page, "app").click();
+    await row(page, "logo.png").click();
+    const details = dialog(page, "logo.png");
+    await expect(details).toContainText("This is not a text file.");
+    await expect(details).toContainText("/srv/app/logo.png");
+    await expectNoProblems(page);
+  });
+
+  test("creates, renames, moves and copies without ever replacing something", async ({
+    page,
+  }) => {
+    const { server, servers } = await openFiles(page, "?path=/srv/app");
+    await expect(row(page, "app.py")).toBeVisible();
+    const add = async (item: string) => {
+      await page.getByRole("button", { exact: true, name: "New" }).click();
+      await page.getByRole("menuitem", { name: item }).click();
+    };
+    await add("New folder");
+    const folder = dialog(page, "New folder in /srv/app");
+    await folder.getByLabel("Name").fill("releases/2026");
+    await folder.getByRole("button", { name: "Create folder" }).click();
+    await expect(row(page, "releases")).toBeVisible();
+    expect(sent(servers, "file_mkdir")).toEqual([
+      {
+        mode: 0o755,
+        path: "/srv/app/releases/2026",
+        policy: "fail",
+        recursive: true,
+        type: "file_mkdir",
+      },
+    ]);
+
+    await add("New file");
+    const file = dialog(page, "New file in /srv/app");
+    await file.getByLabel("Name").fill("app.py");
+    await file.getByRole("button", { name: "Create file" }).click();
+    await expect(file).toContainText(
+      "Something with this name already exists here.",
+    );
+    await file.getByLabel("Name").fill("notes.txt");
+    await file.getByRole("button", { name: "Create file" }).click();
+    // It opens at once, ready to be written.
+    await expect(editor(page)).toBeFocused(EDITOR_LOADS);
+    expect(sent(servers, "file_write_text")[0]).toMatchObject({
       create: true,
-      path: "/stale-b.conf",
-      type: "file_write_text",
-    },
-    selector_expression: "id:agent-sfo-01",
+      mode: 0o644,
+      path: "/srv/app/notes.txt",
+      policy: "fail",
+      size_bytes: 0,
+    });
+    await page.getByRole("button", { name: "Close the file" }).click();
+
+    await choose(page, "notes.txt", "Rename…");
+    const rename = dialog(page, "Rename notes.txt");
+    await rename.getByLabel("New name").fill("readme.txt");
+    await rename.getByRole("button", { name: "Rename" }).click();
+    await expect(row(page, "readme.txt")).toBeVisible();
+    await expect(row(page, "notes.txt")).toHaveCount(0);
+
+    await choose(page, "readme.txt", "Copy to…");
+    const copy = dialog(page, "Copy readme.txt");
+    await copy.getByLabel("To the folder").fill("/srv/app/releases/2026");
+    await copy.getByRole("button", { exact: true, name: "Copy" }).click();
+    await expect(
+      page.getByText("Copied readme.txt to /srv/app/releases/2026/readme.txt"),
+    ).toBeVisible();
+
+    // Cut here, paste there, with the keyboard.
+    await row(page, "readme.txt").focus();
+    await page.keyboard.press("Control+x");
+    await expect(
+      page.getByRole("button", { name: "Move 1 item here" }),
+    ).toBeVisible();
+    await row(page, "releases").click();
+    await expect(row(page, "2026")).toBeVisible();
+    await row(page, "2026").focus();
+    await page.keyboard.press("Control+v");
+    await expect(row(page, "readme.txt")).toBeVisible();
+    await row(page, "readme.txt").focus();
+    await page.keyboard.press("Backspace");
+    await expect(row(page, "app.py")).toBeVisible();
+    await expect(row(page, "readme.txt")).toHaveCount(0);
+    expect(server.nodes.has("/srv/app/releases/readme.txt")).toBe(true);
+
+    for (const operation of [
+      ...sent(servers, "file_rename"),
+      ...sent(servers, "file_copy"),
+    ]) {
+      expect(operation).toMatchObject({ overwrite: false, policy: "fail" });
+    }
+  });
+
+  test("asks before deleting and before changing whole folders, and reports each failure", async ({
+    page,
+  }) => {
+    const { server, servers } = await openFiles(page, "?path=/srv/app");
+    await expect(row(page, "app.py")).toBeVisible();
+    server.folder("/srv/app/old").file("/srv/app/old/a.txt", "a");
+    await page.getByRole("button", { exact: true, name: "Refresh" }).click();
+    await row(page, "old").getByRole("checkbox").click();
+    await row(page, "logo.png").getByRole("checkbox").click();
+    await page.getByRole("button", { exact: true, name: "Delete" }).click();
+    const question = dialog(page, /Delete 2 items on edge-sfo-01/);
+    await expect(question).toContainText("Folders go with everything inside.");
+    expect(sent(servers, "file_delete")).toEqual([]);
+    // Somebody else is faster with one of them.
+    server.nodes.delete("/srv/app/logo.png");
+    await question.getByRole("button", { name: "Delete 2 items" }).click();
+    await expect(page.getByText("Deleting: 1 of 2 did not work")).toBeVisible();
+    await expect(page.getByText("Deleted 1 item")).toBeVisible();
+    await expect(row(page, "old")).toHaveCount(0);
+    expect(
+      sent(servers, "file_delete").map(({ path, recursive }) => [
+        path,
+        recursive,
+      ]),
+    ).toEqual([
+      ["/srv/app/old", true],
+      ["/srv/app/logo.png", false],
+    ]);
+
+    await page.getByRole("button", { name: "Up one folder" }).click();
+    await choose(page, "app", "Permissions…");
+    const permissions = dialog(page, "Permissions of app");
+    await expect(permissions.getByLabel("As a number")).toHaveValue("0755");
+    await permissions.getByLabel("Everybody else: Read").uncheck();
+    await permissions.getByLabel("Everybody else: Run or enter").uncheck();
+    await expect(permissions.getByLabel("As a number")).toHaveValue("0750");
+    await permissions.getByLabel("Also everything inside").check();
+    await expectNoProblems(page);
+    await permissions
+      .getByRole("button", { name: "Change permissions" })
+      .click();
+    const all = dialog(page, "Change the permissions of everything in app?");
+    await expect(all).toBeVisible();
+    expect(sent(servers, "file_chmod")).toEqual([]);
+    await all.getByRole("button", { name: "Change everything" }).click();
+    await expect(page.getByText("Changed permissions of app")).toBeVisible();
+    expect(sent(servers, "file_chmod")).toEqual([
+      {
+        follow_symlinks: false,
+        mode: 0o750,
+        path: "/srv/app",
+        policy: "fail",
+        recursive: true,
+        type: "file_chmod",
+      },
+    ]);
+
+    await choose(page, "app", "Owner…");
+    const owner = dialog(page, "Owner of app");
+    await owner.getByLabel("User").fill("nobody-here");
+    await owner.getByRole("button", { name: "Change owner" }).click();
+    await expect(
+      page.getByText("This user or group does not exist on the server."),
+    ).toBeVisible();
+    await choose(page, "app", "Owner…");
+    await owner.getByLabel("User").fill("www-data");
+    await owner.getByLabel("Group").fill("www-data");
+    await owner.getByRole("button", { name: "Change owner" }).click();
+    await expect(row(page, "app")).toContainText("33");
+    expect(sent(servers, "file_chown").at(-1)).toMatchObject({
+      group: "www-data",
+      owner: "www-data",
+      ownership_policy: "fail",
+      recursive: false,
+    });
+  });
+
+  test("folders, files and questions work with the keyboard alone", async ({
+    page,
+  }) => {
+    const { servers } = await openFiles(page, "?path=/srv");
+    await row(page, "app").focus();
+    // Into the folder: the first row is next. Back up: the folder again.
+    await page.keyboard.press("Enter");
+    await expect(row(page, "access.log")).toBeFocused();
+    await page.keyboard.press("Backspace");
+    await expect(row(page, "app")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(row(page, "access.log")).toBeFocused();
+
+    // A form closes with Escape, and the row has the focus again.
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("F2");
+    const rename = dialog(page, "Rename app.py");
+    await expect(rename.getByRole("textbox")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(rename).toHaveCount(0);
+    await expect(row(page, "app.py")).toBeFocused();
+
+    // In the editor, Escape closes the search and not the file.
+    await page.keyboard.press("Enter");
+    await expect(editor(page)).toBeFocused(EDITOR_LOADS);
+    await page.keyboard.press("Control+f");
+    const find = page.locator(".cm-search");
+    await expect(find).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(find).toHaveCount(0);
+    await expect(editor(page)).toBeFocused();
+    await page.getByRole("button", { name: "Close the file" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(row(page, "app.py")).toBeFocused();
+
+    // What is deleted leaves the focus to the row that takes its place.
+    await page.keyboard.press("Delete");
+    const question = dialog(page, /^Delete app\.py/);
+    await expect(question).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(row(page, "app.py")).toBeFocused();
+    expect(sent(servers, "file_delete")).toEqual([]);
+    await page.keyboard.press("Delete");
+    await question.getByRole("button", { name: /^Delete/ }).focus();
+    await page.keyboard.press("Enter");
+    await expect(row(page, "app.py")).toHaveCount(0);
+    await expect(row(page, "config.yaml")).toBeFocused();
+    expect(sent(servers, "file_delete")).toHaveLength(1);
+  });
+
+  test("keeps what was typed when the editor is left", async ({ page }) => {
+    const { servers } = await openFiles(page, "?path=/srv/app");
+    await row(page, "config.yaml").click();
+    await expect(editor(page)).toContainText("workers: 4", EDITOR_LOADS);
+    await typeAtTheStart(page, "# draft\n");
+    // Back only leaves the editor.
+    await page.goBack();
+    await expect(
+      page.getByText("config.yaml has changes that are not saved"),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Continue editing" }).click();
+    await expect(editor(page)).toContainText("# draft");
+
+    // Another page asks, and so does another file.
+    await page.getByRole("link", { exact: true, name: "Services" }).click();
+    const leave = page.getByRole("dialog").filter({ hasText: "config.yaml" });
+    await expect(leave).toContainText("not saved");
+    await page.keyboard.press("Escape");
+    await expect(leave).toBeHidden();
+    await expect(editor(page)).toContainText("# draft");
+    await page.goBack();
+    await row(page, "app.py").click();
+    const discard = dialog(page, "Discard the changes to config.yaml?");
+    await discard.getByRole("button", { name: "Keep editing" }).click();
+    await page.getByRole("button", { name: "Continue editing" }).click();
+    await page.getByRole("button", { name: "Close the file" }).click();
+    await discard.getByRole("button", { name: "Discard changes" }).click();
+    await expect(row(page, "config.yaml")).toBeVisible();
+    await expect(page.getByText("has changes that are not saved")).toHaveCount(0);
+    expect(sent(servers, "file_write_text")).toEqual([]);
+    expect(sent(servers, "file_read_text")).toHaveLength(1);
+  });
+
+  test("says beside the folder how far an upload is", async ({ page }) => {
+    const { servers } = await openFiles(page, "?path=/srv/app");
+    await expect(row(page, "app.py")).toBeVisible();
+    const part = 64 * 1024;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    servers.before = async ({ operation }) => {
+      if (
+        operation?.type === "file_transfer_chunk" &&
+        operation.offset === 2 * part
+      ) {
+        await held;
+      }
+    };
+    await page.getByRole("button", { exact: true, name: "Upload" }).click();
+    const form = dialog(page, /Upload to edge-sfo-01/);
+    await form.locator("input[type=file]").setInputFiles({
+      buffer: Buffer.alloc(5 * part),
+      mimeType: "application/octet-stream",
+      name: "release.bin",
+    });
+    // Only a transfer in parts can keep to a speed, and shows its progress.
+    await form.getByText("Permissions, owner and speed").click();
+    await form.getByLabel(/Speed limit/).fill("80");
+    await form.getByRole("button", { exact: true, name: "Upload" }).click();
+    const transfers = page.getByRole("button", { name: /^Transfers/ });
+    await expect(transfers).toHaveText("Transfers uploading 40%");
+    release();
+    await expect(row(page, "release.bin")).toBeVisible();
+    await expect(transfers).toHaveText("Transfers");
+  });
+
+  test("uploads several files and leaves existing ones alone unless told otherwise", async ({
+    page,
+  }) => {
+    const { server, servers } = await openFiles(page, "?path=/srv/app");
+    await expect(row(page, "app.py")).toBeVisible();
+    const files = [
+      { buffer: Buffer.from("new\n"), mimeType: "text/plain", name: "new.txt" },
+      { buffer: Buffer.from("own\n"), mimeType: "text/plain", name: "app.py" },
+    ];
+    const upload = page.getByRole("button", { exact: true, name: "Upload" });
+    await upload.click();
+    const form = dialog(page, /Upload to edge-sfo-01/);
+    await form.locator("input[type=file]").setInputFiles(files);
+    await expect(form.getByRole("listitem").nth(1)).toContainText("exists there");
+    await expectNoProblems(page);
+    await form.getByRole("button", { name: "Upload 2 files" }).click();
+    await expect(row(page, "new.txt")).toBeVisible();
+    await expect(page.getByText("app.py was not uploaded")).toBeVisible();
+    expect(server.text("/srv/app/app.py")).toContain("http.server");
+    expect(
+      sent(servers, "file_push")
+        .map((operation) => [
+          operation.path,
+          operation.existing_policy,
+          operation.mode,
+          operation.ownership_policy,
+        ])
+        .sort(),
+    ).toEqual([
+      ["/srv/app/app.py", "skip", 0o644, "fail"],
+      ["/srv/app/new.txt", "skip", 0o644, "fail"],
+    ]);
+
+    await upload.click();
+    await form.locator("input[type=file]").setInputFiles(files[1]);
+    await form.getByRole("button", { name: "Replace them" }).click();
+    await form.getByRole("button", { exact: true, name: "Upload" }).click();
+    const question = dialog(page, /Replace 1 file on edge-sfo-01/);
+    await question.getByRole("button", { name: "Upload and replace" }).click();
+    await expect.poll(() => server.text("/srv/app/app.py")).toBe("own\n");
+    await page.getByRole("button", { name: /^Transfers/ }).click();
+    const transfers = dialog(page, "Transfers");
+    await expect(transfers.getByRole("listitem")).toHaveCount(3);
+    await expect(transfers).toContainText("Not uploaded");
+    await expectNoProblems(page);
+  });
+
+  test("says what comes first when the server is busy with another job", async ({
+    page,
+  }) => {
+    const { servers } = await openFiles(page, "?path=/srv/app");
+    await expect(row(page, "app.py")).toBeVisible();
+    servers.block();
+    await page.getByRole("navigation", { name: "Folder" }).getByText("srv").click();
+    const reason = page
+      .locator(".remNotice")
+      .filter({ hasText: "The server has not started this yet" });
+    await expect(reason).toContainText(
+      /edge-sfo-01 \(fo01\) is busy: Apply settings, started by .* 12 min ago/,
+      { timeout: 10_000 },
+    );
+    await expect(reason.getByRole("link", { name: "Apply settings" })).toHaveAttribute(
+      "href",
+      /#\/job\/b10cb10c-/,
+    );
+    await expectNoProblems(page);
+    servers.proceed();
+    await expect(row(page, "current")).toBeVisible();
+    await expect(reason).toHaveCount(0);
+  });
+
+  test("a download is complete and checked, or it is not saved", async ({
+    page,
+  }) => {
+    const { server, servers } = await openFiles(page, "?path=/srv/app");
+    const { content } = server.nodes.get("/srv/app/access.log")!;
+    expect(content.length).toBeGreaterThan(2 * 64 * 1024);
+    const saving = page.waitForEvent("download");
+    await choose(page, "access.log", "Download");
+    const saved = await saving;
+    expect(saved.suggestedFilename()).toBe("access.log");
+    expect((await readFile(await saved.path())).equals(content)).toBe(true);
+    await expect(page.getByText("Downloaded access.log")).toBeVisible();
+
+    // The same file, damaged on the way through the control plane.
+    const handle = servers.handle.bind(servers);
+    servers.handle = async (method, address, body) => {
+      const answer = await handle(method, address, body);
+      return answer && address.endsWith("/file-download")
+        ? { ...answer, body: Buffer.from("damaged").toString("base64") }
+        : answer;
+    };
+    const downloads: string[] = [];
+    page.on("download", (download) =>
+      downloads.push(download.suggestedFilename()),
+    );
+    await choose(page, "access.log", "Download");
+    await expect(page.getByText("Could not download access.log")).toBeVisible();
+    expect(downloads).toEqual([]);
   });
 });
 
-test("protects unsaved file drafts before reopening, retargeting, or closing", async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name.includes("mobile"), "desktop draft safeguards cover the dense file browser workflow");
-
-  await page.goto("/");
-  await page.evaluate(() => localStorage.removeItem("vpsman.fileBrowser.state"));
-  await openConsoleSubpage(page, "Remote Operations", "Files");
-  await unlockPrivilege(page, "Files");
-  await activate(page.getByRole("button", { name: "Refresh", exact: true }));
-  await openAppConfig(page);
-
-  const editor = page.locator(".cm-content").first();
-  await editor.click();
-  await page.keyboard.press(process.platform === "darwin" ? "Meta+A" : "Control+A");
-  await page.keyboard.type("listen=8443\n");
-  await expect(page.getByText("12 chars · unsaved", { exact: true })).toBeVisible();
-
-  await openAppConfig(page);
+test("a locked console reads nothing and says what the unlock is for", async ({
+  page,
+}) => {
+  await installConsoleApiMock(page, { storedAuthSession: true });
+  const servers = await installRemoteServers(page);
+  await page.goto(`/?path=/srv/app#/remote/files/${SERVER}`);
+  await waitForConsoleShell(page);
   await expect(
-    page.getByText("Save or close unsaved changes in /etc/app.conf before reopening it."),
+    page.getByText("Unlock to see the files of edge-sfo-01 (fo01)"),
   ).toBeVisible();
-  await expect(page.locator(".codeMirrorShell")).toContainText("listen=8443");
-
-  const targetPicker = page.getByRole("combobox", { name: "File browser target VPS" });
-  await targetPicker.fill("backup");
-  await page.getByRole("option", { name: /backup-nyc-03/ }).click();
-  await expect(targetPicker).toHaveValue("edge-sfo-01 (fo01)");
-  await expect(
-    page.getByText("Save or close unsaved changes in /etc/app.conf before changing VPS."),
-  ).toBeVisible();
-
-  await activate(page.getByRole("button", { name: "Close editor" }));
-  const discardPrompt = page.locator(".confirmationPrompt").filter({
-    has: page.getByText("Discard unsaved file changes", { exact: true }),
-  });
-  await expect(discardPrompt).toContainText("No remote file has been changed.");
-  await activate(discardPrompt.getByRole("button", { name: "Cancel" }));
-  await expect(page.locator(".codeMirrorShell")).toContainText("listen=8443");
-
-  await activate(page.getByRole("button", { name: "Close editor" }));
-  await activate(discardPrompt.getByRole("button", { name: "Discard changes" }));
-  await expect(page.getByText("Select a text file to edit.")).toBeVisible();
-
-  const requests = await page.evaluate(() => (window as any).__vpsmanTestRequests.fileBrowserJobs);
-  expect(requests.filter((request: any) => request.operation?.type === "file_read_text")).toHaveLength(1);
-  expect(requests.some((request: any) => request.operation?.type === "file_write_text")).toBe(false);
+  await page.waitForTimeout(300);
+  expect(servers.requests).toEqual([]);
+  await expectNoProblems(page);
 });
 
-test("mobile file browser opens text files as a focused editor", async ({ page }, testInfo) => {
-  test.skip(!testInfo.project.name.includes("mobile"), "mobile editor behavior is covered only on mobile");
-
-  await page.goto("/");
-  await page.evaluate(() => localStorage.removeItem("vpsman.fileBrowser.state"));
-  await openConsoleSubpage(page, "Remote Operations", "Files");
-  await expect(page.getByText("Unlock to browse this VPS.")).toBeVisible();
-  await expect(page.locator(".codeMirrorShell")).toHaveCount(0);
-  await unlockPrivilege(page, "Files");
-  await activate(page.getByRole("button", { name: "Refresh", exact: true }));
-  await openAppConfig(page);
-
-  const workspace = page.locator(".fileBrowserWorkspace.editorOpen");
-  await expect(workspace).toBeVisible();
-  await expect(workspace.locator(".fileTreePane")).toBeHidden();
-  await expect(workspace.locator(".fileDetailsPane")).toBeHidden();
-  await expect(page.getByRole("button", { name: "Close editor" })).toBeVisible();
-  await expect(page.locator(".codeMirrorShell")).toContainText("listen=443");
-
-  await activate(page.getByRole("button", { name: "Close editor" }));
-  await expect(page.getByText("Select a text file to edit.")).toBeVisible();
-});
-
-test("runs bulk file download and upload workflows with grouped summaries", async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name.includes("mobile"), "bulk file workflow is covered in desktop layout");
-
-  await page.goto("/");
-  await page.evaluate(() => localStorage.removeItem("vpsman.multiFile.selectorExpression"));
-  await openConsoleSubpage(page, "Remote Operations", "Bulk files");
-  await expect(page.getByRole("heading", { name: "Bulk files" })).toBeVisible();
-  await unlockPrivilegeFromTop(page);
-  await openConsoleSubpage(page, "Remote Operations", "Bulk files");
-
-  const preflight = page.getByLabel("Bulk file preflight checks");
-  await expect(preflight).toContainText("Size estimate");
-  await expect(preflight).toContainText("17 MB cap per target");
-  await expect(preflight).toContainText("Remote matched-file size is only known after agents read the path");
-  await expect(preflight).toContainText("Retry and retention");
-  await expect(page.getByLabel("Bulk file path")).toHaveValue("");
-  await expect(preflight).toContainText("Enter an absolute path before running download.");
-  await page.getByLabel("Bulk file path").fill("/");
-  await expect(page.getByText("Filesystem root selected")).toBeVisible();
-  const runDownload = page.getByRole("button", { name: "Run download" });
-  await expect(runDownload).toBeDisabled();
-  await expect(runDownload).toHaveAttribute(
-    "title",
-    "Root path is blocked until you explicitly allow filesystem root operations.",
-  );
-  await page.getByLabel("Allow filesystem root path").check();
-  await activate(runDownload);
-  await expect(page.getByLabel("Confirm bulk file operation")).toContainText("Root path");
-  await expect(page.getByLabel("Confirm bulk file operation")).toContainText("Explicitly allowed before run");
-  await activate(page.getByLabel("Confirm bulk file operation").getByRole("button", { name: "Cancel" }));
-
-  await activate(page.getByRole("button", { name: "Refresh scope" }));
-  await expect(page.getByText("3 VPSs resolved")).toBeVisible();
-  await expect(page.getByLabel("Bulk file live match summary")).toContainText("3 matched · 0 ready · 1 stale excluded from ready · 2 unavailable blocked");
-  await expect(page.getByLabel("Bulk file attention targets")).toContainText("backup-nyc-03");
-  await expect(page.getByLabel("Bulk file attention targets")).toContainText("Contact unknown");
-  await expect(preflight).toContainText("Server target preview");
-  await expect(preflight).toContainText("3 resolved (0 online, 1 stale, 2 unavailable)");
-  await expect(preflight).toContainText("1 stale");
-  await expect(preflight).toContainText("2 unavailable");
-  await page.getByLabel("Bulk file path").fill("/etc/app.conf");
-  await expect(page.locator(".bulkSummaryPane h3")).toHaveText("Live match summary");
-  await expect(preflight).not.toContainText("Needs path");
-  await expect(preflight).toContainText("/etc/app.conf will be resolved again during Run");
-  await activate(page.getByRole("button", { name: "Run download" }));
-  await expect(page.getByText("Confirm bulk file operation")).toBeVisible();
-  await activate(page.getByLabel("Confirm bulk file operation").getByRole("button", { name: "Download files" }));
-
-  await expect(page.locator(".bulkSummaryList summary").filter({ hasText: "2 VPSs" })).toBeVisible();
-  await expect(page.locator(".bulkSummaryList summary").filter({ hasText: "1 VPS" }).filter({ hasText: "stale" })).toBeVisible();
-  await expect(page.getByLabel("Execution result").getByText("partial success: 2 completed, 1 unsuccessful", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Download Archive" })).toHaveCount(1);
-  const postRun = page.getByLabel("Bulk file post-run handling");
-  await expect(postRun).toContainText("1 VPS retry candidates");
-  await expect(postRun).toContainText("2 downloadable");
-
-  await activate(page.getByRole("button", { name: "Upload files" }));
-  await expect(page.locator(".bulkSummaryPane h3")).toHaveText("Live match summary");
-  await page.getByLabel("Bulk file destination path").fill("/etc/app.conf");
-  await expect(preflight).not.toContainText("Needs path");
-  await page.getByLabel("Bulk upload file").setInputFiles({
-    name: "app.conf",
-    mimeType: "text/plain",
-    buffer: Buffer.from("listen=9443\n"),
-  });
-  await expect(preflight).toContainText("12 B per target");
-  await expect(preflight).toContainText("36 B estimated dispatch across 3 VPSs");
-  await page.getByLabel("Existing file").selectOption("skip");
-  await activate(page.getByRole("button", { name: "Run upload" }));
-  await expect(page.getByText("Confirm bulk file operation")).toBeVisible();
-  await activate(page.getByLabel("Confirm bulk file operation").getByRole("button", { name: "Upload file" }));
-
-  await expect(page.locator(".bulkSummaryList summary").filter({ hasText: "2 VPSs" })).toBeVisible();
-  await expect(page.locator(".bulkSummaryList summary").filter({ hasText: "1 VPS" }).filter({ hasText: "stale" })).toBeVisible();
-  await expect(page.getByText("skip existing")).toBeVisible();
-  const requests = await page.evaluate(() => (window as any).__vpsmanTestRequests.fileBrowserJobs);
-  const read = requests.find((request: any) => request.operation?.type === "file_download");
-  expect(read.selector_expression).toBe("id:*");
-  const upload = requests.find((request: any) => request.operation?.type === "file_push");
-  expect(upload.selector_expression).toBe("id:*");
-  expect(upload.operation.existing_policy).toBe("skip");
-  expect(upload.operation.size_bytes).toBe(12);
-
-  await page.locator(".advancedFileActions").evaluate((element) => {
-    (element as HTMLDetailsElement).open = true;
-  });
-  const advancedAction = page.getByLabel("Action");
-  await expect.poll(async () => advancedAction.locator("option").allTextContents()).toEqual([
-    "Choose action",
-    "Copy",
-    "Move",
-    "Delete path",
-    "Change permissions",
-    "Change owner/group",
-    "Create folder",
-    "Write text",
-  ]);
-  await expect(page.getByText("Delete is intentionally not primary")).toHaveCount(0);
-
-  await advancedAction.selectOption("copy");
-  await expect(page.getByLabel("Destination path")).toBeVisible();
-  await expect(page.getByLabel("Policy")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Run copy" })).toHaveClass(/secondaryAction/);
-
-  await advancedAction.selectOption("delete");
-  await page.getByLabel("Recursive").check();
-  await expect(page.getByRole("button", { name: "Run delete" })).toHaveClass(/dangerAction/);
-  await activate(page.getByRole("button", { name: "Run delete" }));
-  const confirmation = page.locator(".confirmationPrompt.danger");
-  await expect(confirmation).toBeVisible();
-  await expect(confirmation).toContainText("Delete paths on 3 VPSs");
-  await expect(confirmation).toContainText("Stop if the target state is unsafe");
-  await expect(confirmation).toContainText("Selector");
-  await expect(confirmation).toContainText("id:*");
-  await expect(confirmation).toContainText("Targets");
-  await expect(confirmation).toContainText("3");
-  await expect(confirmation).toContainText("Path");
-  await expect(confirmation).toContainText("/etc/app.conf");
-  await expect(confirmation).toContainText("Recursive");
-  await expect(confirmation).toContainText("Include child paths");
-  await expect(confirmation).toContainText("Policy");
-  await expect(page.getByRole("button", { name: "Delete paths" })).toBeVisible();
-  await activate(page.getByRole("button", { name: "Cancel" }));
+test("the list, a form and the editor are readable, fit and are named", async ({
+  page,
+}) => {
+  await openFiles(page, "?path=/srv/app");
+  await expect(row(page, "app.py")).toBeVisible();
+  await expectNoProblems(page);
+  await page.getByRole("button", { exact: true, name: "New" }).click();
+  await page.getByRole("menuitem", { name: "New file" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expectNoProblems(page);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await row(page, "app.py").click();
+  await expect(editor(page)).toContainText("import http.server", EDITOR_LOADS);
+  await expectNoProblems(page);
+  await page.getByRole("button", { name: "Close the file" }).click();
+  await expect(row(page, "app.py")).toBeVisible();
 });

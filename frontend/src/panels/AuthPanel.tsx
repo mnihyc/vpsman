@@ -1,15 +1,34 @@
-import React, { useEffect, useRef, useState } from "react";
-import { KeyRound } from "lucide-react";
+import { Eye, EyeOff } from "lucide-react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
 import { apiErrorFromResponse, apiFetch, apiJsonFromResponse } from "../api";
 import { authSessionEnvironmentError, captureAuthBoundary } from "../authSession";
+import { errorText } from "../errorText";
 import type { AuthResponse } from "../types";
+import { Button, Field, IconButton, TextInput } from "../ui/controls";
+import { LoadingRows, Notice } from "../ui/display";
+import {
+  accountExists,
+  signInErrorText,
+  signInProblems,
+  signInRequest,
+  type SignInDraft,
+  type SignInMode,
+  type SignInProblems,
+} from "./access/signIn";
+import { useLateFocus } from "./access/useLateFocus";
+import "../ui/pages/access.css";
 
-type AuthMode = "checking" | "login" | "bootstrap";
+const EMPTY: SignInDraft = { code: "", password: "", username: "" };
 
-type BootstrapStatusResponse = {
-  bootstrap_required: boolean;
-};
-
+/** Sign-in, or the first account of a new control plane. */
 export function AuthPanel({
   apiError,
   onAuth,
@@ -19,343 +38,279 @@ export function AuthPanel({
   onAuth: (auth: AuthResponse, expectedBoundary?: string) => Promise<void>;
   sessionNotice: string | null;
 }) {
-  const [mode, setMode] = useState<AuthMode>("checking");
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [totpCode, setTotpCode] = useState("");
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(apiError);
-  const pendingRef = useRef(false);
-  const passwordInputRef = useRef<HTMLInputElement | null>(null);
-  const usernameInputRef = useRef<HTMLInputElement | null>(null);
-  const isBootstrap = mode === "bootstrap";
-  const isChecking = mode === "checking";
-  const submitLabel = isBootstrap ? "Create first operator" : "Sign in";
-  const pendingLabel = isBootstrap ? "Creating" : "Signing in";
-  const environmentError = authSessionEnvironmentError();
-  const visibleError = environmentError ?? error;
-  const submitDisabled =
-    Boolean(environmentError) ||
-    isChecking || pending || !username || password.length < 12;
-  const submitDisabledReason =
-    environmentError ?? authSubmitDisabledReason(mode, pending, username, password);
+  const [mode, setMode] = useState<SignInMode | null>(null);
+  /** Why it is not known whether an account exists yet. */
+  const [checkFailure, setCheckFailure] = useState<string | null>(null);
+  /** What happened before this page appeared. */
+  const [notice, setNotice] = useState(apiError);
 
-  useEffect(() => {
-    let canceled = false;
-    async function loadBootstrapStatus() {
-      try {
-        const response = await apiFetch("/api/v1/auth/bootstrap-status", {
-          headers: { Accept: "application/json" },
-        });
-        if (!response.ok) {
-          throw await apiErrorFromResponse(response);
-        }
-        const status = await apiJsonFromResponse<BootstrapStatusResponse>(
-          response,
-          "GET /api/v1/auth/bootstrap-status",
-        );
-        if (!canceled) {
-          setMode(status.bootstrap_required ? "bootstrap" : "login");
-          setError(null);
-        }
-      } catch (bootstrapError) {
-        if (!canceled) {
-          setMode("login");
-          setError(
-            `Could not verify first-run state. ${
-              bootstrapError instanceof Error
-                ? bootstrapError.message
-                : "The browser returned no failure detail. Check API availability and refresh."
-            } Sign in only if this control plane is already initialized.`,
-          );
-        }
-      }
+  const check = useCallback(async (isCurrent: () => boolean) => {
+    try {
+      const response = await apiFetch("/api/v1/auth/bootstrap-status", {
+        headers: { Accept: "application/json" },
+      });
+      if (!response.ok) throw await apiErrorFromResponse(response);
+      const status = await apiJsonFromResponse<{ bootstrap_required: boolean }>(
+        response,
+        "GET /api/v1/auth/bootstrap-status",
+      );
+      if (!isCurrent()) return;
+      setCheckFailure(null);
+      setMode(status.bootstrap_required ? "first-run" : "sign-in");
+    } catch (reason) {
+      if (!isCurrent()) return;
+      setCheckFailure(errorText(reason));
+      setMode("sign-in");
     }
-
-    void loadBootstrapStatus();
-    return () => {
-      canceled = true;
-    };
   }, []);
 
   useEffect(() => {
-    if (mode !== "checking") {
-      usernameInputRef.current?.focus();
-    }
-  }, [mode]);
+    document.title = "Sign in · vpsman";
+  }, []);
 
-  async function submit(event: React.FormEvent<HTMLFormElement>) {
+  useEffect(() => {
+    let current = true;
+    void check(() => current);
+    return () => {
+      current = false;
+    };
+  }, [check]);
+
+  return (
+    <main className="accSignIn">
+      <div className="accSignInCard">
+        <p className="brand">
+          <img alt="" src="/favicon.svg" />
+          <span>vpsman</span>
+        </p>
+        {mode === null ? (
+          <LoadingRows label="Connecting to the control plane" rows={3} />
+        ) : (
+          <SignInForm
+            checkFailure={checkFailure}
+            key={mode}
+            mode={mode}
+            notice={sessionNotice ?? notice}
+            onAccountExists={(message) => {
+              setNotice(message);
+              setMode("sign-in");
+            }}
+            onAuth={onAuth}
+            onCheckAgain={() => check(() => true)}
+          />
+        )}
+      </div>
+    </main>
+  );
+}
+
+function SignInForm({
+  checkFailure,
+  mode,
+  notice,
+  onAccountExists,
+  onAuth,
+  onCheckAgain,
+}: {
+  checkFailure: string | null;
+  mode: SignInMode;
+  notice: string | null;
+  onAccountExists: (message: string) => void;
+  onAuth: (auth: AuthResponse, expectedBoundary?: string) => Promise<void>;
+  onCheckAgain: () => Promise<void>;
+}) {
+  const firstRun = mode === "first-run";
+  const [draft, setDraft] = useState(EMPTY);
+  const [problems, setProblems] = useState<SignInProblems>({});
+  const [failure, setFailure] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [shown, setShown] = useState(false);
+  const [capsLock, setCapsLock] = useState(false);
+  const busyRef = useRef(false);
+  const usernameRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
+  const codeRef = useRef<HTMLInputElement>(null);
+  const titleId = useId();
+  const unsuitable = authSessionEnvironmentError();
+
+  useEffect(() => usernameRef.current?.focus(), []);
+  const focusPassword = useLateFocus(!busy, () => {
+    passwordRef.current?.focus();
+    passwordRef.current?.select();
+  });
+
+  const set = (change: Partial<SignInDraft>) => {
+    setDraft({ ...draft, ...change });
+    setProblems({});
+  };
+
+  function watchCapsLock(event: KeyboardEvent<HTMLInputElement>) {
+    setCapsLock(event.getModifierState("CapsLock"));
+  }
+
+  async function submit(event: FormEvent) {
     event.preventDefault();
-    const environmentError = authSessionEnvironmentError();
-    if (environmentError) {
-      setError(environmentError);
+    if (authSessionEnvironmentError() || busyRef.current) return;
+    const found = signInProblems(draft, mode);
+    setProblems(found);
+    if (Object.keys(found).length > 0) {
+      const first = found.username
+        ? usernameRef
+        : found.password
+          ? passwordRef
+          : codeRef;
+      first.current?.focus();
       return;
     }
-    if (mode === "checking" || pendingRef.current) {
-      return;
-    }
-    pendingRef.current = true;
-    setPending(true);
-    setError(null);
+    busyRef.current = true;
+    setBusy(true);
+    setFailure(null);
+    // Another tab may sign in or out meanwhile; that then wins over this.
     const expectedBoundary = captureAuthBoundary();
+    const { body, path } = signInRequest(draft, mode);
     try {
-      const body: Record<string, string> = { username, password };
-      if (mode === "login" && totpCode.trim()) {
-        body.totp_code = totpCode.trim();
-      }
-      const response = await apiFetch(
-        mode === "login" ? "/api/v1/auth/login" : "/api/v1/auth/bootstrap",
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        },
-      );
-      if (!response.ok) {
-        const message = authErrorMessage(response.status, mode);
-        throw message
-          ? new Error(message)
-          : await apiErrorFromResponse(response);
-      }
+      const response = await apiFetch(path, {
+        body: JSON.stringify(body),
+        headers: { "Content-Type": "application/json" },
+        method: "POST",
+      });
+      if (!response.ok) throw await apiErrorFromResponse(response);
       await onAuth(
-        await apiJsonFromResponse<AuthResponse>(
-          response,
-          `${mode === "login" ? "POST /api/v1/auth/login" : "POST /api/v1/auth/bootstrap"}`,
-        ),
+        await apiJsonFromResponse<AuthResponse>(response, `POST ${path}`),
         expectedBoundary,
       );
-      setPassword("");
-      setTotpCode("");
-    } catch (authError) {
-      setError(
-        authError instanceof Error
-          ? authError.message
-          : "Authentication did not return a usable result. Refresh first-run state and inspect the browser console or API logs before retrying.",
-      );
-      window.requestAnimationFrame(() => {
-        passwordInputRef.current?.focus();
-        passwordInputRef.current?.select();
-      });
+      setDraft(EMPTY);
+    } catch (reason) {
+      if (accountExists(reason, mode)) {
+        onAccountExists(
+          "Somebody has already created the first account. Sign in with it.",
+        );
+        return;
+      }
+      setFailure(signInErrorText(reason));
+      // A code is good for half a minute; the next try needs a new one.
+      setDraft((current) => ({ ...current, code: "" }));
+      focusPassword();
     } finally {
-      pendingRef.current = false;
-      setPending(false);
+      busyRef.current = false;
+      setBusy(false);
     }
   }
 
   return (
-    <section className="authWorkspace" aria-labelledby="operator-access-title">
-      <form
-        aria-describedby={`auth-mode-summary operator-access-status auth-submit-requirements${
-          sessionNotice ? " auth-session-notice" : ""
-        }`}
-        aria-label="Operator authentication"
-        className="authPanel"
-        onSubmit={submit}
-      >
-        <div className="sectionHeader authHeader">
-          <div>
-            <h1 id="operator-access-title">
-              {isChecking ? "Checking operator access" : submitLabel}
-            </h1>
-            <span className="authHeaderSubtitle">
-              {authHeaderSubtitle(mode)}
-            </span>
-            <div
-              className="authModeSummary"
-              id="auth-mode-summary"
-              title="Whether this control plane needs first-run operator bootstrap or accepts existing operator credentials."
+    <form
+      aria-labelledby={titleId}
+      className="stack"
+      noValidate
+      onSubmit={(event) => void submit(event)}
+    >
+      <div>
+        <h1 id={titleId}>{firstRun ? "Create the first admin account" : "Sign in"}</h1>
+        {firstRun && (
+          <p className="muted">
+            This control plane has no accounts yet. This one can do everything,
+            including adding others.
+          </p>
+        )}
+      </div>
+      {notice && !failure && <Notice tone="warn">{notice}</Notice>}
+      {unsuitable && <Notice tone="bad">{unsuitable}</Notice>}
+      {failure && !unsuitable && <Notice tone="bad">{failure}</Notice>}
+      {checkFailure && !failure && !unsuitable && (
+        <Notice
+          action={
+            <Button
+              busy={checking}
+              onClick={() => {
+                setChecking(true);
+                void onCheckAgain().finally(() => setChecking(false));
+              }}
+              size="sm"
             >
-              <span className="authStatePill">
-                {authModeSummaryTitle(mode)}
-              </span>
-              <span>{authModeSummaryDetail(mode)}</span>
-            </div>
-          </div>
-        </div>
-        {sessionNotice ? (
-          <div
-            aria-live="polite"
-            className="authNotice"
-            id="auth-session-notice"
-            role="alert"
-          >
-            {sessionNotice}
-          </div>
-        ) : null}
-        {visibleError ? (
-          <div
-            aria-live="polite"
-            className="authNotice"
-            id="operator-access-status"
-            role="alert"
-          >
-            {visibleError}
-          </div>
-        ) : (
-          <span className="visuallyHidden" id="operator-access-status">
-            {authScreenStatus(mode)}
-          </span>
-        )}
-        <label>
-          <span>Username</span>
-          <input
-            autoComplete="username"
-            autoFocus
-            data-tooltip-disabled-reason="Username entry is unavailable while the console checks whether first-run setup is required."
-            disabled={isChecking}
-            id="operator-username"
-            name="username"
-            onChange={(event) => setUsername(event.target.value)}
-            ref={usernameInputRef}
-            value={username}
-          />
-        </label>
-        {mode === "login" && (
-          <label>
-            <span>TOTP code</span>
-            <input
-              autoComplete="one-time-code"
-              data-tooltip-sensitive="true"
-              id="operator-totp-code"
-              inputMode="numeric"
-              maxLength={6}
-              name="totp_code"
-              placeholder="Optional if MFA is disabled"
-              onChange={(event) => setTotpCode(event.target.value)}
-              value={totpCode}
-            />
-          </label>
-        )}
-        <label>
-          <span>Password</span>
-          <input
-            autoComplete={
-              mode === "login" ? "current-password" : "new-password"
-            }
-            data-tooltip-disabled-reason="Password entry is unavailable while the console checks whether first-run setup is required."
-            data-tooltip-sensitive="true"
-            disabled={isChecking}
-            id="operator-password"
-            name="password"
-            onChange={(event) => setPassword(event.target.value)}
-            ref={passwordInputRef}
-            type="password"
-            value={password}
-          />
-          <small className="fieldHelp">
-            {passwordRequirementMessage(password, isBootstrap)}
-          </small>
-        </label>
-        <button
-          aria-describedby="auth-submit-requirements"
-          className="wideAction"
-          data-tooltip-disabled-reason={submitDisabledReason}
-          disabled={submitDisabled}
-          title={submitDisabled ? submitDisabledReason : undefined}
-          type="submit"
+              Try again
+            </Button>
+          }
+          title="Signing in may not work right now"
+          tone="warn"
         >
-          <KeyRound size={18} />
-          <span>{pending ? pendingLabel : submitLabel}</span>
-        </button>
-        <span className="visuallyHidden" id="auth-submit-requirements">
-          {environmentError ??
-            (mode === "bootstrap"
-              ? "First operator creation needs a username and a password of at least 12 characters."
-              : "Sign in needs a username and a password of at least 12 characters.")}
-        </span>
-      </form>
-    </section>
+          {checkFailure}
+        </Notice>
+      )}
+      <Field error={problems.username} label="Username">
+        <TextInput
+          autoCapitalize="none"
+          autoComplete="username"
+          disabled={busy}
+          name="username"
+          onChange={(event) => set({ username: event.target.value })}
+          ref={usernameRef}
+          spellCheck={false}
+          value={draft.username}
+        />
+      </Field>
+      <Field
+        error={problems.password}
+        hint={
+          capsLock
+            ? "Caps Lock is on."
+            : firstRun && !problems.password
+              ? "At least 12 characters."
+              : undefined
+        }
+        label="Password"
+      >
+        <TextInput
+          autoComplete={firstRun ? "new-password" : "current-password"}
+          disabled={busy}
+          name="password"
+          onBlur={() => setCapsLock(false)}
+          onChange={(event) => set({ password: event.target.value })}
+          onKeyDown={watchCapsLock}
+          onKeyUp={watchCapsLock}
+          ref={passwordRef}
+          type={shown ? "text" : "password"}
+          unit={
+            <IconButton
+              icon={shown ? EyeOff : Eye}
+              label={shown ? "Hide what I typed" : "Show what I typed"}
+              onClick={() => setShown(!shown)}
+              size="sm"
+            />
+          }
+          value={draft.password}
+        />
+      </Field>
+      {!firstRun && (
+        <Field
+          error={problems.code}
+          hint="Only if two-step sign-in is on for your account."
+          label="Authentication code"
+        >
+          <TextInput
+            autoComplete="one-time-code"
+            code
+            disabled={busy}
+            inputMode="numeric"
+            name="totp_code"
+            onChange={(event) =>
+              // Apps show and copy it as "123 456".
+              set({ code: event.target.value.replace(/\D/g, "").slice(0, 6) })
+            }
+            ref={codeRef}
+            value={draft.code}
+          />
+        </Field>
+      )}
+      <Button
+        busy={busy}
+        disabledReason={unsuitable}
+        type="submit"
+        variant="primary"
+        wide
+      >
+        {firstRun ? "Create account" : "Sign in"}
+      </Button>
+    </form>
   );
-}
-
-function authSubmitDisabledReason(
-  mode: AuthMode,
-  pending: boolean,
-  username: string,
-  password: string,
-): string {
-  if (mode === "checking") {
-    return "Authentication is unavailable while the console checks whether first-run setup is required.";
-  }
-  if (pending) {
-    return mode === "bootstrap"
-      ? "First operator creation is already in progress."
-      : "Sign-in is already in progress.";
-  }
-  if (!username) {
-    return "Enter an operator username before continuing.";
-  }
-  if (password.length < 12) {
-    return "Enter a password of at least 12 characters before continuing.";
-  }
-  return "Authentication is ready.";
-}
-
-function authHeaderSubtitle(mode: AuthMode): string {
-  if (mode === "bootstrap") {
-    return "Set up initial admin access.";
-  }
-  if (mode === "login") {
-    return "Sign in with an existing operator account.";
-  }
-  return "Selecting the correct access screen.";
-}
-
-function passwordRequirementMessage(
-  password: string,
-  isBootstrap: boolean,
-): string {
-  if (password.length === 0) {
-    return isBootstrap
-      ? "Use at least 12 characters for the first admin password."
-      : "Enter the operator password (at least 12 characters).";
-  }
-  if (password.length < 12) {
-    const remaining = 12 - password.length;
-    return `${remaining} more character${remaining === 1 ? "" : "s"} required.`;
-  }
-  return "Password length requirement met.";
-}
-
-function authScreenStatus(mode: AuthMode): string {
-  if (mode === "bootstrap") {
-    return "First-run operator creation is required.";
-  }
-  if (mode === "login") {
-    return "Operator sign in is required.";
-  }
-  return "Checking operator access state.";
-}
-
-function authModeSummaryTitle(mode: AuthMode): string {
-  if (mode === "bootstrap") {
-    return "First run";
-  }
-  if (mode === "login") {
-    return "Initialized";
-  }
-  return "Checking";
-}
-
-function authModeSummaryDetail(mode: AuthMode): string {
-  if (mode === "bootstrap") {
-    return "This control plane has no operators yet. Create the initial admin operator once, then continue directly into the console.";
-  }
-  if (mode === "login") {
-    return "Use a registered operator account. Enter the TOTP code only when MFA is enabled.";
-  }
-  return "The console is asking the API which authentication screen is appropriate.";
-}
-
-function authErrorMessage(status: number, mode: AuthMode): string | null {
-  if (mode === "bootstrap" && status === 409) {
-    return "First operator already exists. Refresh and sign in.";
-  }
-  if (status === 401) {
-    return "Username, password, or TOTP code is incorrect.";
-  }
-  if (status === 429) {
-    return "Too many authentication attempts. Wait before trying again.";
-  }
-  return null;
 }

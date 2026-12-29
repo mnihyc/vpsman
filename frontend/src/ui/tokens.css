@@ -1,0 +1,261 @@
+/*
+ * Design tokens. Every color, size and space in the console comes from here.
+ *
+ * Color roles: neutrals carry structure, --accent marks what is interactive or
+ * selected, and the four status families (ok, warn, bad, off) are reserved for
+ * state. A value that is normal stays neutral; color means "look here".
+ */
+
+@font-face {
+  font-family: "Atkinson Next";
+  src: url("../assets/fonts/atkinson-next.woff2") format("woff2");
+  font-weight: 200 800;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Atkinson Mono";
+  src: url("../assets/fonts/atkinson-mono.woff2") format("woff2");
+  font-weight: 200 800;
+  font-display: swap;
+}
+
+:root {
+  /* Type: chosen because 0/O and 1/l/I stay distinct in hostnames, IPs and IDs. */
+  --font: "Atkinson Next", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-code: "Atkinson Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas,
+    monospace;
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-md: 14px;
+  --fs-lg: 16px;
+  --fs-xl: 20px;
+  --fs-2xl: 28px;
+  --lh-tight: 1.2;
+  --lh: 1.45;
+  --fw: 400;
+  --fw-medium: 500;
+  --fw-bold: 600;
+
+  /* Space: a 4px grid. */
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 24px;
+  --s6: 32px;
+  --s7: 48px;
+
+  /* Shape. */
+  --r-sm: 5px;
+  --r: 7px;
+  --r-lg: 12px;
+  --r-full: 999px;
+
+  /* Control and row heights follow the density preference. */
+  --ctl: 32px;
+  --ctl-sm: 28px;
+  --row: 40px;
+  --gutter: 24px;
+
+  --sidebar-w: 224px;
+  --z-sticky: 20;
+  --z-sidebar: 30;
+  --z-overlay: 60;
+  --z-popover: 80;
+  --z-toast: 100;
+
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --fast: 120ms;
+  --med: 200ms;
+}
+
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f3f4f1;
+  --surface: #ffffff;
+  --sunken: #f7f8f5;
+  --hover: #eff1ec;
+  --press: #e6e9e1;
+  --line: #e3e5de;
+  --line-strong: #cbcec5;
+  --ink: #1a1c19;
+  --ink-2: #4a4e47;
+  --ink-3: #666a62;
+
+  --on-accent: #ffffff;
+
+  --ok: #1b8a5a;
+  --ok-ink: #13643f;
+  --ok-soft: #e0f2e8;
+  --ok-line: #b5dcc6;
+  --warn: #d98a00;
+  --warn-ink: #824a00;
+  --warn-soft: #fdefd3;
+  --warn-line: #f0d29a;
+  --bad: #cf3a20;
+  --bad-fill: #c4351c;
+  --bad-fill-hover: #a92b15;
+  --bad-ink: #a5270f;
+  --bad-soft: #fde8e3;
+  --bad-line: #f4c3b7;
+  --off: #8b8f86;
+  --off-ink: #565a53;
+  --off-soft: #eceee8;
+  --off-line: #d6d9cf;
+
+  /* Chart series: fixed order, validated for color-blind separation. */
+  --c1: #2f50e0;
+  --c2: #e8701a;
+  --c3: #0f9d8a;
+  --c4: #c98f00;
+  --c5: #c9429f;
+  --c6: #2f8f2a;
+  --c7: #2b95d8;
+  --c8: #d2412c;
+  --chart-grid: #eceee8;
+
+  --term-bg: #161815;
+  --term-ink: #e6e9e0;
+
+  --shadow-pop: 0 1px 2px rgb(26 28 25 / 8%), 0 8px 28px rgb(26 28 25 / 14%);
+  --shadow-sheet: -1px 0 0 rgb(26 28 25 / 6%), -16px 0 48px rgb(26 28 25 / 14%);
+  --scrim: rgb(26 28 25 / 32%);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #10120f;
+  --surface: #171916;
+  --sunken: #1d201c;
+  --hover: #242722;
+  --press: #2d312a;
+  --line: #2a2d28;
+  --line-strong: #444940;
+  --ink: #eceee8;
+  --ink-2: #bbbfb5;
+  --ink-3: #969b90;
+
+  --on-accent: #ffffff;
+
+  --ok: #46b880;
+  --ok-ink: #6fd3a0;
+  --ok-soft: #17301f;
+  --ok-line: #285237;
+  --warn: #e5a432;
+  --warn-ink: #f2bd5c;
+  --warn-soft: #382a10;
+  --warn-line: #5c4619;
+  --bad: #ef6a50;
+  --bad-fill: #be3b25;
+  --bad-fill-hover: #cc4831;
+  --bad-ink: #ff9a85;
+  --bad-soft: #421d16;
+  --bad-line: #6b3024;
+  --off: #7d8277;
+  --off-ink: #b1b5ab;
+  --off-soft: #262924;
+  --off-line: #3a3e37;
+
+  --c1: #5f7bf2;
+  --c2: #dd6a1f;
+  --c3: #12a594;
+  --c4: #c08a0c;
+  --c5: #d5549f;
+  --c6: #3da53a;
+  --c7: #3192d1;
+  --c8: #e25a47;
+  --chart-grid: #262924;
+
+  --term-bg: #0b0d0a;
+  --term-ink: #dfe3d8;
+
+  --shadow-pop: 0 0 0 1px rgb(255 255 255 / 6%), 0 12px 36px rgb(0 0 0 / 55%);
+  --shadow-sheet: -1px 0 0 rgb(255 255 255 / 7%), -20px 0 60px rgb(0 0 0 / 55%);
+  --scrim: rgb(0 0 0 / 55%);
+}
+
+/*
+ * Accent choices keep AA contrast for white text in both themes. The attribute
+ * works on any element, so that a choice can show its own color.
+ */
+:root,
+[data-accent="cobalt"] {
+  --accent: #2f50e0;
+  --accent-hover: #2543c6;
+  --accent-ink: #2440bd;
+  --accent-soft: #e8edfe;
+  --accent-line: #c3cffb;
+}
+[data-accent="teal"] {
+  --accent: #0b7468;
+  --accent-hover: #095f55;
+  --accent-ink: #0a6358;
+  --accent-soft: #ddf3ef;
+  --accent-line: #aeded5;
+}
+[data-accent="violet"] {
+  --accent: #7440d4;
+  --accent-hover: #6133b8;
+  --accent-ink: #6031b8;
+  --accent-soft: #f0e9fd;
+  --accent-line: #d7c6f8;
+}
+[data-accent="graphite"] {
+  --accent: #3c423a;
+  --accent-hover: #2a2f28;
+  --accent-ink: #2f352d;
+  --accent-soft: #e8ebe4;
+  --accent-line: #c8cdc1;
+}
+:root[data-theme="dark"],
+:root[data-theme="dark"] [data-accent="cobalt"] {
+  --accent: #405ce4;
+  --accent-hover: #506ae7;
+  --accent-ink: #a3b4ff;
+  --accent-soft: #222a4d;
+  --accent-line: #37457f;
+}
+:root[data-theme="dark"][data-accent="teal"],
+:root[data-theme="dark"] [data-accent="teal"] {
+  --accent: #00776b;
+  --accent-hover: #008475;
+  --accent-ink: #5fd3c3;
+  --accent-soft: #12322d;
+  --accent-line: #1f564d;
+}
+:root[data-theme="dark"][data-accent="violet"],
+:root[data-theme="dark"] [data-accent="violet"] {
+  --accent: #7b4dd5;
+  --accent-hover: #855cd9;
+  --accent-ink: #c3a9ff;
+  --accent-soft: #30234f;
+  --accent-line: #4e3a80;
+}
+:root[data-theme="dark"][data-accent="graphite"],
+:root[data-theme="dark"] [data-accent="graphite"] {
+  --accent: #646c60;
+  --accent-hover: #6e7769;
+  --accent-ink: #d3d8cb;
+  --accent-soft: #2c302a;
+  --accent-line: #4a5046;
+}
+
+:root[data-density="compact"] {
+  --ctl: 28px;
+  --ctl-sm: 26px;
+  --row: 32px;
+  --gutter: 20px;
+}
+
+/* Touch screens always get comfortable targets, whatever the density. */
+@media (pointer: coarse), (max-width: 720px) {
+  :root,
+  :root[data-density="compact"] {
+    --ctl: 40px;
+    --ctl-sm: 36px;
+    --row: 48px;
+    --gutter: 16px;
+  }
+}

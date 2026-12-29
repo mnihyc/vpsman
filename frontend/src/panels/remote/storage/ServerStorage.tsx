@@ -1,0 +1,458 @@
+import { useMemo, useRef, useState, type ReactNode } from "react";
+import type { SortingState } from "@tanstack/react-table";
+import {
+  ConsoleDataGrid,
+  type ConsoleDataGridColumn,
+} from "../../../components/ConsoleDataGrid";
+import { useConsole } from "../../../console/ConsoleContext";
+import { useByteCountFormatter } from "../../../panelDisplay";
+import type {
+  HostMountRecord,
+  HostStorageInventoryRecord,
+} from "../../../types";
+import { Segmented, Switch } from "../../../ui/controls";
+import { Empty, MeterCell, Status } from "../../../ui/display";
+import { useServerAccess } from "../access";
+import { usePageParam } from "../pageParam";
+import { counted } from "../text";
+import { Freshness, SnapshotEmpty, SnapshotNotices } from "../ToolNotices";
+import { useSnapshot } from "../useSnapshot";
+import { WaitingNote } from "../WaitingNote";
+import {
+  DeviceDetails,
+  FilesystemDetails,
+  MountDetails,
+} from "./StorageDetails";
+import {
+  deviceTypeText,
+  deviceUse,
+  diskCapacity,
+  diskTree,
+  filesystemRows,
+  isUnexpectedlyReadOnly,
+  STORAGE_LIMIT,
+  storageLimitsText,
+  type DiskRow,
+  type FilesystemRow,
+  type StorageView,
+} from "./storageModel";
+
+type ViewProps = {
+  clientId: string;
+  data: HostStorageInventoryRecord | null;
+  empty: ReactNode;
+  loading: boolean;
+  serverName: string;
+  toolbar: ReactNode;
+};
+
+/** Free space of one server, the disks below it, and every mount. */
+export function ServerStorage({ clientId }: { clientId: string }) {
+  const { dashboard } = useConsole();
+  const access = useServerAccess(clientId);
+  const [param, setParam] = usePageParam("view");
+  const view: StorageView =
+    param === "disks" || param === "mounts" ? param : "filesystems";
+  // What was asked for last; a retry asks for the same.
+  const wantsSystemMounts = useRef<boolean | null>(null);
+  const [systemMounts, setSystemMounts] = useState<boolean | null>(null);
+  const snapshot = useSnapshot({
+    access,
+    clientId,
+    load: (id) => dashboard.loadHostStorageInventory(id, STORAGE_LIMIT),
+    maxAgeSecs: 600,
+    maxTimeoutSecs: 60,
+    operation: (current) => ({
+      type: "storage_inventory",
+      include_pseudo_mounts:
+        wantsSystemMounts.current ?? current?.include_pseudo_mounts ?? false,
+      limit: STORAGE_LIMIT,
+    }),
+  });
+  const { data } = snapshot;
+  const changeSystemMounts = (next: boolean) => {
+    wantsSystemMounts.current = next;
+    setSystemMounts(next);
+    void snapshot.refresh();
+  };
+
+  const View = VIEWS[view];
+  return (
+    <div className="fill">
+      <WaitingNote clientId={clientId} />
+      <SnapshotNotices
+        access={access}
+        observedAt={data?.observed_at}
+        snapshot={snapshot}
+      >
+        {storageLimitsText(data)}
+      </SnapshotNotices>
+      <View
+        clientId={clientId}
+        data={data}
+        empty={
+          data?.observed_at ? (
+            <Empty title="This server reported nothing here" />
+          ) : (
+            <SnapshotEmpty
+              access={access}
+              label="Read the disks"
+              snapshot={snapshot}
+            />
+          )
+        }
+        loading={snapshot.loading || (snapshot.refreshing && !data?.observed_at)}
+        serverName={access.name}
+        toolbar={
+          <>
+            <Segmented
+              label="Show"
+              onChange={(next) =>
+                setParam(next === "filesystems" ? null : next)
+              }
+              options={[
+                { label: "Filesystems", value: "filesystems" },
+                { label: "Disks", value: "disks" },
+                { label: "Mounts", value: "mounts" },
+              ]}
+              value={view}
+            />
+            {view === "disks" && data && <Capacity data={data} />}
+            {view === "mounts" && (
+              <Switch
+                checked={systemMounts ?? data?.include_pseudo_mounts ?? false}
+                disabled={access.blocked !== null || snapshot.refreshing}
+                label="System mounts"
+                onChange={changeSystemMounts}
+              />
+            )}
+            <Freshness
+              access={access}
+              observedAt={data?.observed_at}
+              onRefresh={() => void snapshot.refresh()}
+              refreshing={snapshot.refreshing}
+            />
+          </>
+        }
+      />
+    </div>
+  );
+}
+
+const VIEWS: Record<StorageView, (props: ViewProps) => ReactNode> = {
+  disks: Disks,
+  filesystems: Filesystems,
+  mounts: Mounts,
+};
+
+function Capacity({ data }: { data: HostStorageInventoryRecord }) {
+  const formatBytes = useByteCountFormatter();
+  const { bytes, disks } = diskCapacity(data.devices);
+  if (disks === 0) return null;
+  return (
+    <span className="remFact muted">
+      {counted(disks, "disk")}, {formatBytes(bytes)}
+    </span>
+  );
+}
+
+function ReadOnly() {
+  return (
+    <span className="remBeside">
+      <Status tone="warn">Read-only</Status>
+    </span>
+  );
+}
+
+function Filesystems({
+  clientId,
+  data,
+  empty,
+  loading,
+  serverName,
+  toolbar,
+}: ViewProps) {
+  const formatBytes = useByteCountFormatter();
+  const rows = useMemo(() => filesystemRows(data), [data]);
+  const columns = useMemo<ConsoleDataGridColumn<FilesystemRow>[]>(
+    () => [
+      {
+        cell: (row) => (
+          <>
+            {row.mountPoint}{" "}
+            {row.otherMountPoints.length > 0 && (
+              <span className="remBeside muted">
+                and {row.otherMountPoints.length} more
+              </span>
+            )}{" "}
+            {row.readOnly && <ReadOnly />}
+          </>
+        ),
+        header: "Mounted at",
+        id: "mount",
+        searchValue: (row) =>
+          `${[row.mountPoint, ...row.otherMountPoints].join(" ")} ${row.readOnly ? "read-only" : ""}`,
+        size: 80,
+        sortValue: (row) => row.mountPoint,
+        width: "fit",
+      },
+      {
+        cell: (row) =>
+          row.usedPercent === null ? (
+            <span className="muted">Not reported</span>
+          ) : (
+            <MeterCell
+              label={`${row.mountPoint} is ${row.usedPercent}% full`}
+              value={row.usedPercent}
+            />
+          ),
+        header: "Used",
+        id: "used",
+        mobileState: true,
+        sortValue: (row) => row.usedPercent ?? -1,
+        width: "fit",
+      },
+      {
+        cell: (row) =>
+          row.availableBytes === null ? (
+            <span className="num">{formatBytes(row.device.size_bytes)}</span>
+          ) : (
+            <span className="num">
+              {formatBytes(row.availableBytes)}{" "}
+              <span className="muted">
+                of {formatBytes(row.device.size_bytes)}
+              </span>
+            </span>
+          ),
+        header: "Free",
+        id: "free",
+        sortValue: (row) => row.availableBytes ?? -1,
+        width: "fit",
+      },
+      {
+        cell: (row) => row.device.filesystem_type ?? "–",
+        header: "Type",
+        id: "type",
+        searchValue: (row) => row.device.filesystem_type,
+        width: "fit",
+      },
+      {
+        cell: (row) => <span className="code">{row.device.path}</span>,
+        header: "Device",
+        hideBelow: 640,
+        id: "device",
+        searchValue: (row) => `${row.device.path} ${row.device.label ?? ""}`,
+        size: 320,
+        sortValue: (row) => row.device.path,
+        width: "grow",
+      },
+    ],
+    [formatBytes],
+  );
+  return (
+    <ConsoleDataGrid
+      columns={columns}
+      defaultPageSize={100}
+      defaultSorting={[{ desc: true, id: "used" }]}
+      detailSize="md"
+      detailTitle={(row) => row.mountPoint}
+      empty={empty}
+      fill
+      getRowId={(row) => row.device.path}
+      itemLabel="filesystems"
+      loading={loading}
+      pageResetKey={clientId}
+      renderExpandedRow={(row) => (
+        <FilesystemDetails clientId={clientId} row={row} />
+      )}
+      rows={rows}
+      rowsTruncated={data?.devices_truncated ?? false}
+      storageKey="vpsman.remote.filesystems"
+      title={`Filesystems on ${serverName}`}
+      toolbarActions={toolbar}
+    />
+  );
+}
+
+function Disks({
+  clientId,
+  data,
+  empty,
+  loading,
+  serverName,
+  toolbar,
+}: ViewProps) {
+  const formatBytes = useByteCountFormatter();
+  const [sorting, setSorting] = useState<SortingState>([]);
+  // Partitions stand below their disk until the list is sorted differently.
+  const asTree = sorting.length === 0;
+  const rows = useMemo(() => diskTree(data?.devices ?? []), [data]);
+  const columns = useMemo<ConsoleDataGridColumn<DiskRow>[]>(
+    () => [
+      {
+        cell: ({ depth, device }) => (
+          <span
+            className="remIndent"
+            data-depth={asTree ? Math.min(depth, 4) : 0}
+          >
+            {device.name}
+          </span>
+        ),
+        header: "Disk or partition",
+        id: "name",
+        searchValue: ({ device }) =>
+          `${device.name} ${device.path} ${device.label ?? ""}`,
+        size: 120,
+        sortValue: ({ device }) => device.name,
+        width: "fit",
+      },
+      {
+        align: "end",
+        cell: ({ device }) => (
+          <span className="num">{formatBytes(device.size_bytes)}</span>
+        ),
+        header: "Size",
+        id: "size",
+        mobileState: true,
+        sortValue: ({ device }) => device.size_bytes,
+        width: "fit",
+      },
+      {
+        cell: ({ device }) => deviceTypeText(device.device_type),
+        header: "Type",
+        id: "type",
+        searchValue: ({ device }) => deviceTypeText(device.device_type),
+        width: "fit",
+      },
+      {
+        cell: ({ device }) =>
+          deviceUse(device) || <span className="muted">–</span>,
+        header: "Used for",
+        id: "use",
+        searchValue: ({ device }) => deviceUse(device),
+        size: 240,
+        width: "grow",
+      },
+      {
+        cell: ({ device }) =>
+          device.model || <span className="muted">–</span>,
+        header: "Model",
+        hideBelow: 760,
+        id: "model",
+        searchValue: ({ device }) =>
+          `${device.model ?? ""} ${device.serial ?? ""}`,
+        sortValue: ({ device }) => device.model ?? "",
+        width: "fit",
+      },
+    ],
+    [asTree, formatBytes],
+  );
+  return (
+    <ConsoleDataGrid
+      columns={columns}
+      defaultPageSize={100}
+      detailSize="md"
+      detailTitle={({ device }) => device.path}
+      empty={empty}
+      fill
+      getRowId={({ device }) => device.path}
+      itemLabel="devices"
+      loading={loading}
+      onSortingChange={setSorting}
+      pageResetKey={clientId}
+      renderExpandedRow={({ device }) => (
+        <DeviceDetails clientId={clientId} device={device} />
+      )}
+      rows={rows}
+      rowsTruncated={data?.devices_truncated ?? false}
+      sorting={sorting}
+      storageKey="vpsman.remote.disks"
+      title={`Disks of ${serverName}`}
+      toolbarActions={toolbar}
+      truncatedStatus={`The first ${counted(rows.length, "device")}`}
+    />
+  );
+}
+
+function Mounts({
+  clientId,
+  data,
+  empty,
+  loading,
+  serverName,
+  toolbar,
+}: ViewProps) {
+  const rows = data?.mounts ?? [];
+  const columns = useMemo<ConsoleDataGridColumn<HostMountRecord>[]>(
+    () => [
+      {
+        cell: (mount) => (
+          <>
+            {mount.target} {isUnexpectedlyReadOnly(mount) && <ReadOnly />}
+          </>
+        ),
+        header: "Mounted at",
+        id: "target",
+        searchValue: (mount) =>
+          `${mount.target} ${mount.read_only ? "read-only" : ""}`,
+        size: 140,
+        sortValue: (mount) => mount.target,
+        width: "fit",
+      },
+      {
+        cell: (mount) => <span className="code">{mount.source}</span>,
+        header: "Source",
+        id: "source",
+        searchValue: (mount) => mount.source,
+        size: 140,
+        sortValue: (mount) => mount.source,
+        width: "grow",
+      },
+      {
+        cell: (mount) => mount.filesystem_type,
+        header: "Type",
+        id: "type",
+        mobileState: true,
+        searchValue: (mount) => mount.filesystem_type,
+        sortValue: (mount) => mount.filesystem_type,
+        width: "fit",
+      },
+      {
+        cell: (mount) => (
+          <span className="code muted">{mount.options.join(", ")}</span>
+        ),
+        header: "Options",
+        hideBelow: 640,
+        id: "options",
+        searchValue: (mount) => mount.options.join(" "),
+        size: 260,
+        width: "grow",
+      },
+    ],
+    [],
+  );
+  return (
+    <ConsoleDataGrid
+      columns={columns}
+      defaultPageSize={100}
+      defaultSorting={[{ desc: false, id: "target" }]}
+      detailSize="md"
+      detailTitle={(mount) => mount.target}
+      empty={empty}
+      fill
+      getRowId={(mount) => String(mount.mount_id)}
+      itemLabel="mounts"
+      loading={loading}
+      pageResetKey={clientId}
+      renderExpandedRow={(mount) => (
+        <MountDetails clientId={clientId} mount={mount} />
+      )}
+      rows={rows}
+      rowsTruncated={data?.mounts_truncated ?? false}
+      storageKey="vpsman.remote.mounts"
+      title={`Mounts on ${serverName}`}
+      toolbarActions={toolbar}
+      truncatedStatus={`The first ${counted(rows.length, "mount")}`}
+    />
+  );
+}

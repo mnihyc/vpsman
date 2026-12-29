@@ -1,9 +1,9 @@
 # Telemetry Metric Definitions
 
-This document defines the numbers shown in Fleet > Monitor, Home, VPS detail,
-and Observability. It separates live operational activity, authoritative traffic
-accounting, general Ping, and bounded tunnel tests so a chart never implies a
-measurement it does not contain.
+This document defines the numbers shown on Home, under Servers and Monitoring,
+and on shared pages. It separates live operational activity, authoritative
+traffic accounting, general Ping, and bounded tunnel tests so a chart never
+implies a measurement it does not contain.
 
 ## Time, Ranges, And Retention
 
@@ -46,9 +46,9 @@ long-term source:
 - Long-term rows are materialized before eligible exact evidence is pruned.
   Promotion and pruning run in exact-owner transactional batches.
 
-The canonical VPS detail ranges are **15m**, **1h**, **8h**, **1d**, **7d**,
-**30d**, **90d**, **180d**, **1y**, **All**, and **Custom**. **15m** is the
-realtime view and uses the existing sample store. A range uses high-resolution
+The ranges of a chart are **15m**, **1h**, **8h**, **1d**, **7d**, **30d**,
+**90d**, **180d**, **1y**, **All**, and any custom one. **15m** is the realtime
+view and uses the existing sample store. A range uses high-resolution
 samples only when the entire requested interval is still retained; older
 intervals use tiered retained history. All means all retained history, normally
 up to ten years. Server-side chart downsampling is aligned to the coarsest
@@ -69,10 +69,10 @@ labels that resolution and never interpolates missing detail.
   unconfigured values never become healthy zeroes.
 
 Exact telemetry keeps one day of historical rows plus one canonical current
-envelope per VPS. Operators manage retained rollup horizons under Audit >
-Retention & export; those high-volume serving domains remain enabled while
-collection continues. Traffic's retained-history policy is
-`traffic_counter_rollups`, not its exact counter samples.
+envelope per VPS. Operators manage retained rollup horizons under Settings >
+Retention; those high-volume serving domains remain enabled while collection
+continues. Traffic's retained-history policy is `traffic_counter_rollups`, not
+its exact counter samples.
 
 The accepted sample is the raw audit row; derived counter and history records
 follow their own documented retention tiers rather than duplicating a second
@@ -209,11 +209,11 @@ activity; the reset point is retained as the next interval's baseline. The
 first point without a baseline is likewise omitted, so both cases appear as an
 explicit chart gap.
 
-Config > Rules applies one eligibility boundary before rate or traffic
-selection. An unset `network.interfaces` admits host names beginning with `e`
-or `w`, except an interface owned by an enabled managed-tunnel plan endpoint.
-`*` admits all interfaces; comma-separated exact or trailing-prefix patterns
-such as `eth0,ens*,w*` admit only their matches.
+Configuration > Traffic & billing applies one eligibility boundary before rate
+or traffic selection. An unset `network.interfaces` admits host names beginning
+with `e` or `w`, except an interface owned by an enabled managed-tunnel plan
+endpoint. `*` admits all interfaces; comma-separated exact or trailing-prefix
+patterns such as `eth0,ens*,w*` admit only their matches.
 
 An unset `network.rate.interfaces` follows `traffic.selectors`; `[]` explicitly
 selects none. Use `*` for all eligible host interfaces,
@@ -223,9 +223,9 @@ views continue to show RX and TX separately.
 
 The eligibility boundary governs cards, dashboards, snapshots, retained
 history, exports, and rollups. A recently reported excluded interface remains
-available only in its VPS detail for up to 15 minutes.
+visible only on the server's page, for up to 15 minutes.
 
-Fleet chart points sum both direction rates for the selected interfaces in each
+Charts of all servers together sum the rates of the selected interfaces in each
 logical interval, then average those fleet totals when several intervals share
 one displayed chart step. Monitoring-card current values accept only selected
 rows within 180 seconds of the card snapshot; historical curves retain older
@@ -235,18 +235,19 @@ activity rather than guaranteed unique wire volume.
 
 ## Authoritative Traffic Accounting
 
-Traffic is separate from live interface rate. Config > Rules defines the
-authoritative interface/direction selectors, quota, reset day, and cycle. The
-cards and VPS detail use only those saved accounting rules and retained cycle
-state; they never silently sum arbitrary interfaces as billing traffic.
+Traffic is separate from live interface rate. Configuration > Traffic & billing
+defines the authoritative interface/direction selectors, quota, reset day, and
+cycle. Server lists, cards and pages use only those saved accounting rules and
+retained cycle state; they never silently sum arbitrary interfaces as billing
+traffic.
 
 - If selectors or reset-cycle configuration are missing, vpsman displays
-  **Traffic unconfigured**. Quotas are optional; traffic remains accounted and
+  **Not set up**. Quotas are optional; traffic remains accounted and
   visible without quota progress. A quota value of `-1` means explicitly
   unlimited and remains distinct from an unset quota.
 - When current accounting is unconfigured, retained counter history may still
-  exist from a prior rule. Detail views label it as prior accounting history and
-  never reuse those retained totals, cycle dates, or quotas as current evidence.
+  exist from a prior rule. Charts label it **Earlier traffic** and never reuse
+  those retained totals, cycle dates, or quotas as current evidence.
 - RX, TX, and total bytes remain exact even when usage exceeds a quota. A visual
   progress track may fill completely, but the numeric percentage and totals may
   exceed 100%.
@@ -260,10 +261,10 @@ state; they never silently sum arbitrary interfaces as billing traffic.
   `1` through `31` may include a UTC hour, such as `29 05:00`; a day without a
   time uses `00:00`.
 - Each selected source/interface counter stream is differenced independently.
-  Diagnostic RX and TX are visible on cards and detail and by default in
-  history, while the derived Total history series is selectable through the
-  existing chart legend. These diagnostic cycle totals deduplicate a stream
-  selected through separate `+rx` and `+tx` entries. A selector's billing
+  Diagnostic RX and TX are visible on cards and by default in charts, as
+  Received and Sent; their Total can be switched on in the legend of the chart.
+  These diagnostic cycle totals deduplicate a stream selected through separate
+  `+rx` and `+tx` entries. A selector's billing
   direction affects the counted RX/TX/total used by quota progress and alerts;
   it does not hide either diagnostic direction.
 - Every configured date-based cycle boundary starts a new RX and TX accounting
@@ -372,27 +373,26 @@ vnStat is not polled periodically. There is no fixed import lookback limit.
 The optional display rules next to traffic do not alter accounting:
 
 - `product.name` is an optional product or plan label, such as `LN.V2.HKGv3`
-  or `Storage-Box 4`. It is displayed alongside the `provider:` tag in VPS
-  details and monitoring views. Public monitoring shares include it only when
-  identity context is enabled.
+  or `Storage-Box 4`. It is displayed alongside the `provider:` tag of the
+  server. Shared pages include it only with **Provider and location**.
 - `billing.price` accepts an amount, currency symbol or three-letter code, and
-  `/m`, `/q`, `/h` or `/hy`, or `/y`. `-1` and an unset rule display billing as
-  **-** on operator monitoring cards. A Shared view shows that placeholder only
-  when Billing is included in its visibility.
+  `/m`, `/q`, `/h` or `/hy`, or `/y`. `-1` and an unset rule display the price
+  as **–**. A shared page shows that placeholder only when it includes
+  **Price**.
 - `billing.cycle` is an optional renewal anchor, independent of traffic reset:
   a day for monthly billing, or standard `MM-DD` for quarterly, half-yearly,
   and yearly billing. `M-D` shorthand is accepted and normalized to `MM-DD` in
   storage, search, API responses, and presentation labels.
 - `network.port_speed` accepts an explicit bit-rate unit such as `400 Mbps` or
-  `1.5 Gbps`. It is display-only on monitoring cards. A new tunnel-plan draft
+  `1.5 Gbps`. For servers it is display-only. A new tunnel-plan draft
   may use one endpoint's value, or the lower of two values, as a convenience;
   it never configures shaping or discovers interface capacity.
 
 ## General Ping Targets
 
-Observability > Ping targets owns reusable, named ICMP or TCP probes. A TCP
-target requires an explicit port. Each enabled target is distributed through
-server-managed runtime config to its frozen VPS assignments; an agent accepts at
+Monitoring > Ping targets owns reusable, named ICMP or TCP probes. A TCP target
+requires an explicit port. Each active target is distributed through
+server-managed runtime config to its fixed list of servers; an agent accepts at
 most 16 enabled targets and runs three bounded attempts every 60 seconds with
 bounded concurrency.
 
@@ -402,24 +402,24 @@ Probe-affecting edits advance the generation. Current values and history accept
 only the active assignment generation, so old and new target definitions cannot
 be mixed.
 
-The fleet-card current summary smooths packet loss over the 15 minutes ending at the
-latest accepted result, independently of the history range selected in the UI.
+The current value on a server's card smooths packet loss over the 15 minutes
+ending at the latest accepted result, independently of the range of any chart.
 It weights retained rows by `sample_count`; a target is degraded when that
 rolling loss is at least 10%. The window uses whatever evidence is available
 without a warm-up state or minimum sample count. A latest complete `down` or
 `error` result takes effect immediately, while the displayed loss remains the
 15-minute weighted value.
 
-Ping detail target values average the selected range, weighting loss by check
-count and latency by successful-check count. The loss curve uses a trailing
+The values beside the ping charts average the chosen range, weighting loss by
+check count and latency by successful-check count. The loss curve uses a trailing
 five-minute average rounded up to whole chart buckets, using available samples
 at range starts and restarting after gaps. Gaps stay empty; status, probes and
 alerts are unchanged. CSV exports follow the displayed curve.
 
-All assigned targets appear in a VPS's Ping detail. Only the explicitly selected
-primary target appears on its fleet card. Disabling or removing a primary leaves
-an explicit disabled or unconfigured state; vpsman does not silently choose a
-replacement. Missing probe intervals remain gaps, including complete loss where
+All assigned targets appear on a server's page under Metrics > Ping. Only the one
+chosen with **Show on cards** appears on its card. Pausing or removing that one
+leaves an explicit **Paused** or **Not set up**; vpsman does not silently choose
+a replacement. Missing probe intervals remain gaps, including complete loss where
 latency is unavailable.
 
 General Ping is independent from declared-tunnel tests. A Ping target does not
@@ -435,10 +435,10 @@ second Ping-target system or a new telemetry store.
 
 Automatic observations carry their endpoint side, address family, source,
 topology identity, measured time, packet counts, latency distribution, loss,
-result, and freshness window. Network Metrics, Network Evidence, Tunnel plans,
-and the Topology graph distinguish automatic monitoring from manual tests and
-show expired evidence as stale. A failed run remains an explicit chart gap; it
-is never omitted or drawn as zero latency.
+result, and freshness window. Monitoring > Tunnels and the pages under Network
+never take an old result for a current one, and the test results of a tunnel tell
+automatic checks from tests somebody started. A failed run remains an explicit
+chart gap; it is never omitted or drawn as zero latency.
 
 The topology identity includes the saved plan UUID, kind, endpoints, interface,
 local and remote underlay bindings, tunnel addresses, and primary address
@@ -446,16 +446,17 @@ family. Changing one of those fields starts a new evidence generation. MTU,
 bandwidth, OSPF policy, and runtime command changes do not detach otherwise
 valid reachability history. Renaming a plan preserves its evidence identity.
 
-From **Network > Tunnel plans**, a reviewed **Clear all evidence** action can remove
-all retained automatic and manual observations for the selected plans when an
+On **Network > Tunnels**, a reviewed **Clear all results** action can remove all
+retained automatic and manual observations for the selected tunnels when an
 operator wants to discard evidence from earlier topology identities. The
 action is audited and leaves declarations, runtime state, jobs, assessments,
 and OSPF state unchanged. Monitoring remains enabled and records new evidence
 normally.
 
-**Clear speedtest** removes only retained speedtest observations for the selected
-plans, preserving reachability, runtime-status evidence, and job history. Graph
-Attention refreshes from the remaining evidence; unrelated problems stay visible.
+**Clear speed tests** removes only retained speed-test observations for the
+selected tunnels, preserving reachability, runtime-status evidence, and job
+history. The state of a tunnel follows the remaining evidence; unrelated problems
+stay visible.
 
 Automatic OSPF control requires the newest paired endpoint reachability window
 to be fresh and the configured number of preceding paired windows to be
@@ -476,7 +477,7 @@ the bandwidth input uses matching speed-test results from the last ten minutes,
 capped at configured bandwidth; without valid results it uses configured
 bandwidth again. This does not schedule speed tests or change latency/loss probes.
 
-Only observations bound to a saved tunnel plan appear in Network Metrics.
+Only observations bound to a saved tunnel plan appear under Monitoring > Tunnels.
 Status records that do not contain the selected measurement remain evidence but
 do not become empty chart points.
 
@@ -493,28 +494,28 @@ configured; the TCP path, peer verification, and current host/network
 conditions also shape the result. Compare it with a plan's operator-entered
 bandwidth as evidence, not as automatic discovery of link capacity.
 
-## Reading Evidence
+## Reading Charts
 
-- Exact sample endpoints and retained span are shown separately from relative
-  age so two old timestamps do not collapse into an ambiguous label.
-- Sparse evidence renders as points. A line is shown only when the selected
-  metric has enough retained measurements for a trend reading.
-- Coverage counts use only series and timestamps for the selected metric. Gaps
-  between those measurements remain visible.
-- Last-known values stay available for diagnosis but carry stale state when
-  they fall outside the current freshness window.
-- CSV export contains only the visible series and selected retained range.
+- A line breaks where nothing was measured, and a sample without neighbors is
+  drawn as a point. Zero is only shown for a measured zero.
+- The length of the averages stands above the charts, such as **5 min
+  averages**. Bars of traffic name theirs in the title.
+- Charts begin with the range chosen last, or with the shortest one up to a day
+  that holds everything measured so far.
+- When a refresh fails, the last values stay and the page says from when they
+  are.
+- **Export CSV** contains only the visible series of the chosen range, in the
+  units the API stores.
 
-Shared monitoring views reuse these definitions but expose only the share's
-current reviewed metric visibility groups. Billing and
-normalized system information are separate, opt-in groups. A group that was
-not shared is absent. A shared current fact remains in its established place
-and renders `-` when no evidence was reported; explicit states such as
-`Unlimited`, `Unconfigured`, `Disabled`, or `None` are never collapsed into
-that placeholder. Shared views never expose real VPS IDs, network-address
+Shared pages reuse these definitions but expose only what the page currently
+includes. Price and system information are separate, opt-in groups. A group that
+was not shared is absent. A shared current fact remains in its established place
+and renders `–` when no evidence was reported; explicit states such as
+**no limit**, **Not set up**, **Paused**, or **None** are never collapsed into
+that placeholder. Shared pages never expose real server IDs, network-address
 fields, raw host files, internal configuration, actions, jobs, terminals,
-files, backups, audit data, or operator identity. Operator-entered display and
-Ping target names appear as entered.
+files, backups, audit data, or operator identity. Names of servers and Ping
+targets appear as entered.
 
 ## Fleet Alert Read-Model Bounds
 
@@ -555,8 +556,8 @@ unavailable warning.
 The console synchronizes unresolved occurrences when the alert panel opens and
 during the normal fleet reconciliation cadence. The sync revalidates loaded
 occurrences, removes rows resolved elsewhere, and discovers new incidents; it
-does not add a faster alert poll. **Load older incidents** appears only while a
-verified older-page cursor exists.
+does not add a faster alert poll. **Load older** appears only while a verified
+older-page cursor exists.
 
 A valid alert search continues through indexed occurrence pages until it fills
 the visible page or reaches the authoritative end. If another capped alert
@@ -578,14 +579,14 @@ Lifecycle and operator triage are independent. Active means Triggered or
 Persisting; actionable means active with Open or Escalated triage. Unknown
 conditions can still be acknowledged, muted, escalated, or reset because they
 remain current, but they are not active. The API triage action `clear` is shown
-as **Reset triage to Open** and does not resolve lifecycle state. The
+as **Reopen** and does not resolve lifecycle state. The
 `fleet_alert_states` ledger is the durable triage state keyed by the
 policy-owned alert public ID; it is not a visible lifecycle count. Audit
 records retain triage transitions and explicit incident resolutions.
 
 Triage and explicit resolution controls require Operator or Admin role plus
 `fleet:read`, `backups:read`, and `integrations:write` (or `*`). Other readers
-get a labelled read-only lifecycle view rather than enabled controls that fail
+get a labeled read-only lifecycle view rather than enabled controls that fail
 only after submission.
 
 Hidden or deleted subjects are not removed client-side from current event

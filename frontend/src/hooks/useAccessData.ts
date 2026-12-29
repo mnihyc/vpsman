@@ -13,6 +13,7 @@ import {
   LatestReadConsumer,
 } from "../api";
 import { FLEET_DETAIL_LIMIT } from "../constants";
+import { errorText } from "../errorText";
 import type {
   BulkOperatorMutationItem,
   BulkOperatorMutationResponse,
@@ -21,6 +22,7 @@ import type {
   GatewaySessionRecord,
   OperatorAuthEventRecord,
   OperatorPreferences,
+  PreferenceChange,
   OperatorSessionRecord,
   OperatorView,
   TotpSetupResponse,
@@ -47,7 +49,9 @@ export type AccessProjection =
   | "gatewaySessions";
 
 type AccessProjectionGenerations = Record<AccessProjection, number>;
-type AccessProjectionFailures = Record<AccessProjection, string | null>;
+type AccessProjectionFailures = Record<AccessProjection, LoadFailure | null>;
+/** What could not be loaded, and why. */
+type LoadFailure = { label: string; reason: string };
 type AccessAggregateProjection = Exclude<AccessProjection, "profile">;
 
 const ACCESS_PROJECTIONS: readonly AccessProjection[] = [
@@ -59,11 +63,6 @@ const ACCESS_PROJECTIONS: readonly AccessProjection[] = [
   "keyLifecycleReport",
   "gatewaySessions",
 ];
-
-const ACCESS_AGGREGATE_PROJECTIONS = ACCESS_PROJECTIONS.filter(
-  (projection): projection is AccessAggregateProjection =>
-    projection !== "profile",
-);
 
 type HomeOperatorHydrationFence = {
   operationGeneration: number;
@@ -121,7 +120,6 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
   const [accessLoading, setAccessLoading] = useState(false);
   const [accessSourceLoadingVersion, setAccessSourceLoadingVersion] =
     useState(0);
-  const [preferencesError, setPreferencesError] = useState<string | null>(null);
   const [preferencesSaving, setPreferencesSaving] = useState(false);
   // Loading is presentation-global, but reads and mutations are projection-local.
   // A newer session read must not cancel an operator-list read, and an older
@@ -147,7 +145,8 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
     keyLifecycleReport: new LatestReadConsumer<KeyLifecycleReportView>(),
     gatewaySessions: new LatestReadConsumer<GatewaySessionRecord[]>(),
   });
-  const preferencesMutationGeneration = useRef(0);
+  /** Settles when the newest change of preferences is through. */
+  const preferenceSaves = useRef<Promise<void>>(Promise.resolve());
   const currentApiToken = useRef(apiToken);
   const operatorRef = useRef<OperatorView | null>(operator);
   currentApiToken.current = apiToken;
@@ -176,7 +175,7 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
           accessProjectionGenerations.current.profile !== profileGeneration
         ) return;
         accessProjectionFailures.current.profile = accessSourceFailure(
-          "Operator session identity",
+          "Your account",
           error,
         );
         publishAccessSourceErrors();
@@ -269,7 +268,6 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
     setAccessError(null);
     setAccessLoading(false);
     setAccessSourceLoadingVersion((version) => version + 1);
-    setPreferencesError(null);
     setPreferencesSaving(false);
   }
 
@@ -396,11 +394,11 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
       if (isApiUnauthorized(error)) {
         onUnauthorized();
         resetAccessRecords();
-        setAccessError("Operator login required");
+        setAccessError("Sign in again.");
         return;
       }
       accessProjectionFailures.current.operatorSessions = accessSourceFailure(
-        "Operator sessions",
+        "Sessions",
         error,
       );
       publishAccessSourceErrors();
@@ -488,7 +486,7 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
         ) {
           onUnauthorized();
           resetAccessRecords();
-          setAccessError("Operator login required");
+          setAccessError("Sign in again.");
           return;
         }
         if (reportIsCurrent) {
@@ -497,7 +495,7 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
             accessProjectionFailures.current.keyLifecycleReport = null;
           } else {
             accessProjectionFailures.current.keyLifecycleReport =
-              accessSourceFailure("Key lifecycle", reportResult.reason);
+              accessSourceFailure("Server keys", reportResult.reason);
           }
         }
         if (gatewayIsCurrent) {
@@ -506,7 +504,7 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
             accessProjectionFailures.current.gatewaySessions = null;
           } else if (gatewayResult.status === "rejected") {
             accessProjectionFailures.current.gatewaySessions =
-              accessSourceFailure("Gateway sessions", gatewayResult.reason);
+              accessSourceFailure("Connections", gatewayResult.reason);
           }
         }
         if (revocationsAreCurrent) {
@@ -519,7 +517,7 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
           } else if (revocationsResult.status === "rejected") {
             accessProjectionFailures.current.clientKeyRevocations =
               accessSourceFailure(
-                "Client key revocations",
+                "Retired keys",
                 revocationsResult.reason,
               );
           }
@@ -579,11 +577,11 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
       if (isApiUnauthorized(error)) {
         onUnauthorized();
         resetAccessRecords();
-        setAccessError("Operator login required");
+        setAccessError("Sign in again.");
         return;
       }
       accessProjectionFailures.current.profile = accessSourceFailure(
-        "Operator profile",
+        "Your account",
         error,
       );
       publishAccessSourceErrors();
@@ -644,7 +642,9 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
         );
         rememberValidatedOperator(nextOperator);
       }
-      accessProjectionFailures.current.profile = error;
+      accessProjectionFailures.current.profile = error
+        ? { label: "Your account", reason: error }
+        : null;
       publishAccessSourceErrors();
       if (
         accessLoadOperationGeneration.current === fence.operationGeneration
@@ -822,13 +822,13 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
       if (unauthorized) {
         onUnauthorized();
         resetAccessRecords();
-        setAccessError("Operator login required");
+        setAccessError("Sign in again.");
         return;
       }
       if (sourceIsCurrent.gatewaySessions) {
         commitAccessArraySource(
           "gatewaySessions",
-          "Gateway sessions",
+          "Connections",
           gatewaySessionsResult,
           setGatewaySessions,
           accessProjectionFailures.current,
@@ -844,7 +844,7 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
         } else {
           accessProjectionFailures.current.operatorSessions =
             accessSourceFailure(
-              "Operator sessions",
+              "Sessions",
               operatorSessionsResult.reason,
             );
         }
@@ -884,7 +884,7 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
           accessProjectionFailures.current.operators = null;
         } else {
           accessProjectionFailures.current.operators = accessSourceFailure(
-            "Operators",
+            "Team",
             operatorsResult.reason,
           );
         }
@@ -899,7 +899,7 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
         } else {
           accessProjectionFailures.current.operatorAuthEvents =
             accessSourceFailure(
-              "Operator auth history",
+              "Sign-ins",
               operatorAuthEventsResult.reason,
             );
         }
@@ -907,7 +907,7 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
       if (sourceIsCurrent.clientKeyRevocations) {
         commitAccessArraySource(
           "clientKeyRevocations",
-          "Client key revocations",
+          "Retired keys",
           clientKeyRevocationsResult,
           setClientKeyRevocations,
           accessProjectionFailures.current,
@@ -920,7 +920,7 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
         } else {
           accessProjectionFailures.current.keyLifecycleReport =
             accessSourceFailure(
-              "Key lifecycle",
+              "Server keys",
               keyLifecycleReportResult.reason,
             );
         }
@@ -936,11 +936,11 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
       if (isApiUnauthorized(error)) {
         onUnauthorized();
         resetAccessRecords();
-        setAccessError("Operator login required");
+        setAccessError("Sign in again.");
         return;
       }
       accessProjectionFailures.current.profile = accessSourceFailure(
-        "Operator profile",
+        "Your account",
         error,
       );
       publishAccessSourceErrors();
@@ -962,16 +962,21 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
     ],
   );
 
-  const loadCurrentOperator = useCallback(
-    () => loadCurrentOperatorSources(ACCESS_AGGREGATE_PROJECTIONS),
-    [loadCurrentOperatorSources],
-  );
-
-  const loadAccessOverview = useCallback(
+  const loadTeam = useCallback(
     () =>
       loadCurrentOperatorSources([
         "operators",
         "operatorSessions",
+        "operatorAuthEvents",
+      ]),
+    [loadCurrentOperatorSources],
+  );
+
+  const loadServerKeys = useCallback(
+    () =>
+      loadCurrentOperatorSources([
+        // Names the people who retired a key.
+        "operators",
         "clientKeyRevocations",
         "keyLifecycleReport",
         "gatewaySessions",
@@ -979,37 +984,22 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
     [loadCurrentOperatorSources],
   );
 
-  const loadAccessOperators = useCallback(
+  /**
+   * Only the keys in use and the next free server ID. It leaves the profile
+   * alone: reading that again would stop what the page behind is loading.
+   */
+  const loadServerKeyReport = useCallback(
     () =>
-      loadCurrentOperatorSources([
-        "operators",
-        "operatorSessions",
-        "operatorAuthEvents",
-      ]),
-    [loadCurrentOperatorSources],
+      trackAccessSourceLoad(["keyLifecycleReport"], () =>
+        loadKeyLifecycleMutationSources(false),
+      ),
+    [loadKeyLifecycleMutationSources, trackAccessSourceLoad],
   );
 
-  const loadAccessVpsIdentities = useCallback(
+  /** Sessions are visible to admins only; for others this is the profile. */
+  const loadAccount = useCallback(
     () =>
-      loadCurrentOperatorSources([
-        "clientKeyRevocations",
-        "keyLifecycleReport",
-      ]),
-    [loadCurrentOperatorSources],
-  );
-
-  const loadAccessGatewaySessions = useCallback(
-    () =>
-      loadCurrentOperatorSources(["gatewaySessions", "keyLifecycleReport"]),
-    [loadCurrentOperatorSources],
-  );
-
-  const loadAccessAuditSessions = useCallback(
-    () =>
-      loadCurrentOperatorSources([
-        "operatorSessions",
-        "operatorAuthEvents",
-      ]),
+      loadCurrentOperatorSources(["operatorSessions", "operatorAuthEvents"]),
     [loadCurrentOperatorSources],
   );
 
@@ -1044,18 +1034,14 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
         }
         storeOperators([created]);
       } catch (error) {
-        if (currentApiToken.current !== apiToken) {
-          return;
-        }
-        if (isApiUnauthorized(error)) {
+        if (
+          currentApiToken.current === apiToken &&
+          isApiUnauthorized(error)
+        ) {
           onUnauthorized();
           resetAccessRecords();
-          setAccessError("Operator login required");
-          return;
+          setAccessError("Sign in again.");
         }
-        setAccessError(
-          error instanceof Error ? error.message : "Operator creation failed",
-        );
         throw error;
       }
     },
@@ -1079,20 +1065,14 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
         await loadKeyLifecycleMutationSources(request.replace_existing_key);
         return response;
       } catch (error) {
-        if (currentApiToken.current !== apiToken) {
-          throw error;
-        }
-        if (isApiUnauthorized(error)) {
+        if (
+          currentApiToken.current === apiToken &&
+          isApiUnauthorized(error)
+        ) {
           onUnauthorized();
           resetAccessRecords();
-          setAccessError("Operator login required");
-          throw error;
+          setAccessError("Sign in again.");
         }
-        setAccessError(
-          error instanceof Error
-            ? error.message
-            : "Agent identity import failed",
-        );
         throw error;
       }
     },
@@ -1104,10 +1084,7 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
       items: BulkOperatorSessionRevokeItem[],
       adminRiskAcknowledged: boolean,
     ): Promise<BulkOperatorSessionRevokeResponse> => {
-      validateAccessBulkIds(
-        items.map((item) => item.session_id),
-        "operator session",
-      );
+      validateAccessBulkIds(items.map((item) => item.session_id));
       setAccessError(null);
       try {
         const response = await apiPost<BulkOperatorSessionRevokeResponse>(
@@ -1122,7 +1099,6 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
         validateAccessBulkOutcomes(
           items.map((item) => item.session_id),
           response.outcomes.map((outcome) => outcome.session_id),
-          "operator session",
         );
         if (currentApiToken.current === apiToken) {
           storeOperatorSessions(
@@ -1135,41 +1111,18 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
         }
         return response;
       } catch (error) {
-        if (currentApiToken.current === apiToken) {
-          if (isApiUnauthorized(error)) {
-            onUnauthorized();
-            resetAccessRecords();
-            setAccessError("Operator login required");
-          } else {
-            setAccessError(
-              error instanceof Error ? error.message : "Session revoke failed",
-            );
-          }
+        if (
+          currentApiToken.current === apiToken &&
+          isApiUnauthorized(error)
+        ) {
+          onUnauthorized();
+          resetAccessRecords();
+          setAccessError("Sign in again.");
         }
         throw error;
       }
     },
     [apiToken, onUnauthorized, storeOperatorSessions],
-  );
-
-  const revokeOperatorSession = useCallback(
-    async (
-      sessionId: string,
-      adminRiskAcknowledged: boolean,
-      privilegeAssertion: PrivilegeAssertion,
-    ) => {
-      const response = await revokeOperatorSessions(
-        [
-          {
-            session_id: sessionId,
-            privilege_assertion: privilegeAssertion,
-          },
-        ],
-        adminRiskAcknowledged,
-      );
-      requireSingleAccessOutcome(response.outcomes[0], "Session revoke failed");
-    },
-    [revokeOperatorSessions],
   );
 
   const updateOperator = useCallback(
@@ -1200,18 +1153,14 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
         }
         storeOperators([updated]);
       } catch (error) {
-        if (currentApiToken.current !== apiToken) {
-          return;
-        }
-        if (isApiUnauthorized(error)) {
+        if (
+          currentApiToken.current === apiToken &&
+          isApiUnauthorized(error)
+        ) {
           onUnauthorized();
           resetAccessRecords();
-          setAccessError("Operator login required");
-          return;
+          setAccessError("Sign in again.");
         }
-        setAccessError(
-          error instanceof Error ? error.message : "Operator update failed",
-        );
         throw error;
       }
     },
@@ -1224,10 +1173,7 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
       status: "active" | "disabled" | "deleted",
       adminRiskAcknowledged: boolean,
     ): Promise<BulkOperatorMutationResponse> => {
-      validateAccessBulkIds(
-        items.map((item) => item.operator_id),
-        "operator",
-      );
+      validateAccessBulkIds(items.map((item) => item.operator_id));
       setAccessError(null);
       try {
         const response = await apiPost<BulkOperatorMutationResponse>(
@@ -1243,7 +1189,6 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
         validateAccessBulkOutcomes(
           items.map((item) => item.operator_id),
           response.outcomes.map((outcome) => outcome.operator_id),
-          "operator",
         );
         const updated = response.outcomes.flatMap((outcome) =>
           outcome.status === "succeeded" && outcome.result
@@ -1258,48 +1203,18 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
         }
         return response;
       } catch (error) {
-        if (currentApiToken.current === apiToken) {
-          if (isApiUnauthorized(error)) {
-            onUnauthorized();
-            resetAccessRecords();
-            setAccessError("Operator login required");
-          } else {
-            setAccessError(
-              error instanceof Error
-                ? error.message
-                : "Operator status change failed",
-            );
-          }
+        if (
+          currentApiToken.current === apiToken &&
+          isApiUnauthorized(error)
+        ) {
+          onUnauthorized();
+          resetAccessRecords();
+          setAccessError("Sign in again.");
         }
         throw error;
       }
     },
     [apiToken, loadOperatorSessions, onUnauthorized, storeOperators],
-  );
-
-  const setOperatorStatus = useCallback(
-    async (
-      operatorId: string,
-      status: "active" | "disabled" | "deleted",
-      adminRiskAcknowledged: boolean,
-      privilegeAssertion: PrivilegeAssertion,
-    ) => {
-      const response = await setOperatorStatuses(
-        [
-          {
-            operator_id: operatorId,
-            privilege_assertion: privilegeAssertion,
-          },
-        ],
-        status,
-        adminRiskAcknowledged,
-      );
-      requireSingleAccessOutcome(
-        response.outcomes[0],
-        "Operator status change failed",
-      );
-    },
-    [setOperatorStatuses],
   );
 
   const resetOperatorPassword = useCallback(
@@ -1327,18 +1242,14 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
         storeOperators([updated]);
         await loadOperatorSessions();
       } catch (error) {
-        if (currentApiToken.current !== apiToken) {
-          return;
-        }
-        if (isApiUnauthorized(error)) {
+        if (
+          currentApiToken.current === apiToken &&
+          isApiUnauthorized(error)
+        ) {
           onUnauthorized();
           resetAccessRecords();
-          setAccessError("Operator login required");
-          return;
+          setAccessError("Sign in again.");
         }
-        setAccessError(
-          error instanceof Error ? error.message : "Password reset failed",
-        );
         throw error;
       }
     },
@@ -1350,10 +1261,7 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
       items: BulkOperatorMutationItem[],
       adminRiskAcknowledged: boolean,
     ): Promise<BulkOperatorMutationResponse> => {
-      validateAccessBulkIds(
-        items.map((item) => item.operator_id),
-        "operator",
-      );
+      validateAccessBulkIds(items.map((item) => item.operator_id));
       setAccessError(null);
       try {
         const response = await apiPost<BulkOperatorMutationResponse>(
@@ -1368,7 +1276,6 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
         validateAccessBulkOutcomes(
           items.map((item) => item.operator_id),
           response.outcomes.map((outcome) => outcome.operator_id),
-          "operator",
         );
         const updated = response.outcomes.flatMap((outcome) =>
           outcome.status === "succeeded" && outcome.result
@@ -1383,41 +1290,18 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
         }
         return response;
       } catch (error) {
-        if (currentApiToken.current === apiToken) {
-          if (isApiUnauthorized(error)) {
-            onUnauthorized();
-            resetAccessRecords();
-            setAccessError("Operator login required");
-          } else {
-            setAccessError(
-              error instanceof Error ? error.message : "TOTP clear failed",
-            );
-          }
+        if (
+          currentApiToken.current === apiToken &&
+          isApiUnauthorized(error)
+        ) {
+          onUnauthorized();
+          resetAccessRecords();
+          setAccessError("Sign in again.");
         }
         throw error;
       }
     },
     [apiToken, loadOperatorSessions, onUnauthorized, storeOperators],
-  );
-
-  const clearOperatorTotp = useCallback(
-    async (
-      operatorId: string,
-      adminRiskAcknowledged: boolean,
-      privilegeAssertion: PrivilegeAssertion,
-    ) => {
-      const response = await clearOperatorTotps(
-        [
-          {
-            operator_id: operatorId,
-            privilege_assertion: privilegeAssertion,
-          },
-        ],
-        adminRiskAcknowledged,
-      );
-      requireSingleAccessOutcome(response.outcomes[0], "TOTP clear failed");
-    },
-    [clearOperatorTotps],
   );
 
   const setupTotp = useCallback(
@@ -1436,14 +1320,13 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
         }
         return response;
       } catch (error) {
-        if (currentApiToken.current !== apiToken) {
-          throw error;
-        }
-        if (isApiUnauthorized(error)) {
+        if (
+          currentApiToken.current === apiToken &&
+          isApiUnauthorized(error)
+        ) {
           onUnauthorized();
           resetAccessRecords();
-          setAccessError("Operator login required");
-          throw error;
+          setAccessError("Sign in again.");
         }
         throw error;
       }
@@ -1467,14 +1350,13 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
         }
         storeOperators([updated]);
       } catch (error) {
-        if (currentApiToken.current !== apiToken) {
-          throw error;
-        }
-        if (isApiUnauthorized(error)) {
+        if (
+          currentApiToken.current === apiToken &&
+          isApiUnauthorized(error)
+        ) {
           onUnauthorized();
           resetAccessRecords();
-          setAccessError("Operator login required");
-          throw error;
+          setAccessError("Sign in again.");
         }
         throw error;
       }
@@ -1498,14 +1380,13 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
         }
         storeOperators([updated]);
       } catch (error) {
-        if (currentApiToken.current !== apiToken) {
-          throw error;
-        }
-        if (isApiUnauthorized(error)) {
+        if (
+          currentApiToken.current === apiToken &&
+          isApiUnauthorized(error)
+        ) {
           onUnauthorized();
           resetAccessRecords();
-          setAccessError("Operator login required");
-          throw error;
+          setAccessError("Sign in again.");
         }
         throw error;
       }
@@ -1544,18 +1425,14 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
         await loadKeyLifecycleMutationSources(true);
         return response;
       } catch (error) {
-        if (currentApiToken.current !== apiToken) {
-          throw error;
-        }
-        if (isApiUnauthorized(error)) {
+        if (
+          currentApiToken.current === apiToken &&
+          isApiUnauthorized(error)
+        ) {
           onUnauthorized();
           resetAccessRecords();
-          setAccessError("Operator login required");
-          throw error;
+          setAccessError("Sign in again.");
         }
-        setAccessError(
-          error instanceof Error ? error.message : "Client key revoke failed",
-        );
         throw error;
       }
     },
@@ -1567,58 +1444,51 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
     ],
   );
 
+  /**
+   * The control plane replaces all preferences together, and this console may
+   * know older ones: it starts with those of the last sign-in, and another
+   * browser changes them too. So every change is made to what is stored, read
+   * just before, and one change waits for the other.
+   */
   const updateOperatorPreferences = useCallback(
-    async (preferences: OperatorPreferences) => {
-      const operationGeneration = preferencesMutationGeneration.current + 1;
-      preferencesMutationGeneration.current = operationGeneration;
-      setPreferencesSaving(true);
-      setPreferencesError(null);
-      setAccessError(null);
-      try {
-        const nextOperator = await apiPut<OperatorView>(
+    (change: PreferenceChange): Promise<OperatorPreferences | null> => {
+      const isCurrent = () => currentApiToken.current === apiToken;
+      const save = async () => {
+        if (!isCurrent()) return null;
+        const account = await apiGet<OperatorView>("/api/v1/auth/me", apiToken);
+        const stored = sanitizeOperatorPreferences(account.preferences);
+        const saved = await apiPut<OperatorView>(
           "/api/v1/auth/preferences",
           apiToken,
-          preferences,
+          { ...stored, ...(typeof change === "function" ? change(stored) : change) },
         );
-        if (
-          currentApiToken.current !== apiToken ||
-          preferencesMutationGeneration.current !== operationGeneration
-        ) {
-          return null;
-        }
-        storeOperators([nextOperator]);
-        return sanitizeOperatorPreferences(nextOperator.preferences);
-      } catch (error) {
-        if (
-          currentApiToken.current !== apiToken ||
-          preferencesMutationGeneration.current !== operationGeneration
-        ) {
-          throw error;
-        }
-        if (isApiUnauthorized(error)) {
+        if (!isCurrent()) return null;
+        storeOperators([saved]);
+        rememberValidatedOperator(saved);
+        return sanitizeOperatorPreferences(saved.preferences);
+      };
+      const result = preferenceSaves.current.then(save).catch((error) => {
+        if (isCurrent() && isApiUnauthorized(error)) {
           onUnauthorized();
           resetAccessRecords();
-          setPreferencesError("Operator login required");
-          throw error;
         }
-        const message =
-          error instanceof Error ? error.message : "Preference update failed";
-        setPreferencesError(message);
         throw error;
-      } finally {
-        if (
-          currentApiToken.current === apiToken &&
-          preferencesMutationGeneration.current === operationGeneration
-        ) {
-          setPreferencesSaving(false);
-        }
-      }
+      });
+      const settled = result.then(
+        () => undefined,
+        () => undefined,
+      );
+      preferenceSaves.current = settled;
+      setPreferencesSaving(true);
+      void settled.then(() => {
+        if (preferenceSaves.current === settled) setPreferencesSaving(false);
+      });
+      return result;
     },
-    [apiToken, onUnauthorized, storeOperators],
+    [apiToken, onUnauthorized, rememberValidatedOperator, storeOperators],
   );
 
-  const clearOperator = useCallback(() => {
-    preferencesMutationGeneration.current += 1;
+  const clearAccess = useCallback(() => {
     currentApiToken.current = null;
     resetAccessRecords();
   }, []);
@@ -1629,10 +1499,8 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
     accessSourcesError,
     accessSourcesLoading,
     beginHomeOperatorHydration,
-    clearAccess: clearOperator,
-    clearOperator,
+    clearAccess,
     clientKeyRevocations,
-    clearOperatorTotp,
     clearOperatorTotps,
     createOperator,
     upsertAgentIdentity,
@@ -1641,27 +1509,22 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
     gatewaySessions,
     hydrateHomeOperator,
     keyLifecycleReport,
-    loadAccessAuditSessions,
-    loadAccessGatewaySessions,
-    loadAccessOperators,
-    loadAccessOverview,
-    loadAccessVpsIdentities,
+    loadAccount,
+    loadServerKeyReport,
+    loadServerKeys,
+    loadTeam,
     loadCurrentOperatorProfile,
-    loadCurrentOperator,
     operator,
     operatorAuthEvents,
     operatorAuthEventsTruncated,
     operators,
     operatorSessions,
     operatorSessionsTruncated,
-    preferencesError,
     preferencesSaving,
     revokeClientKey,
-    revokeOperatorSession,
     revokeOperatorSessions,
     resetOperatorPassword,
     setAuthenticatedOperator,
-    setOperatorStatus,
     setOperatorStatuses,
     setupTotp,
     updateOperator,
@@ -1669,43 +1532,27 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
   };
 }
 
-function validateAccessBulkIds(ids: string[], label: string): void {
+function validateAccessBulkIds(ids: string[]): void {
   if (ids.length < 1 || ids.length > ACCESS_BULK_LIMIT) {
-    throw new Error(
-      `${label} bulk action requires 1 to ${ACCESS_BULK_LIMIT} targets`,
-    );
+    throw new Error(`Select 1 to ${ACCESS_BULK_LIMIT} at once.`);
   }
   if (ids.some((id) => !id.trim()) || new Set(ids).size !== ids.length) {
-    throw new Error(`${label} bulk action targets must be non-empty and unique`);
+    throw new Error("The selection contains the same entry twice.");
   }
 }
 
 function validateAccessBulkOutcomes(
   requestedIds: string[],
   outcomeIds: string[],
-  label: string,
 ): void {
   if (
     requestedIds.length !== outcomeIds.length ||
     requestedIds.some((id, index) => id !== outcomeIds[index])
   ) {
     throw new Error(
-      `${label} bulk action returned an invalid ordered result set`,
+      "The answer does not match what was sent. Reload the page to see what has changed.",
     );
   }
-}
-
-function requireSingleAccessOutcome(
-  outcome:
-    | BulkOperatorMutationResponse["outcomes"][number]
-    | BulkOperatorSessionRevokeResponse["outcomes"][number]
-    | undefined,
-  fallback: string,
-): void {
-  if (outcome?.status === "succeeded" && outcome.result) {
-    return;
-  }
-  throw new Error(outcome?.error_message || outcome?.error_code || fallback);
 }
 
 function commitAccessArraySource<T>(
@@ -1723,18 +1570,26 @@ function commitAccessArraySource<T>(
   failures[projection] = accessSourceFailure(label, result.reason);
 }
 
-function accessSourceFailure(label: string, error: unknown): string {
-  return `${label}: ${
-    error instanceof Error ? error.message : "source unavailable"
-  }`;
+function accessSourceFailure(label: string, error: unknown): LoadFailure {
+  return { label, reason: errorText(error) };
 }
 
+/** Each reason once, with everything it is the reason for. */
 function formatAccessProjectionFailures(
   failures: AccessProjectionFailures,
 ): string | null {
-  const messages = ACCESS_PROJECTIONS.flatMap((projection) => {
-    const message = failures[projection];
-    return message ? [message] : [];
-  });
-  return messages.length > 0 ? messages.join("; ") : null;
+  const labels = new Map<string, string[]>();
+  for (const projection of ACCESS_PROJECTIONS) {
+    const failure = failures[projection];
+    if (!failure) continue;
+    labels.set(failure.reason, [
+      ...(labels.get(failure.reason) ?? []),
+      failure.label,
+    ]);
+  }
+  return (
+    [...labels]
+      .map(([reason, names]) => `${names.join(", ")}: ${reason}`)
+      .join(" ") || null
+  );
 }

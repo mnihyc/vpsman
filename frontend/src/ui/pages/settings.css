@@ -1,0 +1,135 @@
+/* Settings: preferences, health, control plane and maintenance. */
+
+.setSaved {
+  font-size: var(--fs-sm);
+}
+
+/* Pinned pages in the order of the sidebar. */
+.setPins {
+  display: grid;
+}
+
+.setPins > li {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: var(--ctl);
+  font-size: var(--fs-sm);
+}
+
+.setPins > li > span:first-child {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.setElsewhere {
+  margin-top: var(--s4);
+  font-size: var(--fs-sm);
+}
+
+.setReset {
+  max-width: 1080px;
+}
+
+/* What gets lost has to be readable on a phone, too. */
+.setReset .listRowMain > * {
+  white-space: normal;
+}
+
+/* Health: a chart beside the numbers it belongs to. */
+.setArea {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 400px);
+  gap: var(--s4) var(--s6);
+  align-items: start;
+}
+
+.setArea > div {
+  display: grid;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.setProblem {
+  margin-bottom: var(--s4);
+}
+
+.setLimit {
+  margin-left: 12px;
+}
+
+.select.setRange {
+  width: auto;
+}
+
+.setRules {
+  display: grid;
+  gap: 6px;
+  max-width: 80ch;
+  padding-left: 18px;
+  font-size: var(--fs-sm);
+  list-style: disc;
+}
+
+.setDetail {
+  width: 240px;
+}
+
+/* Maintenance: a question first, then its answer, then what was done before. */
+.setForm,
+.setAnswer {
+  display: grid;
+  gap: var(--s4);
+  align-content: start;
+}
+
+.setAnswer {
+  max-width: 1080px;
+  margin-top: var(--s5);
+}
+
+.setChecks {
+  display: grid;
+  gap: var(--s2);
+  padding-top: 6px;
+}
+
+.setExamples > caption {
+  padding-bottom: 4px;
+  color: var(--ink-3);
+  font-size: var(--fs-sm);
+  text-align: left;
+}
+
+.setExamples code {
+  overflow-wrap: anywhere;
+}
+
+/* Only the path may break; "3 MB" on two lines reads like two numbers. */
+.setExamples td:not(:first-child) {
+  white-space: nowrap;
+}
+
+.setSwatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.setLists {
+  display: grid;
+  gap: var(--s4);
+}
+
+.setLists > li {
+  display: grid;
+  gap: 4px;
+}
+
+@media (max-width: 1000px) {
+  .setArea {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

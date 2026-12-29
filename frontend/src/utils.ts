@@ -21,26 +21,6 @@ export function parseWsEvent(value: unknown): WsEvent | null {
   }
 }
 
-export async function runPanelAction(
-  setPending: (value: boolean) => void,
-  setError: (value: string | null) => void,
-  action: () => Promise<void>,
-) {
-  setPending(true);
-  setError(null);
-  try {
-    await action();
-  } catch (error) {
-    setError(
-      error instanceof Error
-        ? error.message
-        : "The panel action returned no diagnostic detail. No success is assumed; refresh current state and inspect the browser console or API logs before retrying.",
-    );
-  } finally {
-    setPending(false);
-  }
-}
-
 export async function retainMutationSuccessAfterRefresh(
   refresh: () => Promise<void>,
 ): Promise<void> {
@@ -50,104 +30,6 @@ export async function retainMutationSuccessAfterRefresh(
     // Refresh loaders expose their own error/evidence state. A completed
     // mutation must not be reported as failed or invite a duplicate retry.
   }
-}
-
-export function toggleValue(values: string[], value: string): string[] {
-  return values.includes(value)
-    ? values.filter((existing) => existing !== value)
-    : [...values, value];
-}
-
-export function getPageTitle(view: ActiveView): string {
-  switch (view) {
-    case "Home":
-      return "Home";
-    case "Fleet":
-      return "Fleet overview";
-    case "Remote Operations":
-      return "Remote";
-    case "Config":
-      return "Config";
-    case "Jobs":
-      return "Job history";
-    case "Automation":
-      return "Automation";
-    case "Network":
-      return "Network";
-    case "Observability":
-      return "Observability";
-    case "Audit":
-      return "Audit log";
-    case "System":
-      return "System";
-    default:
-      return `${view} management`;
-  }
-}
-
-export function getPageDescription(view: ActiveView): string {
-  switch (view) {
-    case "Home":
-      return "Clickable VPS health cards, fleet posture, resource and network metrics, current work, and quick operator actions";
-    case "Jobs":
-      return "Execution history, advanced dispatch, approvals, scheduled runs, and artifacts";
-    case "Remote Operations":
-      return "Browser terminal, file management, transfers, processes, and bulk file work without SSH or SCP";
-    case "Automation":
-      return "Schedules, runbooks, and agent update workflows";
-    case "Network":
-      return "Topology, tunnels, port forwarding, tests, routing, and evidence";
-    case "Config":
-      return "Server-desired runtime hierarchies, explicit VPS overrides, and configuration sources";
-    case "Observability":
-      return "Read-only fleet, network, process, alert, webhook, and dashboard analysis";
-    case "Audit":
-      return "Searchable audit, job, terminal, and bearer-session evidence with reviewed session revocation";
-    case "Backups":
-      return "Backup, restore, and migration workflows";
-    case "Access":
-      return "Operator authority, VPS identities, gateway sessions, and privilege vault state";
-    case "System":
-      return "Control-plane health, capacity, suite configuration, maintenance, and preferences";
-    default:
-      return "";
-  }
-}
-
-export function shortId(value: string | null | undefined): string {
-  return value ? value.slice(0, 8) : "-";
-}
-
-export function dispatchFailureReason(
-  error: string | null | undefined,
-  status: string,
-  operation: string,
-): string {
-  const detail = error?.trim();
-  if (detail) {
-    return detail;
-  }
-  const readableStatus = status.trim().replace(/_/g, " ") || "not queued";
-  return `${operation} was ${readableStatus}, but the server returned no target-specific reason. Refresh current state, inspect API logs, and retry.`;
-}
-
-export function lifecycleOutcomeFailureReason(
-  outcome: LifecycleOutcomeRecord,
-  committedAction: string,
-): string {
-  const detail = outcome.error?.trim();
-  if (detail) {
-    return detail;
-  }
-  if (outcome.operation === "gateway_session_disconnect") {
-    return `${committedAction} is saved, but the gateway session disconnect did not complete. Retry from Access > Gateway sessions and inspect API/gateway logs.`;
-  }
-  if (outcome.operation === "job_terminal_reconciliation") {
-    return `${committedAction} is saved, but related job terminal events were not fully reconciled. Durable results remain intact; refresh Jobs and inspect API logs.`;
-  }
-  const operation =
-    outcome.operation.trim().replace(/_/g, " ") || "Post-commit operation";
-  return `${committedAction} is saved, but ${operation} did not complete. Refresh the affected state and inspect server logs.`;
 }
 
 export type VpsNameDisplayMode = "name" | "name_id_suffix";
@@ -445,44 +327,17 @@ export function formatVpsName(
   return suffix ? `${name} (${suffix})` : name;
 }
 
-export function clientDisplayNameMap(
-  clients: Array<{ id: string; display_name?: string | null }>,
-  mode: VpsNameDisplayMode = DEFAULT_VPS_NAME_DISPLAY_MODE,
-): Map<string, string> {
-  return new Map(
-    clients.map((client) => [client.id, formatVpsName(client, mode)]),
-  );
-}
-
-export function clientLifecycleNameMap(
-  clients: Array<{ client_id: string; display_name?: string | null }>,
-  mode: VpsNameDisplayMode = DEFAULT_VPS_NAME_DISPLAY_MODE,
-): Map<string, string> {
-  return new Map(
-    clients.map((client) => [client.client_id, formatVpsName(client, mode)]),
-  );
-}
-
-export function clientDisplayNameFromMap(
-  clientId: string | null | undefined,
-  namesById: Map<string, string>,
-): string {
-  if (!clientId) {
-    return "Unknown VPS";
-  }
-  return namesById.get(clientId) ?? "Unknown VPS";
-}
-
-export function shortHash(value: string): string {
-  return value.length > 16 ? `${value.slice(0, 14)}...` : value;
-}
-
 let preferredTimeZone: string | null = null;
 
 export function setPreferredTimeZone(timeZone: string | null): void {
   const normalized = timeZone?.trim() || null;
   preferredTimeZone =
     normalized && isBrowserTimeZoneSupported(normalized) ? normalized : null;
+}
+
+/** The zone the operator reads times in. Null means the browser's own. */
+export function getPreferredTimeZone(): string | null {
+  return preferredTimeZone;
 }
 
 export function formatTime(
@@ -494,27 +349,6 @@ export function formatTime(
     return value;
   }
   return safeLocaleString(date, timeZone ? { timeZone } : undefined);
-}
-
-export function formatCompactTime(
-  value: string,
-  timeZone = preferredTimeZone,
-): string {
-  const date = new Date(timestampMillis(value));
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-  const relative = formatRelativeTime(date, new Date());
-  if (relative) {
-    return relative;
-  }
-  return safeLocaleString(date, {
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    month: "numeric",
-    ...(timeZone ? { timeZone } : {}),
-  });
 }
 
 export function formatFullTime(
@@ -535,6 +369,68 @@ export function formatFullTime(
     year: "numeric",
     ...(timeZone ? { timeZone } : {}),
   });
+}
+
+/** Time of day only, e.g. "14:05". */
+export function formatClock(
+  value: string,
+  timeZone = preferredTimeZone,
+): string {
+  const date = new Date(timestampMillis(value));
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+  return safeLocaleString(date, {
+    hour: "numeric",
+    minute: "2-digit",
+    ...(timeZone ? { timeZone } : {}),
+  });
+}
+
+/**
+ * A point in time as people say it: "14:05" today, "Mon 09:00" within six
+ * days, "12 Jan, 09:00" further away. For times that matter exactly, such as
+ * "Paused until ...", where "in 3 d" would be too vague.
+ */
+export function formatMoment(
+  value: string,
+  now = Date.now(),
+  timeZone = preferredTimeZone,
+): string {
+  const date = new Date(timestampMillis(value));
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+  const zone = timeZone ? { timeZone } : {};
+  const day = (moment: Date) =>
+    safeLocaleString(moment, {
+      day: "numeric",
+      month: "numeric",
+      year: "numeric",
+      ...zone,
+    });
+  const time = { hour: "numeric", minute: "2-digit" } as const;
+  if (day(date) === day(new Date(now))) {
+    return safeLocaleString(date, { ...time, ...zone });
+  }
+  const daysAway = Math.abs(date.getTime() - now) / 86_400_000;
+  if (daysAway < 6) {
+    return safeLocaleString(date, { weekday: "short", ...time, ...zone });
+  }
+  return safeLocaleString(date, {
+    day: "numeric",
+    month: "short",
+    // Within half a year only one date is meant, also around New Year.
+    ...(daysAway < 183 ? {} : { year: "numeric" }),
+    ...time,
+    ...zone,
+  });
+}
+
+/** Several moments in one line. Dates have commas of their own. */
+export function formatMoments(values: readonly string[]): string {
+  const moments = values.map((value) => formatMoment(value));
+  return moments.join(moments.some((text) => text.includes(",")) ? "; " : ", ");
 }
 
 export function formatUptimeStartTime(
@@ -663,43 +559,6 @@ export function decodeOutputPreview(value: string): string {
   } catch {
     return "[binary output]";
   }
-}
-
-export function statusClass(status: string): string {
-  const lower = status.toLowerCase();
-  if (
-    lower.includes("rejected") ||
-    lower.includes("failed") ||
-    lower.includes("error") ||
-    lower.includes("degraded") ||
-    lower.includes("drift") ||
-    lower.includes("timeout") ||
-    lower.includes("offline") ||
-    lower.includes("revoked") ||
-    lower.includes("deleted") ||
-    lower.includes("unsupported") ||
-    lower.includes("ineffective") ||
-    lower.includes("missing") ||
-    lower.includes("no_store") ||
-    lower.includes("no_artifacts") ||
-    lower.includes("no_samples")
-  ) {
-    return "warn";
-  }
-  if (
-    lower === "ok" ||
-    lower.startsWith("selected") ||
-    lower === "active" ||
-    lower.includes("identity active") ||
-    lower.includes("running") ||
-    lower.includes("complete") ||
-    lower.includes("accepted") ||
-    lower.includes("healthy") ||
-    lower.includes("applied")
-  ) {
-    return "ok";
-  }
-  return "neutral";
 }
 
 export function isJsonObject(

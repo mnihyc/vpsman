@@ -1,0 +1,94 @@
+/* Tags as chips inside one input frame, with suggestions below it. */
+
+.tagInput {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-height: var(--ctl);
+  padding: 2px 10px 2px 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  background: var(--surface);
+  cursor: text;
+}
+
+.tagInput:hover {
+  border-color: var(--ink-3);
+}
+
+.tagInput:focus-within {
+  border-color: var(--accent);
+  outline: 2px solid color-mix(in srgb, var(--accent) 24%, transparent);
+  outline-offset: 0;
+}
+
+.tagInput[data-invalid="true"] {
+  border-color: var(--bad);
+}
+
+.tagInput[data-disabled="true"] {
+  border-color: var(--line);
+  background: var(--sunken);
+  cursor: not-allowed;
+}
+
+.tagInput > span {
+  display: inline-flex;
+  min-width: 0;
+}
+
+.tagInput > [data-invalid="true"] .tag {
+  border-color: var(--bad-line);
+  background: var(--bad-soft);
+  color: var(--bad-ink);
+}
+
+.tagInput > .tagCombobox {
+  flex: 1;
+  min-width: 120px;
+}
+
+.tagInput .tagCombobox input {
+  height: 24px;
+  padding: 0 0 0 6px;
+}
+
+.tagCombobox {
+  display: inline-flex;
+}
+
+/* The frame around it shows the focus, so the text field itself has none. */
+.tagCombobox input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-size: var(--fs-sm);
+  outline: none;
+}
+
+.tagSuggestions {
+  width: max(260px, var(--radix-popover-trigger-width));
+  max-height: min(300px, var(--radix-popover-content-available-height));
+}
+
+.tagSuggestions ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tagSuggestion {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: baseline;
+}
+
+.tagSuggestion > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

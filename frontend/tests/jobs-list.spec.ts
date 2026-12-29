@@ -1,0 +1,303 @@
+import { expect, test, type Page } from "@playwright/test";
+import { withoutBackgroundSteps } from "../src/panels/jobs/jobQuery";
+import type { JobHistoryRecord } from "../src/types";
+import { unlockPrivilegeFromTop } from "./support/consoleNavigation";
+import { fleetOf, JOB_IDS, jobStories } from "./support/jobFixtures";
+import {
+  answerWith,
+  goTo,
+  holdRequests,
+  openAt,
+  postedBodies,
+  recordPosts,
+  requestCount,
+  sendEvents,
+  submittedJobs,
+} from "./support/runHelpers";
+
+const FLEET = fleetOf(24);
+const stories = () => ({
+  agentListOverride: FLEET as never,
+  ...jobStories(FLEET.map(({ id }) => id)),
+});
+
+const SEARCH = /^\/api\/v1\/jobs\/search$/;
+type Search = {
+  cursor: string | null;
+  limit: number;
+  q: string;
+  sort: Array<{ desc: boolean; id: string }>;
+};
+
+const lastSearch = async (page: Page) =>
+  (await postedBodies<Search>(page)).at(-1);
+const tab = (page: Page, name: string) =>
+  page.getByRole("navigation", { name: "Jobs" }).getByRole("link", { name });
+const list = (page: Page) =>
+  page.getByRole("group", { name: "Jobs data grid" });
+const row = (page: Page, name: RegExp) => list(page).getByRole("row", { name });
+
+test("a tab, the search box and the switch are one question", async ({
+  isMobile,
+  page,
+}) => {
+  test.skip(isMobile, "the search does not depend on the width");
+  const hidden = withoutBackgroundSteps();
+  await openAt(page, "#/settings/preferences", stories());
+  await recordPosts(page, SEARCH);
+  await goTo(page, "#/jobs");
+  await expect(row(page, /Failed/)).toBeVisible();
+  expect(await lastSearch(page)).toEqual({
+    cursor: null,
+    limit: 50,
+    q: hidden,
+    sort: [{ desc: true, id: "age" }],
+  });
+
+  await tab(page, "Failed").click();
+  await expect(page).toHaveURL(/#\/jobs\/failed$/);
+  await expect(row(page, / Succeeded/)).toHaveCount(0);
+  const failed =
+    "status in [failed, partial_success, agent_timeout, control_timeout, rejected]";
+  expect((await lastSearch(page))?.q).toBe(`(${failed}) && (${hidden})`);
+
+  // "or" in what a person types must not reach over the filters.
+  const search = page.getByRole("combobox", { name: "Search jobs" });
+  await search.fill("target = v-106 || target = v-113");
+  await expect
+    .poll(async () => (await lastSearch(page))?.q)
+    .toBe(
+      `(target = v-106 || target = v-113\n) && ((${failed}) && (${hidden}))`,
+    );
+  // Hidden steps are found by whoever asks for them.
+  await search.fill("runtime_config");
+  await expect
+    .poll(async () => (await lastSearch(page))?.q)
+    .toBe(`(runtime_config\n) && (${failed})`);
+  await search.fill("");
+
+  await tab(page, "All").click();
+  await page.getByRole("switch", { name: "Show background steps" }).click();
+  await expect.poll(async () => (await lastSearch(page))?.q).toBe("");
+  // Nothing is left out of what a schedule did, so there is no switch.
+  await tab(page, "Scheduled").click();
+  await expect
+    .poll(async () => (await lastSearch(page))?.q)
+    .toBe("source = schedule");
+  await expect(
+    page.getByRole("switch", { name: "Show background steps" }),
+  ).toHaveCount(0);
+});
+
+test("live results change rows in place and never read them one by one", async ({
+  isMobile,
+  page,
+}) => {
+  test.skip(isMobile, "the paged list does not depend on the width");
+  await openAt(page, "#/jobs", { jobsOverride: probeJobs() });
+  const count = list(page).locator(".gridCount");
+  await expect(count).toHaveText("60 jobs");
+  await list(page).getByRole("button", { name: "Next page" }).click();
+  await expect(row(page, /History probe 55/)).toContainText("Running");
+  await expect(row(page, /History probe 1 /)).toHaveCount(0);
+  const reads = async () => ({
+    list: await requestCount(page, "GET", /^\/api\/v1\/jobs$/),
+    single: await requestCount(page, "GET", /^\/api\/v1\/jobs\/[^/]+$/),
+  });
+  const before = await reads();
+
+  const done = { ...probeJob(55), status: "completed" as const };
+  await setJobs(
+    page,
+    probeJobs().map((job) => (job.id === done.id ? done : job)),
+  );
+  await sendEvents(page, [
+    { job_id: done.id, status: "completed", type: "job_finished" },
+  ]);
+  await expect(row(page, /History probe 55/)).toContainText("Succeeded");
+  // Still the same page, and the row was not fetched by itself.
+  await expect(row(page, /History probe 1 /)).toHaveCount(0);
+  expect((await reads()).single).toBe(before.single);
+  expect((await reads()).list - before.list).toBeLessThanOrEqual(1);
+
+  // A job nobody knew yet counts at once.
+  const added = { ...probeJob(99), status: "rejected" as const };
+  await setJobs(page, [added, ...probeJobs()]);
+  await sendEvents(page, [
+    { job_id: added.id, status: "rejected", type: "job_rejected" },
+  ]);
+  await expect(count).toHaveText("61 jobs");
+  expect((await reads()).single).toBe(before.single);
+  await expect(row(page, /History probe 55/)).toBeVisible();
+});
+
+test("commands are read when they are wanted, once, and never become tooltips", async ({
+  isMobile,
+  page,
+}) => {
+  test.skip(isMobile, "reading does not depend on the width");
+  await openAt(page, "#/jobs", stories());
+  await expect(row(page, /Failed/)).toBeVisible();
+  const request = /^\/api\/v1\/jobs\/[^/]+\/request$/;
+  expect(await requestCount(page, "GET", request)).toBe(0);
+
+  const show = page.getByRole("switch", { name: "Show commands" });
+  await show.click();
+  await expect(row(page, /docker compose/)).toBeVisible();
+  await expect(row(page, /systemctl reload nginx/)).toBeVisible();
+  // "List processes" says it all, so its request is not read.
+  await expect(row(page, /List processes/)).toBeVisible();
+  const reads = await requestCount(page, "GET", request);
+  expect(reads).toBe(7);
+  await expect(
+    page.locator('.gridRow [title*="nginx"], .gridRow [title*="docker"]'),
+  ).toHaveCount(0);
+
+  await show.click();
+  await show.click();
+  await expect(row(page, /docker compose/)).toBeVisible();
+  expect(await requestCount(page, "GET", request)).toBe(reads);
+});
+
+test("a job that waits for a person says so in the list", async ({
+  isMobile,
+  page,
+}) => {
+  test.skip(isMobile, "the state is the same on a phone");
+  await openAt(page, "#/jobs", stories());
+  await expect(row(page, /Waiting for you/)).toContainText("stage 1 of 3");
+  await tab(page, "In stages").click();
+  await expect(page).toHaveURL(/#\/jobs\/staged$/);
+  await expect(row(page, /Command/)).toHaveCount(1);
+  await row(page, /Waiting for you/).getByRole("link").first().click();
+  await expect(page).toHaveURL(new RegExp(`#/job/${JOB_IDS.staged}$`));
+  await expect(page.getByRole("region", { name: "Stages" })).toBeVisible();
+});
+
+test("nothing is said to be missing before it was read", async ({
+  isMobile,
+  page,
+}) => {
+  test.skip(isMobile, "loading does not depend on the width");
+  await openAt(page, "#/settings/preferences", stories());
+  const release = await holdRequests(page, {
+    method: "GET",
+    path: /^\/api\/v1\/(?:job-rollouts|job-approvals)$/,
+  });
+  await goTo(page, "#/jobs/staged");
+  await expect(
+    page.getByRole("status", { name: "Loading jobs in stages" }),
+  ).toBeVisible();
+  await expect(page.getByText("No job has run in stages yet")).toHaveCount(0);
+  await goTo(page, "#/jobs/approvals");
+  await expect(
+    page.getByRole("status", { name: "Loading requests" }),
+  ).toBeVisible();
+  await expect(page.getByText("Nothing waits for approval")).toHaveCount(0);
+  await release();
+  await expect(page.getByText(/^Restart app service/)).toBeVisible();
+  await tab(page, "In stages").click();
+  await expect(row(page, /Waiting for you/)).toBeVisible();
+});
+
+test("a job can be run again right from the list, on the same servers", async ({
+  isMobile,
+  page,
+}) => {
+  test.skip(isMobile, "the rules do not depend on the width");
+  await openAt(page, "#/jobs", stories());
+  await unlockPrivilegeFromTop(page);
+  await row(page, /Stopped/).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Run again" }).click();
+  const review = page.getByRole("dialog", { name: "Run on 3 servers?" });
+  await expect(review).toContainText("rsync");
+  await review.getByRole("button", { name: "Run on 3 servers" }).click();
+  await expect(page).toHaveURL(/#\/job\//);
+  expect((await submittedJobs(page))[0]).toMatchObject({
+    operation: {
+      argv: ["rsync", "-a", "/srv/data/", "/mnt/archive/data/"],
+      type: "shell",
+    },
+    target_client_ids: ["v-101", "v-102", "v-103"],
+  });
+});
+
+test("rejecting needs a reason, and the request is read on demand", async ({
+  page,
+}) => {
+  await openAt(page, "#/jobs/approvals");
+  const decisions = () =>
+    page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            __vpsmanTestRequests: { jobApprovalDecisions: unknown[] };
+          }
+        ).__vpsmanTestRequests.jobApprovalDecisions,
+    );
+  await page.getByText("Restart app service during maintenance window").click();
+  const sheet = page.getByRole("dialog", { name: "Command" });
+  await expect(sheet).toContainText("noc-operator (operator)");
+  await expect(sheet).toContainText("Destructive");
+  await expect(sheet).not.toContainText("systemctl");
+  await sheet.getByText("Submitted request").click();
+  await expect(sheet).toContainText("systemctl");
+
+  await sheet.getByRole("button", { name: "Reject" }).click();
+  await expect(sheet.getByRole("alert")).toHaveText("Say why it is rejected");
+  expect(await decisions()).toEqual([]);
+  await sheet.getByLabel("Note").fill(" maintenance window closed ");
+  await sheet.getByRole("button", { name: "Reject" }).click();
+  await expect(sheet).toBeHidden();
+  expect(await decisions()).toEqual([
+    expect.objectContaining({
+      body: { confirmed: true, reason: "maintenance window closed" },
+      decision: "reject",
+    }),
+  ]);
+  await expect(page.getByText("Rejected").first()).toBeVisible();
+});
+
+test("approving starts the job and opens it", async ({ isMobile, page }) => {
+  test.skip(isMobile, "the decision does not depend on the width");
+  await openAt(page, "#/jobs/approvals");
+  await page.getByText("Restart app service during maintenance window").click();
+  const sheet = page.getByRole("dialog", { name: "Command" });
+  await sheet.getByRole("button", { name: "Approve and run" }).click();
+  await expect(page).toHaveURL(/#\/job\/[0-9a-f-]{36}$/);
+});
+
+/* A long list ------------------------------------------------------------------ */
+
+function probeJob(number: number): JobHistoryRecord {
+  return {
+    actor_id: null,
+    command_type: `history_probe_${number}`,
+    completed_at: null,
+    created_at: new Date(
+      Date.parse("2026-06-02T10:00:00Z") - number * 1000,
+    ).toISOString(),
+    id: `10000000-0000-4000-8000-${String(number).padStart(12, "0")}`,
+    max_timeout_secs: 60,
+    payload_hash: String(number).padStart(64, "0"),
+    privileged: false,
+    source_schedule_id: null,
+    status: "running",
+    target_count: 1,
+  };
+}
+
+const probeJobs = () =>
+  Array.from({ length: 60 }, (_, index) => probeJob(index + 1));
+
+/** What the control plane finds and lists from now on. */
+async function setJobs(page: Page, jobs: JobHistoryRecord[]) {
+  await page.evaluate((rows) => {
+    Object.assign(window, { __vpsmanJobHistorySearchRows: rows });
+  }, jobs);
+  await answerWith(
+    page,
+    { method: "GET", path: /^\/api\/v1\/jobs$/, times: 99 },
+    { body: jobs, status: 200 },
+  );
+}

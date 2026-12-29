@@ -1,0 +1,56 @@
+import { useConsole } from "../../console/ConsoleContext";
+import { useNavigation } from "../../console/navigation";
+import { Segmented } from "../../ui/controls";
+import { Empty } from "../../ui/display";
+import { LogPart } from "./LogPart";
+import { ManualPart } from "./ManualPart";
+import { useOpenNotification } from "./notificationPart";
+import {
+  notificationRoute,
+  readOnlySheet,
+  type NotificationPart,
+} from "./notificationRoute";
+import { useMayReadWebhooks } from "./useMayReadWebhooks";
+import { WebhooksPart } from "./WebhooksPart";
+
+const PARTS: ReadonlyArray<{ label: string; value: NotificationPart }> = [
+  { label: "Webhooks", value: "webhooks" },
+  { label: "Manual sends", value: "manual" },
+  { label: "Log", value: "log" },
+];
+
+/** Who gets told: by themselves, by hand, and what became of it. */
+export function NotificationsPage() {
+  const { permissions } = useConsole();
+  const { route } = useNavigation();
+  const { open } = useOpenNotification();
+  const mayReadWebhooks = useMayReadWebhooks();
+  const asked = notificationRoute(route.tab);
+  const { part } = asked;
+  const sheet = permissions.manageAlerts
+    ? asked.sheet
+    : readOnlySheet(asked.sheet);
+  const parts = (
+    <Segmented
+      label="Part of notifications"
+      onChange={open}
+      options={PARTS}
+      value={part}
+    />
+  );
+  if (part === "webhooks") {
+    return mayReadWebhooks ? (
+      <WebhooksPart parts={parts} sheet={sheet} />
+    ) : (
+      <>
+        <div className="toolbar">{parts}</div>
+        <Empty title="Your account cannot see webhooks">
+          Their messages can contain job output, so this also needs the
+          permission jobs:read. Someone who manages the team can add it.
+        </Empty>
+      </>
+    );
+  }
+  const Part = part === "log" ? LogPart : ManualPart;
+  return <Part parts={parts} sheet={sheet} />;
+}

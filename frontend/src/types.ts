@@ -21,7 +21,6 @@ import type {
   GeneratedWebhookRuleDeliveryHistoryStatus,
   GeneratedWebhookRuleDeliveryProcessStatus,
   GeneratedWebhookRuleDeliveryStatus,
-  PolicyAlertRecord as GeneratedPolicyAlertRecord,
   PolicyDryRunRequest as GeneratedPolicyDryRunRequest,
   PolicyDryRunResponse as GeneratedPolicyDryRunResponse,
   PolicyDryRunRulePreview as GeneratedPolicyDryRunRulePreview,
@@ -123,28 +122,6 @@ export type DashboardScopeKind =
   | "client";
 
 export type DashboardResourceMetric = "cpu_load" | "memory_used" | "disk_free";
-
-export type DashboardNetworkViewMode = "speed" | "traffic";
-
-export type DashboardTrafficSort = "total" | "rx" | "tx";
-
-export type DashboardPointDensity = "compact" | "balanced" | "dense";
-
-export type DashboardRefreshIntervalSecs = 5 | 15 | 30 | 60;
-
-export type DashboardPreferences = {
-  groupBy: DashboardGroupBy;
-  networkView: DashboardNetworkViewMode;
-  pointDensity: DashboardPointDensity;
-  refreshIntervalSecs: DashboardRefreshIntervalSecs;
-  resourceMetric: DashboardResourceMetric;
-  scopeKind: DashboardScopeKind;
-  scopeValue: string;
-  startAt: string;
-  endAt: string;
-  trafficSort: DashboardTrafficSort;
-  window: DashboardWindow;
-};
 
 export type DashboardDrilldownRecord = {
   label: string;
@@ -608,7 +585,6 @@ export type PolicyDryRunRequest = GeneratedPolicyDryRunRequest;
 export type PolicyDryRunRulePreview = GeneratedPolicyDryRunRulePreview;
 export type PolicyDryRunResponse = GeneratedPolicyDryRunResponse;
 export type PolicyRuleStateRecord = GeneratedPolicyRuleStateRecord;
-export type PolicyAlertRecord = GeneratedPolicyAlertRecord;
 
 export type FleetAlertNotificationChannelRecord = {
   id: string;
@@ -857,11 +833,6 @@ export type DeleteAgentRequest = {
   privilege_assertion?: PrivilegeAssertion | null;
 };
 
-export type UpdateAgentAliasRequest = {
-  display_name: string;
-  confirmed: boolean;
-};
-
 export type DeleteAgentResponse = {
   client_id: string;
   deleted: boolean;
@@ -912,6 +883,7 @@ export type AgentSuspensionBatchOutcome = {
   client_id: string;
   response: AgentSuspensionMutationResponse | null;
   error: string | null;
+  errorCode: string | null;
 };
 
 export type DeleteAgentBatchTarget = {
@@ -944,6 +916,7 @@ export type DeleteAgentBatchOutcome = {
   client_id: string;
   response: DeleteAgentResponse | null;
   error: string | null;
+  errorCode: string | null;
 };
 
 export type AgentCapabilitySnapshot = {
@@ -1577,12 +1550,6 @@ export type PingTargetMutationResponse = {
   runtime_sync: RuntimeConfigDispatchRecord[];
 };
 
-export type BulkUpdatePingTargetsRequest = {
-  target_ids: string[];
-  preview_hash?: string | null;
-  confirmed?: boolean;
-};
-
 export type PingTargetAssignmentChangeView = {
   target_id: string;
   target_name: string;
@@ -1601,14 +1568,6 @@ export type BulkUpdatePingTargetsResponse = {
 
 export type MakePrimaryPingTargetRequest = {
   client_ids: string[];
-};
-
-export type DeletePingTargetRequest = {
-  confirmed?: boolean;
-};
-
-export type DeletePingTargetResponse = {
-  runtime_sync: RuntimeConfigDispatchRecord[];
 };
 
 export type BulkPingTargetLifecycleRequest = {
@@ -1641,12 +1600,6 @@ export type PingRollupView = {
   latest_status: string;
   latest_reason: string | null;
   latest_checked_at: string;
-};
-
-export type MonitoringShareListQuery = {
-  status?: string | null;
-  limit?: number | null;
-  offset?: number | null;
 };
 
 export type MonitoringShareVisibilityView = {
@@ -1884,6 +1837,11 @@ export type OperatorView = {
   disabled_at: string | null;
   deleted_at: string | null;
 };
+
+/** What to change, or how to change what is stored at that moment. */
+export type PreferenceChange =
+  | Partial<OperatorPreferences>
+  | ((stored: OperatorPreferences) => Partial<OperatorPreferences>);
 
 export type OperatorPreferences = {
   vps_name_display_mode: "name" | "name_id_suffix";
@@ -2983,32 +2941,6 @@ export type NetworkObservationTrendRecord = {
   latest_observed_at: string;
 };
 
-export type NetworkOspfRecommendationRecord = {
-  recommendation_id: string;
-  plan_id: string;
-  plan_name: string;
-  interface_name: string;
-  left_client_id: string;
-  right_client_id: string;
-  configured_bandwidth_mbps: number;
-  effective_bandwidth_mbps: number;
-  plan_ospf_cost: number;
-  recommended_ospf_cost: number;
-  left_recommended_ospf_cost: number;
-  right_recommended_ospf_cost: number;
-  cost_delta: number;
-  latency_avg_ms: number | null;
-  packet_loss_avg_ratio: number | null;
-  throughput_avg_mbps: number | null;
-  throughput_max_mbps: number | null;
-  sample_count: number;
-  degraded_count: number;
-  latest_observed_at: string | null;
-  confidence: string;
-  reason: string;
-  evidence_summary: string;
-};
-
 export type NetworkOspfUpdateEvidenceRecord = {
   configured_bandwidth_mbps: number;
   effective_bandwidth_mbps: number;
@@ -3502,13 +3434,6 @@ export type CancelJobResponse = {
   }>;
 };
 
-export type CreateJobApprovalRequest = {
-  approval_id?: string;
-  job: CreateJobRequest;
-  reason?: string | null;
-  risk?: string | null;
-};
-
 export type DecideJobApprovalRequest = {
   confirmed: boolean;
   reason?: string | null;
@@ -3827,17 +3752,6 @@ export type BackupArtifactRecord = {
   status: string;
   content_available: boolean;
   created_at: string;
-};
-
-export type CreateBackupRequest = {
-  client_id: string;
-  paths: string[];
-  include_config: boolean;
-  follow_symlinks: boolean;
-  missing_path_policy: BackupMissingPathPolicy;
-  confirmed: boolean;
-  note: string | null;
-  privilege_assertion?: PrivilegeAssertion | null;
 };
 
 export type UploadBackupArtifactRequest = {
@@ -4252,14 +4166,6 @@ export type ApplyConfigurationSourceOverrideResponse =
   ConfigurationSourceOverridePreview & {
     sync: RuntimeConfigDispatchRecord[];
   };
-
-export type EffectiveAgentConfigResponse = {
-  client_id: string;
-  sections: JsonValue;
-  toml: string;
-  sources: ConfigurationSourceView[];
-  generated_at: string;
-};
 
 export type RuntimeConfigOverrideCandidate =
   | { type: "toml"; toml: string }

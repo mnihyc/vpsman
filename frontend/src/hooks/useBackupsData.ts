@@ -9,24 +9,23 @@ import {
   isApiUnauthorized,
   LatestReadConsumer,
 } from "../api";
-import { bytesToBase64, readFileSlice, sha256FileHex } from "../fileTransfer";
+import { uploadBackupFileInParts } from "../backups/uploadBackupFile";
 import { FLEET_DETAIL_LIMIT, HISTORY_DETAIL_LIMIT } from "../constants";
+import { errorText } from "../errorText";
 import {
   snapshotSourceAvailable,
   snapshotSourceError,
   type SnapshotSource,
 } from "../homeSnapshot";
 import type {
-  BackupArtifactRecord,
   BackupArtifactHandoffRecord,
   BackupArtifactHandoffRequest,
-  BackupArtifactUploadSessionRecord,
+  BackupArtifactRecord,
   BackupPolicyPruneRequest,
   BackupPolicyPruneResponse,
   BackupPolicyRecord,
   BackupRequestRecord,
   CreateBackupPolicyRequest,
-  CreateBackupRequest,
   CreateMigrationLinkRequest,
   CreateMigrationRunRequest,
   CreateMigrationRunResponse,
@@ -37,65 +36,84 @@ import type {
   UploadBackupArtifactRequest,
 } from "../types";
 
-const BACKUP_ARTIFACT_UPLOAD_CHUNK_BYTES = 4 * 1024 * 1024;
+type BackupLists = {
+  artifacts: BackupArtifactRecord[];
+  migrationLinks: MigrationLinkRecord[];
+  policies: BackupPolicyRecord[];
+  requests: BackupRequestRecord[];
+  restorePlans: RestorePlanRecord[];
+};
 
-export type BackupProjection =
-  | "artifacts"
-  | "migrationLinks"
-  | "policies"
-  | "requests"
-  | "restorePlans";
+export type BackupProjection = keyof BackupLists;
 
-type BackupProjectionCounters = Record<BackupProjection, number>;
-type BackupProjectionFailures = Record<BackupProjection, string | null>;
+const EMPTY_LISTS: BackupLists = {
+  artifacts: [],
+  migrationLinks: [],
+  policies: [],
+  requests: [],
+  restorePlans: [],
+};
 
-function emptyBackupProjectionCounters(): BackupProjectionCounters {
-  return {
-    artifacts: 0,
-    migrationLinks: 0,
-    policies: 0,
-    requests: 0,
-    restorePlans: 0,
-  };
+const NEWEST_FIRST = {
+  limit: HISTORY_DETAIL_LIMIT,
+  sort: "created_at",
+  dir: "desc",
+} as const;
+
+type Source = {
+  /** Plans are schedules and are known by the id of their schedule. */
+  key: "id" | "schedule_id";
+  /** Names the list in the message of a combined read that lacks it. */
+  label: string;
+  limit: number;
+  path: string;
+};
+
+const SOURCES: Record<BackupProjection, Source> = {
+  requests: {
+    key: "id",
+    label: "Backups",
+    limit: HISTORY_DETAIL_LIMIT,
+    path: buildListPath("/api/v1/backups", NEWEST_FIRST),
+  },
+  policies: {
+    key: "schedule_id",
+    label: "Backup plans",
+    limit: FLEET_DETAIL_LIMIT,
+    path: `/api/v1/backup-policies?limit=${FLEET_DETAIL_LIMIT}`,
+  },
+  artifacts: {
+    key: "id",
+    label: "Backup files",
+    limit: HISTORY_DETAIL_LIMIT,
+    path: buildListPath("/api/v1/backup-artifacts", NEWEST_FIRST),
+  },
+  restorePlans: {
+    key: "id",
+    label: "Prepared restores",
+    limit: HISTORY_DETAIL_LIMIT,
+    path: buildListPath("/api/v1/restore-plans", NEWEST_FIRST),
+  },
+  migrationLinks: {
+    key: "id",
+    label: "Server replacements",
+    limit: HISTORY_DETAIL_LIMIT,
+    path: buildListPath("/api/v1/migration-links", NEWEST_FIRST),
+  },
+};
+const ALL_SOURCES = Object.keys(SOURCES) as BackupProjection[];
+
+function forEachSource<T>(value: () => T): Record<BackupProjection, T> {
+  return Object.fromEntries(
+    ALL_SOURCES.map((source) => [source, value()]),
+  ) as Record<BackupProjection, T>;
 }
 
-function emptyBackupProjectionFailures(): BackupProjectionFailures {
-  return {
-    artifacts: null,
-    migrationLinks: null,
-    policies: null,
-    requests: null,
-    restorePlans: null,
-  };
-}
-
-function formatBackupProjectionFailures(
-  failures: BackupProjectionFailures,
-): string | null {
-  const current = [
-    failures.requests,
-    failures.policies,
-    failures.artifacts,
-    failures.restorePlans,
-    failures.migrationLinks,
-  ].filter((message): message is string => message !== null);
-  return current.length > 0 ? current.join("; ") : null;
-}
-
-function settledSourceFailure(
-  label: string,
-  result: PromiseSettledResult<unknown>,
-): string | null {
-  if (result.status === "fulfilled") {
-    return null;
-  }
-  return `${label}: ${
-    result.reason instanceof Error
-      ? result.reason.message
-      : "source unavailable"
-  }`;
-}
-
+/**
+ * Backups, their files, plans, prepared restores and server replacements. Each
+ * list is read, fails and is replaced on its own: an answer that was requested
+ * before a newer read or a change never overwrites it.
+ */
 export function useBackupsData(
   apiToken: AuthSession | null,
   onUnauthorized: () => void,
@@ -103,954 +121,218 @@ export function useBackupsData(
 ) {
   const apiTokenRef = useRef(apiToken);
   apiTokenRef.current = apiToken;
-  const [backups, setBackups] = useState<BackupRequestRecord[]>([]);
-  const [backupPolicies, setBackupPolicies] = useState<BackupPolicyRecord[]>(
-    [],
+  const [lists, setLists] = useState<BackupLists>(EMPTY_LISTS);
+  const listsRef = useRef(lists);
+  listsRef.current = lists;
+  /** Lists that reached their limit, so there may be more on the server. */
+  const [truncated, setTruncated] = useState(() => forEachSource(() => false));
+  /** Lists that were read at least once. They stay when a later read fails. */
+  const [known, setKnown] = useState(() => forEachSource(() => false));
+  const [failures, setFailures] = useState(() =>
+    forEachSource<string | null>(() => null),
   );
-  const [backupPoliciesTruncated, setBackupPoliciesTruncated] = useState(false);
-  const [backupArtifacts, setBackupArtifacts] = useState<
-    BackupArtifactRecord[]
-  >([]);
-  const [backupsTruncated, setBackupsTruncated] = useState(false);
-  const [backupArtifactsTruncated, setBackupArtifactsTruncated] =
-    useState(false);
-  const [restorePlans, setRestorePlans] = useState<RestorePlanRecord[]>([]);
-  const [migrationLinks, setMigrationLinks] = useState<MigrationLinkRecord[]>(
-    [],
+  const [signedOut, setSignedOut] = useState(false);
+  /** Counts the reads Home starts, so that only the newest one is taken. */
+  const homeReads = useRef(0);
+  const generations = useRef(forEachSource(() => 0));
+  /** Moves on when everything is forgotten; reads from before do not count. */
+  const epoch = useRef(0);
+  const consumers = useRef(
+    forEachSource(() => new LatestReadConsumer<unknown>()),
   );
-  const [backupsError, setBackupsError] = useState<string | null>(null);
-  const [backupsLoading, setBackupsLoading] = useState(false);
-  const [backupSourceLoadingVersion, setBackupSourceLoadingVersion] =
-    useState(0);
-  const [backupsEvidenceAvailable, setBackupsEvidenceAvailable] =
-    useState(false);
-  // The operation fence owns only the shared loading indicator. Revisions and
-  // consumers are projection-local so an exact artifact read or mutation does
-  // not discard an aggregate read's unrelated sources.
-  const backupsLoadOperationGeneration = useRef(0);
-  const backupProjectionGenerationsRef = useRef<BackupProjectionCounters>(
-    emptyBackupProjectionCounters(),
-  );
-  const backupLoadConsumersRef = useRef({
-    artifacts: new LatestReadConsumer<BackupArtifactRecord[]>(),
-    migrationLinks: new LatestReadConsumer<MigrationLinkRecord[]>(),
-    policies: new LatestReadConsumer<BackupPolicyRecord[]>(),
-    requests: new LatestReadConsumer<BackupRequestRecord[]>(),
-    restorePlans: new LatestReadConsumer<RestorePlanRecord[]>(),
-  });
-  const homeBackupsHydrationRef = useRef<{
-    artifactGeneration: number;
-    operationGeneration: number;
-    requestGeneration: number;
+  const homeHydration = useRef<{
+    artifacts: number;
+    operation: number;
+    requests: number;
   } | null>(null);
-  const backupProjectionFailuresRef = useRef<BackupProjectionFailures>(
-    emptyBackupProjectionFailures(),
-  );
-  const backupSourceLoadTokens = useRef(
-    new Map<BackupProjection, Set<number>>(),
-  );
-  const nextBackupSourceLoadToken = useRef(0);
-  const backupRequestsEvidenceAvailableRef = useRef(false);
-  const backupArtifactsEvidenceAvailableRef = useRef(false);
-  const backupsRef = useRef(backups);
-  const backupPoliciesRef = useRef(backupPolicies);
-  const backupArtifactsRef = useRef(backupArtifacts);
-  const restorePlansRef = useRef(restorePlans);
-  const migrationLinksRef = useRef(migrationLinks);
-  backupsRef.current = backups;
-  backupPoliciesRef.current = backupPolicies;
-  backupArtifactsRef.current = backupArtifacts;
-  restorePlansRef.current = restorePlans;
-  migrationLinksRef.current = migrationLinks;
 
-  const publishBackupsEvidence = useCallback(() => {
-    setBackupsEvidenceAvailable(
-      backupRequestsEvidenceAvailableRef.current &&
-        backupArtifactsEvidenceAvailableRef.current,
-    );
+  const replaceList = useCallback(
+    <S extends BackupProjection>(source: S, records: BackupLists[S]) => {
+      listsRef.current = { ...listsRef.current, [source]: records };
+      setLists(listsRef.current);
+      setKnown((current) => ({ ...current, [source]: true }));
+      setTruncated((current) => ({
+        ...current,
+        [source]: records.length >= SOURCES[source].limit,
+      }));
+    },
+    [],
+  );
+
+  const setFailure = useCallback(
+    (source: BackupProjection, failure: string | null) =>
+      setFailures((current) =>
+        current[source] === failure
+          ? current
+          : { ...current, [source]: failure },
+      ),
+    [],
+  );
+
+  const reset = useCallback(() => {
+    apiTokenRef.current = null;
+    epoch.current += 1;
+    for (const source of ALL_SOURCES) {
+      generations.current[source] += 1;
+      consumers.current[source].discardPending([]);
+    }
+    homeHydration.current = null;
+    listsRef.current = EMPTY_LISTS;
+    setLists(EMPTY_LISTS);
+    setTruncated(forEachSource(() => false));
+    setKnown(forEachSource(() => false));
+    setFailures(forEachSource(() => null));
   }, []);
 
-  const publishBackupsError = useCallback(() => {
-    setBackupsError(
-      formatBackupProjectionFailures(backupProjectionFailuresRef.current),
-    );
-  }, []);
+  const clearBackups = useCallback(() => {
+    reset();
+    setSignedOut(false);
+  }, [reset]);
 
-  const trackBackupSourceLoad = useCallback(
-    async <T,>(source: BackupProjection, load: () => Promise<T>): Promise<T> => {
-      const token = ++nextBackupSourceLoadToken.current;
-      const sourceTokens = backupSourceLoadTokens.current.get(source) ?? new Set();
-      sourceTokens.add(token);
-      backupSourceLoadTokens.current.set(source, sourceTokens);
-      setBackupSourceLoadingVersion((version) => version + 1);
-      try {
-        return await load();
-      } finally {
-        const currentTokens = backupSourceLoadTokens.current.get(source);
-        currentTokens?.delete(token);
-        if (currentTokens?.size === 0) backupSourceLoadTokens.current.delete(source);
-        setBackupSourceLoadingVersion((version) => version + 1);
+  const endSession = useCallback(() => {
+    reset();
+    setSignedOut(true);
+    onUnauthorized();
+  }, [onUnauthorized, reset]);
+
+  /* Reading ----------------------------------------------------------------- */
+
+  /** Reads lists that belong together and shows all of them at once. */
+  const load = useCallback(
+    async (...sources: BackupProjection[]): Promise<void> => {
+      if (apiTokenRef.current !== apiToken) return;
+      const ownEpoch = epoch.current;
+      const own = sources.map((source) => ++generations.current[source]);
+      setSignedOut(false);
+      const results = await Promise.allSettled(
+        sources.map((source) =>
+          consumers.current[source].enqueue(() =>
+            apiGet<BackupLists[typeof source]>(SOURCES[source].path, apiToken),
+          ),
+        ),
+      );
+      if (epoch.current !== ownEpoch || apiTokenRef.current !== apiToken) {
+        return;
+      }
+      const answers = sources.flatMap((source, index) =>
+        generations.current[source] === own[index]
+          ? [{ result: results[index], source }]
+          : [],
+      );
+      if (
+        answers.some(
+          ({ result }) =>
+            result.status === "rejected" && isApiUnauthorized(result.reason),
+        )
+      ) {
+        endSession();
+        return;
+      }
+      for (const { result, source } of answers) {
+        if (result.status === "fulfilled") {
+          replaceList(source, result.value as BackupLists[typeof source]);
+          setFailure(source, null);
+        } else {
+          setFailure(source, errorText(result.reason));
+        }
       }
     },
-    [],
+    [apiToken, endSession, replaceList, setFailure],
   );
 
-  const backupSourcesLoading = useCallback(
-    (sources: readonly BackupProjection[]) => {
-      void backupSourceLoadingVersion;
-      return sources.some(
-        (source) => (backupSourceLoadTokens.current.get(source)?.size ?? 0) > 0,
-      );
-    },
-    [backupSourceLoadingVersion],
+  const loadBackupRequests = useCallback(() => load("requests"), [load]);
+  const loadBackupArtifacts = useCallback(() => load("artifacts"), [load]);
+  const loadBackupPolicies = useCallback(() => load("policies"), [load]);
+  const loadRestorePlans = useCallback(() => load("restorePlans"), [load]);
+  const loadMigrationLinks = useCallback(() => load("migrationLinks"), [load]);
+  /** A backup without its file looks failed, so both appear together. */
+  const loadBackupRequestArtifactProjections = useCallback(
+    () => load("requests", "artifacts"),
+    [load],
   );
 
   const backupSourcesError = useCallback(
     (sources: readonly BackupProjection[]) => {
-      if (backupsError === "Operator login required") return backupsError;
-      void backupsError;
-      const errors = sources.flatMap((source) => {
-        const error = backupProjectionFailuresRef.current[source];
-        return error ? [error] : [];
-      });
-      return errors.length > 0 ? errors.join("; ") : null;
+      if (signedOut) return "Operator login required";
+      // Usually all of them fail for the same reason.
+      const reasons = sources.flatMap((source) => failures[source] ?? []);
+      return [...new Set(reasons)].join(" ") || null;
     },
-    [backupsError],
+    [failures, signedOut],
   );
 
-  const handleBackupsUnauthorized = useCallback(() => {
-    backupsLoadOperationGeneration.current += 1;
-    const generations = backupProjectionGenerationsRef.current;
-    generations.artifacts += 1;
-    generations.migrationLinks += 1;
-    generations.policies += 1;
-    generations.requests += 1;
-    generations.restorePlans += 1;
-    backupLoadConsumersRef.current.artifacts.discardPending([]);
-    backupLoadConsumersRef.current.migrationLinks.discardPending([]);
-    backupLoadConsumersRef.current.policies.discardPending([]);
-    backupLoadConsumersRef.current.requests.discardPending([]);
-    backupLoadConsumersRef.current.restorePlans.discardPending([]);
-    homeBackupsHydrationRef.current = null;
-    backupRequestsEvidenceAvailableRef.current = false;
-    backupArtifactsEvidenceAvailableRef.current = false;
-    backupProjectionFailuresRef.current = emptyBackupProjectionFailures();
-    backupSourceLoadTokens.current.clear();
-    setBackupSourceLoadingVersion((version) => version + 1);
-    setBackupsEvidenceAvailable(false);
-    backupsRef.current = [];
-    setBackups([]);
-    setBackupsTruncated(false);
-    backupPoliciesRef.current = [];
-    setBackupPolicies([]);
-    setBackupPoliciesTruncated(false);
-    backupArtifactsRef.current = [];
-    setBackupArtifacts([]);
-    setBackupArtifactsTruncated(false);
-    restorePlansRef.current = [];
-    setRestorePlans([]);
-    migrationLinksRef.current = [];
-    setMigrationLinks([]);
-    setBackupsError("Operator login required");
-    setBackupsLoading(false);
-    apiTokenRef.current = null;
-    onUnauthorized();
-  }, [onUnauthorized]);
-
-  const loadBackups = useCallback((): Promise<void> => {
-    if (apiTokenRef.current !== apiToken) {
-      return Promise.resolve();
-    }
-    const operationGeneration = ++backupsLoadOperationGeneration.current;
-    const generations = backupProjectionGenerationsRef.current;
-    const requestGeneration = ++generations.requests;
-    const policyGeneration = ++generations.policies;
-    const artifactGeneration = ++generations.artifacts;
-    const restorePlanGeneration = ++generations.restorePlans;
-    const migrationLinkGeneration = ++generations.migrationLinks;
-    backupProjectionFailuresRef.current = emptyBackupProjectionFailures();
-    setBackupsLoading(true);
-    setBackupsError(null);
-    return (async () => {
-      try {
-        const results = await Promise.allSettled([
-          backupLoadConsumersRef.current.requests.enqueue(() =>
-            apiGet<BackupRequestRecord[]>(
-              buildListPath("/api/v1/backups", {
-                limit: HISTORY_DETAIL_LIMIT,
-                sort: "created_at",
-                dir: "desc",
-              }),
-              apiToken,
-            ),
-          ),
-          backupLoadConsumersRef.current.policies.enqueue(() =>
-            apiGet<BackupPolicyRecord[]>(
-              `/api/v1/backup-policies?limit=${FLEET_DETAIL_LIMIT}`,
-              apiToken,
-            ),
-          ),
-          backupLoadConsumersRef.current.artifacts.enqueue(() =>
-            apiGet<BackupArtifactRecord[]>(
-              buildListPath("/api/v1/backup-artifacts", {
-                limit: HISTORY_DETAIL_LIMIT,
-                sort: "created_at",
-                dir: "desc",
-              }),
-              apiToken,
-            ),
-          ),
-          backupLoadConsumersRef.current.restorePlans.enqueue(() =>
-            apiGet<RestorePlanRecord[]>(
-              buildListPath("/api/v1/restore-plans", {
-                limit: HISTORY_DETAIL_LIMIT,
-                sort: "created_at",
-                dir: "desc",
-              }),
-              apiToken,
-            ),
-          ),
-          backupLoadConsumersRef.current.migrationLinks.enqueue(() =>
-            apiGet<MigrationLinkRecord[]>(
-              buildListPath("/api/v1/migration-links", {
-                limit: HISTORY_DETAIL_LIMIT,
-                sort: "created_at",
-                dir: "desc",
-              }),
-              apiToken,
-            ),
-          ),
-        ]);
-        if (apiTokenRef.current !== apiToken) {
-          return;
-        }
-        const currentGenerations = backupProjectionGenerationsRef.current;
-        const sourceIsCurrent = [
-          currentGenerations.requests === requestGeneration,
-          currentGenerations.policies === policyGeneration,
-          currentGenerations.artifacts === artifactGeneration,
-          currentGenerations.restorePlans === restorePlanGeneration,
-          currentGenerations.migrationLinks === migrationLinkGeneration,
-        ] as const;
-        const unauthorized = results.some(
-          (result, index) =>
-            sourceIsCurrent[index] &&
-            result.status === "rejected" &&
-            isApiUnauthorized(result.reason),
-        );
-        if (unauthorized) {
-          handleBackupsUnauthorized();
-          return;
-        }
-        const [
-          backupResult,
-          policyResult,
-          artifactResult,
-          restoreResult,
-          migrationResult,
-        ] = results;
-        if (sourceIsCurrent[0]) {
-          backupRequestsEvidenceAvailableRef.current =
-            backupResult.status === "fulfilled";
-          backupProjectionFailuresRef.current.requests = settledSourceFailure(
-            "Backup requests",
-            backupResult,
-          );
-          if (backupResult.status === "fulfilled") {
-            backupsRef.current = backupResult.value;
-            setBackups(backupResult.value);
-            setBackupsTruncated(
-              backupResult.value.length >= HISTORY_DETAIL_LIMIT,
-            );
-          }
-        }
-        if (sourceIsCurrent[1]) {
-          backupProjectionFailuresRef.current.policies = settledSourceFailure(
-            "Backup policies",
-            policyResult,
-          );
-          if (policyResult.status === "fulfilled") {
-            backupPoliciesRef.current = policyResult.value;
-            setBackupPolicies(policyResult.value);
-            setBackupPoliciesTruncated(
-              policyResult.value.length >= FLEET_DETAIL_LIMIT,
-            );
-          }
-        }
-        if (sourceIsCurrent[2]) {
-          backupArtifactsEvidenceAvailableRef.current =
-            artifactResult.status === "fulfilled";
-          backupProjectionFailuresRef.current.artifacts = settledSourceFailure(
-            "Backup artifacts",
-            artifactResult,
-          );
-          if (artifactResult.status === "fulfilled") {
-            backupArtifactsRef.current = artifactResult.value;
-            setBackupArtifacts(artifactResult.value);
-            setBackupArtifactsTruncated(
-              artifactResult.value.length >= HISTORY_DETAIL_LIMIT,
-            );
-          }
-        }
-        if (sourceIsCurrent[3]) {
-          backupProjectionFailuresRef.current.restorePlans =
-            settledSourceFailure("Restore plans", restoreResult);
-          if (restoreResult.status === "fulfilled") {
-            restorePlansRef.current = restoreResult.value;
-            setRestorePlans(restoreResult.value);
-          }
-        }
-        if (sourceIsCurrent[4]) {
-          backupProjectionFailuresRef.current.migrationLinks =
-            settledSourceFailure("Migration links", migrationResult);
-          if (migrationResult.status === "fulfilled") {
-            migrationLinksRef.current = migrationResult.value;
-            setMigrationLinks(migrationResult.value);
-          }
-        }
-        publishBackupsEvidence();
-        publishBackupsError();
-      } finally {
-        if (
-          backupsLoadOperationGeneration.current === operationGeneration &&
-          apiTokenRef.current === apiToken
-        ) {
-          setBackupsLoading(false);
-        }
-      }
-    })();
-  }, [
-    apiToken,
-    handleBackupsUnauthorized,
-    publishBackupsError,
-    publishBackupsEvidence,
-  ]);
+  /* Home reads the same lists with one request of its own --------------------- */
 
   const beginHomeBackupsHydration = useCallback(() => {
-    const operationGeneration = ++backupsLoadOperationGeneration.current;
-    const generations = backupProjectionGenerationsRef.current;
-    homeBackupsHydrationRef.current = {
-      artifactGeneration: ++generations.artifacts,
-      operationGeneration,
-      requestGeneration: ++generations.requests,
+    homeHydration.current = {
+      artifacts: ++generations.current.artifacts,
+      operation: ++homeReads.current,
+      requests: ++generations.current.requests,
     };
-    setBackupsLoading(true);
-    return operationGeneration;
+    return homeHydration.current.operation;
   }, []);
 
   const hydrateHomeBackups = useCallback(
     (
       generation: number,
-      backupSource: SnapshotSource<BackupRequestRecord[]>,
-      artifactSource: SnapshotSource<BackupArtifactRecord[]>,
+      requests: SnapshotSource<BackupRequestRecord[]>,
+      artifacts: SnapshotSource<BackupArtifactRecord[]>,
     ) => {
-      if (apiTokenRef.current !== apiToken) {
+      const hydration = homeHydration.current;
+      if (
+        apiTokenRef.current !== apiToken ||
+        hydration?.operation !== generation
+      ) {
         return;
       }
-      const hydration = homeBackupsHydrationRef.current;
-      if (hydration?.operationGeneration !== generation) {
-        return;
-      }
-      const currentGenerations = backupProjectionGenerationsRef.current;
-      const requestIsCurrent =
-        currentGenerations.requests === hydration.requestGeneration;
-      const artifactIsCurrent =
-        currentGenerations.artifacts === hydration.artifactGeneration;
-      if (requestIsCurrent) {
-        if (snapshotSourceAvailable(backupSource)) {
-          backupsRef.current = backupSource.data;
-          setBackups(backupSource.data);
-          setBackupsTruncated(backupSource.data.length >= HISTORY_DETAIL_LIMIT);
+      if (generations.current.requests === hydration.requests) {
+        if (snapshotSourceAvailable(requests)) {
+          replaceList("requests", requests.data);
         }
-        backupRequestsEvidenceAvailableRef.current =
-          snapshotSourceAvailable(backupSource);
-        backupProjectionFailuresRef.current.requests = snapshotSourceError(
-          "Backup requests",
-          backupSource,
+        setFailure(
+          "requests",
+          snapshotSourceError(SOURCES.requests.label, requests),
         );
       }
-      if (artifactIsCurrent) {
-        if (snapshotSourceAvailable(artifactSource)) {
-          backupArtifactsRef.current = artifactSource.data;
-          setBackupArtifacts(artifactSource.data);
-          setBackupArtifactsTruncated(
-            artifactSource.data.length >= HISTORY_DETAIL_LIMIT,
-          );
+      if (generations.current.artifacts === hydration.artifacts) {
+        if (snapshotSourceAvailable(artifacts)) {
+          replaceList("artifacts", artifacts.data);
         }
-        backupArtifactsEvidenceAvailableRef.current =
-          snapshotSourceAvailable(artifactSource);
-        backupProjectionFailuresRef.current.artifacts = snapshotSourceError(
-          "Backup artifacts",
-          artifactSource,
+        setFailure(
+          "artifacts",
+          snapshotSourceError(SOURCES.artifacts.label, artifacts),
         );
       }
-      if (requestIsCurrent || artifactIsCurrent) {
-        publishBackupsEvidence();
-        publishBackupsError();
-      }
-      if (backupsLoadOperationGeneration.current === generation) {
-        setBackupsLoading(false);
-      }
     },
-    [apiToken, publishBackupsError, publishBackupsEvidence],
+    [apiToken, replaceList, setFailure],
   );
 
-  const storeBackupRequest = useCallback(
-    (record: BackupRequestRecord) => {
-      backupProjectionGenerationsRef.current.requests += 1;
-      backupProjectionFailuresRef.current.requests = null;
-      const next = upsertBoundedRecord(
-        backupsRef.current,
-        record,
-        (candidate) => candidate.id,
-        HISTORY_DETAIL_LIMIT,
-      );
-      backupsRef.current = next;
-      setBackups(next);
-      setBackupsTruncated(
-        (truncated) => truncated || next.length >= HISTORY_DETAIL_LIMIT,
-      );
-      publishBackupsError();
+  /* Changing ------------------------------------------------------------------ */
+
+  /** Shows the record an accepted change returned, without another read. */
+  const store = useCallback(
+    <S extends BackupProjection>(
+      source: S,
+      record: BackupLists[S][number],
+    ): void => {
+      if (apiTokenRef.current !== apiToken) return;
+      const { key, limit } = SOURCES[source];
+      const idOf = (item: object) => (item as Record<string, unknown>)[key];
+      generations.current[source] += 1;
+      setFailure(source, null);
+      const current: Array<BackupLists[S][number]> = listsRef.current[source];
+      const known = current.some((item) => idOf(item) === idOf(record));
+      const next = known
+        ? current.map((item) => (idOf(item) === idOf(record) ? record : item))
+        : [record, ...current].slice(0, limit);
+      listsRef.current = { ...listsRef.current, [source]: next };
+      setLists(listsRef.current);
+      setTruncated((flags) => ({
+        ...flags,
+        [source]: flags[source] || next.length >= limit,
+      }));
     },
-    [publishBackupsError],
-  );
-
-  const storeBackupPolicy = useCallback(
-    (record: BackupPolicyRecord) => {
-      backupProjectionGenerationsRef.current.policies += 1;
-      backupProjectionFailuresRef.current.policies = null;
-      const next = upsertBoundedRecord(
-        backupPoliciesRef.current,
-        record,
-        (candidate) => candidate.schedule_id,
-        FLEET_DETAIL_LIMIT,
-      );
-      backupPoliciesRef.current = next;
-      setBackupPolicies(next);
-      setBackupPoliciesTruncated(
-        (truncated) => truncated || next.length >= FLEET_DETAIL_LIMIT,
-      );
-      publishBackupsError();
-    },
-    [publishBackupsError],
-  );
-
-  const storeBackupArtifact = useCallback(
-    (record: BackupArtifactRecord) => {
-      backupProjectionGenerationsRef.current.artifacts += 1;
-      backupProjectionFailuresRef.current.artifacts = null;
-      const next = upsertBoundedRecord(
-        backupArtifactsRef.current,
-        record,
-        (candidate) => candidate.id,
-        HISTORY_DETAIL_LIMIT,
-      );
-      backupArtifactsRef.current = next;
-      setBackupArtifacts(next);
-      setBackupArtifactsTruncated(
-        (truncated) => truncated || next.length >= HISTORY_DETAIL_LIMIT,
-      );
-      publishBackupsError();
-    },
-    [publishBackupsError],
-  );
-
-  const storeRestorePlan = useCallback(
-    (record: RestorePlanRecord) => {
-      backupProjectionGenerationsRef.current.restorePlans += 1;
-      backupProjectionFailuresRef.current.restorePlans = null;
-      const next = upsertBoundedRecord(
-        restorePlansRef.current,
-        record,
-        (candidate) => candidate.id,
-        HISTORY_DETAIL_LIMIT,
-      );
-      restorePlansRef.current = next;
-      setRestorePlans(next);
-      publishBackupsError();
-    },
-    [publishBackupsError],
-  );
-
-  const storeMigrationLink = useCallback(
-    (record: MigrationLinkRecord) => {
-      backupProjectionGenerationsRef.current.migrationLinks += 1;
-      backupProjectionFailuresRef.current.migrationLinks = null;
-      const next = upsertBoundedRecord(
-        migrationLinksRef.current,
-        record,
-        (candidate) => candidate.id,
-        HISTORY_DETAIL_LIMIT,
-      );
-      migrationLinksRef.current = next;
-      setMigrationLinks(next);
-      publishBackupsError();
-    },
-    [publishBackupsError],
-  );
-
-  const loadBackupRequests = useCallback((): Promise<void> => {
-    if (apiTokenRef.current !== apiToken) {
-      return Promise.resolve();
-    }
-    const operationGeneration = ++backupsLoadOperationGeneration.current;
-    const requestGeneration = ++backupProjectionGenerationsRef.current.requests;
-    backupProjectionFailuresRef.current.requests = null;
-    setBackupsLoading(true);
-    publishBackupsError();
-    return (async () => {
-      try {
-        const records = await backupLoadConsumersRef.current.requests.enqueue(
-          () =>
-            apiGet<BackupRequestRecord[]>(
-              buildListPath("/api/v1/backups", {
-                limit: HISTORY_DETAIL_LIMIT,
-                sort: "created_at",
-                dir: "desc",
-              }),
-              apiToken,
-            ),
-        );
-        if (
-          apiTokenRef.current !== apiToken ||
-          backupProjectionGenerationsRef.current.requests !== requestGeneration
-        ) {
-          return;
-        }
-        backupsRef.current = records;
-        setBackups(records);
-        setBackupsTruncated(records.length >= HISTORY_DETAIL_LIMIT);
-        backupRequestsEvidenceAvailableRef.current = true;
-        backupProjectionFailuresRef.current.requests = null;
-        publishBackupsEvidence();
-        publishBackupsError();
-      } catch (error) {
-        if (
-          apiTokenRef.current !== apiToken ||
-          backupProjectionGenerationsRef.current.requests !== requestGeneration
-        ) {
-          return;
-        }
-        if (isApiUnauthorized(error)) {
-          handleBackupsUnauthorized();
-        } else {
-          backupRequestsEvidenceAvailableRef.current = false;
-          backupProjectionFailuresRef.current.requests = settledSourceFailure(
-            "Backup requests",
-            { status: "rejected", reason: error },
-          );
-          publishBackupsEvidence();
-          publishBackupsError();
-        }
-      } finally {
-        if (
-          apiTokenRef.current === apiToken &&
-          backupsLoadOperationGeneration.current === operationGeneration
-        ) {
-          setBackupsLoading(false);
-        }
-      }
-    })();
-  }, [
-    apiToken,
-    handleBackupsUnauthorized,
-    publishBackupsError,
-    publishBackupsEvidence,
-  ]);
-
-  const loadBackupArtifacts = useCallback((): Promise<void> => {
-    if (apiTokenRef.current !== apiToken) {
-      return Promise.resolve();
-    }
-    const operationGeneration = ++backupsLoadOperationGeneration.current;
-    const artifactGeneration = ++backupProjectionGenerationsRef.current
-      .artifacts;
-    backupProjectionFailuresRef.current.artifacts = null;
-    setBackupsLoading(true);
-    publishBackupsError();
-    return (async () => {
-      try {
-        const records = await backupLoadConsumersRef.current.artifacts.enqueue(
-          () =>
-            apiGet<BackupArtifactRecord[]>(
-              buildListPath("/api/v1/backup-artifacts", {
-                limit: HISTORY_DETAIL_LIMIT,
-                sort: "created_at",
-                dir: "desc",
-              }),
-              apiToken,
-            ),
-        );
-        if (
-          apiTokenRef.current !== apiToken ||
-          backupProjectionGenerationsRef.current.artifacts !==
-            artifactGeneration
-        ) {
-          return;
-        }
-        backupArtifactsRef.current = records;
-        setBackupArtifacts(records);
-        setBackupArtifactsTruncated(records.length >= HISTORY_DETAIL_LIMIT);
-        backupArtifactsEvidenceAvailableRef.current = true;
-        backupProjectionFailuresRef.current.artifacts = null;
-        publishBackupsEvidence();
-        publishBackupsError();
-      } catch (error) {
-        if (
-          apiTokenRef.current !== apiToken ||
-          backupProjectionGenerationsRef.current.artifacts !==
-            artifactGeneration
-        ) {
-          return;
-        }
-        if (isApiUnauthorized(error)) {
-          handleBackupsUnauthorized();
-        } else {
-          backupArtifactsEvidenceAvailableRef.current = false;
-          backupProjectionFailuresRef.current.artifacts = settledSourceFailure(
-            "Backup artifacts",
-            {
-              status: "rejected",
-              reason: error,
-            },
-          );
-          publishBackupsEvidence();
-          publishBackupsError();
-        }
-      } finally {
-        if (
-          apiTokenRef.current === apiToken &&
-          backupsLoadOperationGeneration.current === operationGeneration
-        ) {
-          setBackupsLoading(false);
-        }
-      }
-    })();
-  }, [
-    apiToken,
-    handleBackupsUnauthorized,
-    publishBackupsError,
-    publishBackupsEvidence,
-  ]);
-
-  const loadBackupPolicies = useCallback((): Promise<void> => {
-    if (apiTokenRef.current !== apiToken) return Promise.resolve();
-    const operationGeneration = ++backupsLoadOperationGeneration.current;
-    const generation = ++backupProjectionGenerationsRef.current.policies;
-    backupProjectionFailuresRef.current.policies = null;
-    setBackupsLoading(true);
-    publishBackupsError();
-    return (async () => {
-      try {
-        const records = await backupLoadConsumersRef.current.policies.enqueue(
-          () =>
-            apiGet<BackupPolicyRecord[]>(
-              `/api/v1/backup-policies?limit=${FLEET_DETAIL_LIMIT}`,
-              apiToken,
-            ),
-        );
-        if (
-          apiTokenRef.current !== apiToken ||
-          backupProjectionGenerationsRef.current.policies !== generation
-        ) {
-          return;
-        }
-        backupPoliciesRef.current = records;
-        setBackupPolicies(records);
-        setBackupPoliciesTruncated(records.length >= FLEET_DETAIL_LIMIT);
-        backupProjectionFailuresRef.current.policies = null;
-        publishBackupsError();
-      } catch (error) {
-        if (
-          apiTokenRef.current !== apiToken ||
-          backupProjectionGenerationsRef.current.policies !== generation
-        ) {
-          return;
-        }
-        if (isApiUnauthorized(error)) handleBackupsUnauthorized();
-        else {
-          backupProjectionFailuresRef.current.policies = settledSourceFailure(
-            "Backup policies",
-            { status: "rejected", reason: error },
-          );
-          publishBackupsError();
-        }
-      } finally {
-        if (
-          apiTokenRef.current === apiToken &&
-          backupsLoadOperationGeneration.current === operationGeneration
-        ) {
-          setBackupsLoading(false);
-        }
-      }
-    })();
-  }, [
-    apiToken,
-    handleBackupsUnauthorized,
-    publishBackupsError,
-  ]);
-
-  const loadRestorePlans = useCallback((): Promise<void> => {
-    if (apiTokenRef.current !== apiToken) return Promise.resolve();
-    const operationGeneration = ++backupsLoadOperationGeneration.current;
-    const generation = ++backupProjectionGenerationsRef.current.restorePlans;
-    backupProjectionFailuresRef.current.restorePlans = null;
-    setBackupsLoading(true);
-    publishBackupsError();
-    return (async () => {
-      try {
-        const records = await backupLoadConsumersRef.current.restorePlans.enqueue(
-          () =>
-            apiGet<RestorePlanRecord[]>(
-              buildListPath("/api/v1/restore-plans", {
-                limit: HISTORY_DETAIL_LIMIT,
-                sort: "created_at",
-                dir: "desc",
-              }),
-              apiToken,
-            ),
-        );
-        if (
-          apiTokenRef.current !== apiToken ||
-          backupProjectionGenerationsRef.current.restorePlans !== generation
-        ) {
-          return;
-        }
-        restorePlansRef.current = records;
-        setRestorePlans(records);
-        backupProjectionFailuresRef.current.restorePlans = null;
-        publishBackupsError();
-      } catch (error) {
-        if (
-          apiTokenRef.current !== apiToken ||
-          backupProjectionGenerationsRef.current.restorePlans !== generation
-        ) {
-          return;
-        }
-        if (isApiUnauthorized(error)) handleBackupsUnauthorized();
-        else {
-          backupProjectionFailuresRef.current.restorePlans = settledSourceFailure(
-            "Restore plans",
-            { status: "rejected", reason: error },
-          );
-          publishBackupsError();
-        }
-      } finally {
-        if (
-          apiTokenRef.current === apiToken &&
-          backupsLoadOperationGeneration.current === operationGeneration
-        ) {
-          setBackupsLoading(false);
-        }
-      }
-    })();
-  }, [apiToken, handleBackupsUnauthorized, publishBackupsError]);
-
-  const loadMigrationLinks = useCallback((): Promise<void> => {
-    if (apiTokenRef.current !== apiToken) return Promise.resolve();
-    const operationGeneration = ++backupsLoadOperationGeneration.current;
-    const generation = ++backupProjectionGenerationsRef.current.migrationLinks;
-    backupProjectionFailuresRef.current.migrationLinks = null;
-    setBackupsLoading(true);
-    publishBackupsError();
-    return (async () => {
-      try {
-        const records = await backupLoadConsumersRef.current.migrationLinks.enqueue(
-          () =>
-            apiGet<MigrationLinkRecord[]>(
-              buildListPath("/api/v1/migration-links", {
-                limit: HISTORY_DETAIL_LIMIT,
-                sort: "created_at",
-                dir: "desc",
-              }),
-              apiToken,
-            ),
-        );
-        if (
-          apiTokenRef.current !== apiToken ||
-          backupProjectionGenerationsRef.current.migrationLinks !== generation
-        ) {
-          return;
-        }
-        migrationLinksRef.current = records;
-        setMigrationLinks(records);
-        backupProjectionFailuresRef.current.migrationLinks = null;
-        publishBackupsError();
-      } catch (error) {
-        if (
-          apiTokenRef.current !== apiToken ||
-          backupProjectionGenerationsRef.current.migrationLinks !== generation
-        ) {
-          return;
-        }
-        if (isApiUnauthorized(error)) handleBackupsUnauthorized();
-        else {
-          backupProjectionFailuresRef.current.migrationLinks = settledSourceFailure(
-            "Migration links",
-            { status: "rejected", reason: error },
-          );
-          publishBackupsError();
-        }
-      } finally {
-        if (
-          apiTokenRef.current === apiToken &&
-          backupsLoadOperationGeneration.current === operationGeneration
-        ) {
-          setBackupsLoading(false);
-        }
-      }
-    })();
-  }, [apiToken, handleBackupsUnauthorized, publishBackupsError]);
-
-  const loadBackupRequestArtifactProjections =
-    useCallback((): Promise<void> => {
-      if (apiTokenRef.current !== apiToken) {
-        return Promise.resolve();
-      }
-      const operationGeneration = ++backupsLoadOperationGeneration.current;
-      const generations = backupProjectionGenerationsRef.current;
-      const requestGeneration = ++generations.requests;
-      const artifactGeneration = ++generations.artifacts;
-      backupProjectionFailuresRef.current.requests = null;
-      backupProjectionFailuresRef.current.artifacts = null;
-      setBackupsLoading(true);
-      publishBackupsError();
-      return (async () => {
-        try {
-          const [requestsResult, artifactsResult] = await Promise.allSettled([
-            backupLoadConsumersRef.current.requests.enqueue(() =>
-              apiGet<BackupRequestRecord[]>(
-                buildListPath("/api/v1/backups", {
-                  limit: HISTORY_DETAIL_LIMIT,
-                  sort: "created_at",
-                  dir: "desc",
-                }),
-                apiToken,
-              ),
-            ),
-            backupLoadConsumersRef.current.artifacts.enqueue(() =>
-              apiGet<BackupArtifactRecord[]>(
-                buildListPath("/api/v1/backup-artifacts", {
-                  limit: HISTORY_DETAIL_LIMIT,
-                  sort: "created_at",
-                  dir: "desc",
-                }),
-                apiToken,
-              ),
-            ),
-          ]);
-          if (apiTokenRef.current !== apiToken) {
-            return;
-          }
-          const requestsAreCurrent =
-            backupProjectionGenerationsRef.current.requests ===
-            requestGeneration;
-          const artifactsAreCurrent =
-            backupProjectionGenerationsRef.current.artifacts ===
-            artifactGeneration;
-          if (
-            (requestsAreCurrent &&
-              requestsResult.status === "rejected" &&
-              isApiUnauthorized(requestsResult.reason)) ||
-            (artifactsAreCurrent &&
-              artifactsResult.status === "rejected" &&
-              isApiUnauthorized(artifactsResult.reason))
-          ) {
-            handleBackupsUnauthorized();
-            return;
-          }
-          if (requestsAreCurrent) {
-            backupRequestsEvidenceAvailableRef.current =
-              requestsResult.status === "fulfilled";
-            backupProjectionFailuresRef.current.requests = settledSourceFailure(
-              "Backup requests",
-              requestsResult,
-            );
-            if (requestsResult.status === "fulfilled") {
-              backupsRef.current = requestsResult.value;
-              setBackups(requestsResult.value);
-              setBackupsTruncated(
-                requestsResult.value.length >= HISTORY_DETAIL_LIMIT,
-              );
-            }
-          }
-          if (artifactsAreCurrent) {
-            backupArtifactsEvidenceAvailableRef.current =
-              artifactsResult.status === "fulfilled";
-            backupProjectionFailuresRef.current.artifacts =
-              settledSourceFailure("Backup artifacts", artifactsResult);
-            if (artifactsResult.status === "fulfilled") {
-              backupArtifactsRef.current = artifactsResult.value;
-              setBackupArtifacts(artifactsResult.value);
-              setBackupArtifactsTruncated(
-                artifactsResult.value.length >= HISTORY_DETAIL_LIMIT,
-              );
-            }
-          }
-          publishBackupsEvidence();
-          publishBackupsError();
-        } finally {
-          if (
-            apiTokenRef.current === apiToken &&
-            backupsLoadOperationGeneration.current === operationGeneration
-          ) {
-            setBackupsLoading(false);
-          }
-        }
-      })();
-    }, [
-      apiToken,
-      handleBackupsUnauthorized,
-      publishBackupsError,
-      publishBackupsEvidence,
-    ]);
-
-  const trackedLoadBackupRequests = useCallback(
-    () => trackBackupSourceLoad("requests", loadBackupRequests),
-    [loadBackupRequests, trackBackupSourceLoad],
-  );
-  const trackedLoadBackupPolicies = useCallback(
-    () => trackBackupSourceLoad("policies", loadBackupPolicies),
-    [loadBackupPolicies, trackBackupSourceLoad],
-  );
-  const trackedLoadBackupArtifacts = useCallback(
-    () => trackBackupSourceLoad("artifacts", loadBackupArtifacts),
-    [loadBackupArtifacts, trackBackupSourceLoad],
-  );
-  const trackedLoadRestorePlans = useCallback(
-    () => trackBackupSourceLoad("restorePlans", loadRestorePlans),
-    [loadRestorePlans, trackBackupSourceLoad],
-  );
-  const trackedLoadMigrationLinks = useCallback(
-    () => trackBackupSourceLoad("migrationLinks", loadMigrationLinks),
-    [loadMigrationLinks, trackBackupSourceLoad],
-  );
-  const trackedLoadBackupRequestArtifactProjections = useCallback(() => {
-    let sharedLoad: Promise<void> | null = null;
-    const load = () => {
-      sharedLoad ??= loadBackupRequestArtifactProjections();
-      return sharedLoad;
-    };
-    return Promise.all([
-      trackBackupSourceLoad("requests", load),
-      trackBackupSourceLoad("artifacts", load),
-    ]).then(() => undefined);
-  }, [loadBackupRequestArtifactProjections, trackBackupSourceLoad]);
-
-  const createBackupRequest = useCallback(
-    async (request: CreateBackupRequest) => {
-      const response = await apiPost<BackupRequestRecord>(
-        "/api/v1/backups",
-        apiToken,
-        request,
-      );
-      if (apiTokenRef.current === apiToken) {
-        storeBackupRequest(response);
-      }
-      await onAuditChanged();
-      return response;
-    },
-    [apiToken, onAuditChanged, storeBackupRequest],
+    [apiToken, setFailure],
   );
 
   const createBackupPolicy = useCallback(
@@ -1060,13 +342,11 @@ export function useBackupsData(
         apiToken,
         request,
       );
-      if (apiTokenRef.current === apiToken) {
-        storeBackupPolicy(response);
-      }
+      store("policies", response);
       await onAuditChanged();
       return response;
     },
-    [apiToken, onAuditChanged, storeBackupPolicy],
+    [apiToken, onAuditChanged, store],
   );
 
   const updateBackupPolicy = useCallback(
@@ -1076,13 +356,11 @@ export function useBackupsData(
         apiToken,
         request,
       );
-      if (apiTokenRef.current === apiToken) {
-        storeBackupPolicy(response);
-      }
+      store("policies", response);
       await onAuditChanged();
       return response;
     },
-    [apiToken, onAuditChanged, storeBackupPolicy],
+    [apiToken, onAuditChanged, store],
   );
 
   const pruneBackupPolicies = useCallback(
@@ -1092,11 +370,11 @@ export function useBackupsData(
         apiToken,
         request,
       );
-      const refreshPrunedRows =
+      const removedSome =
         !response.dry_run &&
         response.policies.some((policy) => policy.pruned_rows > 0);
       await Promise.all([
-        refreshPrunedRows
+        removedSome
           ? loadBackupRequestArtifactProjections()
           : Promise.resolve(),
         onAuditChanged(),
@@ -1113,13 +391,11 @@ export function useBackupsData(
         apiToken,
         request,
       );
-      if (apiTokenRef.current === apiToken) {
-        storeRestorePlan(response);
-      }
+      store("restorePlans", response);
       await onAuditChanged();
       return response;
     },
-    [apiToken, onAuditChanged, storeRestorePlan],
+    [apiToken, onAuditChanged, store],
   );
 
   const createMigrationLink = useCallback(
@@ -1129,13 +405,11 @@ export function useBackupsData(
         apiToken,
         request,
       );
-      if (apiTokenRef.current === apiToken) {
-        storeMigrationLink(response);
-      }
+      store("migrationLinks", response);
       await onAuditChanged();
       return response;
     },
-    [apiToken, onAuditChanged, storeMigrationLink],
+    [apiToken, onAuditChanged, store],
   );
 
   const createMigrationRun = useCallback(
@@ -1145,137 +419,61 @@ export function useBackupsData(
         apiToken,
         request,
       );
-      if (apiTokenRef.current === apiToken) {
-        storeMigrationLink(response.migration_link);
-      }
+      store("migrationLinks", response.migration_link);
       await onAuditChanged();
       return response;
     },
-    [apiToken, onAuditChanged, storeMigrationLink],
+    [apiToken, onAuditChanged, store],
+  );
+
+  /** The file is stored; its backup now says so too, which has to be read. */
+  const storeFile = useCallback(
+    async (file: BackupArtifactRecord) => {
+      store("artifacts", file);
+      await Promise.all([loadBackupRequests(), onAuditChanged()]);
+      return file;
+    },
+    [loadBackupRequests, onAuditChanged, store],
   );
 
   const uploadBackupArtifact = useCallback(
-    async (backupRequestId: string, request: UploadBackupArtifactRequest) => {
-      const response = await apiPost<BackupArtifactRecord>(
-        `/api/v1/backups/${backupRequestId}/artifact`,
-        apiToken,
-        request,
-      );
-      if (apiTokenRef.current === apiToken) {
-        storeBackupArtifact(response);
-      }
-      await Promise.all([loadBackupRequests(), onAuditChanged()]);
-      return response;
-    },
-    [apiToken, loadBackupRequests, onAuditChanged, storeBackupArtifact],
+    async (backupId: string, request: UploadBackupArtifactRequest) =>
+      storeFile(
+        await apiPost<BackupArtifactRecord>(
+          `/api/v1/backups/${backupId}/artifact`,
+          apiToken,
+          request,
+        ),
+      ),
+    [apiToken, storeFile],
   );
 
   const uploadBackupArtifactChunked = useCallback(
-    async (
-      backupRequestId: string,
-      objectKey: string,
-      artifactFile: File,
-      confirmed: boolean,
-      chunkSizeBytes = BACKUP_ARTIFACT_UPLOAD_CHUNK_BYTES,
-    ) => {
-      if (!confirmed) {
-        throw new Error("Chunked artifact upload requires confirmation");
-      }
-      if (artifactFile.size <= 0) {
-        throw new Error("Artifact file must not be empty");
-      }
-      const expectedSha256Hex = await sha256FileHex(artifactFile);
-      let session: BackupArtifactUploadSessionRecord | null = null;
-      try {
-        session = await apiPost<BackupArtifactUploadSessionRecord>(
-          `/api/v1/backups/${backupRequestId}/artifact-upload-sessions`,
-          apiToken,
-          {
-            object_key: objectKey,
-            expected_sha256_hex: expectedSha256Hex,
-            expected_size_bytes: artifactFile.size,
-            confirmed,
-          },
-        );
-        const effectiveChunkSize = Math.max(
-          1,
-          Math.min(chunkSizeBytes, session.max_chunk_bytes),
-        );
-        let offset = session.next_offset_bytes;
-        while (offset < artifactFile.size) {
-          const end = Math.min(offset + effectiveChunkSize, artifactFile.size);
-          const chunk = await readFileSlice(artifactFile, offset, end);
-          const view = await apiPost<BackupArtifactUploadSessionRecord>(
-            `/api/v1/backups/${backupRequestId}/artifact-upload-sessions/${session.upload_id}/chunks`,
-            apiToken,
-            {
-              offset_bytes: offset,
-              data_base64: bytesToBase64(chunk),
-            },
-          );
-          offset = view.next_offset_bytes;
-        }
-        const response = await apiPost<BackupArtifactRecord>(
-          `/api/v1/backups/${backupRequestId}/artifact-upload-sessions/${session.upload_id}/commit`,
-          apiToken,
-          { confirmed },
-        );
-        if (apiTokenRef.current === apiToken) {
-          storeBackupArtifact(response);
-        }
-        await Promise.all([loadBackupRequests(), onAuditChanged()]);
-        return response;
-      } catch (error) {
-        let abortError: unknown = null;
-        if (session) {
-          try {
-            await apiPost<BackupArtifactUploadSessionRecord>(
-              `/api/v1/backups/${backupRequestId}/artifact-upload-sessions/${session.upload_id}/abort`,
-              apiToken,
-              { confirmed: true },
-            );
-          } catch (cleanupError) {
-            abortError = cleanupError;
-          }
-        }
-        if (abortError) {
-          const uploadMessage =
-            error instanceof Error ? error.message : "Artifact upload failed";
-          const abortMessage =
-            abortError instanceof Error
-              ? abortError.message
-              : "upload-session cleanup failed";
-          throw new Error(
-            `${uploadMessage}; upload-session cleanup also failed: ${abortMessage}`,
-          );
-        }
-        throw error;
-      }
-    },
-    [apiToken, loadBackupRequests, onAuditChanged, storeBackupArtifact],
+    async (backupId: string, objectKey: string, file: File) =>
+      storeFile(
+        await uploadBackupFileInParts(apiToken, backupId, objectKey, file),
+      ),
+    [apiToken, storeFile],
   );
 
   const handoffBackupArtifact = useCallback(
-    async (backupRequestId: string, request: BackupArtifactHandoffRequest) => {
+    async (backupId: string, request: BackupArtifactHandoffRequest) => {
       const response = await apiPost<BackupArtifactHandoffRecord>(
-        `/api/v1/backups/${backupRequestId}/artifact-handoff`,
+        `/api/v1/backups/${backupId}/artifact-handoff`,
         apiToken,
         request,
       );
-      if (apiTokenRef.current === apiToken) {
-        storeBackupArtifact(response.artifact);
-      }
-      await Promise.all([loadBackupRequests(), onAuditChanged()]);
+      await storeFile(response.artifact);
       return response;
     },
-    [apiToken, loadBackupRequests, onAuditChanged, storeBackupArtifact],
+    [apiToken, storeFile],
   );
 
   const downloadBackupArtifact = useCallback(
-    async (backupRequestId: string) => {
+    async (backupId: string) => {
       try {
         return await apiGetBlob(
-          `/api/v1/backups/${backupRequestId}/artifact`,
+          `/api/v1/backups/${backupId}/artifact`,
           apiToken,
         );
       } catch (error) {
@@ -1288,97 +486,36 @@ export function useBackupsData(
     [apiToken, onUnauthorized],
   );
 
-  const clearBackups = useCallback(() => {
-    apiTokenRef.current = null;
-    backupsLoadOperationGeneration.current += 1;
-    const generations = backupProjectionGenerationsRef.current;
-    generations.artifacts += 1;
-    generations.migrationLinks += 1;
-    generations.policies += 1;
-    generations.requests += 1;
-    generations.restorePlans += 1;
-    backupLoadConsumersRef.current.artifacts.discardPending([]);
-    backupLoadConsumersRef.current.migrationLinks.discardPending([]);
-    backupLoadConsumersRef.current.policies.discardPending([]);
-    backupLoadConsumersRef.current.requests.discardPending([]);
-    backupLoadConsumersRef.current.restorePlans.discardPending([]);
-    homeBackupsHydrationRef.current = null;
-    backupProjectionFailuresRef.current = emptyBackupProjectionFailures();
-    backupSourceLoadTokens.current.clear();
-    backupRequestsEvidenceAvailableRef.current = false;
-    backupArtifactsEvidenceAvailableRef.current = false;
-    backupsRef.current = [];
-    backupPoliciesRef.current = [];
-    backupArtifactsRef.current = [];
-    restorePlansRef.current = [];
-    migrationLinksRef.current = [];
-    setBackups([]);
-    setBackupsTruncated(false);
-    setBackupPolicies([]);
-    setBackupPoliciesTruncated(false);
-    setBackupArtifacts([]);
-    setBackupArtifactsTruncated(false);
-    setRestorePlans([]);
-    setMigrationLinks([]);
-    setBackupsError(null);
-    setBackupsLoading(false);
-    setBackupSourceLoadingVersion((version) => version + 1);
-    setBackupsEvidenceAvailable(false);
-  }, []);
-
   return {
-    backups,
-    beginHomeBackupsHydration,
-    backupsTruncated,
-    backupPolicies,
-    backupPoliciesTruncated,
-    backupArtifacts,
-    backupArtifactsTruncated,
-    restorePlans,
-    migrationLinks,
-    backupsError,
-    backupsEvidenceAvailable,
-    backupsLoading,
+    backupArtifacts: lists.artifacts,
+    backupArtifactsTruncated: truncated.artifacts,
+    backupPolicies: lists.policies,
+    backupPoliciesEvidenceAvailable: known.policies,
+    backupPoliciesTruncated: truncated.policies,
+    backups: lists.requests,
     backupSourcesError,
-    backupSourcesLoading,
-    hydrateHomeBackups,
-    createBackupRequest,
+    backupsEvidenceAvailable: known.requests && known.artifacts,
+    backupsTruncated: truncated.requests,
+    beginHomeBackupsHydration,
+    clearBackups,
     createBackupPolicy,
-    updateBackupPolicy,
     createMigrationLink,
     createMigrationRun,
     createRestorePlan,
-    clearBackups,
     downloadBackupArtifact,
     handoffBackupArtifact,
+    hydrateHomeBackups,
+    loadBackupArtifacts,
+    loadBackupPolicies,
+    loadBackupRequestArtifactProjections,
+    loadBackupRequests,
+    loadMigrationLinks,
+    loadRestorePlans,
+    migrationLinks: lists.migrationLinks,
     pruneBackupPolicies,
+    restorePlans: lists.restorePlans,
+    updateBackupPolicy,
     uploadBackupArtifact,
     uploadBackupArtifactChunked,
-    loadBackupArtifacts: trackedLoadBackupArtifacts,
-    loadBackupPolicies: trackedLoadBackupPolicies,
-    loadBackupRequests: trackedLoadBackupRequests,
-    loadBackupRequestArtifactProjections:
-      trackedLoadBackupRequestArtifactProjections,
-    loadMigrationLinks: trackedLoadMigrationLinks,
-    loadRestorePlans: trackedLoadRestorePlans,
-    loadBackups,
   };
-}
-
-function upsertBoundedRecord<T>(
-  records: T[],
-  record: T,
-  key: (record: T) => string,
-  limit: number,
-): T[] {
-  const recordKey = key(record);
-  const currentIndex = records.findIndex(
-    (candidate) => key(candidate) === recordKey,
-  );
-  if (currentIndex >= 0) {
-    return records.map((candidate, index) =>
-      index === currentIndex ? record : candidate,
-    );
-  }
-  return [record, ...records].slice(0, limit);
 }

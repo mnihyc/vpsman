@@ -59,10 +59,9 @@ Open `http://127.0.0.1:5173`.
 
 ## 2. Create First Operator
 
-On an empty control plane, the browser shows **Create first operator**. Create
-the initial admin operator there; the console signs in immediately after the
-account is created. On later visits, the same screen shows **Sign in** for
-existing operators.
+On an empty control plane, the browser shows **Create the first admin
+account** and signs you in as soon as it is created. On later visits, the same
+page shows **Sign in**.
 
 If you also want to run the CLI examples below from a shell, sign in with
 `vpsctl` and export the returned API token:
@@ -93,7 +92,9 @@ tunnel plans require the read scopes listed in
 
 ## 3. Install One VPS
 
-Register a direct gateway agent identity:
+In the console, **Servers > Add server** makes a key, registers the server, and
+shows the one command to run on it. The same from a shell, starting with the
+identity of the agent:
 
 ```sh
 export EDGE_CLIENT_ID=v-1
@@ -111,8 +112,9 @@ global: a key already active or retired under any client ID is rejected rather
 than allowing one agent to impersonate another.
 
 Install the agent with `deploy/install-agent.sh` or follow
-`02-install-agents.md`. After it connects, use the assigned display name in Fleet
-and the full client ID, such as `v-1`, in exact target expressions.
+`02-install-agents.md`. Once it connects, it is listed under **Servers** by its
+name. Expressions that must mean exactly this server use its full ID, such as
+`id:v-1`.
 
 ## 4. Organize And Inspect
 
@@ -134,9 +136,10 @@ targets before bulk work:
 cargo run -p vpsctl -- bulk-resolve --tags edge,provider:provider-a,region:sfo
 ```
 
-`bulk-resolve` is the headless equivalent. Browser workflows preview targets
-in place; their **Review** step asks the server to resolve and freeze the exact
-list, without a separate bulk page.
+In the console, search or filter **Servers**, tick the ones you mean, and choose
+from the bar that appears: run a command, edit tags, configure, back up. Every
+change names the servers it is about before it starts, and only those are
+changed.
 
 ## 5. Run A Privileged Command
 
@@ -228,9 +231,10 @@ cargo run -p vpsctl -- migration-run \
 Use this loop while managing 20+ VPSs:
 
 1. Inspect `summary`, `agents`, `fleet-alerts`, and `gateway-sessions`.
-2. Resolve exact targets with the browser workflow's inline preview and
-   **Review**, or with `bulk-resolve` when operating headlessly.
-3. Dispatch through panel, CLI, or VTY with confirmation and local privilege unlock.
+2. Settle on the exact servers: tick them in the console, or use `bulk-resolve`
+   in a shell.
+3. Start the work from the console, CLI, or VTY, and unlock with the super
+   password when asked.
 4. Observe `jobs`, `job-targets`, `job-target-status-download`,
    `job-outputs`, and alerts.
 5. Recover with rollback commands, direct identity key rotation, or reviewed

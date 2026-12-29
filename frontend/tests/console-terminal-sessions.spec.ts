@@ -1,869 +1,746 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
-import { installConsoleApiMock } from "./support/consoleLayoutFixtures";
+import { expect, test, type Page } from "@playwright/test";
 import { readCanonicalAuthSession } from "./support/authSessionStorage";
-import { terminalSessions } from "./support/jobSessionFixtures";
+import { installConsoleApiMock } from "./support/consoleLayoutFixtures";
 import {
+  fillUnlockDialog,
   lockPrivilegeFromVault,
   openConsoleSubpage,
+  waitForConsoleShell,
+  waitForPageReady,
 } from "./support/consoleNavigation";
+import { terminalSessions } from "./support/jobSessionFixtures";
+import { pageProblems } from "./support/pageChecks";
+import { installRemoteServers } from "./support/remoteServerMock";
 
-test.beforeEach(async ({ page }, testInfo) => {
-  const retainedRangeSessions = terminalSessions.map((session, index) =>
-    index === 0
-      ? {
-          ...session,
-          output_first_seq: 3,
-          output_retained_first_seq: 1,
-        }
-      : session,
-  );
-  const switchableTerminalSessions = terminalSessions.map((session, index) =>
-    index === 1
-      ? {
-          ...session,
-          close_reason: null,
-          last_event: "terminal_input",
-          last_status: "accepted",
-          state: "open",
-        }
-      : session,
-  );
-  await installConsoleApiMock(
-    page,
-    testInfo.title.includes("explicit stop after switching")
-      ? { terminalSessionsOverride: switchableTerminalSessions }
-      : testInfo.title.includes("closed replayable terminal")
-      ? {
-          terminalSessionsOverride: [
-            {
-              ...terminalSessions[0],
-              close_reason: "operator",
-              last_status: "closed",
-              state: "closed",
-            },
-          ],
-        }
-      : testInfo.title.includes("full retained terminal range")
-        ? { terminalSessionsOverride: retainedRangeSessions }
-        : {},
-  );
-});
+const SERVER = "#/remote/terminal/agent-sfo-01";
+const [OPEN_SESSION, CLOSED_SESSION] = terminalSessions;
+const OUTPUT = "durable replay line 1\nprompt$ € ready\n";
 
-async function activate(locator: Locator) {
-  await locator.evaluate((element) => (element as HTMLElement).click());
+type TerminalControl = {
+  cols?: number;
+  data_base64?: string;
+  reason?: string;
+  request_id: string;
+  rows?: number;
+  type: string;
+};
+
+type MockWindow = typeof window & {
+  __vpsmanFetchRequests?: Array<{ method: string; url: string }>;
+  __vpsmanGateTerminalInputAcks: () => void;
+  __vpsmanLoseNextTerminalAnswer?: string;
+  __vpsmanRejectNextTerminalControl?: string;
+  __vpsmanReleaseTerminalInputAcks: () => void;
+  __vpsmanTestRequests: {
+    jobs: Array<Record<string, unknown>>;
+    terminalControlAcks: Array<{ action: string }>;
+    terminalControls: TerminalControl[];
+  };
+  __vpsmanTestWebSockets: Array<EventTarget & { readyState: number; url: string }>;
+};
+
+async function openServer(page: Page, address = SERVER) {
+  await page.goto(`/${address}`);
+  await waitForConsoleShell(page);
+  await waitForPageReady(page);
 }
 
-async function selectNewTerminalTarget(page: Page) {
-  const target = page.getByRole("combobox", { name: "New terminal target" });
-  await target.fill("edge-sfo-01");
-  await page
-    .getByRole("option", { name: /edge-sfo-01.*agent-sfo-01/ })
-    .click();
-  await expect(target).toHaveValue("edge-sfo-01 (fo01)");
+const keyboard = (page: Page) =>
+  page.getByRole("tabpanel").locator(".xterm-helper-textarea");
+const tab = (page: Page, name: string | RegExp) =>
+  page.getByRole("tab", { name });
+const status = (page: Page, text: string | RegExp) =>
+  page.locator(".remTerminalStatus").getByText(text);
+
+/** Connected, drawn, and ready for keys. */
+async function enterTerminal(page: Page) {
+  await expect(status(page, "Live")).toBeVisible();
+  await expect(page.locator(".xterm-rows")).toContainText("ready");
+  await page.getByRole("tab", { selected: true }).click();
+  await expect(keyboard(page)).toBeFocused();
 }
 
-const activeTerminalRow =
-  "agent-sfo-01:61616161-2222-4333-8444-555555555555";
-const closedTerminalRow =
-  "agent-fra-02:71717171-2222-4333-8444-555555555555";
-
-async function openTerminalActionMenu(page: Page, rowId: string) {
-  const grid = page.getByLabel("Session inventory and controls data grid");
-  const checkedRows = grid.locator(
-    'input[aria-label^="Select Session inventory and controls row "]:checked',
-  );
-  while ((await checkedRows.count()) > 0) {
-    await checkedRows.first().uncheck();
-  }
-  await grid
-    .getByLabel(`Select Session inventory and controls row ${rowId}`)
-    .check();
-  await grid
-    .locator(".gridToolbarActions")
-    .getByRole("button", { name: "Actions", exact: true })
-    .click();
-}
-
-async function invokeTerminalAction(
-  page: Page,
-  rowId: string,
-  action: string,
-) {
-  await openTerminalActionMenu(page, rowId);
-  await activate(page.getByRole("menuitem", { name: action, exact: true }));
-}
-
-async function terminalControlRequests(page: Page) {
-  return page.evaluate(() =>
-    (
-      window as unknown as {
-        __vpsmanTestRequests: {
-          terminalControls: Array<{
-            type: string;
-            data_base64?: string;
-            cols?: number;
-            rows?: number;
-            reason?: string;
-            request_id: string;
-          }>;
-        };
-      }
-    ).__vpsmanTestRequests.terminalControls,
+function controls(page: Page, type?: string): Promise<TerminalControl[]> {
+  return page.evaluate(
+    (wanted) =>
+      (window as unknown as MockWindow).__vpsmanTestRequests.terminalControls.filter(
+        (control) => !wanted || control.type === wanted,
+      ),
+    type,
   );
 }
 
-async function terminalInputText(page: Page) {
-  return page.evaluate(() =>
-    (
-      window as unknown as {
-        __vpsmanTestRequests: {
-          terminalControls: Array<{
-            type: string;
-            data_base64?: string;
-          }>;
-        };
-      }
-    ).__vpsmanTestRequests.terminalControls
-      .filter((request) => request.type === "input")
-      .map((request) => atob(request.data_base64 ?? ""))
-      .join(""),
-  );
-}
+const typed = async (page: Page) =>
+  (await controls(page, "input"))
+    .map(({ data_base64: data }) => Buffer.from(data ?? "", "base64").toString())
+    .join("");
 
-test("uses retained session actions and sends exact xterm input without creating jobs", async ({
-  page,
-}, testInfo) => {
-  test.skip(
-    testInfo.project.name.includes("mobile"),
-    "terminal keyboard controls are covered in the desktop workspace",
+const jobs = (page: Page) =>
+  page.evaluate(
+    () => (window as unknown as MockWindow).__vpsmanTestRequests.jobs,
   );
 
-  await page.goto("/");
-  await openConsoleSubpage(page, "Remote Operations", "Terminal");
-  const grid = page.getByLabel("Session inventory and controls data grid");
-  await expect(page.getByText("Session inventory and controls")).toBeVisible();
-  await expect(page.getByText("Seq 1-3 retained, next 4").first()).toBeVisible();
-  await expect(page.getByText("Seq 4 retained").first()).toBeVisible();
-  await expect(page.getByText("Active session - accepted").first()).toBeVisible();
-  await expect(page.getByText("Closed session - operator").first()).toBeVisible();
-  await expect(page.getByText("Idle timeout 10m; 66 KB flow window").first()).toBeVisible();
-  const sessionContext = page.getByLabel("Active terminal session context");
-  const terminalEmulator = page.getByLabel("Active terminal emulator");
-  const [sessionContextBox, terminalEmulatorBox] = await Promise.all([
-    sessionContext.boundingBox(),
-    terminalEmulator.boundingBox(),
-  ]);
-  expect(sessionContextBox).not.toBeNull();
-  expect(terminalEmulatorBox).not.toBeNull();
-  expect(
-    terminalEmulatorBox!.y -
-      (sessionContextBox!.y + sessionContextBox!.height),
-  ).toBeGreaterThanOrEqual(12);
-  await expect(page.getByText("1 -> 4")).toHaveCount(0);
-  await expect(page.getByText("4 -> 5")).toHaveCount(0);
-  await openTerminalActionMenu(page, activeTerminalRow);
-  for (const action of ["Stop follow", "Replay", "Attach", "Input", "Close"]) {
-    await expect(
-      page.getByRole("menuitem", { name: action, exact: true }),
-    ).toBeVisible();
-  }
-  await activate(
-    page.getByRole("menuitem", { name: "Stop follow", exact: true }),
-  );
-  await expect(page.getByText("Not following", { exact: true })).toBeVisible();
-  await page.waitForTimeout(250);
-  await openTerminalActionMenu(page, activeTerminalRow);
-  await expect(
-    page.getByRole("menuitem", { name: "Follow", exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("menuitem", { name: "Stop follow", exact: true }),
-  ).toHaveCount(0);
-  await activate(page.getByRole("menuitem", { name: "Follow", exact: true }));
-  await grid.getByText("Seq 1-3 retained, next 4").first().click();
-  await expect(page.getByText("Opened by")).toBeVisible();
-  await expect(page.getByText("Not reported by terminal API").first()).toBeVisible();
-  await openTerminalActionMenu(page, closedTerminalRow);
-  for (const action of ["Attach", "Input", "Close", "Follow"]) {
-    await expect(
-      page.getByRole("menuitem", { name: action, exact: true }),
-    ).toBeDisabled();
-  }
-  await expect(
-    page.getByRole("menuitem", { name: "Replay", exact: true }),
-  ).toBeEnabled();
-  const disabledCloseColor = await page
-    .getByRole("menuitem", { name: "Close", exact: true })
-    .evaluate((element) => getComputedStyle(element).color);
-  const disabledInputColor = await page
-    .getByRole("menuitem", { name: "Input", exact: true })
-    .evaluate((element) => getComputedStyle(element).color);
-  await page.keyboard.press("Escape");
-  await openTerminalActionMenu(page, activeTerminalRow);
-  const activeCloseColor = await page
-    .getByRole("menuitem", { name: "Close", exact: true })
-    .evaluate((element) => getComputedStyle(element).color);
-  expect(disabledCloseColor).toBe(disabledInputColor);
-  expect(activeCloseColor).not.toBe(disabledCloseColor);
-  await page.keyboard.press("Escape");
-  await invokeTerminalAction(page, activeTerminalRow, "Attach");
-  const focused = page.getByRole("dialog", {
-    name: "Focused terminal workspace",
-  });
-  const terminalInput = focused.locator(".xterm-helper-textarea");
-  await expect(focused).toBeVisible();
-  await expect(terminalInput).toBeFocused();
-  await expect(
-    page.getByLabel("Terminal transcript availability"),
-  ).toContainText("Live terminal connected");
-  await page.evaluate(() => {
-    (
-      window as typeof window & {
-        __vpsmanFetchRequests?: Array<{ method: string; url: string }>;
-      }
-    ).__vpsmanFetchRequests?.splice(0);
-  });
-  await page.keyboard.type("uptime");
-  await page.keyboard.press("Enter");
-  await page.keyboard.press("Control+C");
-  await page.keyboard.press("Tab");
-  await page.keyboard.press("Escape");
-  await expect(focused).toBeVisible();
-
-  await expect.poll(() => terminalInputText(page)).toContain(
-    "uptime\r\u0003\t\u001b",
-  );
-  const acceptedInputFrameCount = (await terminalControlRequests(page)).filter(
-    (request) => request.type === "input",
-  ).length;
-  await expect(sessionContext).toContainText(
-    `Last input seq ${terminalSessions[0].last_input_seq + acceptedInputFrameCount}`,
-  );
-  const notifyTerminalProjection = (terminalSeq: number | null) => page.evaluate((terminalSeq) => {
-    const socket = (
-      window as typeof window & {
-        __vpsmanTestWebSockets: Array<EventTarget & { url: string }>;
-      }
-    ).__vpsmanTestWebSockets.find(
-      (candidate) => new URL(candidate.url, window.location.href).pathname === "/ws",
-    );
-    socket?.dispatchEvent(
-      new MessageEvent("message", {
-        data: JSON.stringify({
-          type: "terminal_output_recorded",
-          job_id: "61616161-aaaa-4bbb-8ccc-dddddddddddd",
-          client_id: "agent-sfo-01",
-          session_id: "61616161-2222-4333-8444-555555555555",
-          terminal_seq: terminalSeq,
-          done: false,
-        }),
-      }),
-    );
-  }, terminalSeq);
-  // Numbered PTY chunks and keyboard controls stay on the terminal socket.
-  await notifyTerminalProjection(4);
-  await page.waitForTimeout(250);
-  const hotPathFetches = () => page.evaluate(() =>
-    (
-      (
-        window as typeof window & {
-          __vpsmanFetchRequests?: Array<{ method: string; url: string }>;
-        }
-      ).__vpsmanFetchRequests ?? []
-    ).filter(({ url }) => {
-      const pathname = new URL(url, window.location.href).pathname;
-      return (
-        pathname === "/api/v1/terminal-sessions" ||
-        /^\/api\/v1\/terminal-sessions\/[^/]+\/[^/]+\/(?:control|replay)$/.test(
-          pathname,
-        ) ||
-        pathname === "/api/v1/jobs" ||
-        pathname.startsWith("/api/v1/audit") ||
-        pathname === "/api/v1/agents" ||
-        pathname.startsWith("/api/v1/fleet")
-      );
-    }),
-  );
-  expect(await hotPathFetches()).toEqual([]);
-  // Null sequence means initial/final lifecycle projection, not a PTY chunk.
-  // It refreshes exactly this session, without a fleet, job, or audit reload.
-  await notifyTerminalProjection(null);
-  await expect.poll(hotPathFetches).toEqual([{
-    method: "GET",
-    url: `/api/v1/terminal-sessions?client_id=agent-sfo-01&session_id=${terminalSessions[0].session_id}&limit=1`,
-  }]);
-  const controls = await terminalControlRequests(page);
-  expect(JSON.stringify(controls)).not.toContain("local-super-password");
-  expect(JSON.stringify(controls)).not.toContain("privilege_assertion");
-  expect(JSON.stringify(controls)).not.toContain("input_seq");
-  expect(
-    controls
-      .filter((request) => request.type === "input")
-      .every((request) => /^[0-9a-f-]{36}$/.test(request.request_id)),
-  ).toBe(true);
-  expect(
-    await page.evaluate(
-      () =>
-        (
-          window as unknown as {
-            __vpsmanTestRequests: { jobs: unknown[] };
-          }
-        ).__vpsmanTestRequests.jobs.length,
-    ),
-  ).toBe(0);
-});
-
-test("renews terminal transport without replacing the renderer or replaying controls", async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name.includes("mobile"), "terminal keyboard continuity is covered on desktop");
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-  await page.goto("/");
-  await openConsoleSubpage(page, "Remote Operations", "Terminal");
-  await invokeTerminalAction(page, activeTerminalRow, "Attach");
-  const focused = page.getByRole("dialog", { name: "Focused terminal workspace" });
-  const terminalInput = focused.locator(".xterm-helper-textarea");
-  await expect(terminalInput).toBeFocused();
-  await expect(page.getByLabel("Terminal transcript availability")).toContainText("Live terminal connected");
-
-  const session = await readCanonicalAuthSession(page);
-  expect(session?.operator).toMatchObject({ id: expect.any(String), role: expect.any(String) });
-  const operator = await page.evaluate(async (session) => {
-    const state = window as typeof window & {
-      __vpsmanGateTerminalInputAcks: () => void;
-      __renewalTerminalRenderer?: Element | null;
-      __renewalTerminalFrames?: Array<Record<string, unknown>>;
-    };
-    state.__renewalTerminalRenderer = document.querySelector('[aria-label="Focused terminal workspace"] .xterm');
-    state.__renewalTerminalFrames = [];
-    const originalSend = WebSocket.prototype.send;
-    WebSocket.prototype.send = function (data) {
-      if (this.url.includes("/ws/terminal/")) {
-        state.__renewalTerminalFrames!.push(JSON.parse(String(data)));
-      }
-      return originalSend.call(this, data);
-    };
-    state.__vpsmanGateTerminalInputAcks();
-    const originalFetch = window.fetch;
-    window.fetch = async (input, init) => {
-      const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
-      const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
-      if (
-        url.pathname === "/api/v1/terminal-sessions" &&
-        headers.get("Authorization") === `Bearer ${session.accessToken}`
-      ) {
-        return new Response(JSON.stringify({ error: "access_token_expired" }), {
-          status: 401,
-          headers: { "Content-Type": "application/json" },
-        });
-      }
-      return originalFetch(input, init);
-    };
-    return session.operator;
-  }, session!);
-  expect(operator).toMatchObject({ id: expect.any(String), role: expect.any(String) });
-  await page.keyboard.type("unacknowledged-input");
-  await expect.poll(() => terminalInputText(page)).toContain("unacknowledged-input");
-  const controlsBefore = await terminalControlRequests(page);
-  const rotatedAccessToken = "c".repeat(64);
-  await page.route("**/api/v1/auth/refresh", (route) => route.fulfill({
-    json: {
-      access_token: rotatedAccessToken,
-      refresh_token: "d".repeat(64),
-      expires_in_secs: 900,
-      refresh_expires_in_secs: 1209600,
-      token_type: "Bearer",
-      operator,
-    },
-  }));
-  await activate(page.locator(".terminalSessionsPanel > .sectionHeader").getByRole("button", { name: "Refresh", exact: true, includeHidden: true }));
-  await expect.poll(() => page.evaluate(() => {
-    const state = window as typeof window & {
-      __renewalTerminalFrames?: Array<Record<string, unknown>>;
-    };
-    return state.__renewalTerminalFrames!.filter((frame) => frame.type === "auth");
-  })).toEqual([{ access_token: rotatedAccessToken, from_seq: 4, type: "auth" }]);
-  await expect(page.getByLabel("Terminal transcript availability")).toContainText("Live terminal connected");
-  await expect(terminalInput).toBeFocused();
-  expect(await terminalControlRequests(page)).toEqual(controlsBefore);
-  const continuity = await page.evaluate(() => {
-    const state = window as typeof window & {
-      __renewalTerminalRenderer?: Element | null;
-      __renewalTerminalFrames?: Array<Record<string, unknown>>;
-    };
-    return {
-      sameRenderer: state.__renewalTerminalRenderer === document.querySelector('[aria-label="Focused terminal workspace"] .xterm'),
-      authFrames: state.__renewalTerminalFrames!.filter((frame) => frame.type === "auth"),
-    };
-  });
-  expect(continuity.sameRenderer).toBe(true);
-  expect(continuity.authFrames).toEqual([{ access_token: rotatedAccessToken, from_seq: 4, type: "auth" }]);
-  await activate(focused.getByRole("button", { name: "Exit focused terminal view" }));
-  const panel = page.locator(".terminalSessionsPanel");
-  await expect(panel.getByLabel("Durable terminal replay status")).toContainText("3 chunks, 40 B");
-  await activate(panel.getByRole("button", { name: "Copy transcript" }));
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("durable replay line 1\nprompt$ € ready\n");
-});
-
-test("keeps explicit stop after switching followed terminals", async ({
-  page,
-}, testInfo) => {
-  test.skip(
-    testInfo.project.name.includes("mobile"),
-    "terminal follow state is covered in the desktop workspace",
-  );
-
-  await page.goto("/");
-  await openConsoleSubpage(page, "Remote Operations", "Terminal");
-  // This fixture makes the newer FRA session open, so it is followed initially.
-  // Follow SFO first to make FRA an actual switching target, not an assumed one.
-  await invokeTerminalAction(page, activeTerminalRow, "Follow");
-  await expect(page.locator(".terminalActiveHeader")).toContainText("61616161");
-  await invokeTerminalAction(page, closedTerminalRow, "Follow");
-  await invokeTerminalAction(page, closedTerminalRow, "Stop follow");
-  await expect(page.getByText("Not following", { exact: true })).toBeVisible();
-  await page.waitForTimeout(250);
-  await openTerminalActionMenu(page, closedTerminalRow);
-  await expect(
-    page.getByRole("menuitem", { name: "Follow", exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("menuitem", { name: "Stop follow", exact: true }),
-  ).toHaveCount(0);
-});
-
-test("pipelines terminal input without waiting one RTT per frame", async ({
-  page,
-}, testInfo) => {
-  test.skip(
-    testInfo.project.name.includes("mobile"),
-    "terminal input transport is covered in the desktop workspace",
-  );
-
-  await page.goto("/");
-  await openConsoleSubpage(page, "Remote Operations", "Terminal");
-  await invokeTerminalAction(page, activeTerminalRow, "Attach");
-  const focused = page.getByRole("dialog", {
-    name: "Focused terminal workspace",
-  });
-  await expect(focused.locator(".xterm-helper-textarea")).toBeFocused();
-  await page.evaluate(() => {
-    (
-      window as typeof window & {
-        __vpsmanGateTerminalInputAcks: () => void;
-      }
-    ).__vpsmanGateTerminalInputAcks();
-  });
-  await page.keyboard.type("a");
-  await page.waitForTimeout(40);
-  await page.keyboard.type("b");
-  await page.waitForTimeout(40);
-
-  const beforeFirstAck = await page.evaluate(() => {
-    const requests = (
-      window as unknown as {
-        __vpsmanTestRequests: {
-          terminalControlAcks: Array<{ action: string }>;
-          terminalControls: Array<{ type: string }>;
-        };
-      }
-    ).__vpsmanTestRequests;
-    return {
-      inputAcks: requests.terminalControlAcks.filter(
-        (ack) => ack.action === "input",
-      ).length,
-      inputFrames: requests.terminalControls.filter(
-        (request) => request.type === "input",
-      ).length,
-    };
-  });
-  expect(beforeFirstAck).toEqual({ inputAcks: 0, inputFrames: 2 });
-  await page.evaluate(() => {
-    (
-      window as typeof window & {
-        __vpsmanReleaseTerminalInputAcks: () => void;
-      }
-    ).__vpsmanReleaseTerminalInputAcks();
-  });
-  await expect(page.getByLabel("Active terminal session context")).toContainText(
-    "Last input seq 4",
-  );
-});
-
-test("keeps a closed replayable terminal out of live-follow state", async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name.includes("mobile"), "terminal lifecycle controls are covered on desktop");
-
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-  await page.goto("/");
-  await openConsoleSubpage(page, "Remote Operations", "Terminal");
-
-  const panel = page.locator(".terminalSessionsPanel");
-  await expect(panel.getByText("Not following", { exact: true })).toBeVisible();
-  await openTerminalActionMenu(page, activeTerminalRow);
-  await expect(
-    page.getByRole("menuitem", { name: "Follow", exact: true }),
-  ).toBeDisabled();
-  await page.keyboard.press("Escape");
-  await panel.locator(".terminalActiveHeader").getByRole("button", { name: "Replay" }).click();
-  await expect(panel.getByLabel("Durable terminal replay status")).toContainText("retained replay");
-  await expect(panel.getByLabel("Durable terminal replay status")).not.toContainText("following live output");
-  await panel.getByRole("button", { name: "Copy transcript" }).click();
-  await expect
-    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
-    .toBe("durable replay line 1\nprompt$ € ready\n");
-});
-
-test("labels the full retained terminal range instead of only the latest output event", async ({
-  page,
-}, testInfo) => {
-  test.skip(
-    testInfo.project.name.includes("mobile"),
-    "terminal replay range semantics are covered in the desktop session inventory",
-  );
-
-  await page.goto("/");
-  await openConsoleSubpage(page, "Remote Operations", "Terminal");
-
-  const panel = page.locator(".terminalSessionsPanel");
-  await expect(panel.getByText("Seq 1-3 retained, next 4").first()).toBeVisible();
-  await expect(panel.getByText("Seq 3 retained")).toHaveCount(0);
-});
-
-test("requires privilege only for terminal open and keeps an authorized session usable", async ({
-  page,
-}, testInfo) => {
-  test.skip(
-    testInfo.project.name.includes("mobile"),
-    "terminal launcher privilege feedback is covered in the desktop workspace",
-  );
-
-  await page.goto("/");
-  await openConsoleSubpage(page, "Remote Operations", "Terminal");
-
-  const panel = page.locator(".terminalSessionsPanel");
-  await selectNewTerminalTarget(page);
-  await panel.getByRole("button", { name: "Unlock privilege" }).click();
-  await expect(panel).toContainText("Unlock privilege, then open the terminal from this launcher.");
-
-  const dialog = page.getByRole("dialog", { name: "Unlock privilege" });
-  await dialog.getByLabel(/super password/i).fill("local-super-password");
-  await dialog
-    .getByLabel(/(privilege salt|verifier salt hex)/i)
-    .fill("00112233445566778899aabbccddeeff");
-  await activate(
-    dialog
-      .getByLabel("Unlock with privilege material")
-      .getByRole("button", { name: /Unlock( privilege)?/ }),
-  );
-
-  await expect(dialog).toBeHidden();
-  await expect(panel).toContainText("Privilege unlocked. Terminal controls are ready.");
-  await expect(panel).not.toContainText(
-    "Unlock privilege, then open the terminal from this launcher.",
-  );
-
-  await lockPrivilegeFromVault(page);
-  await expect(
-    panel.getByRole("button", { name: "Unlock privilege" }),
-  ).toBeVisible();
-  await invokeTerminalAction(page, activeTerminalRow, "Input");
-  const focused = page.getByRole("dialog", {
-    name: "Focused terminal workspace",
-  });
-  await expect(focused).toBeVisible();
-  await focused.locator(".xterm-helper-textarea").focus();
-  await page.keyboard.press("Control+C");
-  await expect(page.getByRole("dialog", { name: "Unlock privilege" })).toHaveCount(
-    0,
-  );
-  await expect.poll(() => terminalInputText(page)).toContain("\u0003");
-});
-
-test("presents one exact review and directly closes the authorized session", async ({
-  page,
-}, testInfo) => {
-  test.skip(
-    testInfo.project.name.includes("mobile"),
-    "terminal close privilege and review sequencing is covered in the desktop workspace",
-  );
-
-  await page.goto("/");
-  await openConsoleSubpage(page, "Remote Operations", "Terminal");
-
-  const panel = page.locator(".terminalSessionsPanel");
-  const jobsBefore = await page.evaluate(
+const terminalSockets = (page: Page) =>
+  page.evaluate(
     () =>
-      (
-        window as unknown as {
-          __vpsmanTestRequests: { jobs: unknown[] };
-        }
-      ).__vpsmanTestRequests.jobs.length,
+      (window as unknown as MockWindow).__vpsmanTestWebSockets.filter(
+        (socket) => socket.url.includes("/ws/terminal/") && socket.readyState === 1,
+      ).length,
   );
-  await invokeTerminalAction(page, activeTerminalRow, "Close");
-  const prompt = panel.getByLabel("Confirm terminal close");
-  await expect(prompt).toBeVisible();
-  await expect(page.getByRole("dialog", { name: "Unlock privilege" })).toHaveCount(
-    0,
-  );
-  await expect(prompt.locator("dd").nth(0)).toHaveText("edge-sfo-01 (fo01)");
-  await expect(prompt.locator("dd").nth(1)).toHaveText(
-    "61616161-2222-4333-8444-555555555555",
-  );
-  await page.evaluate(() => {
-    (
-      window as typeof window & {
-        __vpsmanRejectNextTerminalControl?: string;
-      }
-    ).__vpsmanRejectNextTerminalControl = "close";
-  });
-  await prompt.getByRole("button", { name: "Close terminal" }).click();
-  await expect(prompt).toContainText("terminal_close_rejected_for_test");
-  await expect(
-    prompt.getByRole("button", { name: "Close terminal" }),
-  ).toBeEnabled();
-  await prompt.getByRole("button", { name: "Close terminal" }).click();
-  await expect(prompt).toBeHidden();
-  await expect(panel).toContainText("Terminal 61616161 closed.");
 
-  const controls = await terminalControlRequests(page);
-  const request = controls.at(-1);
-  expect(request).toMatchObject({
-    type: "close",
-    reason: "operator_closed",
+/** What the control plane pushes when a terminal has printed something. */
+function announceOutput(page: Page, terminalSeq: number | null) {
+  return page.evaluate(
+    ([jobId, sessionId, seq]) => {
+      const socket = (
+        window as unknown as MockWindow
+      ).__vpsmanTestWebSockets.find(
+        (candidate) =>
+          new URL(candidate.url, window.location.href).pathname === "/ws",
+      );
+      socket?.dispatchEvent(
+        new MessageEvent("message", {
+          data: JSON.stringify({
+            client_id: "agent-sfo-01",
+            done: false,
+            job_id: jobId,
+            session_id: sessionId,
+            terminal_seq: seq,
+            type: "terminal_output_recorded",
+          }),
+        }),
+      );
+    },
+    [OPEN_SESSION.job_id, OPEN_SESSION.session_id, terminalSeq] as const,
+  );
+}
+
+async function copiedOutput(page: Page) {
+  await page
+    .getByRole("button", { name: "Copy the selection, or everything" })
+    .click();
+  await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
+  return page.evaluate(() => navigator.clipboard.readText());
+}
+
+test.describe("terminal", () => {
+  test.beforeEach(({ isMobile }) => {
+    test.skip(isMobile, "keyboards, sockets and sizes do not depend on width");
   });
-  expect(
-    await page.evaluate(
-      () =>
+
+  test("types exact keys into the operator's own terminal without creating jobs", async ({
+    page,
+  }) => {
+    await installConsoleApiMock(page, { storedAuthSession: true });
+    await openServer(page);
+    await enterTerminal(page);
+    await page.evaluate(() => {
+      (window as unknown as MockWindow).__vpsmanFetchRequests?.splice(0);
+    });
+    await page.keyboard.type("uptime");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Control+C");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Escape");
+    await expect.poll(() => typed(page)).toContain("uptime\r\u0003\t\u001b");
+    await expect(keyboard(page)).toBeFocused();
+
+    // Numbered output and keys stay on the terminal's own connection.
+    await announceOutput(page, 4);
+    await page.waitForTimeout(250);
+    const requested = () =>
+      page.evaluate(() =>
+        (
+          (window as unknown as MockWindow).__vpsmanFetchRequests ?? []
+        ).filter(({ url }) =>
+          /^\/api\/v1\/(terminal-sessions|jobs|audit|agents|fleet)/.test(
+            new URL(url, window.location.href).pathname,
+          ),
+        ),
+      );
+    expect(await requested()).toEqual([]);
+    // Without a number the terminal has begun or ended: only it is read again.
+    await announceOutput(page, null);
+    await expect.poll(requested).toEqual([
+      {
+        method: "GET",
+        url: `/api/v1/terminal-sessions?client_id=agent-sfo-01&session_id=${OPEN_SESSION.session_id}&limit=1`,
+      },
+    ]);
+
+    const sent = await controls(page);
+    expect(JSON.stringify(sent)).not.toMatch(
+      /local-super-password|privilege_assertion|input_seq/,
+    );
+    expect(sent.every(({ request_id: id }) => /^[0-9a-f-]{36}$/.test(id))).toBe(
+      true,
+    );
+    expect(await jobs(page)).toEqual([]);
+  });
+
+  test("renews the connection without replacing the screen or repeating keys", async ({
+    page,
+  }) => {
+    await page
+      .context()
+      .grantPermissions(["clipboard-read", "clipboard-write"]);
+    await installConsoleApiMock(page, { storedAuthSession: true });
+    await openServer(page);
+    await enterTerminal(page);
+
+    const session = (await readCanonicalAuthSession(page))!;
+    await page.evaluate((accessToken) => {
+      const state = window as unknown as MockWindow & {
+        __frames: Array<Record<string, unknown>>;
+        __screen: Element | null;
+      };
+      state.__screen = document.querySelector(".xterm");
+      state.__frames = [];
+      const send = WebSocket.prototype.send;
+      WebSocket.prototype.send = function (data) {
+        if (this.url.includes("/ws/terminal/")) {
+          state.__frames.push(JSON.parse(String(data)));
+        }
+        return send.call(this, data);
+      };
+      state.__vpsmanGateTerminalInputAcks();
+      const request = window.fetch;
+      window.fetch = async (input, init) => {
+        const url = new URL(
+          input instanceof Request ? input.url : String(input),
+          window.location.href,
+        );
+        const headers = new Headers(
+          init?.headers ?? (input instanceof Request ? input.headers : undefined),
+        );
+        return url.pathname === "/api/v1/terminal-sessions" &&
+          headers.get("Authorization") === `Bearer ${accessToken}`
+          ? new Response(JSON.stringify({ error: "access_token_expired" }), {
+              headers: { "Content-Type": "application/json" },
+              status: 401,
+            })
+          : request(input, init);
+      };
+    }, session.accessToken);
+    await page.keyboard.type("abc");
+    await expect.poll(() => typed(page)).toContain("abc");
+    const before = await controls(page);
+
+    const renewed = "c".repeat(64);
+    await page.route("**/api/v1/auth/refresh", (route) =>
+      route.fulfill({
+        json: {
+          access_token: renewed,
+          expires_in_secs: 900,
+          operator: session.operator,
+          refresh_expires_in_secs: 1_209_600,
+          refresh_token: "d".repeat(64),
+          token_type: "Bearer",
+        },
+      }),
+    );
+    // Any request that finds the token expired renews it.
+    await announceOutput(page, null);
+    const signedIn = () =>
+      page.evaluate(() =>
         (
           window as unknown as {
-            __vpsmanTestRequests: { jobs: unknown[] };
+            __frames: Array<Record<string, unknown>>;
           }
-        ).__vpsmanTestRequests.jobs.length,
-    ),
-  ).toBe(jobsBefore);
-});
-
-test("loads durable terminal replay from persisted output history", async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name.includes("mobile"), "terminal replay preview is covered in the desktop session table");
-
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-  await page.goto("/");
-  await openConsoleSubpage(page, "Remote Operations", "Terminal");
-
-  const terminalPanel = page.locator(".terminalSessionsPanel");
-  await activate(terminalPanel.locator(".terminalActiveHeader").getByRole("button", { name: "Replay" }));
-
-  const preview = terminalPanel.getByLabel("Durable terminal replay status");
-  await expect(preview).toContainText("Durable replay 61616161");
-  await expect(preview).toContainText("3 chunks");
-  await expect(preview).toContainText("Seq 1-3 retained, next 4");
-  await expect(preview).not.toContainText("durable replay line 1");
-  await expect(preview).not.toContainText("prompt$");
-  await expect(preview.locator("pre")).toHaveCount(0);
-
-  await activate(terminalPanel.getByRole("button", { name: "Copy transcript" }));
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain("durable replay line 1");
-
-  const downloadEvent = page.waitForEvent("download");
-  await activate(terminalPanel.getByRole("button", { name: "Download transcript" }));
-  const download = await downloadEvent;
-  expect(download.suggestedFilename()).toBe("terminal-61616161-replay.txt");
-});
-
-test("deduplicates terminal output and resets split UTF-8 across retention gaps", async ({ page }, testInfo) => {
-  test.skip(
-    testInfo.project.name.includes("mobile"),
-    "terminal live replay merging is covered in the desktop session workspace",
-  );
-
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-  await page.goto("/");
-  await openConsoleSubpage(page, "Remote Operations", "Terminal");
-
-  const panel = page.locator(".terminalSessionsPanel");
-  const preview = panel.getByLabel("Durable terminal replay status");
-  await expect(preview).toContainText("3 chunks, 40 B");
-
-  await page.evaluate(() => {
-    const sockets = (
-      window as typeof window & {
-        __vpsmanTestWebSockets: Array<EventTarget & { url: string }>;
-      }
-    ).__vpsmanTestWebSockets;
-    const socket = sockets.find((candidate) =>
-      candidate.url.includes("/ws/terminal/"),
-    );
-    const firstMessage = JSON.stringify({
-      type: "output",
-      terminal_seq: 4,
-      data_base64: btoa(String.fromCharCode(0xe2)),
-    });
-    const secondMessage = JSON.stringify({
-      type: "output",
-      terminal_seq: 5,
-      data_base64: btoa(String.fromCharCode(0x82, 0xac)),
-    });
-    socket?.dispatchEvent(
-      new MessageEvent("message", { data: firstMessage }),
-    );
-    socket?.dispatchEvent(
-      new MessageEvent("message", { data: secondMessage }),
-    );
-    socket?.dispatchEvent(
-      new MessageEvent("message", { data: secondMessage }),
-    );
-    socket?.dispatchEvent(
-      new MessageEvent("message", {
-        data: JSON.stringify({
-          type: "output",
-          terminal_seq: 6,
-          data_base64: btoa(String.fromCharCode(0xe2)),
-        }),
-      }),
-    );
-    socket?.dispatchEvent(
-      new MessageEvent("message", {
-        data: JSON.stringify({
-          type: "ready",
-          session: { state: "open" },
-          from_seq: 7,
-          available_first_seq: 8,
-          next_seq: 9,
-          replay_truncated: true,
-        }),
-      }),
-    );
-    socket?.dispatchEvent(
-      new MessageEvent("message", {
-        data: JSON.stringify({
-          type: "output",
-          terminal_seq: 8,
-          data_base64: btoa(String.fromCharCode(0x82, 0xac)),
-        }),
-      }),
-    );
+        ).__frames.filter((frame) => frame.type === "auth"),
+      );
+    await expect
+      .poll(signedIn)
+      .toEqual([{ access_token: renewed, from_seq: 4, type: "auth" }]);
+    await expect(status(page, "Live")).toBeVisible();
+    await expect(keyboard(page)).toBeFocused();
+    expect(await controls(page)).toEqual(before);
+    expect(
+      await page.evaluate(
+        () =>
+          (window as unknown as { __screen: Element }).__screen ===
+          document.querySelector(".xterm"),
+      ),
+    ).toBe(true);
+    expect(await copiedOutput(page)).toBe(OUTPUT);
   });
 
-  await expect(preview).toContainText("7 chunks, 46 B");
-  await expect(preview).toContainText("truncated");
-  await expect(page.getByLabel("Active terminal session context")).toContainText(
-    "Seq 8 retained",
-  );
-  await panel.getByRole("button", { name: "Copy transcript" }).click();
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(
-    "durable replay line 1\nprompt$ € ready\n€��",
-  );
-});
+  test("disconnecting sticks until somebody connects again", async ({ page }) => {
+    await installConsoleApiMock(page, { storedAuthSession: true });
+    await openServer(page);
+    await enterTerminal(page);
+    await page.getByRole("button", { name: "More for this terminal" }).click();
+    await page.getByRole("menuitem", { name: /^Disconnect/ }).click();
+    const notConnected = page.getByText("Not connected", { exact: true });
+    await expect(notConnected).toBeVisible();
+    await page.waitForTimeout(250);
+    await expect(notConnected).toBeVisible();
+    expect(await terminalSockets(page)).toBe(0);
+    // Leaving the page and coming back does not connect it either.
+    await openConsoleSubpage(page, "Remote Operations", "Services");
+    await openConsoleSubpage(page, "Remote Operations", "Terminal");
+    await expect(notConnected).toBeVisible();
+    expect(await controls(page, "close")).toEqual([]);
 
-test("keeps terminal emulator resizable and target impact compact", async ({
-  page,
-}, testInfo) => {
-  test.skip(
-    testInfo.project.name.includes("mobile"),
-    "desktop terminal emulator sizing is covered in the desktop layout",
-  );
+    await page.getByRole("button", { name: "Connect" }).click();
+    await expect(status(page, "Live")).toBeVisible();
+    await expect(keyboard(page)).toBeFocused();
+  });
 
-  await page.goto("/");
-  await openConsoleSubpage(page, "Remote Operations", "Terminal");
+  test("sends keys without waiting for the answer to earlier ones", async ({
+    page,
+  }) => {
+    await installConsoleApiMock(page, { storedAuthSession: true });
+    await openServer(page);
+    await enterTerminal(page);
+    await page.evaluate(() =>
+      (window as unknown as MockWindow).__vpsmanGateTerminalInputAcks(),
+    );
+    await page.keyboard.type("a");
+    await page.waitForTimeout(40);
+    await page.keyboard.type("b");
+    await expect.poll(() => controls(page, "input")).toHaveLength(2);
+    const answered = () =>
+      page.evaluate(
+        () =>
+          (
+            window as unknown as MockWindow
+          ).__vpsmanTestRequests.terminalControlAcks.filter(
+            (ack) => ack.action === "input",
+          ).length,
+      );
+    expect(await answered()).toBe(0);
+    await page.evaluate(() =>
+      (window as unknown as MockWindow).__vpsmanReleaseTerminalInputAcks(),
+    );
+    await expect.poll(answered).toBe(2);
+  });
 
-  const terminal = page.getByLabel("Active terminal emulator");
-  await expect(terminal).toBeVisible();
-  await expect(
-    terminal.evaluate((element) => getComputedStyle(element).resize),
-  ).resolves.toBe("vertical");
-  await expect(
-    terminal.evaluate((element) => getComputedStyle(element).overflow),
-  ).resolves.toBe("hidden");
-  const terminalFitHost = terminal.locator(".xtermFitHost");
-  const terminalScreen = terminalFitHost.locator(".xterm-screen");
-  const expectFittedRowsInsideShell = async () => {
-    const geometry = await terminal.evaluate((shell) => {
-      const fitHost = shell.querySelector<HTMLElement>(".xtermFitHost");
-      const screen = shell.querySelector<HTMLElement>(".xterm-screen");
-      if (!fitHost || !screen) {
-        return null;
-      }
-      const shellBox = shell.getBoundingClientRect();
-      const hostBox = fitHost.getBoundingClientRect();
-      const screenBox = screen.getBoundingClientRect();
-      return {
-        bottomInset: shellBox.bottom - hostBox.bottom,
-        hostBottom: hostBox.bottom,
-        screenBottom: screenBox.bottom,
+  test("reads a past terminal completely, without connecting to it", async ({
+    page,
+  }) => {
+    await page
+      .context()
+      .grantPermissions(["clipboard-read", "clipboard-write"]);
+    const past = [
+      {
+        ...OPEN_SESSION,
+        close_reason: "operator",
+        last_status: "closed",
+        state: "closed",
+      },
+    ];
+    await installConsoleApiMock(page, {
+      storedAuthSession: true,
+      terminalSessionsOverride: past,
+    });
+    await openServer(page);
+    await expect(
+      page.getByText("No terminal is open on edge-sfo-01 (fo01)"),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Past terminals" }).click();
+    const row = page.getByRole("row", { name: /sh -l/ });
+    await expect(row).toContainText("Closed by an operator");
+    await row.click();
+    await expect(tab(page, /sh -l.*read-only/)).toBeVisible();
+    await expect(status(page, "Closed by an operator.")).toBeVisible();
+    await expect(page.locator(".xterm-rows")).toContainText("ready");
+    expect(await terminalSockets(page)).toBe(0);
+    expect(await copiedOutput(page)).toBe(OUTPUT);
+    const saving = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Save the output" }).click();
+    expect((await saving).suggestedFilename()).toBe(
+      "terminal-61616161-replay.txt",
+    );
+    await page.getByRole("button", { name: "Close sh -l" }).click();
+    await expect(tab(page, /sh -l/)).toHaveCount(0);
+    expect(await controls(page)).toEqual([]);
+  });
+
+  test("needs the unlock only to open a terminal, and opens it in its real size", async ({
+    page,
+  }) => {
+    await installConsoleApiMock(page, { storedAuthSession: true });
+    await openServer(page);
+    await page
+      .getByRole("button", { name: "New terminal with other options" })
+      .click();
+    const form = page.getByRole("dialog", { name: /New terminal on/ });
+    await form.getByLabel("Shell").selectOption("bash");
+    await form.getByLabel(/Start in/).fill("srv");
+    await form.getByLabel("Run as").selectOption("root");
+    await form.getByLabel("Close it after no typing for").fill("4");
+    await form.getByLabel("Output to keep").selectOption({ label: "256 KB" });
+    await form.getByRole("button", { name: "Open terminal" }).click();
+    await expect(form.getByText(/Start the path with a slash/)).toBeVisible();
+    await form.getByLabel(/Start in/).fill("/srv");
+    await form.getByRole("button", { name: "Open terminal" }).click();
+    await fillUnlockDialog(page);
+    await expect(tab(page, /bash -l.*connected/)).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(keyboard(page)).toBeFocused();
+
+    const [opened, ...others] = await jobs(page);
+    expect(others).toEqual([]);
+    expect(opened).toMatchObject({
+      command: "terminal_open",
+      confirmed: true,
+      force_unprivileged: false,
+      // The idle limit is not the time limit of the job that opens it.
+      max_timeout_secs: 3_600,
+      operation: {
+        argv: ["/bin/bash", "-l"],
+        cwd: "/srv",
+        flow_window_bytes: 262_144,
+        idle_timeout_secs: 14_400,
+        type: "terminal_open",
+        user: "root",
+        user_policy: "fail",
+      },
+      privileged: true,
+      target_client_ids: ["agent-sfo-01"],
+    });
+    expect(opened.privilege_assertion).toBeTruthy();
+    const { cols, rows, session_id: sessionId } = opened.operation as Record<
+      string,
+      unknown
+    >;
+    expect(sessionId).toMatch(/^[0-9a-f-]{36}$/);
+    // It fits already, so the first screen of the shell is not drawn twice.
+    await expect(status(page, `${cols} × ${rows}`)).toBeVisible();
+    for (const resize of (await controls(page, "resize")).slice(-1)) {
+      expect(resize).toMatchObject({ cols, rows });
+    }
+
+    await lockPrivilegeFromVault(page);
+    await page.getByRole("tab", { selected: true }).click();
+    await page.keyboard.press("Control+C");
+    await expect.poll(() => typed(page)).toContain("\u0003");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+
+    // The options are remembered: one click opens the next one the same way.
+    await page.getByRole("button", { exact: true, name: "New terminal" }).click();
+    await fillUnlockDialog(page);
+    await expect(tab(page, /bash -l \(2\).*connected/)).toBeVisible();
+    expect((await jobs(page))[1]).toMatchObject({
+      operation: { argv: ["/bin/bash", "-l"], cwd: "/srv", user: "root" },
+    });
+  });
+
+  test("says why a terminal did not open, and tries again", async ({ page }) => {
+    await installConsoleApiMock(page, { storedAuthSession: true });
+    await openServer(page);
+    await page.evaluate(() => {
+      const request = window.fetch;
+      let refused = false;
+      window.fetch = async (input, init) => {
+        if (
+          !refused &&
+          String(input).includes("/api/v1/jobs") &&
+          init?.method === "POST"
+        ) {
+          refused = true;
+          return new Response(
+            JSON.stringify({ error: "terminal_session_limit_reached" }),
+            { headers: { "Content-Type": "application/json" }, status: 409 },
+          );
+        }
+        return request(input, init);
       };
     });
-    expect(geometry).not.toBeNull();
-    expect(geometry!.screenBottom).toBeLessThanOrEqual(
-      geometry!.hostBottom + 0.5,
-    );
-    expect(geometry!.bottomInset).toBeGreaterThanOrEqual(12);
-  };
-  await expect(terminalFitHost).toBeVisible();
-  await expect(terminalScreen).toBeVisible();
-  await expectFittedRowsInsideShell();
-  await terminal.evaluate((element) => {
-    (element as HTMLElement).style.height = "460px";
+    await page.getByRole("button", { exact: true, name: "New terminal" }).click();
+    await fillUnlockDialog(page);
+    await expect(page.getByText("The terminal did not open")).toBeVisible();
+    await expect(
+      page.getByText("This server already has 8 open terminals. Close one first."),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(tab(page, /sh -l \(2\).*connected/)).toBeVisible();
+    expect(await jobs(page)).toHaveLength(1);
   });
-  await expect
-    .poll(async () =>
-      (await terminalControlRequests(page)).some(
-        (request) =>
-          request.type === "resize" &&
-          Number(request.cols) > 0 &&
-          Number(request.rows) > 0,
-      ),
-    )
-    .toBe(true);
-  await expectFittedRowsInsideShell();
 
-  await openConsoleSubpage(page, "Jobs", "Dispatch");
-  const impact = page.locator(".commandComposer .targetImpactPreview");
-  await expect(impact.locator(".targetImpactGroup")).toHaveCount(3);
-  await expect(impact.getByText("Ready", { exact: true })).toBeVisible();
-  await expect(impact.getByText("Needs review", { exact: true })).toBeVisible();
-  await expect(impact.getByText("Unavailable", { exact: true })).toBeVisible();
+  test("one that waits for a busy server says so, and is taken back with its tab", async ({
+    page,
+  }) => {
+    await installConsoleApiMock(page, { storedAuthSession: true });
+    const servers = await installRemoteServers(page);
+    servers.block();
+    await openServer(page);
+    await page.getByRole("button", { exact: true, name: "New terminal" }).click();
+    await fillUnlockDialog(page);
+    await expect(
+      page.getByText(/edge-sfo-01 \(fo01\) is busy: Apply settings/),
+    ).toBeVisible({ timeout: 10_000 });
+    await expect(status(page, "Opening")).toBeVisible();
+    // It is still opening, so there is nothing to open again.
+    await expect(page.getByRole("button", { name: "Open again" })).toHaveCount(0);
+    expect(await pageProblems(page)).toEqual([]);
+    await page.getByRole("button", { exact: true, name: "Close sh" }).click();
+    await expect(tab(page, /opening/)).toHaveCount(0);
+    await expect
+      .poll(() => servers.canceled)
+      .toEqual([{ command: "terminal_open", reason: "terminal_tab_closed" }]);
+  });
+
+  test("closing asks once, shows a refusal, and can be repeated", async ({
+    page,
+  }) => {
+    await installConsoleApiMock(page, { storedAuthSession: true });
+    await openServer(page);
+    await enterTerminal(page);
+    await page.getByRole("button", { name: "Close sh -l" }).click();
+    const question = page.getByRole("dialog", { name: 'Close "sh -l"?' });
+    await expect(question).toContainText("edge-sfo-01 (fo01)");
+    await page.evaluate(() => {
+      (
+        window as unknown as MockWindow
+      ).__vpsmanRejectNextTerminalControl = "close";
+    });
+    await question.getByRole("button", { name: "Close terminal" }).click();
+    await expect(question).toContainText("terminal_close_rejected_for_test");
+    await question.getByRole("button", { name: "Close terminal" }).click();
+    await expect(question).toBeHidden();
+    await expect(page.getByText("Terminal closed")).toBeVisible();
+    await expect(tab(page, /sh -l/)).toHaveCount(0);
+    expect(
+      (await controls(page, "close")).map(({ reason }) => reason),
+    ).toEqual(["operator_closed", "operator_closed"]);
+    expect(await jobs(page)).toEqual([]);
+  });
+
+  test("an answer to closing that got lost is looked up, not asked for again", async ({
+    page,
+  }) => {
+    await installConsoleApiMock(page, { storedAuthSession: true });
+    await openServer(page);
+    await enterTerminal(page);
+    await page.getByRole("button", { name: "Close sh -l" }).click();
+    await page.evaluate(() => {
+      (
+        window as unknown as MockWindow
+      ).__vpsmanLoseNextTerminalAnswer = "close";
+    });
+    const question = page.getByRole("dialog", { name: 'Close "sh -l"?' });
+    await question.getByRole("button", { name: "Close terminal" }).click();
+    await expect(page.getByText("Terminal closed")).toBeVisible();
+    await expect(question).toBeHidden();
+    await expect(tab(page, /sh -l/)).toHaveCount(0);
+    expect(await controls(page, "close")).toHaveLength(1);
+  });
+
+  test("another operator's terminal is only read, and only when asked for", async ({
+    page,
+  }) => {
+    const theirs = [
+      {
+        ...OPEN_SESSION,
+        opened_by: "99999999-aaaa-4bbb-8ccc-000000000002",
+      },
+      CLOSED_SESSION,
+    ];
+    await installConsoleApiMock(page, {
+      storedAuthSession: true,
+      terminalSessionsOverride: theirs,
+    });
+    await openServer(page);
+    await expect(
+      page.getByText("No terminal is open on edge-sfo-01 (fo01)"),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Past terminals" }).click();
+    await page
+      .getByRole("row", { name: /Opened by another operator/ })
+      .click();
+    await expect(
+      status(page, /Another operator is using this terminal/),
+    ).toBeVisible();
+    await expect(page.locator(".xterm-rows")).toContainText("ready");
+    await page.locator(".xterm-screen").click();
+    await page.keyboard.type("whoami");
+    await page.waitForTimeout(100);
+    expect(await terminalSockets(page)).toBe(0);
+    expect(await controls(page)).toEqual([]);
+  });
+
+  test("terminals keep their screens, and only a visible one is resized", async ({
+    page,
+  }) => {
+    await installConsoleApiMock(page, { storedAuthSession: true });
+    await openServer(page);
+    await enterTerminal(page);
+    await page.getByRole("button", { exact: true, name: "New terminal" }).click();
+    await fillUnlockDialog(page);
+    await expect(tab(page, /sh -l \(2\).*connected/)).toBeVisible();
+    await expect(page.locator(".xterm-rows")).toContainText("ready");
+    expect(await terminalSockets(page)).toBe(2);
+    await page.waitForTimeout(400);
+    await page.evaluate(() => {
+      document.querySelector(".xterm")!.setAttribute("data-second", "");
+    });
+
+    // Another page, a smaller window: nobody looks, so nothing is resized.
+    await openConsoleSubpage(page, "Remote Operations", "Services");
+    const before = (await controls(page, "resize")).length;
+    await page.setViewportSize({ height: 700, width: 1_100 });
+    await page.waitForTimeout(300);
+    expect(await controls(page, "resize")).toHaveLength(before);
+    expect(await terminalSockets(page)).toBe(2);
+
+    await openConsoleSubpage(page, "Remote Operations", "Terminal");
+    await expect(page.locator(".xterm[data-second]")).toBeVisible();
+    await expect.poll(() => controls(page, "resize")).toHaveLength(before + 1);
+    const inside = await page.evaluate(() => {
+      const place = document.querySelector("[role=tabpanel]")!.getBoundingClientRect();
+      const screen = document.querySelector(".xterm-screen")!.getBoundingClientRect();
+      return screen.bottom <= place.bottom && screen.right <= place.right;
+    });
+    expect(inside).toBe(true);
+    await page.getByRole("tab").first().click();
+    await expect(page.locator(".xterm[data-second]")).toHaveCount(0);
+    await expect(page.locator(".xterm-rows")).toContainText("ready");
+  });
+
+  test("the full window keeps keys in the terminal and gives the focus back", async ({
+    page,
+  }) => {
+    await installConsoleApiMock(page, { storedAuthSession: true });
+    await openServer(page);
+    await enterTerminal(page);
+    const toggle = page.getByRole("button", { name: /full window/i });
+    await toggle.click();
+    await expect(keyboard(page)).toBeFocused();
+    await page.keyboard.type("hostname");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Escape");
+    await expect.poll(() => typed(page)).toContain("hostname\r\t\u001b");
+    // Everything behind it is out of reach.
+    const behind = page.locator(".app > .sidebar");
+    await expect(behind).toHaveJSProperty("inert", true);
+    const box = await page.locator(".remTerminal").boundingBox();
+    expect(box).toMatchObject({ x: 0, y: 0 });
+
+    // A click beside the terminal takes the keyboard away from the shell.
+    const before = await typed(page);
+    await page.locator(".remTerminalStatus").click({ position: { x: 4, y: 4 } });
+    await expect(keyboard(page)).not.toBeFocused();
+    await page.keyboard.type("ignored");
+    expect(await typed(page)).toBe(before);
+    await page.locator(".xterm-screen").click();
+    await page.keyboard.type("accepted");
+    await expect.poll(() => typed(page)).toBe(`${before}accepted`);
+
+    // Ctrl+Shift+Up leaves the terminal, Esc then leaves the full window.
+    await page.keyboard.press("Control+Shift+ArrowUp");
+    await expect(page.getByRole("tab", { selected: true })).toBeFocused();
+    await toggle.click();
+    await expect(behind).toHaveJSProperty("inert", false);
+    await expect(toggle).toBeFocused();
+    await toggle.click();
+    await expect(behind).toHaveJSProperty("inert", true);
+    await page.keyboard.press("Control+Shift+ArrowUp");
+    await page.keyboard.press("Escape");
+    await expect(behind).toHaveJSProperty("inert", false);
+  });
+
+  test("copies the right text after repeated, split and missing parts", async ({
+    page,
+  }) => {
+    await page
+      .context()
+      .grantPermissions(["clipboard-read", "clipboard-write"]);
+    await installConsoleApiMock(page, { storedAuthSession: true });
+    await openServer(page);
+    await enterTerminal(page);
+    await page.evaluate((session) => {
+      const socket = (
+        window as unknown as MockWindow
+      ).__vpsmanTestWebSockets.find((candidate) =>
+        candidate.url.includes("/ws/terminal/"),
+      );
+      const receive = (frame: Record<string, unknown>) =>
+        socket?.dispatchEvent(
+          new MessageEvent("message", { data: JSON.stringify(frame) }),
+        );
+      const bytes = (...values: number[]) => btoa(String.fromCharCode(...values));
+      receive({ data_base64: bytes(0xe2), terminal_seq: 4, type: "output" });
+      receive({ data_base64: bytes(0x82, 0xac), terminal_seq: 5, type: "output" });
+      receive({ data_base64: bytes(0x82, 0xac), terminal_seq: 5, type: "output" });
+      receive({ data_base64: bytes(0xe2), terminal_seq: 6, type: "output" });
+      receive({
+        available_first_seq: 8,
+        from_seq: 7,
+        next_seq: 9,
+        replay_truncated: true,
+        session,
+        type: "ready",
+      });
+      receive({ data_base64: bytes(0x82, 0xac), terminal_seq: 8, type: "output" });
+    }, OPEN_SESSION);
+    await expect(status(page, "older output is gone")).toBeVisible();
+    expect(await copiedOutput(page)).toBe(`${OUTPUT}€��\n`);
+  });
 });
 
-test("keeps focused xterm input bound to the active session and restores focus on exit", async ({
+test("every state of the terminal is readable, fits and is named", async ({
   page,
-}, testInfo) => {
-  test.skip(
-    testInfo.project.name.includes("mobile"),
-    "focused terminal keyboard behavior is covered in the desktop workspace",
-  );
+}) => {
+  await installConsoleApiMock(page, { storedAuthSession: true });
+  await openServer(page);
+  await expect(status(page, "Live")).toBeVisible();
+  await expect(page.locator(".xterm-rows")).toContainText("ready");
+  expect(await pageProblems(page)).toEqual([]);
+  await page.getByRole("button", { name: "Find in the output" }).click();
+  const find = page.getByRole("searchbox", { name: "Find in the output" });
+  await find.fill("prompt");
+  await expect(page.getByText("Not found")).toHaveCount(0);
+  await find.fill("nothing like this");
+  await expect(page.getByText("Not found")).toBeVisible();
+  expect(await pageProblems(page)).toEqual([]);
+  await find.press("Escape");
+  await expect(find).toHaveCount(0);
+  await expect(keyboard(page)).toBeFocused();
+  await page.getByRole("button", { name: "Past terminals" }).click();
+  await expect(page.getByText("No past terminals on this server")).toBeVisible();
+  expect(await pageProblems(page)).toEqual([]);
+  await page
+    .getByRole("button", { name: "New terminal with other options" })
+    .click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  expect(await pageProblems(page)).toEqual([]);
+});
 
-  await page.goto("/");
-  await openConsoleSubpage(page, "Remote Operations", "Terminal");
-  const focusTrigger = page.getByRole("button", { name: "Focus terminal" });
-  await focusTrigger.click();
+test.describe("on a touch screen", () => {
+  test.use({ hasTouch: true });
 
-  const focused = page.getByRole("dialog", {
-    name: "Focused terminal workspace",
+  test("the keys that a phone does not have are at hand", async ({
+    isMobile,
+    page,
+  }) => {
+    test.skip(!isMobile, "a computer has these keys");
+    await installConsoleApiMock(page, { storedAuthSession: true });
+    await openServer(page);
+    await expect(status(page, "Live")).toBeVisible();
+    const keys = page.getByRole("toolbar", { name: "Terminal keys" });
+    await keys.getByRole("button", { exact: true, name: "Ctrl" }).tap();
+    await page.keyboard.type("c");
+    await keys.getByRole("button", { name: "Up" }).tap();
+    await keys.getByRole("button", { name: "Tab" }).tap();
+    await expect.poll(() => typed(page)).toBe("\u0003\u001b[A\t");
+    expect(await pageProblems(page)).toEqual([]);
   });
-  const input = focused.locator(".xterm-helper-textarea");
-  await expect(focused).toBeVisible();
-  await expect(input).toBeFocused();
-  await page.keyboard.type("hostname");
-  await page.keyboard.press("Enter");
-  await expect.poll(() => terminalInputText(page)).toContain("hostname\r");
-  await expect(page.getByRole("dialog", { name: "Unlock privilege" })).toHaveCount(
-    0,
-  );
+});
 
-  const inputBeforeBlur = await terminalInputText(page);
-  await focused.locator("header").click({ position: { x: 8, y: 8 } });
-  await expect(input).not.toBeFocused();
-  await page.keyboard.type("ignored");
-  await expect.poll(() => terminalInputText(page)).toBe(inputBeforeBlur);
-
-  await focused
-    .getByLabel("Focused terminal emulator")
-    .click({ position: { x: 100, y: 100 } });
-  await expect(input).toBeFocused();
-  await page.keyboard.type("accepted");
-  await expect
-    .poll(() => terminalInputText(page))
-    .toBe(`${inputBeforeBlur}accepted`);
-
-  await focused.getByRole("button", { name: "Exit focused terminal view" }).click();
-  await expect(focused).toBeHidden();
-  await expect(focusTrigger).toBeFocused();
+test("the page of all servers leads to one of their terminals", async ({
+  page,
+}) => {
+  await installConsoleApiMock(page, { storedAuthSession: true });
+  await openServer(page, "#/remote/terminal");
+  await page.getByRole("button", { name: /^Past/ }).click();
+  await expect(page.getByText("core-fra-02 (ra02)")).toBeVisible();
+  await page.getByRole("button", { name: /^Open \d/ }).click();
+  await page.getByText("sh -l").first().click();
+  await expect(page).toHaveURL(/#\/remote\/terminal\/agent-sfo-01$/);
+  await expect(status(page, "Live")).toBeVisible();
 });

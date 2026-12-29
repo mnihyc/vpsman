@@ -1,0 +1,633 @@
+/*
+ * The data table is one CSS grid; every row borrows its columns through
+ * subgrid. That lets the name column size to its longest name, in CSS alone.
+ */
+
+.dataTable {
+  /* Lighter than the toolbar above, so the lines between rows stay visible. */
+  --selected: color-mix(in oklab, var(--accent-soft) 60%, var(--surface));
+
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* Rows scroll while toolbar, header and paging stay in view. */
+.fill,
+.dataTable[data-fill="true"] {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.main:has(.pageBody .dataTable[data-fill="true"]) {
+  overflow: hidden;
+}
+
+.pageBody:has(.dataTable[data-fill="true"]) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.gridToolbar {
+  flex: none;
+  min-height: calc(var(--ctl) + 24px);
+}
+
+/* While rows are selected, the filters give way to what can be done. */
+.gridToolbar[data-selecting="true"] {
+  background: var(--accent-soft);
+}
+
+.gridSelection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.gridSelectionCount {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: var(--s2);
+  color: var(--accent-ink);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+
+.gridSelection .btn[data-variant="default"] {
+  border-color: var(--accent-line);
+}
+
+.gridSelection .btn[data-variant="link"] {
+  min-height: 24px;
+}
+
+.gridCount {
+  color: var(--ink-3);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.gridSelectionPanel {
+  padding: 0 var(--gutter) var(--s3);
+  background: var(--accent-soft);
+}
+
+.gridTable {
+  display: grid;
+  grid-template-columns: var(--grid-columns);
+  align-content: start;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior-x: contain;
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-sm);
+}
+
+.dataTable[data-fill="true"] > .gridTable {
+  flex: 1;
+  min-height: 0;
+}
+
+.gridHeaderGroup,
+.gridBody:not(.gridCards, .gridBoard) {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+
+.gridHeaderGroup {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+}
+
+.gridRow {
+  position: relative;
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  background: var(--surface);
+}
+
+.gridRow[data-actionable="true"] {
+  cursor: pointer;
+}
+
+.gridBody > .gridRow:hover {
+  background: var(--sunken);
+}
+
+.gridBody > .gridRow.selected {
+  background: var(--selected);
+}
+
+.gridBody > .gridRow[data-open="true"] {
+  background: var(--hover);
+}
+
+.gridBody > .gridRow:focus-visible {
+  z-index: 2;
+  outline-offset: -2px;
+}
+
+.gridHeaderCell,
+.gridCell {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding: 0 10px;
+  background: inherit;
+  border-bottom: 1px solid var(--line);
+}
+
+/* A group heading spans the table and stays at the left edge. */
+.gridGroupRow {
+  grid-column: 1 / -1;
+  border-bottom: 1px solid var(--line);
+  background: var(--sunken);
+}
+
+.gridGroupCell {
+  position: sticky;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  padding: 0 var(--gutter);
+  font-size: var(--fs-sm);
+}
+
+.gridGroupSelect {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin: 0 -6px;
+}
+
+.gridGroupToggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-size: inherit;
+}
+
+.gridGroupToggle > svg {
+  width: 14px;
+  height: 14px;
+  color: var(--ink-3);
+  transition: transform var(--fast);
+}
+
+.gridGroupToggle[aria-expanded="true"] > svg {
+  transform: rotate(90deg);
+}
+
+.gridHeaderCell {
+  position: relative;
+  height: 32px;
+  background: var(--surface);
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+}
+
+.gridCell {
+  min-height: var(--row);
+}
+
+.gridCell[data-align="end"],
+.gridHeaderCell[data-align="end"] {
+  justify-content: flex-end;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.gridRow > :first-child {
+  padding-left: var(--gutter);
+}
+
+.gridRow > :last-child {
+  padding-right: var(--gutter);
+}
+
+.gridPinned,
+.gridPrimary {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+}
+
+.gridRow > .gridPinned:first-child {
+  justify-content: flex-start;
+  padding-right: 0;
+}
+
+.gridPrimary {
+  left: var(--grid-pinned);
+}
+
+.gridHeaderCell[data-dragging="true"] {
+  z-index: 4;
+  background: var(--hover);
+  box-shadow: var(--shadow-pop);
+}
+
+.gridHeaderButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 24px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+}
+
+button.gridHeaderButton:hover {
+  color: var(--ink);
+}
+
+.gridHeaderButton svg {
+  width: 13px;
+  height: 13px;
+  color: var(--accent-ink);
+}
+
+.gridHeaderCell[aria-sort] {
+  color: var(--ink);
+}
+
+.gridResizeHandle {
+  position: absolute;
+  top: 0;
+  right: -4px;
+  z-index: 1;
+  width: 9px;
+  height: 100%;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+/* The last one has no neighbor to reach into. */
+.gridHeaderCell:last-child .gridResizeHandle {
+  right: 0;
+}
+
+.gridResizeHandle::after {
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  left: 4px;
+  width: 1px;
+  background: var(--line-strong);
+  opacity: 0;
+  content: "";
+}
+
+.gridHeaderRow:hover .gridResizeHandle::after,
+.gridResizeHandle[data-active="true"]::after {
+  opacity: 1;
+}
+
+.gridResizeHandle:hover::after,
+.gridResizeHandle[data-active="true"]::after {
+  width: 2px;
+  background: var(--accent);
+}
+
+.gridCellContent {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Keep focus rings and dots whole inside the clipping box. */
+.gridCellContent:has(.meterCell) {
+  width: 100%;
+}
+
+.gridPrimary > .gridCellContent {
+  color: var(--ink);
+  font-weight: var(--fw-bold);
+}
+
+/* A long name leaves room for the rest, unless the column is made to grow. */
+.gridPrimary:not([data-grow]) > .gridCellContent {
+  max-width: 46ch;
+}
+
+.gridRowLink {
+  color: inherit;
+  text-decoration: none;
+}
+
+.gridRow:hover .gridRowLink,
+.gridCard .gridRowLink:hover {
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+}
+
+/* Names in other columns are links too, but quiet until the row is in use. */
+.gridCell:not(.gridPrimary) a:not(.btn) {
+  color: inherit;
+  text-decoration: none;
+}
+
+.gridRow:hover .gridCell:not(.gridPrimary) a:not(.btn) {
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+}
+
+.gridCell:not(.gridPrimary) a:not(.btn):hover {
+  color: var(--accent-ink);
+  text-decoration-color: currentcolor;
+}
+
+.gridRowMenu {
+  justify-content: flex-end;
+  padding-left: 0;
+}
+
+.gridRowMenu .btn {
+  opacity: 0;
+}
+
+.gridRow:hover .gridRowMenu .btn,
+.gridRow:focus-within .gridRowMenu .btn,
+.gridRowMenu .btn[data-state="open"] {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .gridRowMenu .btn {
+    opacity: 1;
+  }
+}
+
+.gridFooter {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  padding: 8px var(--gutter);
+  font-size: var(--fs-sm);
+}
+
+.dataTable[data-fill="true"] > .gridFooter {
+  border-top: 1px solid var(--line);
+}
+
+.gridPageSize {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: var(--s2);
+}
+
+.gridPageSize .select {
+  width: auto;
+}
+
+.gridEmpty {
+  border-top: 1px solid var(--line);
+}
+
+.dataTable:not(:has(.toolbar)) > .gridEmpty {
+  border-top: 0;
+}
+
+.columnChooser {
+  display: grid;
+  gap: var(--s2);
+}
+
+.columnChooser li {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.columnChooser li > .check {
+  flex: 1;
+  padding: 5px 0;
+}
+
+.columnChooser li > .btn {
+  opacity: 0;
+}
+
+.columnChooser li:hover > .btn,
+.columnChooser li > .btn:focus-visible {
+  opacity: 1;
+}
+
+/* Cards designed by a page share the rows, order and selection of its table. */
+.gridBoard {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
+  gap: var(--s3);
+  padding: var(--s4) var(--gutter);
+  border-top: 1px solid var(--line);
+  overflow-y: auto;
+}
+
+.dataTable[data-fill="true"] > .gridBoard {
+  flex: 1;
+  align-content: start;
+  min-height: 0;
+}
+
+.gridBoard > .gridGroupRow {
+  border: 0;
+  background: none;
+}
+
+.gridBoard > .gridGroupRow > .gridGroupCell {
+  padding: 0;
+}
+
+.gridBoardItem {
+  min-width: 0;
+  padding: var(--s3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+}
+
+.gridBoardItem[data-actionable="true"] {
+  cursor: pointer;
+}
+
+.gridBoardItem[data-actionable="true"]:hover {
+  border-color: var(--line-strong);
+}
+
+.gridBoardItem.selected {
+  border-color: var(--accent);
+  background: var(--selected);
+}
+
+/* Phones get one card per row, with the name on top. */
+.gridCards {
+  display: grid;
+  border-top: 1px solid var(--line);
+}
+
+.gridCard {
+  display: grid;
+  gap: 8px;
+  padding: 12px var(--gutter);
+  border-bottom: 1px solid var(--line);
+}
+
+.gridCard.selected {
+  background: var(--selected);
+}
+
+.gridCardHead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--fs-md);
+}
+
+/* A finger needs more than the box itself. */
+.gridCardSelect {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin: -12px -10px -12px -14px;
+}
+
+/* The state sits beside a short name and below a long one. */
+.gridCardTitle {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 12px;
+  min-width: 0;
+}
+
+.gridCardTitle > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Two short values share a line; a long one gets a line of its own. */
+.gridCardFields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  font-size: var(--fs-sm);
+}
+
+/* A label without a value says nothing. */
+.gridCardFields:empty,
+.gridCardFields > div:has(> dd:empty) {
+  display: none;
+}
+
+.gridCardFields > div {
+  display: grid;
+  flex: 1 1 max-content;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1px;
+  min-width: calc(50% - 8px);
+  max-width: 100%;
+}
+
+.gridCardFields dt {
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+}
+
+.gridCardFields dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 720px) {
+  .main:has(.pageBody .dataTable[data-fill="true"]) {
+    overflow-y: auto;
+  }
+
+  .pageBody:has(.dataTable[data-fill="true"]),
+  .dataTable[data-fill="true"] {
+    display: block;
+    overflow: visible;
+  }
+
+  .gridToolbar {
+    padding-block: var(--s2);
+  }
+
+  .gridToolbar > .toolbarSpacer {
+    display: none;
+  }
+
+  .gridToolbar[data-selecting="true"] {
+    position: sticky;
+    top: 0;
+    z-index: 4;
+  }
+}
+
+/* A plain table for small, fixed sets that need no sorting or paging. */
+.plainTable {
+  width: 100%;
+  font-size: var(--fs-sm);
+}
+
+.plainTable th {
+  height: 30px;
+  padding: 0 12px 0 0;
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.plainTable td {
+  padding: 8px 12px 8px 0;
+  border-top: 1px solid var(--line);
+  vertical-align: top;
+}
+
+.plainTable [data-align="end"] {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.tableScroll {
+  max-width: 100%;
+  overflow-x: auto;
+}

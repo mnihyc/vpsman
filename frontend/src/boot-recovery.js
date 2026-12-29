@@ -18,7 +18,7 @@ async function startConsole() {
   let timeoutId;
   try {
     await Promise.race([
-      import("./main.tsx"),
+      import("./main.tsx").then(({ started }) => started),
       new Promise((_, reject) => {
         timeoutId = window.setTimeout(
           () => reject(new Error("Console startup timed out after 15 seconds.")),
@@ -40,7 +40,7 @@ async function startConsole() {
 
     sessionStorage.removeItem(retryKey);
     recoveryMessage.textContent =
-      "Startup was interrupted after two automatic retries. No operation was submitted.";
+      "Loading failed after two automatic retries. Nothing was sent.";
     errorDetails.textContent =
       error instanceof Error ? error.message : String(error);
     errorDetailsContainer.hidden = false;

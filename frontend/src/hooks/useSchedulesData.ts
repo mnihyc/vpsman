@@ -9,6 +9,7 @@ import {
   isApiUnauthorized,
 } from "../api";
 import { HISTORY_DETAIL_LIMIT } from "../constants";
+import { errorText } from "../errorText";
 import {
   snapshotSourceAvailable,
   snapshotSourceError,
@@ -36,8 +37,11 @@ export function useSchedulesData(
   const [schedulesTruncated, setSchedulesTruncated] = useState(false);
   const [schedulesError, setSchedulesError] = useState<string | null>(null);
   const [schedulesLoading, setSchedulesLoading] = useState(false);
+  /** The last read succeeded. */
   const [schedulesEvidenceAvailable, setSchedulesEvidenceAvailable] =
     useState(false);
+  /** Was read at least once. The list stays when a later read fails. */
+  const [schedulesKnown, setSchedulesKnown] = useState(false);
   const schedulesLoadGeneration = useRef(0);
   const currentApiToken = useRef(apiToken);
   currentApiToken.current = apiToken;
@@ -49,7 +53,6 @@ export function useSchedulesData(
     const generation = schedulesLoadGeneration.current + 1;
     schedulesLoadGeneration.current = generation;
     setSchedulesLoading(true);
-    setSchedulesError(null);
     try {
       const records = await apiGet<ScheduleRecord[]>(
         buildListPath("/api/v1/schedules", {
@@ -68,6 +71,8 @@ export function useSchedulesData(
       setSchedules(records);
       setSchedulesTruncated(records.length >= HISTORY_DETAIL_LIMIT);
       setSchedulesEvidenceAvailable(true);
+      setSchedulesKnown(true);
+      setSchedulesError(null);
     } catch (error) {
       if (
         schedulesLoadGeneration.current !== generation ||
@@ -78,15 +83,14 @@ export function useSchedulesData(
       if (isApiUnauthorized(error)) {
         onUnauthorized();
         setSchedulesEvidenceAvailable(false);
+        setSchedulesKnown(false);
         setSchedules([]);
         setSchedulesTruncated(false);
         setSchedulesError("Operator login required");
         return;
       }
       setSchedulesEvidenceAvailable(false);
-      setSchedulesError(
-        error instanceof Error ? error.message : "Schedules unavailable",
-      );
+      setSchedulesError(errorText(error));
     } finally {
       if (
         schedulesLoadGeneration.current === generation &&
@@ -113,6 +117,7 @@ export function useSchedulesData(
       if (snapshotSourceAvailable(source)) {
         setSchedules(source.data);
         setSchedulesTruncated(source.data.length >= HISTORY_DETAIL_LIMIT);
+        setSchedulesKnown(true);
       }
       setSchedulesEvidenceAvailable(snapshotSourceAvailable(source));
       setSchedulesError(snapshotSourceError("Schedules", source));
@@ -271,6 +276,7 @@ export function useSchedulesData(
     setSchedulesError(null);
     setSchedulesLoading(false);
     setSchedulesEvidenceAvailable(false);
+    setSchedulesKnown(false);
   }, []);
 
   return {
@@ -291,6 +297,7 @@ export function useSchedulesData(
     schedulesTruncated,
     schedulesError,
     schedulesEvidenceAvailable,
+    schedulesKnown,
     schedulesLoading,
   };
 }

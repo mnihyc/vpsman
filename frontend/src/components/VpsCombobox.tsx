@@ -10,6 +10,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { createPortal } from "react-dom";
+import { agentStatusPresentation } from "../agentDisplayState";
 import { clientIdSuffix } from "../utils";
 
 export type VpsComboboxOption = {
@@ -41,7 +42,7 @@ export function VpsCombobox({
   excludeIds = [],
   inputId,
   onChange,
-  placeholder = "Search VPS name or ID",
+  placeholder = "Choose a server",
   value,
 }: VpsComboboxProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -296,10 +297,10 @@ export function VpsCombobox({
           setOpen(true);
           setFocused(true);
         }}
+        // The list stays closed: a form that starts here must show its fields.
         onFocus={() => {
           pendingCommitRef.current = true;
           setFocused(true);
-          setOpen(true);
           inputRef.current?.select();
         }}
         onKeyDown={handleKeyDown}
@@ -315,6 +316,7 @@ export function VpsCombobox({
             <div
               aria-label={`${ariaLabel} options`}
               className="vpsComboboxMenu"
+              data-overlay-part=""
               id={listboxId}
               ref={menuRef}
               role="listbox"
@@ -339,7 +341,7 @@ export function VpsCombobox({
                 ))
               ) : (
                 <span className="vpsComboboxEmpty">
-                  No VPS matches this search.
+                  No server matches
                 </span>
               )}
             </div>,
@@ -370,9 +372,12 @@ function searchableOptions(
     .map((agent) => {
       const label = optionLabel(agent);
       const suffix = clientIdSuffix(agent.id) ?? "";
-      const detailParts = [agent.id, agent.status].filter(Boolean);
+      const state = agent.status ? agentStatusPresentation(agent.status) : null;
       return {
-        detail: detailParts.join(" · "),
+        detail:
+          state && state.key !== "online"
+            ? `${agent.id} · ${state.label}`
+            : agent.id,
         id: agent.id,
         label,
         searchText: [
@@ -380,7 +385,7 @@ function searchableOptions(
           suffix,
           agent.display_name ?? "",
           label,
-          agent.status ?? "",
+          state?.label ?? "",
           ...(agent.tags ?? []),
         ]
           .join(" ")

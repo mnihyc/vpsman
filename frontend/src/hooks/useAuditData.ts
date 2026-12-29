@@ -8,6 +8,7 @@ import {
   LatestReadConsumer,
 } from "../api";
 import { HISTORY_DETAIL_LIMIT } from "../constants";
+import { errorText } from "../errorText";
 import {
   snapshotSourceAvailable,
   snapshotSourceError,
@@ -28,13 +29,8 @@ export function useAuditData(apiToken: AuthSession | null, onUnauthorized: () =>
   const [historyRetentionPolicies, setHistoryRetentionPolicies] = useState<
     HistoryRetentionPolicyRecord[]
   >([]);
-  const [historyPruneResult, setHistoryPruneResult] =
-    useState<HistoryRetentionPruneResponse | null>(null);
-  const [historyExport, setHistoryExport] =
-    useState<HistoryExportRecord | null>(null);
   const [auditError, setAuditError] = useState<string | null>(null);
   const [auditLoading, setAuditLoading] = useState(false);
-  const [auditEvidenceAvailable, setAuditEvidenceAvailable] = useState(false);
   // The operation fence owns only the shared loading indicator. Each source
   // has its own revision and consumer so a newer audit-log read cannot cancel
   // or overwrite the retention-policy projection (and vice versa).
@@ -55,8 +51,6 @@ export function useAuditData(apiToken: AuthSession | null, onUnauthorized: () =>
     auditLog: null,
     retentionPolicies: null,
   });
-  const historyExportLoadGeneration = useRef(0);
-  const historyPruneMutationGeneration = useRef(0);
   const currentApiToken = useRef(apiToken);
   currentApiToken.current = apiToken;
 
@@ -76,114 +70,61 @@ export function useAuditData(apiToken: AuthSession | null, onUnauthorized: () =>
     };
     currentApiToken.current = null;
     onUnauthorized();
-    setAuditEvidenceAvailable(false);
     setAudits([]);
     setAuditsTruncated(false);
     setHistoryRetentionPolicies([]);
-    setAuditError("Operator login required");
+    setAuditError("Sign in again.");
     setAuditLoading(false);
   }, [apiToken, onUnauthorized]);
 
-  const handleAuditError = useCallback(
-    (error: unknown, fallback: string) => {
-      if (currentApiToken.current !== apiToken) {
-        return;
-      }
+  const rejectAction = useCallback(
+    (error: unknown): never => {
+      if (isApiUnauthorized(error)) handleAuditUnauthorized();
+      throw error;
+    },
+    [handleAuditUnauthorized],
+  );
+
+  const loadRetentionPolicies = useCallback(async (): Promise<void> => {
+    if (currentApiToken.current !== apiToken) return;
+    const operationGeneration = ++auditLoadOperationGeneration.current;
+    const generation = ++retentionPolicyLoadGeneration.current;
+    const isCurrent = () =>
+      retentionPolicyLoadGeneration.current === generation &&
+      currentApiToken.current === apiToken;
+    const publish = (failure: string | null) => {
+      auditProjectionFailuresRef.current.retentionPolicies = failure;
+      setAuditError(
+        formatAuditProjectionFailures(auditProjectionFailuresRef.current),
+      );
+    };
+    setAuditLoading(true);
+    publish(null);
+    try {
+      const policies = await retentionPolicyLoadConsumer.current.enqueue(() =>
+        apiGet<HistoryRetentionPolicyRecord[]>(
+          "/api/v1/history/retention-policies",
+          apiToken,
+        ),
+      );
+      if (!isCurrent()) return;
+      setHistoryRetentionPolicies(policies);
+      publish(null);
+    } catch (error) {
+      if (!isCurrent()) return;
       if (isApiUnauthorized(error)) {
         handleAuditUnauthorized();
         return;
       }
-      setAuditError(error instanceof Error ? error.message : fallback);
-    },
-    [apiToken, handleAuditUnauthorized],
-  );
-
-  const loadAudits = useCallback((): Promise<void> => {
-    if (currentApiToken.current !== apiToken) {
-      return Promise.resolve();
-    }
-    const operationGeneration = ++auditLoadOperationGeneration.current;
-    const auditLogGeneration = ++auditLogLoadGeneration.current;
-    const retentionPolicyGeneration =
-      ++retentionPolicyLoadGeneration.current;
-    auditProjectionFailuresRef.current = {
-      auditLog: null,
-      retentionPolicies: null,
-    };
-    setAuditLoading(true);
-    setAuditError(null);
-    return (async () => {
-      try {
-        const [auditResult, retentionResult] = await Promise.allSettled([
-          auditLogLoadConsumer.current.enqueue(() =>
-            apiGet<AuditLogRecord[]>(
-              buildListPath("/api/v1/audit", {
-                limit: HISTORY_DETAIL_LIMIT,
-                sort: "created_at",
-                dir: "desc",
-              }),
-              apiToken,
-            ),
-          ),
-          retentionPolicyLoadConsumer.current.enqueue(() =>
-            apiGet<HistoryRetentionPolicyRecord[]>(
-              "/api/v1/history/retention-policies",
-              apiToken,
-            ),
-          ),
-        ]);
-        if (currentApiToken.current !== apiToken) {
-          return;
-        }
-        const auditLogIsCurrent =
-          auditLogLoadGeneration.current === auditLogGeneration;
-        const retentionPolicyIsCurrent =
-          retentionPolicyLoadGeneration.current === retentionPolicyGeneration;
-        if (
-          (auditLogIsCurrent &&
-            auditResult.status === "rejected" &&
-            isApiUnauthorized(auditResult.reason)) ||
-          (retentionPolicyIsCurrent &&
-            retentionResult.status === "rejected" &&
-            isApiUnauthorized(retentionResult.reason))
-        ) {
-          handleAuditUnauthorized();
-          return;
-        }
-        if (auditLogIsCurrent) {
-          if (auditResult.status === "fulfilled") {
-            setAudits(auditResult.value);
-            setAuditsTruncated(
-              auditResult.value.length >= HISTORY_DETAIL_LIMIT,
-            );
-          }
-          setAuditEvidenceAvailable(auditResult.status === "fulfilled");
-          auditProjectionFailuresRef.current.auditLog =
-            auditResult.status === "rejected"
-              ? { kind: "aggregate", label: "audit log" }
-              : null;
-        }
-        if (retentionPolicyIsCurrent) {
-          if (retentionResult.status === "fulfilled") {
-            setHistoryRetentionPolicies(retentionResult.value);
-          }
-          auditProjectionFailuresRef.current.retentionPolicies =
-            retentionResult.status === "rejected"
-              ? { kind: "aggregate", label: "history retention policies" }
-              : null;
-        }
-        setAuditError(
-          formatAuditProjectionFailures(auditProjectionFailuresRef.current),
-        );
-      } finally {
-        if (
-          auditLoadOperationGeneration.current === operationGeneration &&
-          currentApiToken.current === apiToken
-        ) {
-          setAuditLoading(false);
-        }
+      publish(`Retention: ${errorText(error)}`);
+    } finally {
+      if (
+        auditLoadOperationGeneration.current === operationGeneration &&
+        currentApiToken.current === apiToken
+      ) {
+        setAuditLoading(false);
       }
-    })();
+    }
   }, [apiToken, handleAuditUnauthorized]);
 
   const loadAuditLogs = useCallback((): Promise<void> => {
@@ -217,7 +158,6 @@ export function useAuditData(apiToken: AuthSession | null, onUnauthorized: () =>
         }
         setAudits(records);
         setAuditsTruncated(records.length >= HISTORY_DETAIL_LIMIT);
-        setAuditEvidenceAvailable(true);
         auditProjectionFailuresRef.current.auditLog = null;
         setAuditError(
           formatAuditProjectionFailures(auditProjectionFailuresRef.current),
@@ -229,15 +169,10 @@ export function useAuditData(apiToken: AuthSession | null, onUnauthorized: () =>
         ) {
           return;
         }
-        setAuditEvidenceAvailable(false);
         if (isApiUnauthorized(error)) {
           handleAuditUnauthorized();
         } else {
-          auditProjectionFailuresRef.current.auditLog = {
-            kind: "message",
-            message:
-              error instanceof Error ? error.message : "Audit log unavailable",
-          };
+          auditProjectionFailuresRef.current.auditLog = `Activity log: ${errorText(error)}`;
           setAuditError(
             formatAuditProjectionFailures(auditProjectionFailuresRef.current),
           );
@@ -284,11 +219,10 @@ export function useAuditData(apiToken: AuthSession | null, onUnauthorized: () =>
         setAudits(source.data);
         setAuditsTruncated(source.data.length >= HISTORY_DETAIL_LIMIT);
       }
-      setAuditEvidenceAvailable(snapshotSourceAvailable(source));
-      const sourceFailure = snapshotSourceError("Audit log", source);
-      auditProjectionFailuresRef.current.auditLog = sourceFailure
-        ? { kind: "message", message: sourceFailure }
-        : null;
+      auditProjectionFailuresRef.current.auditLog = snapshotSourceError(
+        "Activity log",
+        source,
+      );
       setAuditError(
         formatAuditProjectionFailures(auditProjectionFailuresRef.current),
       );
@@ -297,6 +231,29 @@ export function useAuditData(apiToken: AuthSession | null, onUnauthorized: () =>
       }
     },
     [apiToken],
+  );
+
+  /**
+   * One page of the log, newest first. The search text is matched against
+   * event, operator, action, target and command hash by the control plane.
+   * The result belongs to the caller and does not replace the shared rows.
+   */
+  const queryAuditLogs = useCallback(
+    async (query: { limit: number; offset?: number; q?: string }) => {
+      try {
+        return await apiGet<AuditLogRecord[]>(
+          buildListPath("/api/v1/audit", {
+            ...query,
+            sort: "created_at",
+            dir: "desc",
+          }),
+          apiToken,
+        );
+      } catch (error) {
+        return rejectAction(error);
+      }
+    },
+    [apiToken, rejectAction],
   );
 
   const loadAuditEvent = useCallback(
@@ -315,121 +272,67 @@ export function useAuditData(apiToken: AuthSession | null, onUnauthorized: () =>
         }
         return record;
       } catch (error) {
-        if (isApiUnauthorized(error)) {
-          handleAuditUnauthorized();
-        }
-        throw error;
+        return rejectAction(error);
       }
     },
-    [apiToken, handleAuditUnauthorized],
+    [apiToken, rejectAction],
   );
 
   const upsertHistoryRetentionPolicy = useCallback(
-    async (request: HistoryRetentionPolicyRequest) => {
-      setAuditError(null);
+    async (
+      request: HistoryRetentionPolicyRequest,
+    ): Promise<HistoryRetentionPolicyRecord> => {
       try {
         const policy = await apiPost<HistoryRetentionPolicyRecord>(
           "/api/v1/history/retention-policies",
           apiToken,
           request,
         );
-        if (currentApiToken.current !== apiToken) {
-          return;
+        if (currentApiToken.current === apiToken) {
+          retentionPolicyLoadGeneration.current += 1;
+          setHistoryRetentionPolicies((current) =>
+            current.some((stored) => stored.domain === policy.domain)
+              ? current.map((stored) =>
+                  stored.domain === policy.domain ? policy : stored,
+                )
+              : [policy, ...current],
+          );
         }
-        retentionPolicyLoadGeneration.current += 1;
-        auditProjectionFailuresRef.current.retentionPolicies = null;
-        setHistoryRetentionPolicies((current) =>
-          current.some((stored) => stored.domain === policy.domain)
-            ? current.map((stored) =>
-                stored.domain === policy.domain ? policy : stored,
-              )
-            : [policy, ...current],
-        );
-        setAuditError(
-          formatAuditProjectionFailures(auditProjectionFailuresRef.current),
-        );
-        await loadAuditLogs();
+        return policy;
       } catch (error) {
-        if (currentApiToken.current !== apiToken) {
-          return;
-        }
-        handleAuditError(error, "History retention policy update failed");
-        throw error;
+        return rejectAction(error);
       }
     },
-    [apiToken, handleAuditError, loadAuditLogs],
+    [apiToken, rejectAction],
   );
 
   const pruneHistoryRetention = useCallback(
     async (request: HistoryRetentionPruneRequest) => {
-      const operationGeneration =
-        historyPruneMutationGeneration.current + 1;
-      historyPruneMutationGeneration.current = operationGeneration;
-      setAuditError(null);
       try {
-        const response = await apiPost<HistoryRetentionPruneResponse>(
+        return await apiPost<HistoryRetentionPruneResponse>(
           "/api/v1/history/retention-prune",
           apiToken,
           request,
         );
-        if (
-          currentApiToken.current !== apiToken ||
-          historyPruneMutationGeneration.current !== operationGeneration
-        ) {
-          return response;
-        }
-        setHistoryPruneResult(response);
-        await loadAuditLogs();
-        return response;
       } catch (error) {
-        if (
-          currentApiToken.current !== apiToken ||
-          historyPruneMutationGeneration.current !== operationGeneration
-        ) {
-          throw error;
-        }
-        handleAuditError(error, "History retention prune failed");
-        throw error;
+        return rejectAction(error);
       }
     },
-    [apiToken, handleAuditError, loadAuditLogs],
+    [apiToken, rejectAction],
   );
 
   const loadHistoryExport = useCallback(
-    async (
-      domains = "audit_logs,system_metric_rollups,telemetry_samples,telemetry_rollups,telemetry_network_rates,telemetry_ping_rollups,traffic_counter_samples,job_outputs,backup_artifacts,network_observations,topology_history,client_status_history,gateway_sessions",
-    ) => {
-      if (currentApiToken.current !== apiToken) {
-        throw new Error("Operator session changed; retry the history export");
-      }
-      const generation = historyExportLoadGeneration.current + 1;
-      historyExportLoadGeneration.current = generation;
-      setAuditError(null);
+    async (domains: string) => {
       try {
-        const response = await apiGet<HistoryExportRecord>(
+        return await apiGet<HistoryExportRecord>(
           `/api/v1/history/export?limit=1000&domains=${encodeURIComponent(domains)}`,
           apiToken,
         );
-        if (
-          currentApiToken.current !== apiToken ||
-          historyExportLoadGeneration.current !== generation
-        ) {
-          return response;
-        }
-        setHistoryExport(response);
-        return response;
       } catch (error) {
-        if (
-          currentApiToken.current !== apiToken ||
-          historyExportLoadGeneration.current !== generation
-        ) {
-          throw error;
-        }
-        handleAuditError(error, "History export unavailable");
-        throw error;
+        return rejectAction(error);
       }
     },
-    [apiToken, handleAuditError],
+    [apiToken, rejectAction],
   );
 
   const clearAudits = useCallback(() => {
@@ -443,68 +346,44 @@ export function useAuditData(apiToken: AuthSession | null, onUnauthorized: () =>
       auditLog: null,
       retentionPolicies: null,
     };
-    historyExportLoadGeneration.current += 1;
-    historyPruneMutationGeneration.current += 1;
     currentApiToken.current = null;
     setAudits([]);
     setAuditsTruncated(false);
     setHistoryRetentionPolicies([]);
-    setHistoryPruneResult(null);
-    setHistoryExport(null);
     setAuditError(null);
     setAuditLoading(false);
-    setAuditEvidenceAvailable(false);
   }, []);
 
   return {
     auditError,
     beginHomeAuditHydration,
-    auditEvidenceAvailable,
     auditLoading,
     audits,
     auditsTruncated,
     clearAudits,
-    historyExport,
-    historyPruneResult,
     historyRetentionPolicies,
     hydrateHomeAudit,
     loadAuditLogs,
-    loadAudits,
     loadAuditEvent,
     loadHistoryExport,
+    loadRetentionPolicies,
     pruneHistoryRetention,
+    queryAuditLogs,
     upsertHistoryRetentionPolicy,
   };
 }
 
-type AuditProjectionFailure =
-  | { kind: "aggregate"; label: string }
-  | { kind: "message"; message: string };
-
 type AuditProjectionFailures = {
-  auditLog: AuditProjectionFailure | null;
-  retentionPolicies: AuditProjectionFailure | null;
+  auditLog: string | null;
+  retentionPolicies: string | null;
 };
 
 function formatAuditProjectionFailures(
   failures: AuditProjectionFailures,
 ): string | null {
-  const current = [failures.auditLog, failures.retentionPolicies].filter(
-    (failure): failure is AuditProjectionFailure => failure !== null,
+  return (
+    [failures.auditLog, failures.retentionPolicies]
+      .filter((failure) => failure !== null)
+      .join("; ") || null
   );
-  if (current.length === 0) {
-    return null;
-  }
-  const aggregateLabels = current.flatMap((failure) =>
-    failure.kind === "aggregate" ? [failure.label] : [],
-  );
-  const messages = current.flatMap((failure) =>
-    failure.kind === "message" ? [failure.message] : [],
-  );
-  if (aggregateLabels.length > 0) {
-    messages.push(
-      `Some audit sources are unavailable: ${aggregateLabels.join(", ")}`,
-    );
-  }
-  return messages.join("; ");
 }

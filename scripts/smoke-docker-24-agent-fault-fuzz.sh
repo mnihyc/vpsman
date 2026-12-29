@@ -461,25 +461,16 @@ providers=(alpha beta gamma)
 countries=(US DE SG NL)
 roles=(edge core backup batch)
 provider_alpha_count=0
-country_us_count=0
 provider_alpha_country_us_count=0
-role_edge_count=0
 for ((i = 1; i <= agent_count; i += 1)); do
   index=$((i - 1))
   provider="${providers[$((index % ${#providers[@]}))]}"
   country="${countries[$((index % ${#countries[@]}))]}"
-  role="${roles[$((index % ${#roles[@]}))]}"
   if [[ "$provider" == "alpha" ]]; then
     provider_alpha_count=$((provider_alpha_count + 1))
   fi
-  if [[ "$country" == "US" ]]; then
-    country_us_count=$((country_us_count + 1))
-  fi
   if [[ "$provider" == "alpha" && "$country" == "US" ]]; then
     provider_alpha_country_us_count=$((provider_alpha_country_us_count + 1))
-  fi
-  if [[ "$role" == "edge" ]]; then
-    role_edge_count=$((role_edge_count + 1))
   fi
 done
 for ((i = 1; i <= agent_count; i += 1)); do
@@ -703,7 +694,6 @@ jq -e --arg channel_id "$alert_notification_channel_id" '
   any(.[]; .channel_id == $channel_id and .status == "queued" and .delivery_kind == "webhook")
 ' <<<"$alert_notification_dispatch_json" >/dev/null
 
-cleanup_expression='artifact.domain = "file_transfer_source"'
 cleanup_source="$SMOKE_TMPDIR/docker-fleet-q2-capacity-reconciliation.csv"
 printf 'account,provider,country,role,instance_count\nacme-network,alpha,US,edge,2\nacme-network,alpha,DE,core,2\nrun,%s,total,%s\n' "$run_id" "$agent_count" >"$cleanup_source"
 cleanup_source_json="$(vpsctl_json file-transfer-source-upload \
@@ -739,10 +729,9 @@ if ! env \
   VPSMAN_DOCKER_FLEET_UI_SMOKE=1 \
   VPSMAN_DOCKER_FLEET_EXPECTED_TOTAL="$agent_count" \
   VPSMAN_DOCKER_FLEET_PROVIDER_ALPHA_COUNT="$provider_alpha_count" \
-  VPSMAN_DOCKER_FLEET_COUNTRY_US_COUNT="$country_us_count" \
   VPSMAN_DOCKER_FLEET_PROVIDER_ALPHA_COUNTRY_US_COUNT="$provider_alpha_country_us_count" \
-  VPSMAN_DOCKER_FLEET_ROLE_EDGE_COUNT="$role_edge_count" \
-  VPSMAN_DOCKER_FLEET_CLEANUP_EXPRESSION="$cleanup_expression" \
+  VPSMAN_DOCKER_FLEET_SUPER_PASSWORD="$super_password" \
+  VPSMAN_DOCKER_FLEET_SUPER_SALT_HEX="$super_salt_hex" \
   VPSMAN_DOCKER_FLEET_USERNAME="$operator_username" \
   VPSMAN_DOCKER_FLEET_PASSWORD="$operator_password" \
   VPSMAN_DOCKER_FLEET_SCREENSHOT_DIR="$screenshot_dir" \

@@ -1,135 +1,97 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import {
   hostServiceInventory,
   installConsoleApiMock,
 } from "./support/consoleLayoutFixtures";
+import { pageProblems } from "./support/pageChecks";
 import {
-  activate,
-  openConsoleSubpage,
-  unlockPrivilegeFromTop,
-} from "./support/consoleNavigation";
+  chooseRowAction,
+  clickTwice,
+  dialog,
+  EDGE,
+  openAddress,
+  refreshTwice,
+  row,
+  sentJobs,
+  unlockWhenAsked,
+} from "./support/remoteTools";
 
-test("keeps host services routable and exposes logs plus snapshot-bound actions", async ({
+test("shows what failed first, why, and its log", async ({ page }) => {
+  await installConsoleApiMock(page, { storedAuthSession: true });
+  // An address from before the redesign still leads to the same server.
+  await openAddress(page, `/?service_client=${EDGE}#/remote/services`);
+  await expect(page).toHaveURL(new RegExp(`/#/remote/services/${EDGE}$`));
+
+  const rows = page.locator("[data-row-id]");
+  await expect(rows.first()).toContainText("example-worker");
+  await expect(rows.first()).toContainText("Failed");
+  await expect(row(page, "sshd.service")).toContainText("Running");
+  await expect(row(page, "maintenance.service")).toContainText("Stopped");
+  // The list is old, so the server is asked again, without the unlock.
+  await expect.poll(() => sentJobs(page, "service_inventory")).toHaveLength(1);
+  await refreshTwice(page);
+  await expect.poll(() => sentJobs(page, "service_inventory")).toHaveLength(2);
+  expect((await sentJobs(page, "service_inventory"))[1]).toMatchObject({
+    confirmed: false,
+    destructive: false,
+    operation: {
+      expected_provider: "systemd",
+      limit: 1024,
+      type: "service_inventory",
+    },
+    privileged: false,
+    selector_expression: `id:${EDGE}`,
+    target_client_ids: [EDGE],
+  });
+
+  await page.getByRole("button", { name: /^Failed/ }).click();
+  await expect(rows).toHaveCount(1);
+  await rows.first().click();
+  const details = dialog(page, "example-worker");
+  await expect(details).toContainText("Result: exit-code");
+  const log = details.getByRole("region", { name: "Log of example-worker" });
+  await expect(log).toContainText("Accepted publickey for operator");
+  expect((await sentJobs(page, "service_logs"))[0]).toMatchObject({
+    confirmed: false,
+    operation: {
+      max_lines: 500,
+      provider: "systemd",
+      service: "example-worker.service",
+      type: "service_logs",
+    },
+    privileged: false,
+    target_client_ids: [EDGE],
+  });
+  expect(await pageProblems(page)).toEqual([]);
+
+  await page.keyboard.press("Escape");
+  await expect(details).toBeHidden();
+  await page.reload();
+  await expect(row(page, "sshd.service")).toBeVisible();
+});
+
+test("changes a service once, and only in the state that was seen", async ({
+  isMobile,
   page,
-}, testInfo) => {
-  await installConsoleApiMock(page);
-  await page.goto("/");
-  await openConsoleSubpage(page, "Remote Operations", "Services");
-
-  const panel = page.locator(".hostServicesPanel");
-  await expect(panel.getByText("Choose a VPS")).toBeVisible();
-  await panel.getByLabel("Service inventory VPS").fill("edge-sfo-01");
-  await page.getByRole("option", { name: /edge-sfo-01/ }).click();
-
-  await expect(page).toHaveURL(/service_client=agent-sfo-01/);
-  const summary = panel.getByLabel("Service capability summary");
-  await expect(summary.getByText("systemd", { exact: true })).toBeVisible();
-  await expect(summary.getByText("1 / 3", { exact: true })).toBeVisible();
-  await expect(summary.getByText("1", { exact: true }).first()).toBeVisible();
+}) => {
+  test.skip(isMobile, "the request does not depend on width");
+  await installConsoleApiMock(page, { storedAuthSession: true });
+  await openAddress(page, `/#/remote/services/${EDGE}`);
+  await chooseRowAction(page, "sshd.service", "Restart");
+  await unlockWhenAsked(page);
+  const question = dialog(page, "Restart sshd on edge-sfo-01 (fo01)?");
+  await expect(question).toBeVisible();
+  await expect(await sentJobs(page, "service_action")).toEqual([]);
+  expect(await pageProblems(page)).toEqual([]);
+  await clickTwice(question.getByRole("button", { name: "Restart sshd" }));
+  await expect(question).toBeHidden();
   await expect(
-    panel.getByText("sshd.service", { exact: true }).first(),
-  ).toBeVisible();
-  await expect(
-    panel.getByText("example-worker.service", { exact: true }).first(),
-  ).toBeVisible();
+    page.getByRole("region", { name: "Notifications" }),
+  ).toContainText("sshd restarted");
 
-  const beforeRefresh = await serviceInventoryRequestCount(page);
-  await panel
-    .getByRole("button", { name: "Refresh inventory", exact: true })
-    .evaluate((button) => {
-      (button as HTMLButtonElement).click();
-      (button as HTMLButtonElement).click();
-    });
-  await expect
-    .poll(() => serviceInventoryRequestCount(page))
-    .toBe(beforeRefresh + 1);
-  await expect(
-    panel.getByText(/Service inventory refreshed from edge-sfo-01/),
-  ).toBeVisible();
-
-  const grid = panel.getByLabel("Host service inventory data grid");
-  await expect(
-    grid.locator(".status.danger", { hasText: "Failed" }),
-  ).toBeVisible();
-  const failedServiceRow = grid
-    .locator(
-      testInfo.project.name.includes("mobile") ? ".gridMobileCard" : ".gridRow",
-    )
-    .filter({ hasText: "example-worker.service" });
-  await expect(
-    failedServiceRow.locator(
-      '.historyPrimary[title="Provider diagnostic: Result: exit-code"]',
-    ),
-  ).toBeVisible();
-  if (testInfo.project.name.includes("mobile")) {
-    const card = grid.getByLabel(
-      "Host service inventory mobile card sshd.service",
-    );
-    await expect(card.locator(".gridMobileActions")).toHaveCount(0);
-    await activate(card);
-  } else {
-    await activate(grid.getByText("sshd.service", { exact: true }).first());
-  }
-  await expect(grid.getByText("Provider evidence")).toBeVisible();
-  await expect(
-    grid.getByRole("button", {
-      name: "Close Host service inventory row details",
-    }),
-  ).toBeVisible();
-
-  await invokeServiceAction(
-    page,
-    grid,
-    "sshd.service",
-    "Logs",
-    testInfo.project.name,
-  );
-  const logs = page.locator(".consoleDetailPanel", {
-    hasText: "sshd.service logs",
-  });
-  await expect(logs).toBeVisible();
-  await expect(logs).toContainText("Server listening on 0.0.0.0 port 22");
-  await expect(logs).toContainText("Accepted publickey for operator");
-  await expect(logs.locator(".serviceLogOutput")).not.toHaveAttribute("title");
-  await activate(logs.getByRole("button", { name: "Close detail panel" }));
-  await expect(logs).toBeHidden();
-
-  await unlockPrivilegeFromTop(page);
-  await invokeServiceAction(
-    page,
-    grid,
-    "sshd.service",
-    "Restart",
-    testInfo.project.name,
-  );
-  const prompt = page.locator(".confirmationPrompt", {
-    hasText: "Confirm service action",
-  });
-  await expect(prompt).toBeVisible();
-  await expect(prompt).toContainText("edge-sfo-01");
-  await expect(prompt).toContainText("systemd");
-  await expect(prompt).toContainText("sshd.service");
-  await expect(prompt).toContainText("Active");
-  await expect(prompt).toContainText("Enabled");
-  await activate(prompt.getByRole("button", { name: "Restart service" }));
-  await expect(prompt).toBeHidden();
-  await expect(
-    panel.getByText(/Restarted sshd\.service on edge-sfo-01/),
-  ).toBeVisible();
-  await expect(panel.locator(".hostServiceActionFeedback")).not.toHaveAttribute(
-    "title",
-  );
-  await expect
-    .poll(() =>
-      panel.locator(".hostServiceActionFeedback").evaluate((element) => {
-        const bounds = element.getBoundingClientRect();
-        return bounds.top >= 0 && bounds.bottom <= window.innerHeight;
-      }),
-    )
-    .toBe(true);
-
-  expect(await lastServiceActionRequest(page)).toMatchObject({
-    command: "service_action",
+  const jobs = await sentJobs(page, "service_action");
+  expect(jobs).toHaveLength(1);
+  expect(jobs[0]).toMatchObject({
     confirmed: true,
     operation: {
       action: "restart",
@@ -140,41 +102,16 @@ test("keeps host services routable and exposes logs plus snapshot-bound actions"
       type: "service_action",
     },
     privileged: true,
-    selector_expression: "id:agent-sfo-01",
-    target_client_ids: ["agent-sfo-01"],
+    selector_expression: `id:${EDGE}`,
+    target_client_ids: [EDGE],
   });
-
-  await page.reload();
-  await expect(page.getByLabel("Service inventory VPS")).toHaveValue(
-    /edge-sfo-01/,
-  );
-  await expect(
-    page.getByText("sshd.service", { exact: true }).first(),
-  ).toBeVisible();
-  expect(
-    await page.evaluate(
-      () =>
-        document.documentElement.scrollWidth -
-        document.documentElement.clientWidth,
-    ),
-  ).toBeLessThanOrEqual(1);
-  await settleScreenshot(page);
-  await page.screenshot({
-    fullPage: true,
-    path: testInfo.outputPath("host-services.png"),
-  });
+  expect(JSON.stringify(jobs[0])).not.toContain("local-super-password");
 });
 
-async function settleScreenshot(page: Page) {
-  await page.evaluate(() => document.fonts.ready);
-  await page.mouse.move(1, 1);
-  await page.waitForTimeout(300);
-}
-
-test("keeps an unsupported service provider visible and non-mutating", async ({
+test("offers nothing where the service manager is not known", async ({
   page,
 }) => {
-  const unsupported = hostServiceInventory("agent-sfo-01");
+  const unsupported = hostServiceInventory(EDGE);
   unsupported.capability = {
     can_enable_disable: false,
     can_inventory: false,
@@ -192,83 +129,14 @@ test("keeps an unsupported service provider visible and non-mutating", async ({
   unsupported.observed_at = null;
   await installConsoleApiMock(page, {
     hostServiceInventoryOverride: unsupported,
+    storedAuthSession: true,
   });
-  await page.goto("/");
-  await openConsoleSubpage(page, "Remote Operations", "Services");
-  await page.getByLabel("Service inventory VPS").fill("edge-sfo-01");
-  await page.getByRole("option", { name: /edge-sfo-01/ }).click();
-
-  const panel = page.locator(".hostServicesPanel");
-  await expect(panel.getByText(/^Unsupported:/)).toContainText(
-    'PID 1 is "tini"',
-  );
-  await expect(panel.getByText("Not detected", { exact: true })).toBeVisible();
-  await expect(panel.getByText("Service provider not checked")).toBeVisible();
+  await openAddress(page, `/#/remote/services/${EDGE}`);
+  await expect(page.getByText(/PID 1 is "tini"/)).toBeVisible();
+  await expect(page.locator("[data-row-id]")).toHaveCount(0);
   await expect(
-    panel
-      .getByLabel("Host service inventory data grid")
-      .getByRole("button", { name: "Actions", exact: true }),
-  ).toBeDisabled();
-  expect(await serviceMutationRequestCount(page)).toBe(0);
+    page.getByRole("button", { name: /restart|stop|start$/i }),
+  ).toHaveCount(0);
+  expect(await sentJobs(page, "service_action")).toEqual([]);
+  expect(await pageProblems(page)).toEqual([]);
 });
-
-async function invokeServiceAction(
-  page: Page,
-  grid: ReturnType<Page["locator"]>,
-  service: string,
-  action: string,
-  projectName: string,
-) {
-  if (projectName.includes("mobile")) {
-    const card = grid.getByLabel(
-      `Host service inventory mobile card ${service}`,
-    );
-    await card.getByRole("checkbox").check();
-  } else {
-    await grid
-      .getByLabel(`Select Host service inventory row ${service}`)
-      .check();
-  }
-  await grid
-    .locator(".gridToolbarActions")
-    .getByRole("button", { name: "Actions", exact: true })
-    .click();
-  await activate(page.getByRole("menuitem", { name: action, exact: true }));
-}
-
-async function lastServiceActionRequest(page: Page) {
-  return page.evaluate(() => {
-    const requests = (
-      window as unknown as {
-        __vpsmanTestRequests: { jobs: Array<Record<string, unknown>> };
-      }
-    ).__vpsmanTestRequests.jobs;
-    return requests
-      .filter((request) => request.command === "service_action")
-      .at(-1);
-  });
-}
-
-async function serviceMutationRequestCount(page: Page) {
-  return page.evaluate(() => {
-    const requests = (
-      window as unknown as {
-        __vpsmanTestRequests: { jobs: Array<Record<string, unknown>> };
-      }
-    ).__vpsmanTestRequests.jobs;
-    return requests.filter((request) => request.command === "service_action")
-      .length;
-  });
-}
-
-async function serviceInventoryRequestCount(page: Page) {
-  return page.evaluate(() => {
-    const requests = (
-      window as unknown as {
-        __vpsmanTestRequests: { jobs: Array<Record<string, unknown>> };
-      }
-    ).__vpsmanTestRequests.jobs;
-    return requests.filter((request) => request.command === "service_inventory")
-      .length;
-  });
-}

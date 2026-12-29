@@ -89,7 +89,7 @@ Nginx to private API. An operator-created monitoring share uses that same HTTPS
 frontend origin and only the token-authorized, allowlisted public monitoring
 routes; it is not a reason to publish the API container or change proxy trust.
 Treat each complete shared-view URL as a bearer credential, distribute it only
-to its intended readers, and revoke it from Observability > Shared views when it
+to its intended readers, and revoke it from **Monitoring > Shared pages** when it
 should stop working. HTTPS is required for public use, including the secure
 visitor cookie used for access evidence.
 

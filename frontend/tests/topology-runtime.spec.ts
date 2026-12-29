@@ -1,6 +1,5 @@
 import { expect, test } from "@playwright/test";
 import {
-  additionalAddressChanges,
   additionalAddressDraft,
   additionalAddressLines,
   buildTunnelAllocationRequest,
@@ -9,19 +8,15 @@ import {
   DEFAULT_RUNTIME_FOU_OPTIONS,
   FOU_TUNNEL_KINDS,
   FOU_TUNNEL_KIND_DETAILS,
-  validateFouAddressFamilies,
   calculateOspfCostPreview,
   calculateDirectionalOspfCosts,
   clampTunnelBandwidthMbps,
   defaultAgentTunnelMtu,
-  fouRuntimeFacts,
   isDerivedAgentTunnelMtu,
-  runtimeManagerLabel,
-  validateTunnelPlanName,
-  tunnelLinkLocalSummary,
   isTunnelLinkLocal,
 } from "../src/topologyRuntime";
-import type { TunnelPlanInput, TunnelOspfConfig } from "../src/types";
+import { networkSpeedServerSide } from "../src/topologyNetworkJobs";
+import type { TunnelOspfConfig } from "../src/types";
 
 const directionalOspf: TunnelOspfConfig = {
   mode: "reviewed", planned_latency_ms: 20, planned_packet_loss_ratio: 0,
@@ -84,23 +79,9 @@ test("FOU type owns derived protocol, family support and editable MTU baseline",
     expect(isDerivedAgentTunnelMtu("fou", mtu, kind)).toBe(true);
     expect(isDerivedAgentTunnelMtu("fou", 1400, kind)).toBe(false);
   }
-  expect(validateFouAddressFamilies("gre", true, true)).toBeNull();
-  expect(validateFouAddressFamilies("gre6", true, true)).toBeNull();
-  expect(validateFouAddressFamilies("ipip", true, false)).toBeNull();
-  expect(validateFouAddressFamilies("sit", false, true)).toBeNull();
-  expect(validateFouAddressFamilies("ipip", false, true)).toContain("IPv4 only");
-  expect(validateFouAddressFamilies("sit", true, false)).toContain("IPv6 only");
   expect(() => buildRuntimeControl("agent_builtin", {
     ingressKbps: "", egressKbps: "", burstKb: "", fouTunnelKind: "47" as never,
   })).toThrow("FOU tunnel type must be GRE, GRE6, IPIP, or SIT");
-});
-
-test("FOU review separates receive and peer ports from the encapsulated type", () => {
-  expect(fouRuntimeFacts({ tunnel_kind: "gre", port: 65535, peer_port: 54321 })).toEqual([
-    { label: "FOU tunnel", value: "GRE over UDP · IP protocol 47" },
-    { label: "FOU receive port", value: "65535 UDP (both VPSs)" },
-    { label: "FOU peer port", value: "54321 UDP" },
-  ]);
 });
 
 test("FOU defaults do not add serialized options to unrelated runtime controls", () => {
@@ -164,29 +145,6 @@ test("allocation preserves filled endpoints and masks without reserving Addition
   expect(buildTunnelAllocationRequest(draft).preferred_ipv4_tunnel).toBeNull();
 });
 
-test("link-local policy is independent of configured IPv6 and preserves manual addresses", () => {
-  const input: Pick<TunnelPlanInput, "ipv6_tunnel" | "additional_addresses" | "manage_link_local"> = {
-    additional_addresses: {
-      left: { ipv4: [], ipv6: ["fe80::1/64"] },
-      right: { ipv4: ["192.0.2.2/32"], ipv6: [] },
-    },
-  };
-  expect(tunnelLinkLocalSummary(input, "left")).toBe("On · automatic link-local; explicit fe80::1/64");
-  expect(tunnelLinkLocalSummary(input, "right")).toBe("On · automatic link-local");
-  input.additional_addresses!.right.ipv6 = ["fd00::2/128"];
-  expect(tunnelLinkLocalSummary(input, "right")).toBe("On · automatic link-local");
-  input.additional_addresses!.right.ipv6 = [];
-  expect(tunnelLinkLocalSummary(input, "right")).toBe("On · automatic link-local");
-  expect(tunnelLinkLocalSummary({}, "left")).toBe("On · automatic link-local");
-  input.manage_link_local = false;
-  expect(tunnelLinkLocalSummary(input, "left")).toBe("Off · native behavior; explicit fe80::1/64");
-  expect(tunnelLinkLocalSummary(input, "right")).toBe("Off · native behavior");
-  input.manage_link_local = true;
-  input.additional_addresses!.left.ipv6 = [];
-  input.ipv6_tunnel = { left: "fe80::10", right: "fe80::20", prefix_len: 64 };
-  expect(tunnelLinkLocalSummary(input, "left")).toBe("On · automatic link-local; explicit fe80::10");
-});
-
 test("link-local classification preserves link scope across the entire fe80::/10 range", () => {
   for (const address of ["fe80::1", "FE9A::1/64", "feaf::1", "febf::1/128"]) {
     expect(isTunnelLinkLocal(address)).toBe(true);
@@ -196,91 +154,11 @@ test("link-local classification preserves link scope across the entire fe80::/10
   }
 });
 
-test("address review reports exact additions and removals without treating reorder as replacement", () => {
-  expect(additionalAddressChanges(["fd00::2/128"], ["fd00::1/128"]))
-    .toBe("Add fd00::2/128; Remove fd00::1/128");
-  expect(additionalAddressChanges(["fd00::2/128", "fd00::1/128"], ["fd00::1/128", "fd00::2/128"]))
-    .toBe("fd00::2/128, fd00::1/128");
-  expect(additionalAddressChanges([], ["fd00::1/128"]))
-    .toBe("Remove fd00::1/128");
-  expect(additionalAddressChanges([])).toBe("None");
-});
-import { networkSpeedServerSide } from "../src/topologyNetworkJobs";
-import {
-  networkEvidenceMatchesPlan,
-  networkEvidencePlanKey,
-  networkEvidenceSeriesKey,
-} from "../src/networkEvidence";
-
-test("tunnel evidence ownership survives rename without accepting another plan's reused name", () => {
-  const plan = { id: "plan-a", name: "renamed" };
-  const sameOwner = { plan_id: "plan-a", plan_name: "old" };
-  const otherOwner = { plan_id: "plan-b", plan_name: "renamed" };
-  const unbound = { plan_id: null, plan_name: "renamed" };
-  expect(networkEvidenceMatchesPlan(sameOwner, plan)).toBe(true);
-  expect(networkEvidenceMatchesPlan(otherOwner, plan)).toBe(false);
-  expect(networkEvidenceMatchesPlan(unbound, plan)).toBe(false);
-});
-
-test("tunnel bandwidth baseline uses its UUID without falling through to a reused display name", () => {
-  const original = networkEvidencePlanKey({ planId: "plan-a", planName: "old" });
-  const renamed = networkEvidencePlanKey({ planId: "plan-a", planName: "new" });
-  const reusedName = networkEvidencePlanKey({
-    planId: "plan-b",
-    planName: "old",
-  });
-  const unbound = networkEvidencePlanKey({ planName: "old" });
-  const baselines = new Map([[original, 100]]);
-  expect(baselines.get(renamed)).toBe(100);
-  expect(baselines.get(reusedName)).toBeUndefined();
-  expect(baselines.get(unbound)).toBeUndefined();
-  expect(networkEvidencePlanKey({})).toBeNull();
-});
-
-test("tunnel evidence curves share renamed samples but separate topology and stream changes", () => {
-  const observation = {
-    kind: "tunnel_reachability",
-    plan_id: "plan-a",
-    plan_name: "old",
-    topology_identity_hash: "topology-a",
-    interface_name: "tun0",
-    client_id: "left",
-    peer_client_id: "right",
-    target: "10.0.0.1",
-  };
-  const key = networkEvidenceSeriesKey(observation);
-  expect(networkEvidenceSeriesKey({ ...observation, plan_name: "new" })).toBe(
-    key,
-  );
-  for (const change of [
-    { plan_id: "plan-b" },
-    { topology_identity_hash: "topology-b" },
-    { interface_name: "tun1" },
-    { peer_client_id: "other" },
-    { target: "fd00::1" },
-  ]) {
-    expect(networkEvidenceSeriesKey({ ...observation, ...change })).not.toBe(
-      key,
-    );
-  }
-});
-
 const runtimeControlValues = {
   burstKb: "",
   egressKbps: "",
   ingressKbps: "",
 };
-
-test("tunnel plan names enforce the 128-byte UTF-8 boundary", () => {
-  expect(validateTunnelPlanName("p".repeat(128))).toBeNull();
-  expect(validateTunnelPlanName("é".repeat(64))).toBeNull();
-  expect(validateTunnelPlanName("é".repeat(65))).toBe(
-    "Plan name must be 128 UTF-8 bytes or fewer",
-  );
-  expect(validateTunnelPlanName(` ${"p".repeat(128)} `)).toBe(
-    "Plan name must be 128 UTF-8 bytes or fewer",
-  );
-});
 
 function previewCost(
   bandwidthMbps: number,
@@ -424,12 +302,6 @@ test("OSPF preview sanitizes temporary numeric form states", () => {
     }),
   ).toBe(10);
   expect(previewCost(100, -20, -1, -1)).toBe(100);
-});
-
-test("tunnel runtime ownership uses one operator-facing vocabulary", () => {
-  expect(runtimeManagerLabel("agent_builtin")).toBe("Agent builtin");
-  expect(runtimeManagerLabel("external_observed")).toBe("External observed");
-  expect(runtimeManagerLabel("custom_adapter")).toBe("Custom adapter");
 });
 
 test("Agent builtin tunnel MTU defaults account for encapsulation", () => {

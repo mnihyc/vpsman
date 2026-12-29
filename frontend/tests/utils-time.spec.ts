@@ -1,6 +1,5 @@
 import { expect, test } from "@playwright/test";
 import {
-  formatCompactTime,
   formatBillingRenewal,
   formatFullTime,
   formatTime,
@@ -18,7 +17,7 @@ test("formats Unix-second and Unix-millisecond timestamp strings", () => {
 
   expect(timestampMillis(seconds)).toBe(1_700_000_000_000);
   expect(timestampMillis(milliseconds)).toBe(1_700_000_000_000);
-  for (const formatter of [formatTime, formatCompactTime, formatFullTime]) {
+  for (const formatter of [formatTime, formatFullTime]) {
     expect(formatter(seconds, "UTC")).not.toBe(seconds);
     expect(formatter(milliseconds, "UTC")).not.toBe(milliseconds);
   }

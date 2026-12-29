@@ -1,138 +1,113 @@
 import type { AgentView } from "./types";
+import type { Tone } from "./ui/display";
 import { formatTime } from "./utils";
 
-export type AgentDisplayState = {
-  detail: string;
+/**
+ * The state of a server in one word, one color and one sentence. Compare
+ * `key`, never the label.
+ */
+export type ServerStateKey =
+  | "deleted"
+  | "never"
+  | "no_heartbeat"
+  | "offline"
+  | "online"
+  | "revoked"
+  | "stale"
+  | "suspended"
+  | "unknown";
+
+export type ServerStateLook = {
+  key: ServerStateKey;
   label: string;
-  tone: AgentStatusTone;
+  tone: Tone;
 };
 
-export type AgentStatusTone =
-  | "critical"
-  | "info"
-  | "neutral"
-  | "ok"
-  | "warning";
-
-export type AgentStatusPresentation = {
-  label: string;
-  tone: AgentStatusTone;
+export type ServerState = ServerStateLook & {
+  /** What it means, or what to do about it. */
+  detail: string;
 };
 
 export const ACCESS_REVOKED_RECOVERY_DETAIL =
-  "The current agent key is permanently blocked. Assign a new key to recover this VPS ID.";
+  "Its key was revoked, so it cannot connect. Assign a new key to bring it back.";
 
+const LOOKS: Record<ServerStateKey, ServerStateLook> = {
+  deleted: { key: "deleted", label: "Deleted", tone: "off" },
+  never: { key: "never", label: "Never connected", tone: "warn" },
+  no_heartbeat: { key: "no_heartbeat", label: "No heartbeat", tone: "warn" },
+  offline: { key: "offline", label: "Offline", tone: "bad" },
+  online: { key: "online", label: "Online", tone: "ok" },
+  revoked: { key: "revoked", label: "Access revoked", tone: "bad" },
+  stale: { key: "stale", label: "Not responding", tone: "warn" },
+  // Expected to be offline, so it must not look like a problem.
+  suspended: { key: "suspended", label: "Suspended", tone: "off" },
+  unknown: { key: "unknown", label: "Unknown", tone: "warn" },
+};
+
+const LOOK_BY_STATUS = new Map<string, ServerStateLook>([
+  ["deleted", LOOKS.deleted],
+  ["disconnected", LOOKS.offline],
+  ["never", LOOKS.never],
+  ["offline", LOOKS.offline],
+  ["online", LOOKS.online],
+  ["revoked", LOOKS.revoked],
+  ["stale", LOOKS.stale],
+  ["suspended", LOOKS.suspended],
+]);
+
+/** For places that only have the raw status, such as the public page. */
 export function agentStatusPresentation(
   rawStatus: string | null | undefined,
-): AgentStatusPresentation {
-  const trimmed = rawStatus?.trim() ?? "";
-  switch (trimmed.toLowerCase()) {
-    case "online":
-      return { label: "Online", tone: "ok" };
-    case "stale":
-      return { label: "Stale", tone: "warning" };
-    case "offline":
-    case "disconnected":
-      return { label: "Offline", tone: "neutral" };
-    case "suspended":
-      return { label: "Suspended", tone: "neutral" };
-    case "never":
-      return { label: "Never connected", tone: "warning" };
-    case "revoked":
-      return { label: "Access revoked", tone: "warning" };
-    case "deleted":
-      return { label: "Deleted", tone: "critical" };
-    case "":
-      return { label: "Unknown", tone: "warning" };
-    default:
-      return {
-        label: capitalizeWords(trimmed.replace(/[_-]+/g, " ")),
-        tone: "warning",
-      };
-  }
+): ServerStateLook {
+  return (
+    LOOK_BY_STATUS.get(rawStatus?.trim().toLowerCase() ?? "") ?? LOOKS.unknown
+  );
 }
 
-export function agentDisplayState(agent: AgentView): AgentDisplayState {
-  const rawStatus = agent.status.trim();
-  const status = rawStatus.toLowerCase();
-  const presentation = agentStatusPresentation(rawStatus);
-  const lastSeen = normalizeAgentTimestamp(agent.last_seen_at);
-  if (status === "online") {
-    if (!lastSeen) {
-      return {
-        detail:
-          "Registered as online, but no last contact has been reported by the gateway.",
-        label: "Contact unknown",
-        tone: "warning",
-      };
-    }
+export function agentDisplayState(
+  server: Pick<AgentView, "last_seen_at" | "stale_reason" | "status">,
+): ServerState {
+  const look = agentStatusPresentation(server.status);
+  const contact = lastContactAt(server);
+  if (look.key === "online" && !contact) {
     return {
-      detail: `Last contact ${formatTime(lastSeen)}`,
-      ...presentation,
+      ...LOOKS.no_heartbeat,
+      detail: "Connected, but it has not reported anything yet.",
     };
   }
-  if (status === "stale") {
-    return {
-      detail: agent.stale_reason ?? "Last contact is stale.",
-      ...presentation,
-    };
-  }
-  if (status === "offline" || status === "disconnected") {
-    return {
-      detail: lastSeen
-        ? status === "disconnected"
-          ? `Gateway session disconnected; last contact ${formatTime(lastSeen)}`
-          : `Last contact ${formatTime(lastSeen)}`
-        : status === "disconnected"
-          ? "The last gateway session ended and no current connection is active."
-          : "No current agent connection.",
-      ...presentation,
-    };
-  }
-  if (status === "never") {
-    return {
-      detail:
-        "Registered, but the agent has never established a gateway session.",
-      ...presentation,
-    };
-  }
-  if (status === "suspended") {
-    return {
-      detail:
-        "This offline period is expected. Monitoring, alerts, and new dispatches are paused until manual Unsuspend or authenticated reconnect.",
-      ...presentation,
-    };
-  }
-  if (status === "revoked") {
-    return {
-      detail: ACCESS_REVOKED_RECOVERY_DETAIL,
-      ...presentation,
-    };
-  }
-  return {
-    detail: lastSeen
-      ? `Last contact ${formatTime(lastSeen)}`
-      : "Contact evidence is not reported.",
-    ...presentation,
-  };
+  return { ...look, detail: stateDetail(look.key, contact, server) };
 }
 
-function capitalizeWords(value: string): string {
-  return value.replace(/(^|\s)\S/g, (character) => character.toUpperCase());
-}
-
-function normalizeAgentTimestamp(
-  value: string | null | undefined,
+/** Last time the server was heard from, as an ISO time. */
+export function lastContactAt(
+  server: Pick<AgentView, "last_seen_at">,
 ): string | null {
-  const trimmed = value?.trim();
-  if (!trimmed) {
-    return null;
+  const value = server.last_seen_at?.trim();
+  if (!value) return null;
+  if (/^\d{10}$/.test(value)) return new Date(Number(value) * 1000).toISOString();
+  if (/^\d{13}$/.test(value)) return new Date(Number(value)).toISOString();
+  return value;
+}
+
+function stateDetail(
+  key: ServerStateKey,
+  contact: string | null,
+  server: Pick<AgentView, "stale_reason">,
+): string {
+  switch (key) {
+    case "never":
+      return "Install the agent to bring it online.";
+    case "suspended":
+      return "Expected to be offline. Alerts and new jobs are paused until it reconnects or you lift the suspension.";
+    case "revoked":
+      return ACCESS_REVOKED_RECOVERY_DETAIL;
+    case "stale":
+      return server.stale_reason ?? "Its last report is too old.";
+    case "deleted":
+      return "It is no longer in the inventory.";
+    default:
+      return contact
+        ? `Last contact ${formatTime(contact)}`
+        : "No contact is recorded.";
   }
-  if (/^\d{10}$/.test(trimmed)) {
-    return new Date(Number(trimmed) * 1000).toISOString();
-  }
-  if (/^\d{13}$/.test(trimmed)) {
-    return new Date(Number(trimmed)).toISOString();
-  }
-  return trimmed;
 }

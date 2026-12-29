@@ -2,6 +2,7 @@ import type {
   ConfigurationBehavior,
   ConfigurationPresetRecord,
   ConfigurationSourceView,
+  JsonValue,
   NetworkAdapterDefinitionRecord,
 } from "../../src/types";
 
@@ -11,7 +12,7 @@ const preset = (
   id: string,
   behavior: ConfigurationBehavior,
   name: string,
-  definition: Record<string, unknown>,
+  definition: JsonValue,
   options: {
     description?: string;
     effectiveVpsCount?: number;
@@ -207,9 +208,55 @@ const behaviors = [
   "command_execution",
 ] as const;
 
+const RUNTIME_SYNC: Record<string, ConfigurationSourceView["runtime_sync"]> = {
+  "agent-fra-02": {
+    reason: "Enable tunnel monitoring defaults",
+    state: "queued",
+  },
+  "agent-nyc-03": {
+    reason: "The VPS has not acknowledged a runtime configuration yet",
+    state: "unknown",
+  },
+  "agent-sfo-01": {
+    reason: "The VPS acknowledged this effective configuration",
+    state: "applied",
+  },
+};
+
+/** The control plane never verifies a preset; it says so for every server. */
+function readinessOf(
+  clientId: string,
+  behavior: ConfigurationBehavior,
+  ospfConfigured: boolean,
+): ConfigurationSourceView["readiness"] {
+  const status = clientId === "agent-nyc-03" ? "stale" : "online";
+  const configured = behavior !== "ospf_update_command" || ospfConfigured;
+  const evidence = { client_status: status, command_configured: configured };
+  if (!configured) {
+    return {
+      evidence,
+      reason:
+        "This VPS's effective OSPF updater preset is unconfigured; assign a configured preset or use a tunnel-plan endpoint override",
+      state: "unconfigured",
+    };
+  }
+  return status === "online"
+    ? {
+        evidence,
+        reason:
+          "No agent evidence verifies the selected paths or executable yet",
+        state: "unverified",
+      }
+    : {
+        evidence,
+        reason: "VPS is not online; the desired selection is retained",
+        state: "unavailable",
+      };
+}
+
 export const configurationSources: ConfigurationSourceView[] = [
   ...["agent-sfo-01", "agent-fra-02", "agent-nyc-03"].flatMap((clientId) =>
-    behaviors.map((behavior) => {
+    behaviors.map((behavior): ConfigurationSourceView => {
       const inherited = defaultPresetByBehavior.get(behavior)!;
       const customProcess =
         clientId === "agent-sfo-01" && behavior === "process_inventory"
@@ -225,9 +272,6 @@ export const configurationSources: ConfigurationSourceView[] = [
                 record.id === "66666666-6666-4666-8666-666666666666",
             )!
           : null;
-      const staleLatency =
-        clientId === "agent-fra-02" && behavior === "latency_probe";
-      const notObserved = clientId === "agent-nyc-03";
       const effective = customProcess ?? customOspf ?? inherited;
       const hasOverride = customProcess !== null || customOspf !== null;
       return {
@@ -237,39 +281,9 @@ export const configurationSources: ConfigurationSourceView[] = [
         effective_preset_kind: effective.kind,
         effective_preset_name: effective.name,
         override_updated_at: hasOverride ? "2026-06-02T10:03:00Z" : null,
-        readiness:
-          behavior === "ospf_update_command" && customOspf === null
-            ? {
-                evidence: { command_configured: false },
-                reason:
-                  "This VPS's effective OSPF updater preset is unconfigured; assign a configured preset or use a tunnel-plan endpoint override.",
-                state: "unconfigured",
-              }
-            : notObserved
-          ? {
-              evidence: {},
-              reason: "The stale VPS has not reported this behavior yet.",
-              state: "not_observed",
-            }
-          : {
-              evidence: { observed: true },
-              reason: "Agent evidence matches the effective preset.",
-              state: "ready",
-            },
-        runtime_sync: staleLatency
-          ? {
-              reason: "The latest runtime acknowledgement is older than desired.",
-              state: "stale",
-            }
-          : notObserved
-            ? {
-                reason: "No runtime acknowledgement has been observed.",
-                state: "unknown",
-              }
-            : {
-                reason: "The effective configuration is applied.",
-                state: "applied",
-              },
+        readiness: readinessOf(clientId, behavior, customOspf !== null),
+        // One state per server: every behavior of it says the same.
+        runtime_sync: RUNTIME_SYNC[clientId],
         selection_origin: hasOverride
           ? "explicit_override"
           : "system_default",

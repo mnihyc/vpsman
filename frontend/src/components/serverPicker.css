@@ -1,0 +1,295 @@
+/* Server picker: the closed field ------------------------------------------ */
+
+.serverPicker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-width: 0;
+  min-height: var(--ctl);
+  padding: 3px 4px 3px 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  background: var(--surface);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.serverPicker:hover {
+  border-color: var(--ink-3);
+}
+
+.serverPicker[data-open],
+.serverPicker:focus-within {
+  border-color: var(--accent);
+  outline: 2px solid color-mix(in srgb, var(--accent) 24%, transparent);
+}
+
+.serverPicker[data-invalid] {
+  border-color: var(--bad);
+}
+
+.serverPickerChips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.serverPickerCode {
+  flex: 1 1 200px;
+  min-width: 0;
+  padding: 0 5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.serverPickerOpen {
+  display: inline-flex;
+  flex: 1 0 auto;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-height: 24px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--ink-3);
+  text-align: left;
+  cursor: pointer;
+}
+
+.serverPicker[data-empty] .serverPickerOpen {
+  justify-content: space-between;
+}
+
+.serverPickerOpen:focus-visible {
+  outline: none;
+}
+
+.serverPickerOpen > svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+
+/* Server picker: the open list */
+
+.popover.serverPickerPanel {
+  display: flex;
+  flex-direction: column;
+  width: max(var(--radix-popover-trigger-width), min(440px, calc(100vw - 24px)));
+  max-width: calc(100vw - 24px);
+  max-height: min(520px, var(--radix-popover-content-available-height, 80vh));
+  padding: 0;
+  overflow: hidden;
+}
+
+.serverPickerHead {
+  display: grid;
+  flex: none;
+  justify-items: start;
+  gap: var(--s2);
+  padding: var(--s2);
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-sm);
+}
+
+.serverPickerHead > .btn[data-variant="link"] {
+  padding-inline: 5px;
+}
+
+.serverPickerList {
+  flex: 1;
+  min-height: 0;
+  padding: 5px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.serverPickerGroup {
+  display: block;
+  padding: 8px 8px 3px;
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+}
+
+.serverPickerRow {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 30px;
+  padding: 4px 8px;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.serverPickerRow:hover {
+  background: var(--sunken);
+}
+
+.serverPickerRow[data-active] {
+  background: var(--hover);
+}
+
+.serverPickerTick {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--on-accent);
+}
+
+.serverPickerTick[data-single] {
+  border-radius: 50%;
+}
+
+.serverPickerTick[data-chosen] {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.serverPickerTick > svg {
+  width: 12px;
+  height: 12px;
+  stroke-width: 3;
+}
+
+.serverPickerName {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.serverPickerMeta {
+  flex: none;
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.serverPickerMore {
+  margin: 2px 0;
+  padding: 5px 8px 5px 33px;
+  border: 0;
+  background: none;
+  color: var(--accent-ink);
+  font-size: var(--fs-sm);
+}
+
+.serverPickerMore:hover {
+  text-decoration: underline;
+}
+
+.serverPickerNote {
+  padding: 8px;
+  color: var(--ink-3);
+  font-size: var(--fs-sm);
+}
+
+.serverPickerFoot {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: var(--s2);
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-sm);
+}
+
+.serverPickerFoot > :first-child {
+  margin-right: auto;
+}
+
+.serverPickerFoot > span {
+  padding-left: 5px;
+}
+
+.serverPickerWrite {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s2);
+  padding: var(--s2) var(--s2) 0;
+  font-size: var(--fs-sm);
+}
+
+.serverPickerWrite > .serverPickerFoot {
+  margin-inline: calc(-1 * var(--s2));
+}
+
+/* What will happen ----------------------------------------------------------- */
+
+.targetSummary {
+  display: grid;
+  gap: 3px;
+  font-size: var(--fs-sm);
+}
+
+.targetSummary > li {
+  color: var(--ink-2);
+}
+
+.targetSummary > li[data-tone="warn"]::before {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: var(--warn);
+  vertical-align: 2px;
+  content: "";
+}
+
+.targetSummary > li > .btn {
+  min-height: 24px;
+  margin-left: 2px;
+  vertical-align: baseline;
+}
+
+.targetSummary strong {
+  color: var(--ink);
+  font-weight: var(--fw-medium);
+}
+
+.serverNamesOpen {
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  text-decoration: underline dotted var(--ink-3);
+  text-underline-offset: 3px;
+  background: none;
+  color: var(--ink);
+  font-weight: var(--fw-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+.serverNamesOpen:hover {
+  color: var(--accent-ink);
+  text-decoration-color: currentcolor;
+}
+
+.popover.serverNames {
+  width: auto;
+  min-width: 200px;
+  max-width: min(420px, calc(100vw - 24px));
+  max-height: min(360px, var(--radix-popover-content-available-height, 60vh));
+  padding: var(--s3);
+  font-size: var(--fs-sm);
+}
+
+.serverNames li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s4);
+  padding: 3px 0;
+}

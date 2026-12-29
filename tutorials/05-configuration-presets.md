@@ -1,32 +1,33 @@
 # Tutorial 05: Configuration Presets
 
 Configuration presets let an operator reuse supported agent settings without
-editing every VPS separately. Open **Config > Sources** in the console.
+editing every VPS separately. Open **Configuration > Presets** in the console.
 
 ## The Model
 
 Each VPS has one effective preset for each supported behavior:
 
-- `host_metrics`
-- `latency_probe`
-- `ospf_update_command`
-- `process_inventory`
-- `user_sessions`
-- `command_execution`
+| In the console | In the CLI and API |
+| --- | --- |
+| Running commands | `command_execution` |
+| Host metrics | `host_metrics` |
+| Ping | `latency_probe` |
+| OSPF cost | `ospf_update_command` |
+| Process list | `process_inventory` |
+| Logged-in users | `user_sessions` |
 
-A **System** preset ships with vpsman and is immutable. The **System default**
-is the preset automatically inherited for that behavior when the VPS has no
-explicit override. Nothing has to be assigned to receive it.
+A **built-in** (`system`) preset ships with vpsman and is immutable. One of them
+is the **default** of its behavior, which every VPS uses while nothing else is
+set for it. Nothing has to be assigned to receive it.
 
-A **Custom** preset is operator-created. Assigning it stores an explicit
-per-VPS override. **Reset to system default** deletes that override, so future
-system-default changes are inherited normally.
+A preset of your **own** (`custom`) is operator-created. Assigning it stores an
+explicit per-VPS override. Going back to the default deletes that override, so
+future changes of the default are inherited normally.
 
-A non-default System preset is an immutable shipped alternative and may also
-be selected as an explicit override. Clone it only when its definition must
-change.
+A built-in preset that is not the default is a shipped alternative and may also
+be set for a VPS. Duplicate it only when its definition must change.
 
-The System default for `ospf_update_command` is intentionally unconfigured.
+The default for `ospf_update_command` is intentionally unconfigured.
 This prevents vpsman from guessing a routing stack or executable. Assign a
 configured preset to a VPS before using that preset for OSPF cost control.
 
@@ -35,45 +36,36 @@ definition shows the exact paths or bounded command involved. A bare
 implementation detail such as “procfs” is not an assignment state.
 
 Runtime-tunnel definitions and optional per-plan OSPF command overrides are not
-Configuration presets. They belong to **Network > Tunnel plans > Adapter
-definitions**. The reusable VPS-level OSPF updater is an
+Configuration presets. They belong to **Network > Adapters** and to the tunnel.
+The reusable VPS-level OSPF updater is an
 `ospf_update_command` Configuration preset. See
 [Tutorial 06](06-tunnels-routing-adapters.md).
 
 ## Assign In The Console
 
-Open **Config > Sources**. In **Effective configuration**, choose **Change
-configuration** or select one row and choose **Actions > Change**. Then:
+For one VPS, open **Configuration > Servers**, choose the VPS and press
+**Change** beside a preset. For many, open **Configuration > Change settings >
+Preset**. Then:
 
-1. Choose a behavior and preset. **Inherit system default** removes an explicit
-   override; it does not create an assignment to the default preset.
-2. Under **Targets**, use **Add an individual VPS** when you know the exact
-   machine.
-3. Optionally enter a selector for a broader scope. Its matches are added to
-   the direct choices and duplicates are removed.
-4. Check the immediate local count, removable direct-VPS chips, selector match
-   count, and previewed VPS list.
-5. Choose **Review change**. The server resolves the request again and
-   freezes the exact target IDs shown in the confirmation.
-6. Confirm only after checking each before/after preset. Follow runtime sync
-   separately; saving an assignment is not proof that an agent applied it.
+1. Choose what the preset is for and the preset itself. The default is a choice
+   like the others; it removes the override instead of storing one.
+2. Choose servers by tag, by name or with an expression. The number of matching
+   servers is shown at once.
+3. Choose **Review change**. The control plane resolves the request again and
+   freezes the exact servers shown in the review.
+4. Confirm only after checking which servers change from which preset to which.
+   The page then shows for every VPS whether it runs the new settings; saving is
+   not proof that an agent applied them.
 
-The selector is not stored as a live rule, and there is no separate bulk mode.
-For one VPS, add that VPS directly. For many, use the same form with more direct
-choices, a selector, or both. **Reset to system default** uses the same reviewed
-target workflow and removes explicit overrides.
+The choice of servers is not stored as a live rule.
 
 ## See What A VPS Uses
 
-The **Effective configuration** table shows the preset name, whether its origin
-is **Inherited system default** or **Explicit override**, runtime
-synchronization state, and readiness evidence. It has one row for each
-VPS/behavior combination. **Configuration presets** shows each preset's
-effective and explicit-use counts; open its details to see the **Effective on**
-and **Explicitly selected on** VPS lists. For a single selected VPS, **Inspect
-current effective config** renders the configuration currently stored by the
-server; a newly chosen preset remains only a candidate until it is reviewed and
-applied.
+**Configuration > Servers** shows for every VPS whether it runs what is saved,
+problems first, and which presets are not the default. Open one VPS there, or
+**Configuration** on its own page, for the preset of each behavior and for
+**Compare with the server**, which asks the VPS what it really runs. A preset
+under **Configuration > Presets** lists the servers that use it.
 
 ```sh
 cargo run -p vpsctl -- config-sources --client-id edge-01
@@ -160,7 +152,7 @@ cargo run -p vpsctl -- config-source-reset \
 The effective source should then report `system_default`, not a fabricated
 assignment to a system preset row.
 
-For OSPF, resetting to the System default intentionally returns that VPS to
+For OSPF, resetting to the default intentionally returns that VPS to
 `unconfigured`. A tunnel plan can still provide an explicit endpoint override;
 otherwise OSPF status or apply dispatch is rejected rather than silently
 choosing a command.
@@ -168,8 +160,8 @@ choosing a command.
 ## Advanced Preset Customization
 
 Most daily work only selects an existing preset. When no shipped choice fits,
-the console provides a labeled preset editor. The headless equivalent accepts
-the complete definition as JSON:
+**Configuration > Presets > New preset** has a form for every behavior. The
+headless equivalent accepts the complete definition as JSON:
 
 ```sh
 cargo run -p vpsctl -- config-preset-create \
@@ -196,11 +188,10 @@ its bounded stdout becomes the job message, and the agent runs status again to
 verify the requested cost.
 
 Assign that preset with the same preview-and-confirm flow shown above. One
-reviewed assignment may target many VPSs; no separate bulk screen or live
-selector rule is created.
+reviewed assignment may target many VPSs; no live selector rule is created.
 
-System presets cannot be edited or deleted. Clone one when customization is
-needed:
+Built-in presets cannot be edited or deleted. Clone one when customization is
+needed (**Duplicate** in the console):
 
 ```sh
 cargo run -p vpsctl -- config-preset-clone \
@@ -240,9 +231,9 @@ cargo run -p vpsctl -- config-preset-delete \
 
 ## Operator Rules
 
-- Prefer system inheritance until a real host difference requires an override.
-- Use a shared custom preset for genuinely identical settings; do not create a
-  one-name wrapper around a system default.
+- Prefer the default until a real host difference requires an override.
+- Use a shared preset for genuinely identical settings; do not create a
+  one-name wrapper around a default.
 - Review affected VPSs before updating a reused preset.
 - Reset overrides that are no longer necessary.
 - Treat runtime sync and readiness evidence as the truth about apply state; do

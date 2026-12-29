@@ -1,0 +1,180 @@
+import { ArrowDown, ArrowUp, ChevronDown, Columns3, X } from "lucide-react";
+import type { ReactNode } from "react";
+import {
+  Button,
+  IconButton,
+  Menu,
+  Popover,
+  type MenuItem,
+} from "../../ui/controls";
+import type { ConsoleDataGridAction } from "./types";
+
+/** Bulk actions shown as buttons before the rest move into a menu. */
+const INLINE_ACTIONS = 4;
+
+export function GridToolbar({
+  children,
+  columnMenu,
+  count,
+  search,
+  selection,
+}: {
+  /** Filters of this table; they give way to the actions while selecting. */
+  children?: ReactNode;
+  columnMenu?: ReactNode;
+  count: ReactNode;
+  search?: ReactNode;
+  selection?: ReactNode;
+}) {
+  return (
+    <div
+      className="toolbar gridToolbar"
+      data-selecting={selection ? "true" : undefined}
+    >
+      {search && <span data-grow="">{search}</span>}
+      {selection || children}
+      <span className="toolbarSpacer" />
+      {!selection && (
+        <span className="gridCount" role="status">
+          {count}
+        </span>
+      )}
+      {!selection && columnMenu}
+    </div>
+  );
+}
+
+/** What can be done with the selected rows, in reach while they are visible. */
+export function SelectionActions<T>({
+  actions,
+  matching,
+  menuItems,
+  onClear,
+  onInvoke,
+  onSelectAll,
+  rows,
+}: {
+  actions: ConsoleDataGridAction<T>[];
+  /** Rows that match the filter, or null when that number is not known. */
+  matching: number | null;
+  menuItems: (actions: ConsoleDataGridAction<T>[], rows: T[]) => MenuItem[];
+  onClear: () => void;
+  onInvoke: (action: ConsoleDataGridAction<T>, rows: T[]) => void;
+  onSelectAll: () => void;
+  rows: T[];
+}) {
+  const inline =
+    actions.length > INLINE_ACTIONS + 1 ? INLINE_ACTIONS : actions.length;
+  return (
+    <div aria-label="Selection" className="gridSelection" role="toolbar">
+      <span className="gridSelectionCount">
+        <IconButton icon={X} label="Clear the selection" onClick={onClear} size="sm" />
+        <strong aria-live="polite">{rows.length} selected</strong>
+        {matching !== null && rows.length < matching && (
+          <Button onClick={onSelectAll} variant="link">
+            Select all {matching}
+          </Button>
+        )}
+      </span>
+      {actions.slice(0, inline).map((action) => {
+        const disabled = action.disabled?.(rows) ?? false;
+        const description = action.description?.(rows);
+        return (
+          <Button
+            disabled={disabled}
+            disabledReason={disabled ? description : null}
+            key={action.label}
+            onClick={() => onInvoke(action, rows)}
+            tooltip={description}
+            variant={action.tone === "danger" ? "quiet-danger" : "default"}
+          >
+            {action.label}
+          </Button>
+        );
+      })}
+      {actions.length > inline && (
+        <Menu
+          items={menuItems(actions.slice(inline), rows)}
+          label="More actions"
+          trigger={<Button iconRight={ChevronDown}>More</Button>}
+        />
+      )}
+    </div>
+  );
+}
+
+export type ColumnChoice = {
+  canHide: boolean;
+  id: string;
+  label: string;
+  visible: boolean;
+};
+
+export function ColumnMenu({
+  choices,
+  customized,
+  onMove,
+  onReset,
+  onToggle,
+  title,
+}: {
+  choices: ColumnChoice[];
+  customized: boolean;
+  onMove: (id: string, step: -1 | 1) => void;
+  onReset: () => void;
+  onToggle: (id: string, visible: boolean) => void;
+  title: string;
+}) {
+  return (
+    <Popover
+      align="end"
+      label={`${title}: columns`}
+      trigger={
+        <IconButton icon={Columns3} label="Columns" variant="default" />
+      }
+    >
+      <div className="columnChooser">
+        <strong>Columns</strong>
+        <ul>
+          {choices.map((choice, index) => (
+            <li key={choice.id}>
+              <label className="check">
+                <input
+                  checked={choice.visible}
+                  disabled={!choice.canHide}
+                  onChange={(event) =>
+                    onToggle(choice.id, event.target.checked)
+                  }
+                  type="checkbox"
+                />
+                <span>{choice.label}</span>
+              </label>
+              <IconButton
+                disabled={index === 0}
+                icon={ArrowUp}
+                label={`Move ${choice.label} earlier`}
+                onClick={() => onMove(choice.id, -1)}
+                size="sm"
+              />
+              <IconButton
+                disabled={index === choices.length - 1}
+                icon={ArrowDown}
+                label={`Move ${choice.label} later`}
+                onClick={() => onMove(choice.id, 1)}
+                size="sm"
+              />
+            </li>
+          ))}
+        </ul>
+        <Button
+          disabled={!customized}
+          onClick={onReset}
+          size="sm"
+          variant="quiet"
+        >
+          Reset to default
+        </Button>
+      </div>
+    </Popover>
+  );
+}

@@ -1,125 +1,80 @@
 import { expect, test, type Page } from "@playwright/test";
 import { installConsoleApiMock } from "./support/consoleLayoutFixtures";
 import {
-  activate,
+  fillUnlockDialog,
   openConsoleSubpage,
-  unlockPrivilegeFromTop,
+  waitForConsoleShell,
+  waitForPageReady,
 } from "./support/consoleNavigation";
+import { pageProblems } from "./support/pageChecks";
+import { goTo, holdRequests, openAt } from "./support/runHelpers";
 
-test("reviews and applies native OS package candidates without hiding distro limits", async ({
+const PLAN_HASH = "a".repeat(64);
+
+test("installs the reviewed updates of one server and goes on to the next", async ({
   page,
-}, testInfo) => {
-  await installConsoleApiMock(page);
+}) => {
+  await installConsoleApiMock(page, { storedAuthSession: true });
   await page.goto("/");
   await openConsoleSubpage(page, "Automation", "OS updates");
-
-  const panel = page.locator(".osUpdatesPanel");
-  await expect(panel.getByText("OS update posture")).toBeVisible();
-  const summary = panel.getByLabel("OS update fleet summary");
-  await expect(summary.getByText("2 / 3", { exact: true })).toBeVisible();
-  await expect(summary.getByText("3", { exact: true })).toBeVisible();
-
-  const grid = panel.getByLabel("Fleet package posture data grid");
-  await expect(grid.getByText("edge-sfo-01", { exact: true }).first()).toBeVisible();
-  await expect(grid.getByText("core-fra-02", { exact: true }).first()).toBeVisible();
-  await expect(grid.getByText("Unchecked", { exact: true })).toBeVisible();
-  await expect(grid.locator(".status.warn", { hasText: "Updates" }).first()).toBeVisible();
-  await settleScreenshot(page);
-  await page.screenshot({
-    path: testInfo.outputPath("os-update-posture.png"),
-  });
-
-  await invokeOsUpdateAction(
-    page,
-    grid,
-    "agent-sfo-01",
-    "Review plan",
-    testInfo.project.name,
-  );
-  await expect(page).toHaveURL(/os_update_client=agent-sfo-01/);
-  const detail = page.locator(".consoleDetailPanel", {
-    hasText: "edge-sfo-01 package plan",
-  });
-  await expect(detail).toBeVisible();
-  await expect(detail).toBeFocused();
-  await expect
-    .poll(() =>
-      detail.evaluate((element) => {
-        const topbar = document.querySelector<HTMLElement>(".topbar");
-        if (!topbar) return Number.POSITIVE_INFINITY;
-        const topbarPosition = getComputedStyle(topbar).position;
-        const visibleTopbarBottom =
-          topbarPosition === "sticky" || topbarPosition === "fixed"
-            ? Math.max(0, topbar.getBoundingClientRect().bottom)
-            : 0;
-        return Math.abs(
-          element.getBoundingClientRect().top -
-            visibleTopbarBottom -
-            16,
-        );
-      }),
-    )
-    .toBeLessThanOrEqual(2);
-  await expect(detail.getByText("Reviewed package candidates")).toBeVisible();
-  await expect(detail.getByText("openssl", { exact: true }).first()).toBeVisible();
-  await expect(detail.getByText("systemd", { exact: true }).first()).toBeVisible();
   await expect(
-    detail.getByRole("button", { name: "Apply all updates" }),
-  ).toBeDisabled();
-
-  await unlockPrivilegeFromTop(page);
-  const beforeMetadataRefresh = await packageRequestCount(
-    page,
-    "package_update_plan",
-  );
-  await detail
-    .getByRole("button", { name: "Refresh metadata", exact: true })
-    .evaluate((button) => {
-      (button as HTMLButtonElement).click();
-      (button as HTMLButtonElement).click();
-    });
-  await expect.poll(() =>
-    packageRequestCount(page, "package_update_plan"),
-  ).toBe(beforeMetadataRefresh + 1);
-  await expect(
-    page.getByText(/reported 2 available updates after refreshing repository metadata/),
+    page.getByText("2 of 3 servers have updates, 1 not checked"),
   ).toBeVisible();
-  expect(await lastPackageRequest(page, "package_update_plan")).toMatchObject({
+
+  const list = page.getByRole("group", { name: "OS updates data grid" });
+  await expect(list).toContainText("edge-sfo-01");
+  await expect(list).toContainText("Not checked");
+  await list.getByRole("link", { name: /edge-sfo-01/ }).click();
+  await expect(page).toHaveURL(/#\/automation\/os-updates\/agent-sfo-01$/);
+  const sheet = page.getByRole("dialog", { name: /edge-sfo-01/ });
+  await expect(sheet).toContainText("Ubuntu 22.04");
+  await expect(sheet).toContainText("with new package lists");
+  await expect(sheet).toContainText("openssl");
+  await expect(sheet).toContainText("systemd");
+  expect(await pageProblems(page)).toEqual([]);
+
+  // Fetching new lists changes files on the server, so it is signed.
+  await sheet.getByRole("button", { name: "Check again" }).dblclick();
+  await fillUnlockDialog(page);
+  await expect
+    .poll(() => sentJobs(page, "package_update_plan"))
+    .toHaveLength(1);
+  expect((await sentJobs(page, "package_update_plan"))[0]).toMatchObject({
     confirmed: false,
+    destructive: false,
+    max_timeout_secs: 900,
     operation: {
       expected_provider: "apt",
       refresh_metadata: true,
       type: "package_update_plan",
     },
     privileged: true,
+    privilege_assertion: expect.anything(),
     selector_expression: "id:agent-sfo-01",
     target_client_ids: ["agent-sfo-01"],
   });
 
-  await activate(
-    detail.getByRole("button", { name: "Apply all updates", exact: true }),
-  );
-  const prompt = page.locator(".confirmationPrompt", {
-    hasText: "Confirm OS package update",
+  await sheet.getByRole("button", { name: "Install 2 updates" }).click();
+  const review = page.getByRole("dialog", {
+    name: /Install 2 updates on edge-sfo-01/,
   });
-  await expect(prompt).toBeVisible();
-  await expect(prompt).toContainText("edge-sfo-01");
-  await expect(prompt).toContainText("Ubuntu 22.04");
-  await expect(prompt).toContainText("2");
-  await expect(prompt).toContainText("Automatic reboot");
-  await expect(prompt).toContainText("Never");
-  await activate(
-    prompt.getByRole("button", { name: "Apply all updates", exact: true }),
-  );
-  await expect(prompt).toBeHidden();
-  await expect(detail.getByText(/2 packages applied; 0 remaining/)).toBeVisible();
-  await expect(detail.getByText("No updates in this plan")).toBeVisible();
-  expect(await lastPackageRequest(page, "package_update_apply")).toMatchObject({
-    command: "package_update_apply",
+  await expect(review).toContainText("openssl, systemd");
+  await expect(review).toContainText("installs nothing if they differ");
+  await expect(review).toContainText("not restarted");
+  expect(await sentJobs(page, "package_update_apply")).toHaveLength(0);
+  await review.getByRole("button", { name: "Install 2 updates" }).dblclick();
+  await expect(review).toBeHidden();
+  await expect(sheet).toContainText("2 updates installed");
+  await expect(sheet).toContainText("Restart needed");
+  await expect(sheet).toContainText("Up to date");
+  const installs = await sentJobs(page, "package_update_apply");
+  expect(installs).toHaveLength(1);
+  expect(installs[0]).toMatchObject({
     confirmed: true,
     destructive: true,
+    max_timeout_secs: 3600,
     operation: {
-      plan_hash: "a".repeat(64),
+      plan_hash: PLAN_HASH,
       provider: "apt",
       type: "package_update_apply",
     },
@@ -127,181 +82,157 @@ test("reviews and applies native OS package candidates without hiding distro lim
     selector_expression: "id:agent-sfo-01",
     target_client_ids: ["agent-sfo-01"],
   });
+  // The list is read once more afterwards, without new package lists.
+  expect((await sentJobs(page, "package_update_plan")).at(-1)).toMatchObject({
+    operation: { expected_provider: "apt", refresh_metadata: false },
+    privileged: false,
+  });
 
-  await activate(detail.getByRole("button", { name: "Close detail panel" }));
-  await expect(page).not.toHaveURL(/os_update_client=/);
-  await invokeOsUpdateAction(
-    page,
-    grid,
-    "agent-fra-02",
-    "Review plan",
-    testInfo.project.name,
-  );
-  const archDetail = page.locator(".consoleDetailPanel", {
-    hasText: "core-fra-02 package plan",
-  });
-  const archRefresh = archDetail.getByRole("button", {
-    name: "Refresh metadata",
-    exact: true,
-  });
-  await expect(archRefresh).toBeDisabled();
-  await expect(archRefresh).toHaveAttribute("title", /full system upgrade/);
-  await expect(archDetail).toContainText(
-    "Pacman metadata refresh is unsupported as a separate action",
-  );
-
-  await page.reload();
-  await expect(page).toHaveURL(/os_update_client=agent-fra-02/);
-  const reloadedDetail = page.locator(".consoleDetailPanel", {
-    hasText: "core-fra-02 package plan",
-  });
-  await expect(reloadedDetail).toBeVisible();
-  await expect(reloadedDetail).toBeFocused();
-  await expect
-    .poll(() =>
-      reloadedDetail.evaluate((element) => {
-        const topbar = document.querySelector<HTMLElement>(".topbar");
-        if (!topbar) return Number.POSITIVE_INFINITY;
-        const topbarPosition = getComputedStyle(topbar).position;
-        const visibleTopbarBottom =
-          topbarPosition === "sticky" || topbarPosition === "fixed"
-            ? Math.max(0, topbar.getBoundingClientRect().bottom)
-            : 0;
-        return Math.abs(
-          element.getBoundingClientRect().top -
-            visibleTopbarBottom -
-            16,
-        );
-      }),
-    )
-    .toBeLessThanOrEqual(2);
-  expect(
-    await page.evaluate(
-      () =>
-        document.documentElement.scrollWidth -
-        document.documentElement.clientWidth,
-    ),
-  ).toBeLessThanOrEqual(1);
-  await settleScreenshot(page);
-  await page.screenshot({
-    path: testInfo.outputPath("os-updates.png"),
-  });
-});
-
-test("keeps a stale apply rejection beside the reviewed VPS plan", async ({
-  page,
-}, testInfo) => {
-  await installConsoleApiMock(page);
-  await page.goto("/");
-  await openConsoleSubpage(page, "Automation", "OS updates");
-  await unlockPrivilegeFromTop(page);
-
-  const panel = page.locator(".osUpdatesPanel");
-  const grid = panel.getByLabel("Fleet package posture data grid");
-  await invokeOsUpdateAction(
-    page,
-    grid,
-    "agent-sfo-01",
-    "Review plan",
-    testInfo.project.name,
-  );
-  const detail = page.locator(".consoleDetailPanel", {
-    hasText: "edge-sfo-01 package plan",
-  });
-  await activate(
-    detail.getByRole("button", { name: "Apply all updates", exact: true }),
-  );
-  await page.evaluate(() => {
-    const originalFetch = window.fetch.bind(window);
-    window.fetch = async (input, init) => {
-      const request = input instanceof Request ? input : null;
-      const url = request?.url ?? String(input);
-      const method = (init?.method ?? request?.method ?? "GET").toUpperCase();
-      if (
-        method === "POST" &&
-        new URL(url, window.location.href).pathname === "/api/v1/jobs"
-      ) {
-        return new Response(
-          JSON.stringify({
-            error: "package_update_plan_stale",
-            message: "The reviewed package candidate set changed after confirmation.",
-            recovery:
-              "Check package posture again and review the new plan before applying.",
-          }),
-          {
-            headers: { "content-type": "application/json" },
-            status: 409,
-          },
-        );
-      }
-      return originalFetch(input, init);
-    };
-  });
-  await activate(
-    page
-      .getByLabel("Confirm OS package update")
-      .getByRole("button", { name: "Apply all updates", exact: true }),
-  );
-
-  await expect(page.getByLabel("Confirm OS package update")).toBeHidden();
-  await expect(detail.getByText(/Package Update Plan Stale/)).toContainText(
-    "review the new plan before applying",
+  await sheet.getByRole("button", { name: "Next server" }).click();
+  await expect(page).toHaveURL(/#\/automation\/os-updates\/agent-fra-02$/);
+  const arch = page.getByRole("dialog", { name: /core-fra-02/ });
+  await expect(arch).toContainText("Arch Linux");
+  await expect(arch).toContainText(
+    "Checks here use the package lists the server already has",
   );
   await expect(
-    panel.locator(":scope > .sectionHeader"),
-  ).not.toContainText("Package Update Plan Stale");
-  await expect(detail.getByText("openssl", { exact: true }).first()).toBeVisible();
+    arch.getByRole("button", { name: "More ways to check" }),
+  ).toHaveCount(0);
+  await arch.getByRole("button", { name: /Why no new package lists/ }).focus();
+  await expect(page.getByRole("tooltip")).toContainText("full system upgrade");
+
+  await page.reload();
+  await waitForConsoleShell(page);
+  await waitForPageReady(page);
+  await expect(arch).toContainText("linux", { timeout: 15_000 });
+  await page.keyboard.press("Escape");
+  await expect(arch).toBeHidden();
+  await expect(page).toHaveURL(/#\/automation\/os-updates$/);
 });
 
-async function settleScreenshot(page: Page) {
-  await page.evaluate(() => document.fonts.ready);
-  await page.mouse.move(1, 1);
-  await page.waitForTimeout(300);
-}
-
-async function invokeOsUpdateAction(
-  page: Page,
-  grid: ReturnType<Page["locator"]>,
-  clientId: string,
-  action: string,
-  _projectName: string,
-) {
-  const selectedRows = grid.locator(
-    'input[aria-label^="Select Fleet package posture row "]:checked',
+test("a refused installation is explained in the review and changes nothing", async ({
+  page,
+}) => {
+  await installConsoleApiMock(page, { storedAuthSession: true });
+  await page.goto("/#/automation/os-updates/agent-sfo-01");
+  const sheet = page.getByRole("dialog", { name: /edge-sfo-01/ });
+  await sheet.getByRole("button", { name: "Install 2 updates" }).click();
+  await refuseJobs(page, {
+    error: "package_update_plan_stale",
+    message: "The reviewed package candidate set changed after confirmation.",
+    recovery: "Check for updates again and review the new list.",
+  });
+  const review = page.getByRole("dialog", { name: /Install 2 updates on/ });
+  await review.getByRole("button", { name: "Install 2 updates" }).click();
+  await fillUnlockDialog(page);
+  await expect(review.getByRole("alert")).toContainText(
+    "review the new list",
   );
-  while ((await selectedRows.count()) > 0) {
-    await selectedRows.first().uncheck();
-  }
-  await grid
-    .getByLabel(`Select Fleet package posture row ${clientId}`)
-    .check();
-  await grid
-    .locator(".gridToolbarActions")
-    .getByRole("button", { name: "Actions", exact: true })
+  await review.getByRole("button", { name: "Cancel" }).click();
+  await expect(sheet).toContainText("openssl");
+  await expect(
+    sheet.getByRole("button", { name: "Install 2 updates" }),
+  ).toBeEnabled();
+});
+
+test("one click checks all servers, with new package lists where that works", async ({
+  page,
+}) => {
+  await installConsoleApiMock(page, { storedAuthSession: true });
+  await page.goto("/#/automation/os-updates");
+  await page
+    .getByRole("button", { exact: true, name: "Check for updates" })
+    .dblclick();
+  await fillUnlockDialog(page);
+  await expect
+    .poll(() => sentJobs(page, "package_update_plan"))
+    .toHaveLength(2);
+  const [fetching, asking] = await sentJobs(page, "package_update_plan");
+  expect(fetching).toMatchObject({
+    operation: { refresh_metadata: true },
+    privileged: true,
+    target_client_ids: ["agent-sfo-01"],
+  });
+  expect(asking).toMatchObject({
+    max_timeout_secs: 180,
+    operation: { expected_provider: null, refresh_metadata: false },
+    privileged: false,
+    target_client_ids: ["agent-fra-02", "agent-nyc-03"],
+  });
+  expect(asking.privilege_assertion).toBeUndefined();
+});
+
+test("a click before the lists have arrived counts once they are there", async ({
+  page,
+}) => {
+  await openAt(page, "#/automation/schedules");
+  const release = await holdRequests(page, {
+    method: "GET",
+    path: /\/os-updates$/,
+  });
+  await goTo(page, "#/automation/os-updates");
+  const check = page.getByRole("button", {
+    exact: true,
+    name: "Check for updates",
+  });
+  await check.click();
+  await expect(check).toHaveAttribute("aria-busy", "true");
+  expect(await sentJobs(page, "package_update_plan")).toHaveLength(0);
+  await release();
+  await fillUnlockDialog(page);
+  await expect
+    .poll(() => sentJobs(page, "package_update_plan"))
+    .toHaveLength(2);
+});
+
+test("selected servers can be checked without unlocking", async ({ page }) => {
+  await installConsoleApiMock(page, { storedAuthSession: true });
+  await page.goto("/#/automation/os-updates");
+  await page.getByLabel("Select OS updates row agent-sfo-01").check();
+  await page
+    .getByRole("toolbar", { name: "Selection" })
+    .getByRole("button", { name: "Check without new package lists" })
     .click();
-  await activate(page.getByRole("menuitem", { name: action, exact: true }));
+  await expect
+    .poll(() => sentJobs(page, "package_update_plan"))
+    .toHaveLength(1);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect((await sentJobs(page, "package_update_plan"))[0]).toMatchObject({
+    operation: { expected_provider: "apt", refresh_metadata: false },
+    privileged: false,
+    target_client_ids: ["agent-sfo-01"],
+  });
+});
+
+async function sentJobs(
+  page: Page,
+  command: string,
+): Promise<Array<Record<string, unknown>>> {
+  return page.evaluate(
+    (wanted) =>
+      (
+        window as unknown as {
+          __vpsmanTestRequests: { jobs: Array<Record<string, unknown>> };
+        }
+      ).__vpsmanTestRequests.jobs.filter((job) => job.command === wanted),
+    command,
+  );
 }
 
-async function lastPackageRequest(page: Page, command: string) {
-  return page.evaluate((commandType) => {
-    const requests = (
-      window as unknown as {
-        __vpsmanTestRequests: { jobs: Array<Record<string, unknown>> };
-      }
-    ).__vpsmanTestRequests.jobs;
-    return requests
-      .filter((request) => request.command === commandType)
-      .at(-1);
-  }, command);
-}
-
-async function packageRequestCount(page: Page, command: string) {
-  return page.evaluate((commandType) => {
-    const requests = (
-      window as unknown as {
-        __vpsmanTestRequests: { jobs: Array<Record<string, unknown>> };
-      }
-    ).__vpsmanTestRequests.jobs;
-    return requests.filter((request) => request.command === commandType).length;
-  }, command);
+async function refuseJobs(page: Page, body: Record<string, string>) {
+  await page.evaluate((answer) => {
+    const send = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      const method =
+        init?.method ?? (input instanceof Request ? input.method : "GET");
+      return method === "POST" &&
+        new URL(url, window.location.href).pathname === "/api/v1/jobs"
+        ? new Response(JSON.stringify(answer), {
+            headers: { "content-type": "application/json" },
+            status: 409,
+          })
+        : send(input, init);
+    };
+  }, body);
 }

@@ -1,17 +1,20 @@
 import { expect, test } from "@playwright/test";
 import { reconcileColumnOrder } from "../src/components/ConsoleDataGrid";
 
-test("pins structural grid columns ahead of persisted data order", () => {
-  const defaults = ["__select", "__expand", "name", "state", "provider"];
+test("a saved column order survives new, removed and repeated columns", () => {
+  const defaults = ["name", "state", "provider", "traffic"];
 
+  expect(reconcileColumnOrder([], defaults)).toEqual(defaults);
   expect(reconcileColumnOrder(["state", "name"], defaults)).toEqual([
-    "__select",
-    "__expand",
     "state",
     "name",
     "provider",
+    "traffic",
   ]);
   expect(
-    reconcileColumnOrder(["__expand", "state", "__select", "name"], defaults),
-  ).toEqual(["__select", "__expand", "state", "name", "provider"]);
+    reconcileColumnOrder(
+      ["traffic", "gone", "traffic", "name", "state", "provider"],
+      defaults,
+    ),
+  ).toEqual(["traffic", "name", "state", "provider"]);
 });

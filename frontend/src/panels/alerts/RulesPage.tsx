@@ -1,0 +1,347 @@
+import { Plus } from "lucide-react";
+import { useMemo } from "react";
+import {
+  ConsoleDataGrid,
+  type ConsoleDataGridColumn,
+} from "../../components/ConsoleDataGrid";
+import { useConsole } from "../../console/ConsoleContext";
+import { useNavigation } from "../../console/navigation";
+import type { ConsoleRoute } from "../../console/routes";
+import type { FleetAlertPolicyRecord } from "../../types";
+import { Button, Segmented } from "../../ui/controls";
+import { Empty, Notice, Time } from "../../ui/display";
+import { PageActions, PageSummary } from "../../ui/page";
+import { severityCounts } from "./alertList";
+import { Nothing } from "./Nothing";
+import { OpenAlertCounts } from "./OpenAlertCounts";
+import { RuleEditor, type RuleEditorMode } from "./RuleEditor";
+import { listenersOf } from "./ruleImpact";
+import { RuleSheet } from "./RuleSheet";
+import { RowSwitch } from "./RowSwitch";
+import {
+  openAlertsByRule,
+  ruleSearchText,
+  ruleServers,
+  ruleWatches,
+} from "./ruleWords";
+import { configurationGridActions } from "./useConfigurationActions";
+import { useCurrentAlerts } from "./useCurrentAlerts";
+import { useListState } from "./useListState";
+import { useMayReadWebhooks } from "./useMayReadWebhooks";
+import { useRuleActions } from "./useRuleActions";
+
+type RuleView = "all" | "off" | "on";
+const HIDDEN_AT_FIRST = { notes: false, updated: false };
+
+/** What is watched on which servers, and who hears about it. */
+export function RulesPage() {
+  const { dashboard } = useConsole();
+  const { go, href, route } = useNavigation();
+  const alerts = useCurrentAlerts();
+  const mayReadWebhooks = useMayReadWebhooks();
+  const actions = useRuleActions();
+  const [view, setView] = useListState<RuleView>("alerts:rules", "all");
+  const { fleetAlertPolicies: rules, webhookRules } = dashboard;
+  const open = useMemo(() => openAlertsByRule(alerts), [alerts]);
+  const on = rules.filter((rule) => rule.enabled).length;
+  const loaded =
+    rules.length > 0 ||
+    dashboard.fleetAlertsEvidenceAvailable ||
+    dashboard.fleetAlertHistoryEvidenceAvailable;
+  const rows = useMemo(
+    () =>
+      view === "all"
+        ? rules
+        : rules.filter((rule) => rule.enabled === (view === "on")),
+    [rules, view],
+  );
+  const { allowed, busy, setEnabled } = actions;
+  const alertsKnown = dashboard.fleetAlertsEvidenceAvailable;
+
+  const columns = useMemo<ConsoleDataGridColumn<FleetAlertPolicyRecord>[]>(
+    () => [
+      {
+        cell: (rule) => rule.name,
+        header: "Rule",
+        id: "name",
+        searchValue: ruleSearchText,
+        sortValue: (rule) => rule.name,
+        width: "fit",
+      },
+      {
+        cell: (rule) => (
+          <RowSwitch
+            checked={rule.enabled}
+            disabled={!allowed || busy}
+            name={rule.name}
+            onChange={(enabled) => setEnabled(enabled, [rule])}
+          />
+        ),
+        header: "On",
+        id: "enabled",
+        mobileState: true,
+        searchValue: (rule) => (rule.enabled ? "on" : "off"),
+        sortValue: (rule) => (rule.enabled ? 0 : 1),
+        tooltip: () => null,
+        width: "fit",
+      },
+      {
+        cell: (rule) => (
+          <span className={rule.enabled ? undefined : "muted"}>
+            {ruleWatches(rule)}
+          </span>
+        ),
+        header: "Watches",
+        id: "watches",
+        minSize: 200,
+        size: 420,
+        sortValue: ruleWatches,
+        width: "grow",
+      },
+      {
+        cell: (rule) => (
+          <>
+            {ruleServers(rule)}
+            {rule.enabled && rule.incomplete_vps_count > 0 && (
+              <span className="muted">
+                {" "}
+                {rule.incomplete_vps_count} without data
+              </span>
+            )}
+          </>
+        ),
+        header: "Servers",
+        id: "servers",
+        searchValue: (rule) => rule.selector_expression,
+        sortValue: (rule) => rule.matched_vps_count,
+        tooltip: (rule) => rule.selector_expression,
+        width: "fit",
+      },
+      {
+        cell: (rule) =>
+          alertsKnown && (
+            <OpenAlertCounts alerts={open.get(rule.id) ?? []} rule={rule} />
+          ),
+        header: "Open alerts",
+        id: "open",
+        sortValue: (rule) => open.get(rule.id)?.length ?? 0,
+        tooltip: (rule) => severityCounts(open.get(rule.id) ?? []),
+        width: "fit",
+      },
+      ...(mayReadWebhooks
+        ? [
+            {
+              cell: (rule: FleetAlertPolicyRecord) => (
+                <Told rule={rule} webhooks={webhookRules} />
+              ),
+              header: "Tells",
+              hideBelow: 1000,
+              id: "tells",
+              searchValue: (rule: FleetAlertPolicyRecord) =>
+                told(rule, webhookRules).join(" "),
+              width: "fit" as const,
+            },
+          ]
+        : []),
+      {
+        cell: (rule) => rule.notes || <Nothing />,
+        header: "Notes",
+        id: "notes",
+        size: 200,
+        sortValue: (rule) => rule.notes,
+        width: "grow",
+      },
+      {
+        cell: (rule) => <Time value={rule.updated_at} />,
+        header: "Changed",
+        id: "updated",
+        sortValue: (rule) => rule.updated_at,
+        tooltip: () => null,
+        width: "fit",
+      },
+    ],
+    [
+      alertsKnown,
+      allowed,
+      busy,
+      mayReadWebhooks,
+      open,
+      setEnabled,
+      webhookRules,
+    ],
+  );
+
+  // Without the permission the address of the editor shows the rule itself.
+  const editor = allowed ? editorOf(route) : null;
+  // To the rule itself, or to the list when it is new or gone. The editor has
+  // asked about unsaved work by the time it closes.
+  const back = () =>
+    go("Observability", "alerts", {
+      force: true,
+      item: rules.find(({ id }) => id === route.item)?.id,
+    });
+  // A zero is a claim, so there is none before the rules are here.
+  const counted = (count: number) => (loaded ? count : undefined);
+  return (
+    <>
+      {rules.length > 0 && (
+        <PageSummary>
+          {on} of {rules.length} {rules.length === 1 ? "rule" : "rules"} on
+        </PageSummary>
+      )}
+      <PageActions>
+        {allowed && (
+          <Button
+            icon={Plus}
+            onClick={() => go("Observability", "alerts", { tab: "new" })}
+            variant="primary"
+          >
+            New rule
+          </Button>
+        )}
+      </PageActions>
+      {((!route.item && actions.failure) ||
+        (!loaded && dashboard.apiError)) && (
+        <div className="pageNotice alertNotices">
+          {!route.item && actions.failure}
+          {!loaded && dashboard.apiError && (
+            <Notice
+              action={
+                <Button onClick={() => void dashboard.loadFleet(true)} size="sm">
+                  Try again
+                </Button>
+              }
+              title="Rules could not be loaded"
+              tone="bad"
+            >
+              {dashboard.apiError}
+            </Notice>
+          )}
+        </div>
+      )}
+      <ConsoleDataGrid
+        actions={configurationGridActions(actions)}
+        columns={columns}
+        defaultColumnVisibility={HIDDEN_AT_FIRST}
+        empty={
+          <Empty
+            actions={
+              allowed &&
+              rules.length === 0 && (
+                <Button
+                  onClick={() => go("Observability", "alerts", { tab: "new" })}
+                  variant="primary"
+                >
+                  New rule
+                </Button>
+              )
+            }
+            title={rules.length === 0 ? "No rules yet" : `No rule is ${view}`}
+          >
+            {rules.length === 0 &&
+              "A rule says what to watch, on which servers, and when that is a problem."}
+          </Empty>
+        }
+        fill
+        getRowId={(rule) => rule.id}
+        itemLabel="rules"
+        loading={!loaded && !dashboard.apiError}
+        onOpenRow={(rule) => go("Observability", "alerts", { item: rule.id })}
+        pageResetKey={view}
+        rowActions={[
+          {
+            hidden: () => !allowed,
+            label: "Edit",
+            onSelect: ([rule]) =>
+              go("Observability", "alerts", { item: rule.id, tab: "edit" }),
+          },
+          {
+            hidden: () => !allowed,
+            label: "Duplicate",
+            onSelect: ([rule]) =>
+              go("Observability", "alerts", { item: rule.id, tab: "copy" }),
+          },
+          {
+            label: "Show its alerts",
+            onSelect: ([rule]) =>
+              go("Fleet", "alerts", { tab: `rule-${rule.id}` }),
+          },
+          ...configurationGridActions(actions),
+        ]}
+        rowHref={(rule) => href("Observability", "alerts", { item: rule.id })}
+        rows={rows}
+        storageKey="vpsman.grid.alerts.rules"
+        title="Alert rules"
+        toolbarActions={
+          <Segmented
+            label="Show"
+            onChange={setView}
+            options={[
+              { count: counted(rules.length), label: "All", value: "all" },
+              { count: counted(on), label: "On", value: "on" },
+              { count: counted(rules.length - on), label: "Off", value: "off" },
+            ]}
+            value={view}
+          />
+        }
+      />
+      <RuleSheet
+        actions={actions}
+        id={editor ? null : route.item}
+        onClose={() => go("Observability", "alerts")}
+      />
+      {editor && (
+        <RuleEditor
+          key={`${route.item}:${route.tab}`}
+          mode={editor}
+          onClose={back}
+          onSaved={(rule) =>
+            go("Observability", "alerts", { force: true, item: rule.id })
+          }
+          ruleId={route.item}
+        />
+      )}
+    </>
+  );
+}
+
+/** The form an address asks for. */
+function editorOf({ item, tab }: ConsoleRoute): RuleEditorMode | null {
+  if (!item) return tab === "new" ? "new" : null;
+  return tab === "copy" ||
+    tab === "edit" ||
+    tab === "turn-off" ||
+    tab === "turn-on"
+    ? tab
+    : null;
+}
+
+function told(
+  rule: FleetAlertPolicyRecord,
+  webhooks: Parameters<typeof listenersOf>[2],
+): string[] {
+  return listenersOf(
+    rule,
+    rule.rules.filter((check) => check.enabled),
+    webhooks.filter((webhook) => webhook.enabled),
+  ).map(({ webhook }) => webhook.name);
+}
+
+function Told({
+  rule,
+  webhooks,
+}: {
+  rule: FleetAlertPolicyRecord;
+  webhooks: Parameters<typeof listenersOf>[2];
+}) {
+  const names = told(rule, webhooks);
+  if (names.length === 0) return <span className="muted">Nobody</span>;
+  return (
+    <>
+      {names[0]}
+      {names.length > 1 && (
+        <span className="muted"> and {names.length - 1} more</span>
+      )}
+    </>
+  );
+}

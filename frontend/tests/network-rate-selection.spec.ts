@@ -1,15 +1,11 @@
 import { expect, test } from "@playwright/test";
 import {
   networkInterfaceIsEligible,
-  networkRateSelectionLabel,
   resolveNetworkInterfaceEligibility,
   resolveNetworkRateInterfaces,
   selectedNetworkRates,
 } from "../src/networkRateSelection";
-import {
-  tryNormalizeVpsRuleValue,
-  VPS_RULE_FIELD_DEFINITIONS,
-} from "../src/vpsRules";
+import { tryNormalizeVpsRuleValue } from "../src/vpsRules";
 import type {
   TelemetryNetworkRateRecord,
   VpsRuleValueRecord,
@@ -52,9 +48,6 @@ test("live-rate selection follows an explicit traffic-selector reference", () =>
   expect(selected[0].tx_bps_avg).toBe(16_000);
   expect(selected[1].rx_bps_avg).toBe(32_000);
   expect(rates).toEqual(before);
-  expect(networkRateSelectionLabel(rules)).toContain(
-    "referenced from traffic.selectors",
-  );
 });
 
 test("a missing live-rate rule inherits traffic selectors after eligibility", () => {
@@ -70,12 +63,8 @@ test("a missing live-rate rule inherits traffic selectors after eligibility", ()
     valid: true,
   });
   expect(selectedNetworkRates(rates, rules)).toEqual([rates[0]]);
-  expect(networkRateSelectionLabel(rules)).toContain(
-    "referenced from traffic.selectors",
-  );
 
   expect(selectedNetworkRates(rates, [])).toEqual([]);
-  expect(networkRateSelectionLabel([])).toBe("No live-rate interfaces selected");
 });
 
 test("an explicit empty live-rate selector selects none", () => {
@@ -93,7 +82,6 @@ test("an explicit empty live-rate selector selects none", () => {
     valid: true,
   });
   expect(selectedNetworkRates(rates, rules)).toEqual([]);
-  expect(networkRateSelectionLabel(rules)).toBe("No live-rate interfaces selected");
 });
 
 test("live-rate rule input preserves unset, explicit none, all, and reference", () => {
@@ -106,11 +94,6 @@ test("live-rate rule input preserves unset, explicit none, all, and reference", 
       "[traffic.selectors]",
     ),
   ).toBe("[traffic.selectors]");
-  const definition = VPS_RULE_FIELD_DEFINITIONS.find(
-    (candidate) => candidate.key === "network.rate.interfaces",
-  );
-  expect(definition?.help).toContain("Blank or unset follows traffic.selectors");
-  expect(definition?.help).toContain("[] explicitly selects none");
 });
 
 test("live-rate reference object, rather than display syntax, controls inheritance", () => {
@@ -139,16 +122,10 @@ test("live-rate reference object, rather than display syntax, controls inheritan
     reference: { rule: "billing.price" },
   };
   expect(selectedNetworkRates(rates, rules)).toEqual([]);
-  expect(networkRateSelectionLabel(rules)).toBe(
-    "Live-rate interface rule unavailable",
-  );
 
   rules[0] = rule("network.rate.interfaces", { mode: "all" }, "*");
   rules[0].state = "invalid";
   expect(selectedNetworkRates(rates, rules)).toEqual([]);
-  expect(networkRateSelectionLabel(rules)).toBe(
-    "Live-rate interface rule unavailable",
-  );
 });
 
 test("live-rate selection filters interfaces but keeps RX and TX", () => {
@@ -156,7 +133,6 @@ test("live-rate selection filters interfaces but keeps RX and TX", () => {
     rule("network.rate.interfaces", { mode: "all" }, "*"),
   ];
   expect(selectedNetworkRates(rates, all)).toEqual(rates.slice(0, 2));
-  expect(networkRateSelectionLabel(all)).toBe("All eligible interfaces");
 
   const exact = [
     rule(
@@ -174,7 +150,6 @@ test("live-rate selection filters interfaces but keeps RX and TX", () => {
   expect(selected[0].tx_bps_avg).toBe(16_000);
   expect(selected[1].rx_bps_avg).toBe(32_000);
   expect(selected[1].tx_bps_avg).toBe(64_000);
-  expect(networkRateSelectionLabel(exact)).toBe("eth0, eth1");
 
   exact[0].value_json = {
     mode: "exact",

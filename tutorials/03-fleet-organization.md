@@ -5,6 +5,15 @@ keeps bulk actions predictable when managing 20+ VPSs.
 
 ## Create Tags
 
+In the console, tick servers under **Servers** and choose **Edit tags…**: typing
+a new tag creates it and adds it to all of them. Every change can be undone from
+its message, and schedules that choose servers by the tag are named first.
+**Servers > Tags** lists all tags with their servers and what uses them. There
+they are deleted, dragged into the order they are shown in everywhere, and
+switched on or off for the server list.
+
+From a shell:
+
 ```sh
 cargo run -p vpsctl -- tag-create --name provider:provider-a
 cargo run -p vpsctl -- tag-create --name region:sfo
@@ -13,7 +22,7 @@ cargo run -p vpsctl -- tag-create --name bgp
 cargo run -p vpsctl -- tag-create --name lab
 ```
 
-Assign agents:
+Add them to servers:
 
 ```sh
 cargo run -p vpsctl -- agent-tag --client-id edge-01 --tag provider:provider-a
@@ -33,10 +42,10 @@ cargo run -p vpsctl -- bulk-resolve --tags id:edge-01
 cargo run -p vpsctl -- bulk-resolve --clients edge-01 --tags lab
 ```
 
-These commands are the headless path. In the console, each operation keeps the
-same target control in its normal workflow, previews matches automatically, and
-uses **Review** to freeze the server-resolved list; there is no separate bulk
-page.
+These commands are the headless path. In the console, tick servers in the list,
+or choose them by tag, by name, or with an expression in the form itself. The
+list of servers is settled when the change is reviewed, and only those are
+changed.
 
 Use `id:<client_id>` or explicit client ids for destructive one-off work, and
 tags for operational groups, provider labels, countries, regions, or optional
@@ -53,92 +62,91 @@ cargo run -p vpsctl -- telemetry-network-rates --latest
 cargo run -p vpsctl -- gateway-sessions
 ```
 
-### Scan the visual VPS grid
+### Find what needs attention
 
-Home shows a bounded fleet preview. Open **Fleet > Monitor** for the complete
-matching fleet; the grid defaults to all VPSs and progressively presents every
-match rather than making a small first page the workflow.
+**Servers** lists every server, problems first. The status says what is wrong,
+such as "Offline for 2 h" or "Last backup failed". **Needs attention**,
+**Online**, and **Offline** above the list narrow it down; the search finds
+names, IDs, addresses, and tags, and takes the same expressions as the shell.
 
-Use search, status, tag, provider, and sort controls before changing density:
+**View** switches between the table and cards, groups by tag, location, or
+provider, and sorts by any value. Columns can be added, moved, and resized. Cards
+are compact, or detailed with short histories, connections, uptime, price, and
+renewal. The list opens the way it was left, and the filter, search, and scroll
+position come back with the browser's Back button.
 
-- **Comfortable** normally shows fewer, wider cards with identity context,
-  fuller resource/network histories, traffic-cycle details, and primary Ping.
-- **Compact** fits more cards per row with a tight CPU/RAM/disk/load matrix, one
-  RX/TX activity row, one traffic row, and one primary-Ping strip. It is a
-  different information hierarchy, not a smaller Comfortable card.
+A value that is not known is shown as `–`, never as zero, and colors come only
+from alerts and exceeded quotas, not from a threshold in the browser. Traffic
+needs counted interfaces and a reset day under **Configuration > Traffic &
+billing**; a quota is optional.
 
-Every primary metric has a visual indicator and an exact value. A missing or
-stale value remains visibly unavailable; card color does not invent an alert
-threshold. **Traffic unconfigured** means the VPS lacks authoritative selectors
-or a reset cycle under Config > Rules. A quota is optional; accounting remains
-available without one. Card selection opens the canonical VPS detail, where
-resource, network, traffic, and all assigned Ping evidence share the ranges
-**15m**, **1h**, **8h**, **1d**, **7d**, **30d**, **90d**, **180d**, **1y**,
-**All**, and **Custom**. 15m is the rolling realtime view. Traffic
-history shows diagnostic RX and TX by default; use the existing chart legend to
-show Total. A selector's billing direction affects quota accounting, not which
-diagnostic direction remains available in the chart.
+A click opens the server. Its page starts with what is wrong, each problem linked
+to its cause, then shows what it is doing now, and has a tab for metrics,
+terminal, files, processes, services, storage, network, configuration, backups,
+and activity. **Actions** has what the menu of the row has: rename, tags,
+suspend, restart, delete.
 
-Grid search, filters, sort, density, and scroll position belong to the current
-browser-history entry. Back/Forward restores them until a manual refresh starts
-a fresh entry.
+### Work with a part of the fleet
 
-## Manage General Ping Targets
+The filter above the navigation, **All servers** at first, limits every page to
+some servers until it is cleared: a name, a tag, or an expression such as
+`provider:hetzner && status:offline`. Save the ones you use often; they are then
+one click away there and in the command palette (Ctrl K).
 
-Use **Observability > Ping targets** for reusable ICMP or TCP measurements that
-are independent from tunnel tests. A TCP target requires a port. Creating a
-target resolves the default `*` or entered selector to a frozen VPS list.
-Editing other fields preserves that list; changing the selector expression
-resolves its current matches for that save.
+## Manage Ping Targets
 
-When tags or other selector inputs later change, select one or more definitions
-whose saved expression resolves differently and use **Update targets** from the
-header **Actions** menu. Review the exact additions/removals, then confirm the
-transactional replacement. The saved expression is never a live assignment
-rule. Expand a target to inspect assigned VPSs; select VPS rows and use **Make
-primary** when that target should appear on those cards. Every assigned target
-still appears in VPS Ping detail.
+**Monitoring > Ping targets** holds reusable ICMP or TCP checks that are
+independent from tunnel tests. **New ping target** asks for the host, whether to
+ping it or to connect to a TCP port, a name, and the servers that check it, at
+first all of them. The list of servers is fixed when you save. Changing other
+fields keeps the list; changing the choice of servers works it out again.
 
-Probe-affecting edits start a new target generation, and runtime-sync evidence
-shows whether the affected agents received it. An agent accepts at most 16
-enabled targets and runs three bounded attempts every 60 seconds. Disabling or
-removing a primary leaves an explicit unconfigured/disabled state; no target is
-chosen automatically.
+When tags change later, a target says **others match now**. **Update servers**
+shows exactly which servers would be added and removed before anything changes.
+Open a target to see its servers; select some and use **Show on cards** to make
+it the one target they show on their card. Every target that checks a server is
+in its charts, under **Metrics > Ping**. **Order and colors** arranges all
+targets once for everyone.
 
-## Manage Shared Monitoring Views
+Changing the address starts a new history. The state of a target says whether
+every server has the change yet. A server checks at most 16 active targets, with
+three attempts each every 60 seconds. Pausing or deleting the target of a card
+leaves **Paused** or **Not set up** there; no other target takes its place by
+itself.
 
-Use **Observability > Shared views** as the durable management surface. The
-shortcut in Fleet > Monitor carries the current grid filter/selection into a new
-share draft; otherwise the default selector is `*`. Review freezes the exact VPS
-list and these optional visible groups: identity context, resources, network,
-traffic, Ping, and detail history. Display name and health are always visible.
+## Share Servers With Others
 
-The default expiry is 24 hours; accepted expiry is one minute through 365 days.
-The public URL is shown after creation and can later be recovered with the
-active row's **Copy URL** action; treat it as a bearer credential. Targets stay
-frozen until **Update targets** re-resolves the saved selector through a reviewed
-preview. Visibility remains immutable after creation.
+**Monitoring > Shared pages** creates read-only pages for people without an
+account. **New shared page** asks for a name, the servers, how long the link
+works, and what visitors see: resources, network speed, traffic, ping results,
+system, provider and location, price, and history. The names of the servers and
+whether they are online are always visible. To start from a choice of servers,
+select them under **Servers** and use **Share…**.
 
-The Active, Expired, and Revoked tables retain lifecycle and access evidence.
-Select active rows to update targets or extend them, capped at 365 days from
-extension time, or to revoke them immediately and irreversibly. Expired and revoked links cannot be
-reactivated; create a replacement. Each distinct visitor creates one
-`monitoring_share.visitor_opened` audit event with source-IP and bounded
-User-Agent evidence. Later polling updates last-accessed evidence without
-creating another event for that visitor.
+A link works for one day unless you choose another time, from one minute to 365
+days. It is shown once the page exists, and **Copy link** gets it again later.
+Whoever has it can open the page, so treat it like a password. The servers stay
+as they were reviewed until **Update servers** or **Edit** changes them. **Edit**
+also changes the name and what visitors see, and keeps the link.
 
-Public pages reuse the monitoring grid/detail in read-only form. They expose
-only the selected groups and opaque share-specific VPS keys, never internal VPS
-IDs or network-address fields, internal configuration, actions, jobs, terminals,
-files, backups, audit data, or operator identity. Operator-entered public labels
-appear as entered.
+Active, expired and revoked pages have their own lists. Select active pages to
+update their servers, to extend them, up to 365 days from then, or to revoke them
+at once and for good. An expired or revoked link never works again; **Share
+again** fills in a new page like it. Each distinct visitor creates one
+`monitoring_share.visitor_opened` event with source IP and bounded User-Agent
+evidence. Later polling updates the last visit without creating another event
+for that visitor.
 
-## Configure Fleet Alert Policies
+Public pages look like the pages of the console. They expose only what you chose
+and opaque keys that belong to the page, never server IDs or network addresses,
+internal configuration, actions, jobs, terminals, files, backups, audit data, or
+operator identity. Names appear as you entered them.
 
-Resource threshold alerts are issued only by enabled policy groups in
-Observability > Alerts. Starter resource policies are disabled by default, so
-review their selectors, typed evidence source, Trigger condition, Resolve
-condition, and meta conditions before enabling them.
+## Set Up Alert Rules
+
+Alerts come only from rules that are on, under **Alerts > Rules**. The starter
+rules for CPU, memory, disk, and traffic are off at first: check their servers,
+limits, and times, then turn them on.
 
 Inspect filtered alerts from CLI or VTY:
 
@@ -147,13 +155,13 @@ cargo run -p vpsctl -- fleet-alerts --severity critical
 cargo run -p vpsctl -- fleet-alerts --client-id edge-01 --limit 20
 ```
 
-Policy-issued alert evidence includes the rule and threshold that fired. Use
-this to adjust the policy deliberately instead of suppressing useful warnings.
-In the panel, fleet alert records are shown in a dense table with search, pagination,
-selection, expandable evidence, and bulk acknowledge, mute, escalate, or clear
-actions for daily fleet triage.
+An alert says which rule raised it and what was measured. Use this to adjust the
+rule deliberately instead of muting useful warnings. In the console, **Alerts**
+starts with what needs attention. **Acknowledge** takes one click and can be
+undone; **Mute**, **Mark urgent**, and **Reopen** are in the menu of each row
+and in the bar that appears once rows are selected.
 
-Triage an alert without changing the detection policy:
+Change the state of an alert without changing its rule:
 
 ```sh
 alert_id="$(cargo run -p vpsctl -- fleet-alerts --severity warning --limit 1 | jq -r '.[0].id')"
@@ -170,9 +178,9 @@ cargo run -p vpsctl -- fleet-alert-export --include-muted --limit 200
 Use `--action acknowledge`, `--action escalate`, or `--action clear` for the
 same alert id when the operational state changes.
 
-For per-VPS traffic accounting, save Config > Rules values first. These are
-low-level server-side values keyed by VPS and rule key; the alert policy editor
-reads them but does not modify them.
+For traffic rules, save the quota, reset day, and counted interfaces of each VPS
+first, under **Configuration > Traffic & billing** or from the CLI. Alert rules
+read these values but do not change them.
 
 ```sh
 cargo run -p vpsctl -- vps-rules preview \
@@ -189,62 +197,58 @@ cargo run -p vpsctl -- vps-rules upsert \
   --confirmed
 ```
 
-The same Config > Rules editor also accepts optional card-only facts:
+**Traffic & billing** also takes optional facts that are only shown: price,
+renewal day, product, and port speed. On the CLI they are
 `billing.price=29.90 CNY/m`, `billing.cycle=15`, and
-`network.port_speed=1.5 Gbps`. Quarterly, half-yearly, and yearly prices use a
-month-day renewal anchor such as `06-15`; the billing anchor is independent of
-`traffic.reset_day`. Use `-1` for an explicitly unlimited traffic quota or
-explicit billing **-**. Leaving a field blank means no rule, which is a
-different operator choice. Port speed is display-only, although a new tunnel
-plan can prefill its editable Mbps bandwidth from one endpoint or the lower of
-both endpoints.
+`network.port_speed=1.5 Gbps`. Quarterly, half-yearly, and yearly prices renew
+on a day of a month, `06-15` on the CLI; the renewal day is independent of the
+day the traffic resets. **Unlimited** as a quota, **Never** as a reset day, and
+**Hidden** as a price are `-1` on the CLI. They are not the same as a value
+that is not set. Port speed is display-only, although a new tunnel plan can
+prefill its editable Mbps bandwidth from one endpoint or the lower of both
+endpoints.
 
-Then create a policy group under Observability > Alerts. The selector chooses
-target VPSs using the same expressions as dispatch previews (`tag:edge`,
-`provider:hetzner`, `id:<client_id>`, boolean operators, and parentheses).
-Choose **Metric condition** with `telemetry.combined`, then enter:
+Then choose **New rule** under **Alerts > Rules** and start with **Traffic quota
+nearly used**:
+
+1. **Servers**: choose tags or single servers, or enter an expression such as
+   `tag:edge && provider:hetzner`.
+2. **What to watch**: traffic quota used, at least 80%.
+3. **Raise the alert**: once it lasts 5 minutes.
+4. **End the alert**: when something else is true, below 70%, once that lasts
+   2 minutes. Without this step it ends as soon as the first condition is no
+   longer true, so usage around the limit would raise it again and again.
+5. **Check now** shows which servers it would affect, and **Who is told** lists
+   the webhooks that react. Then choose **Create rule**.
+
+**Write as text** shows the condition as an expression, for everything the
+choices cannot say:
 
 ```text
-Trigger condition: traffic.cycle.total >= traffic.quota.total * 0.8
-Trigger meta condition: Sustained 5m
-Resolve condition: traffic.cycle.total < traffic.quota.total * 0.7
-Resolve meta condition: Sustained 2m
+Raise the alert: traffic.cycle_percent >= 80
+End the alert:   traffic.cycle_percent < 70
 ```
 
-The lower Resolve condition supplies hysteresis. If it is blank, recovery
-requires the Trigger condition to evaluate conclusively false. Leaving either
-meta condition empty means Immediate. Missing or stale quota/counter evidence
-is Unknown: it pauses Sustained confirmation and never masquerades as recovery.
+A missing or stale quota or counter is **No data**: it pauses the waiting time
+and never counts as back to normal.
 
-In the UI, Fleet > Instances keeps traffic columns hidden by default; enable
-them through Fields when you need operational status in the main table. Expand a
-VPS and open Traffic & Rules for counters, current cycle usage, incomplete
-reasons, current policy lifecycle, and recent policy alert history. Use
-Config > Rules for bulk dry-run, preview-hash confirmation, and explicit unset
-actions. Use Observability > Alerts for policy-group editing, selector dry-runs,
-notification channels, and rule previews.
+A server's page shows its counters, period, and quota under **Configuration >
+Traffic and billing**, and its alerts under **Activity > Alerts**.
 
-Unresolved policy episodes appear in Fleet > Alerts. A confirmed new generation
-emits only `alert.triggered`; confirmed recovery emits only `alert.resolved`.
-Persisting and Unknown evaluations emit no automation edge. Delivery payloads
-use `alert`, `policy`, and `policy_rule` for the persisted lifecycle snapshot,
-`matched_vps` for matched VPSs, and `rule` for the webhook rule. Resolved rows
-remain in alert history.
+A new alert emits only `alert.triggered`, its end only `alert.resolved`;
+nothing is emitted while it lasts or has no data. Webhook payloads use `alert`,
+`policy`, and `policy_rule` for the alert as it was stored, `matched_vps` for
+matched VPSs, and `rule` for the webhook.
 
-Lifecycle edges bypass webhook-rule cooldown because the policy generation
-already suppresses repeated true evaluations. Delivery remains retryable, so
-consumers should deduplicate by `event.id` and use the alert ID, trigger
-generation, lifecycle state, and timestamps rather than assuming HTTP arrival
-order.
+Alert events ignore the minimum interval of a webhook, because an alert that
+lasts is not raised again. Delivery remains retryable, so consumers should
+deduplicate by `event.id` and use the alert ID, trigger generation, lifecycle
+state, and timestamps rather than assuming HTTP arrival order.
 
-The predefined traffic starters are ordinary disabled policies. Once an
-operator reviews and enables one, a rule that passes its Trigger condition and
-meta condition enters **Triggered** and issues one edge for that generation.
-Repeated valid confirmation moves it to **Persisting**, updates its last
-confirmation time, and reuses the generation. The Resolve condition and meta
-condition mark the generation **Resolved**. Missing, stale, or incomplete
-evidence is **Unknown**; it neither resolves nor re-arms the rule. A later
-recovery-to-trigger recurrence starts a new generation.
+In the API and the CLI, a new alert is `triggered`, and `persisting` once it was
+confirmed again; both are the same alert with the same generation. `unknown`
+means no data: it neither ends the alert nor raises a new one. `resolved` ends
+the generation, and the next time the problem appears a new one starts.
 
 Resolution reasons are explicit and stable: `condition_recovered`,
 `recovery_expression_matched`, `policy_scope_exited`, `policy_scope_changed`,
@@ -252,30 +256,28 @@ Resolution reasons are explicit and stable: `condition_recovered`,
 branch on those values; missing evidence is Unknown, never an implicit
 recovery.
 
-Fleet > Alerts is the unified policy-owned lifecycle view for agent, tunnel,
-job, backup, capability, resource, and traffic evidence. Resolved alerts leave
-the current queue but remain in history, where Triggered, Persisting, Unknown,
-and Resolved states include their available confirmation or resolution
-evidence. Active summaries count only Triggered and Persisting rows. Unknown is
-current but inactive and never treated as an implicit zero or recovery.
+**Alerts** lists what rules found on servers, tunnels, jobs, and backups. Each
+alert is in one view: **Needs attention**, **Acknowledged**, **Muted**, or **No
+data**. One-time alerts, such as a failed job, can also be closed by hand with a
+reason. What ended is under **History**, with how long it lasted and why it
+ended.
 
 ### Dispatch a job from a confirmed alert
 
-Open Automation > Schedules, create a schedule, and choose **Alert event**
-instead of **Time · cron**. The two modes are intentionally separate: Cron owns
-time cadence and catch-up, while Alert event owns prospective policy lifecycle
-edges. For a traffic control workflow, create two schedules over the same
-reviewed target snapshot:
+Open **Automation > Schedules**, create a schedule, and choose **When an alert
+changes** instead of **At set times**. Such a schedule reacts only to alerts that
+start or end after it was saved. For a traffic control workflow, create two
+schedules over the same reviewed target snapshot:
 
 ```text
 Mitigation expression: alert.triggered && alert.category:traffic
 Recovery expression:   alert.resolved && alert.category:traffic
 ```
 
-Narrow by stable policy or rule ID when only one policy should control the
-command. Do not listen to raw `vps.status`, job, or telemetry events; put that
-logic in the Alert Policy so Trigger/Resolve conditions and meta conditions
-remove flapping once for webhooks and schedules alike.
+Narrow by the ID of a rule or check, from the rule's **Technical details**, when
+only that one should control the command. Raw `vps.status`, job, or telemetry
+events cannot start a schedule; put that logic in the alert rule, so its times
+and end condition remove flapping once for webhooks and schedules alike.
 
 An omitted argv template is an explicit no-op, `["/bin/true"]`, which is useful
 while validating the expression. A direct shell-free mitigation can render
@@ -291,12 +293,11 @@ immutable alert fields without changing argv boundaries:
 ]
 ```
 
-The review step shows the exact saved JSON array, a server-rendered sample,
-each indexed argv result, and both hashes. `argv[0]` is always literal;
-rendered values are never split into more arguments. Event schedules retain
-their separately reviewed fixed VPS targets—the alert subject filters the edge
-but never silently retargets the job. A durable receipt creates at most one job
-per matching schedule and edge. Deferred-window edges are skipped, and a
+The review shows the command filled in for a sample alert. `argv[0]` is always
+literal; rendered values are never split into more arguments. Event schedules
+retain their separately reviewed fixed VPS targets: the alert subject filters the
+edge but never silently retargets the job. A durable receipt creates at most one
+job per matching schedule and edge. Deferred-window edges are skipped, and a
 matching recovery job waits for that same schedule's mitigation job to finish.
 
 Direct schedule/job/backup/capability ancestry prevents known automation
@@ -304,7 +305,9 @@ cycles. A shell command's indirect effect on later agent or telemetry state
 cannot currently carry that causation token, so make such commands idempotent
 and filter them to a specific policy or rule.
 
-Route alert notifications through scoped channel presets:
+Webhooks send by themselves. Destinations for manual sends get the current
+alerts only when someone chooses **Send now** under **Alerts > Notifications >
+Manual sends**, or from the CLI:
 
 ```sh
 cargo run -p vpsctl -- fleet-alert-notification-channel-upsert \
@@ -325,8 +328,7 @@ cargo run -p vpsctl -- fleet-alert-notification-process --status queued --delive
 cargo run -p vpsctl -- fleet-alert-notifications --status failed
 ```
 
-Create additional webhook channels when different alert scopes need different
-receivers:
+Add more destinations when different alerts need different receivers:
 
 ```sh
 cargo run -p vpsctl -- fleet-alert-notification-channel-upsert \
@@ -365,21 +367,18 @@ error details, and the next retry timestamp until they are delivered or become
 permanently failed. Normal audit records remain the durable evidence trail for
 channel changes, dispatches, and processing.
 
-The panel uses CRUD tables for notification channels, expression webhook rules,
-and delivery histories so operators can search, select, edit, delete, dispatch,
-dry-run, and rotate retained records from one dense workflow.
-
-In the panel, use the left navigation for fleet, tags, jobs, topology, backups,
-and updates. The UI is meant for repeated operations: filter first, inspect
-exact targets, then dispatch.
+**Alerts > Notifications** has webhooks, manual sends, and one **Log** of all
+messages. From the log, failed messages can be retried, waiting ones sent at
+once, and old ones cleaned up. A webhook can be tested with a recent alert before
+anyone relies on it.
 
 ## Operator Rules
 
 - Treat tags as operational intent: `edge`, `bgp`, `lab`, `backup-critical`.
 - Treat namespaced tags as infrastructure ownership: `provider:provider-a`,
   `country:US`, `region:sfo`, `pool:legacy`, or reseller/account labels.
-  Country and region are independent tags: country drives compact fleet-card
-  location, while region adds finer placement in Fleet details and tooltips.
+  Country and region are independent tags: the list shows the country, and the
+  region too if **Settings > Preferences** says so.
 - Do not dispatch destructive work from a fuzzy mental target set. Resolve and
   inspect first.
 - Keep unprivileged targets visible. Degraded operations are useful signals,

@@ -1,0 +1,573 @@
+/* Servers: list, cards, tags, and the page of one server. */
+
+/* List ----------------------------------------------------------------------- */
+
+.srvSummary {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 14px;
+}
+
+.srvStatus {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* A long reason is cut before its neighbors are; hovering shows all of it. */
+.srvStatus > .status > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.srvReasons {
+  display: grid;
+  gap: 3px;
+}
+
+.srvPlace {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Last known values of a server that is not connected. */
+.srvPast {
+  display: block;
+  color: var(--ink-3);
+}
+
+.srvPast .meter > i {
+  opacity: 0.45;
+}
+
+.srvTwoWays {
+  display: inline-grid;
+  grid-auto-columns: minmax(86px, auto);
+  grid-auto-flow: column;
+  gap: 10px;
+}
+
+.srvTwoWays > span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.srvTwoWays svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  color: var(--ink-3);
+}
+
+.srvGap {
+  color: var(--warn-ink);
+}
+
+.srvTagLine {
+  display: inline-flex;
+  gap: 4px;
+}
+
+/* The whole square around the box can be hit. */
+.srvTick {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin: 0 -4px 0 -6px;
+}
+
+.srvViewOptions {
+  display: grid;
+  gap: var(--s3);
+  min-width: 240px;
+}
+
+.srvChips {
+  display: flex;
+  min-width: 0;
+}
+
+/*
+ * On a phone the list starts early: no fleet speed, and the filters share one
+ * row with the button beside them, which is as wide as a control is high.
+ */
+@media (max-width: 720px) {
+  .srvSummary > .srvTwoWays {
+    display: none;
+  }
+
+  .srvChips {
+    flex: 1 0 calc(100% - var(--ctl) - var(--s2));
+  }
+}
+
+/* Results of actions ---------------------------------------------------------- */
+
+.srvOutcomes {
+  display: grid;
+  flex: none;
+  gap: var(--s2);
+  padding: var(--s3) var(--gutter);
+}
+
+.srvProblems {
+  display: grid;
+  gap: 2px;
+}
+
+.srvLeftOut {
+  display: grid;
+  gap: 4px;
+}
+
+.srvNames {
+  overflow-wrap: anywhere;
+}
+
+.srvNames .btn[data-variant="link"] {
+  min-height: 20px;
+}
+
+/* Tags ------------------------------------------------------------------------- */
+
+.srvTagEditor {
+  display: grid;
+  gap: var(--s3);
+}
+
+.srvTagField > .tagCombobox {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+}
+
+.srvTagField input {
+  height: 100%;
+}
+
+.srvTags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* On its way to the server. */
+.srvTagAdded {
+  opacity: 0.6;
+}
+
+/* As tall as a tag with a remove button, because these can be clicked too. */
+.srvTags > button {
+  height: 26px;
+}
+
+.srvTagRows {
+  display: grid;
+}
+
+.srvTagRows > li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  border-bottom: 1px solid var(--line);
+}
+
+.srvTagRows > li > .num {
+  flex: 1;
+}
+
+.srvImpacts {
+  display: grid;
+  gap: 6px;
+  font-size: var(--fs-sm);
+}
+
+/* Tags page: a table whose rows can be moved. */
+.srvTagTable {
+  padding-bottom: var(--s5);
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-sm);
+}
+
+.srvTagRow {
+  display: grid;
+  grid-template-columns:
+    28px minmax(160px, 1fr) minmax(90px, 140px) minmax(150px, 240px)
+    110px 32px;
+  align-items: center;
+  gap: 0 var(--s3);
+  min-height: var(--row);
+  padding: 0 var(--gutter) 0 calc(var(--gutter) - 6px);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.srvTagRow:not(.srvTagHead):hover {
+  background: var(--sunken);
+}
+
+.srvTagHead {
+  min-height: 32px;
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+}
+
+.srvTagGroupHead {
+  background: var(--sunken);
+}
+
+.srvTagRow[data-child="true"] > .srvTagName {
+  padding-left: 21px;
+}
+
+.srvTagName {
+  min-width: 0;
+}
+
+.srvTagRow a {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  min-height: 28px;
+  color: inherit;
+}
+
+.srvTagHandle {
+  color: var(--ink-3);
+  cursor: grab;
+  touch-action: none;
+}
+
+.srvTagHandle:active {
+  cursor: grabbing;
+}
+
+.srvTagToggle {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 7px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-size: inherit;
+}
+
+.srvTagToggle > svg {
+  width: 14px;
+  height: 14px;
+  color: var(--ink-3);
+  transition: transform var(--fast);
+}
+
+.srvTagToggle[aria-expanded="true"] > svg {
+  transform: rotate(90deg);
+}
+
+.srvTagGroup[data-dragging="true"],
+.srvTagRow[data-dragging="true"] {
+  opacity: 0.35;
+}
+
+.srvTagDragged {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r);
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+  font-size: var(--fs-sm);
+}
+
+.srvTagUse {
+  display: grid;
+  gap: var(--s3);
+  max-width: 320px;
+  font-size: var(--fs-sm);
+}
+
+.srvTagUse ul {
+  display: grid;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+@media (max-width: 720px) {
+  .srvTagHead {
+    display: none;
+  }
+
+  .srvTagRow {
+    grid-template-columns: 28px minmax(0, 1fr) auto 32px;
+    min-height: 48px;
+  }
+
+  /* What uses it goes below the tag; the switch is in the row's menu. */
+  .srvTagRow > :nth-child(4) {
+    grid-column: 2 / 4;
+    grid-row: 2;
+    padding-bottom: 6px;
+  }
+
+  .srvTagRow > :nth-child(4):is(.muted, :empty),
+  .srvTagRow > :nth-child(5) {
+    display: none;
+  }
+}
+
+/* One server ------------------------------------------------------------------- */
+
+.srvIdentity {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 14px;
+}
+
+/* A way to more, at the end of a section's title line. */
+.srvMore {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 28px;
+  min-height: 24px;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+}
+
+/* The choice between views belongs to the tab, not to the table below it. */
+.srvViews {
+  flex: none;
+  border-bottom: 1px solid var(--line);
+}
+
+/* Facts on the left, what the server is on the right. */
+.srvOverview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 400px);
+  border-top: 1px solid var(--line);
+}
+
+.srvOverview > :last-child {
+  border-left: 1px solid var(--line);
+}
+
+/* Links and copy buttons are taller than their labels. */
+.srvOverview .facts {
+  align-items: baseline;
+}
+
+.srvOverviewPage > .pageNotice:has(+ .section, + .srvOverview) {
+  padding-bottom: var(--s4);
+}
+
+.srvReasonLine {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.srvReasonLine > strong {
+  flex: none;
+}
+
+.srvReasonLine > span {
+  color: var(--ink-3);
+}
+
+.srvVitals {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--s4) var(--s6);
+}
+
+.srvVital {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  min-width: 0;
+}
+
+.srvVital > .muted {
+  font-size: var(--fs-sm);
+}
+
+.srvVital > small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.srvVital > strong {
+  font-size: var(--fs-2xl);
+  letter-spacing: -0.015em;
+  line-height: 1.15;
+}
+
+.srvVital[data-tone="bad"] > strong {
+  color: var(--bad-ink);
+}
+
+.srvVital[data-tone="warn"] > strong {
+  color: var(--warn-ink);
+}
+
+.srvVitals[data-past="true"] .srvVital > strong {
+  color: var(--ink-3);
+}
+
+.srvVitals[data-past="true"] .sparkline {
+  opacity: 0.5;
+}
+
+/* Two speeds share the place of one percentage. */
+.srvVital > strong:has(> .srvSpeed) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s4);
+  font-size: var(--fs-xl);
+}
+
+.srvSpeed {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+/* As high as the large percentages, so all four curves line up. */
+.srvSpeed > span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: calc(var(--fs-2xl) * 1.15);
+  white-space: nowrap;
+}
+
+.srvSpeed svg:not(.sparkline) {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--ink-3);
+}
+
+.srvJobRow > strong {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.srvJobRow > .listRowMeta {
+  min-width: 76px;
+  text-align: right;
+}
+
+.srvFact {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+}
+
+.srvFact > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+}
+
+.srvHint {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink-3);
+}
+
+.srvTraffic {
+  display: grid;
+  gap: 8px;
+  max-width: 560px;
+  font-size: var(--fs-sm);
+}
+
+.srvTrafficUsed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+}
+
+.srvTrafficUsed > strong {
+  font-size: var(--fs-lg);
+}
+
+.srvPing {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: var(--fs-sm);
+}
+
+.srvPing > .listRowMeta {
+  margin-left: auto;
+}
+
+.srvInterfaces {
+  display: grid;
+  gap: var(--s3);
+}
+
+/* Tables run from edge to edge under the title of their section. */
+.srvTables .section .dataTable {
+  margin-inline: calc(var(--gutter) * -1);
+}
+
+.srvInterfaceName {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+@media (max-width: 1100px) {
+  .srvVitals {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .srvOverview {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .srvOverview > :last-child {
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+}
+
+/* Two speeds one above the other: side by side they would touch. */
+@media (max-width: 720px) {
+  .srvVitals {
+    gap: var(--s4);
+  }
+
+  .srvVital > strong:has(> .srvSpeed) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    font-size: var(--fs-lg);
+  }
+
+  .srvSpeed > .sparkline {
+    display: none;
+  }
+}

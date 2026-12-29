@@ -1,0 +1,1107 @@
+/* Remote: terminal, files, processes, services, storage, transfers. */
+
+/* Choosing a server ---------------------------------------------------------- */
+
+.remSwitcher .btnLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 34ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.popover.remChooserPopover {
+  display: flex;
+  width: min(340px, calc(100vw - 24px));
+  padding: var(--s2);
+  overflow: hidden;
+}
+
+/* In a form it is a field like the others: its value at the start. */
+.field .remSwitcher {
+  justify-content: flex-start;
+}
+
+.field .remSwitcher > :last-child {
+  margin-left: auto;
+}
+
+.remChooser {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--s2);
+  min-width: 0;
+  min-height: 0;
+}
+
+.remChooserList {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.remChooserList .menuItem[aria-selected="true"] {
+  font-weight: var(--fw-bold);
+}
+
+.remChooserName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.remChooserNote {
+  padding: var(--s2) 9px;
+  font-size: var(--fs-sm);
+}
+
+.remChoose {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  width: min(440px, 100%);
+  margin-inline: auto;
+  padding: var(--s6) var(--gutter);
+}
+
+.remChoose > h2 {
+  font-size: var(--fs-lg);
+}
+
+/* Lists ------------------------------------------------------------------------ */
+
+.remNotice {
+  flex: none;
+  padding: var(--s3) var(--gutter) 0;
+}
+
+.remFreshness {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+
+/* A fact among the filters of a list */
+.remFact {
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+
+/* A second fact in the same cell */
+.remBeside {
+  margin-left: var(--s2);
+  font-weight: 400;
+}
+
+.remDetails,
+.remForm {
+  display: grid;
+  gap: var(--s4);
+}
+
+.remPaths {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Partitions and volumes below their disk */
+.remIndent[data-depth="1"] {
+  padding-left: 18px;
+}
+
+.remIndent[data-depth="2"] {
+  padding-left: 36px;
+}
+
+.remIndent[data-depth="3"] {
+  padding-left: 54px;
+}
+
+.remIndent[data-depth="4"] {
+  padding-left: 72px;
+}
+
+/* Logs ------------------------------------------------------------------------- */
+
+.remLog {
+  display: grid;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.remLogHead {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.remLogHead > h3 {
+  flex: 1;
+  font-size: var(--fs-md);
+}
+
+.remLogHead > .select {
+  width: auto;
+}
+
+.remLogText {
+  display: flex;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+}
+
+.remLogText > .outputViewer {
+  flex: 1;
+  max-height: max(260px, 58dvh);
+}
+
+/* Terminal --------------------------------------------------------------------- */
+
+.remSpace {
+  flex: 1;
+}
+
+.remTerminal {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface);
+}
+
+.remTerminal[data-full-window] {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-overlay) - 1);
+}
+
+.remTerminalStrip {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 44px;
+  padding: 0 var(--gutter);
+  border-bottom: 1px solid var(--line);
+}
+
+.remTerminalTabs {
+  display: flex;
+  align-self: stretch;
+  min-width: 0;
+  margin-left: -10px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.remTerminalTabs:empty {
+  display: none;
+}
+
+.remTerminalTab {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  padding-right: 4px;
+}
+
+.remTerminalTab > [role="tab"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 100%;
+  min-height: 32px;
+  padding: 0 6px 0 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--ink-3);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+}
+
+.remTerminalTab > [role="tab"] > span:not(.dot, .srOnly) {
+  max-width: 24ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.remTerminalTab > [role="tab"]:hover,
+.remTerminalTab[data-selected] > [role="tab"] {
+  color: var(--ink);
+}
+
+.remTerminalTab > [role="tab"]:focus-visible {
+  outline-offset: -2px;
+}
+
+.remTerminalTab[data-selected]::after {
+  position: absolute;
+  inset: auto 10px 0;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--accent);
+  content: "";
+}
+
+.remTerminalScreenArea {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--s2) 0 var(--s2) var(--s3);
+  background: var(--term-bg);
+}
+
+.remTerminalScreenArea[hidden] {
+  display: none;
+}
+
+/* Until there is a terminal, the area belongs to the page. */
+.remTerminalScreenArea:not(:has(.remTerminalPlace)) {
+  background: var(--sunken);
+}
+
+.remTerminalPlace,
+.remTerminalScreen {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+}
+
+.remTerminalPlace {
+  display: flex;
+}
+
+.remTerminalPlace .empty {
+  color: var(--term-ink);
+}
+
+.remTerminalProbe {
+  position: absolute;
+  line-height: normal;
+  visibility: hidden;
+  white-space: pre;
+}
+
+.remTerminalFind > .btn {
+  flex: none;
+}
+
+.remTerminalFind {
+  position: absolute;
+  top: var(--s2);
+  right: var(--s5);
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  padding: var(--s1);
+  border-radius: var(--r);
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+  font-size: var(--fs-sm);
+}
+
+.remTerminalStatus {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px var(--s3);
+  min-height: 38px;
+  padding: 0 calc(var(--gutter) - 6px) 0 var(--gutter);
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-sm);
+}
+
+.remTerminalStatus > .btn {
+  flex: none;
+  margin-inline: calc(var(--s1) * -1);
+}
+
+.remTerminalStatus > .btn:not([data-icon-only]) {
+  margin-inline: 0;
+}
+
+.remTerminalState {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 0 var(--s2);
+  max-width: 100%;
+}
+
+.remTerminalFacts {
+  display: flex;
+  gap: var(--s3);
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.remTerminalFacts > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.remKeyHelp {
+  display: inline-block;
+  max-width: 30ch;
+  line-height: 1.9;
+}
+
+/* Only where the keyboard on the screen has no such keys */
+.remTerminalKeys {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .remTerminalKeys {
+    display: flex;
+    flex: none;
+    gap: 6px;
+    padding: 6px var(--gutter);
+    background: var(--term-bg);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .remTerminalKeys > button {
+    flex: none;
+    min-width: 40px;
+    height: 36px;
+    padding: 0 10px;
+    border: 1px solid color-mix(in srgb, var(--term-ink) 28%, transparent);
+    border-radius: var(--r-sm);
+    background: none;
+    color: var(--term-ink);
+    font-size: var(--fs-sm);
+  }
+
+  .remTerminalKeys > [aria-pressed="true"] {
+    background: var(--term-ink);
+    color: var(--term-bg);
+  }
+}
+
+@media (max-width: 720px) {
+  .remTerminalStrip {
+    flex-wrap: wrap;
+    padding-block: 6px;
+  }
+
+  .remTerminalTabs {
+    flex: 1 1 100%;
+    min-height: 40px;
+  }
+
+  .remTerminalFacts {
+    display: none;
+  }
+
+  .remTerminalFind {
+    left: var(--s2);
+    right: var(--s2);
+  }
+}
+
+/* Files ------------------------------------------------------------------------ */
+
+.remFiles {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.remFiles > .remNotice {
+  padding-bottom: var(--s3);
+}
+
+.remPathBar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--s1);
+  min-height: 48px;
+  padding: var(--s1) var(--gutter) var(--s1) calc(var(--gutter) - 8px);
+  border-bottom: 1px solid var(--line);
+}
+
+.remPathBar > .check {
+  margin: 0 var(--s2);
+  white-space: nowrap;
+}
+
+.remCrumbs {
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.remCrumbs > ol {
+  display: flex;
+  align-items: center;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.remCrumbs li {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+
+/* The root is a slash itself. */
+.remCrumbs li:nth-child(n + 3)::before {
+  color: var(--ink-3);
+  content: "/";
+}
+
+.remCrumbs .btn {
+  min-width: 24px;
+  padding-inline: 5px;
+}
+
+.remCrumbs .btn[aria-current] {
+  color: var(--ink);
+  font-weight: var(--fw-bold);
+}
+
+.remPathField {
+  display: flex;
+  flex: 0 1 560px;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.remPathField > .fieldError {
+  flex: none;
+}
+
+.remFilesBody {
+  display: grid;
+  flex: 1;
+  grid-template-columns: 236px minmax(0, 1fr);
+  min-height: 0;
+}
+
+.remTree {
+  padding: var(--s2) 0 var(--s4);
+  border-right: 1px solid var(--line);
+  background: var(--sunken);
+  overflow: auto;
+}
+
+.remTree ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.remTree [role="treeitem"],
+.remPins button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 28px;
+  padding: 0 var(--s3);
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.remTree [role="treeitem"] > span:last-child,
+.remPins button > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.remTree [role="treeitem"] > svg,
+.remPins svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--ink-3);
+}
+
+.remTree [role="treeitem"]:hover,
+.remPins button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.remTree [aria-selected="true"],
+.remPins [aria-current] {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.remTree [role="treeitem"]:focus-visible,
+.remPins button:focus-visible {
+  outline-offset: -2px;
+}
+
+.remTreeToggle {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-right: -6px;
+}
+
+.remTreeToggle > svg {
+  width: 14px;
+  height: 14px;
+  transition: transform var(--fast) var(--ease);
+}
+
+.remTreeToggle[data-open] > svg {
+  transform: rotate(90deg);
+}
+
+.remTreeToggle[data-hidden] {
+  visibility: hidden;
+}
+
+.remTreeToggle[data-loading] > svg {
+  opacity: 0.4;
+}
+
+.remTree .remTreeMore {
+  color: var(--accent-ink);
+  font-size: var(--fs-xs);
+}
+
+.remTree .remPins {
+  margin-bottom: var(--s2);
+  padding-bottom: var(--s2);
+  border-bottom: 1px solid var(--line);
+}
+
+.remFilesList {
+  position: relative;
+  min-width: 0;
+}
+
+.remDrop {
+  position: absolute;
+  inset: var(--s2);
+  z-index: var(--z-sticky);
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--accent);
+  border-radius: var(--r-lg);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  color: var(--accent-ink);
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-bold);
+  pointer-events: none;
+}
+
+/* Inline, so that a long name ends with "…" in its cell. */
+.remFileName > svg {
+  width: 16px;
+  height: 16px;
+  margin-right: 8px;
+  color: var(--ink-3);
+  vertical-align: -3px;
+}
+
+.remFileName[data-folder] > svg {
+  color: var(--accent-ink);
+}
+
+.remPaste {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.remReason {
+  display: block;
+}
+
+/* Permissions: three people, three rights */
+.remModes {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-sm);
+}
+
+.remModes th {
+  padding: var(--s1) var(--s2);
+  color: var(--ink-2);
+  font-weight: var(--fw-medium);
+}
+
+.remModes th[scope="row"] {
+  padding-left: 0;
+  text-align: left;
+}
+
+.remModes td {
+  text-align: center;
+}
+
+.remModes label {
+  display: grid;
+  place-items: center;
+  min-height: var(--ctl);
+}
+
+/* The editor --------------------------------------------------------------------- */
+
+.remEditor {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.remEditorBar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 48px;
+  padding: 0 var(--s4);
+  border-bottom: 1px solid var(--line);
+}
+
+.remEditorBar > h2 {
+  overflow: hidden;
+  font-size: var(--fs-md);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.remEditorBar > .muted {
+  overflow: hidden;
+  font-size: var(--fs-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.remEditorText {
+  flex: 1;
+  min-height: 0;
+}
+
+.remEditorText .cm-editor {
+  height: 100%;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: var(--fs-sm);
+}
+
+.remEditorText .cm-editor.cm-focused {
+  outline: none;
+}
+
+.remEditorText .cm-editor .cm-scroller {
+  font-family: var(--font-code);
+  line-height: 1.6;
+}
+
+.remEditorText .cm-editor .cm-gutters {
+  border-right: 1px solid var(--line);
+  background: var(--sunken);
+  color: var(--ink-3);
+}
+
+.remEditorText .cm-editor .cm-activeLine,
+.remEditorText .cm-editor .cm-activeLineGutter {
+  background: color-mix(in srgb, var(--hover) 60%, transparent);
+}
+
+.remEditorText .cm-editor .cm-cursor {
+  border-left-color: var(--ink);
+}
+
+.remEditorText .cm-editor .cm-selectionBackground,
+.remEditorText .cm-editor.cm-focused .cm-selectionBackground {
+  background: var(--accent-soft);
+}
+
+.remEditorText .cm-editor .cm-selectionMatch,
+.remEditorText .cm-editor .cm-searchMatch {
+  background: var(--warn-soft);
+}
+
+.remEditorText .cm-editor .cm-matchingBracket {
+  background: var(--accent-soft);
+  outline: 1px solid var(--accent-line);
+}
+
+.remEditorText .cm-editor .cm-foldPlaceholder {
+  border-color: var(--line-strong);
+  background: var(--sunken);
+  color: var(--ink-2);
+}
+
+.remEditorText .cm-editor .cm-panels {
+  border-color: var(--line);
+  background: var(--sunken);
+  color: var(--ink);
+}
+
+.remEditorText .cm-editor .cm-panels :is(input, button) {
+  min-height: 26px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: var(--fs-sm);
+}
+
+/* Series colors, darkened with ink until they can be read as text */
+.remCodeComment {
+  color: var(--ink-3);
+}
+
+.remCodeKeyword {
+  color: var(--accent-ink);
+}
+
+.remCodeString {
+  color: color-mix(in srgb, var(--c3) 48%, var(--ink));
+}
+
+.remCodeNumber {
+  color: color-mix(in srgb, var(--c2) 48%, var(--ink));
+}
+
+.remCodeName {
+  color: color-mix(in srgb, var(--c7) 48%, var(--ink));
+}
+
+.remCodeType {
+  color: color-mix(in srgb, var(--c5) 48%, var(--ink));
+}
+
+.remCodeHeading {
+  font-weight: var(--fw-bold);
+}
+
+/* What a save changes */
+.remDiff {
+  display: grid;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.remDiffLines {
+  max-height: 52dvh;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  font-family: var(--font-code);
+  font-size: var(--fs-xs);
+  line-height: 1.7;
+  overflow: auto;
+}
+
+.remDiffHunk {
+  width: max-content;
+  min-width: 100%;
+}
+
+.remDiffHunk + .remDiffHunk {
+  border-top: 1px solid var(--line);
+}
+
+.remDiffHunk > div {
+  display: grid;
+  grid-template-columns: 7ch 2ch minmax(0, 1fr);
+  padding: 0 var(--s3) 0 var(--s1);
+  color: var(--ink-2);
+}
+
+.remDiffHunk .num {
+  padding-right: 1ch;
+  color: var(--ink-3);
+  text-align: right;
+}
+
+.remDiffHunk code {
+  font: inherit;
+  white-space: pre;
+}
+
+.remDiffHunk [data-kind="added"] {
+  background: var(--ok-soft);
+  color: var(--ok-ink);
+}
+
+.remDiffHunk [data-kind="removed"] {
+  background: var(--bad-soft);
+  color: var(--bad-ink);
+}
+
+.remDiffHunk :is([data-kind="added"], [data-kind="removed"]) > .num {
+  color: inherit;
+}
+
+/* Transfers ---------------------------------------------------------------------- */
+
+.remTransfers,
+.remUploads {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.remTransfers > li {
+  display: flex;
+  gap: var(--s3);
+  padding: var(--s3) 0;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-sm);
+}
+
+.remTransfers > li > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  color: var(--ink-3);
+}
+
+.remTransfers > li > div:not(.btnRow) {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+
+.remTransfers > li .muted {
+  overflow-wrap: anywhere;
+}
+
+.remTransfers .meter {
+  width: 100%;
+  margin-top: var(--s1);
+}
+
+.remTransferState {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--s2);
+}
+
+/* The state of a transfer in the table, and the next step beside it */
+.remTransferCell {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  max-width: 100%;
+}
+
+.remTransferCell > .muted {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.remTransferCell > :not(.muted) {
+  flex: none;
+}
+
+.remArrived {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.remArrived > .num {
+  flex: none;
+}
+
+.remUploads > li {
+  display: flex;
+  align-items: center;
+  gap: 0 var(--s2);
+  min-height: 36px;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-sm);
+}
+
+.remUploads > li > span:first-child {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.remUploads > li > .fieldError {
+  flex: 1 1 100%;
+}
+
+/* Files on many servers. The form uses the layout of Run. -------------------------- */
+
+.remChecks {
+  display: grid;
+  gap: var(--s2);
+}
+
+.remChosenFile {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.remMany {
+  display: grid;
+  align-content: start;
+  gap: var(--s4);
+  max-width: 1120px;
+  padding: var(--s5) var(--gutter);
+}
+
+/* The page has its margins already. */
+.remMany > .section {
+  padding: var(--s4) 0 0;
+  border-top: 1px solid var(--line);
+}
+
+.remManyHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s4);
+}
+
+.remManyHead > h2 {
+  min-width: 0;
+  font-size: var(--fs-lg);
+  overflow-wrap: anywhere;
+}
+
+.remManyProgress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+  font-size: var(--fs-sm);
+}
+
+.remManyProgress > .meter {
+  flex: 1;
+  max-width: 320px;
+}
+
+/* A link that is not part of a sentence needs room for a finger. */
+.remLinkAlone > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+}
+
+.remOutcomes,
+.remVersions {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-sm);
+}
+
+.remOutcomes > li {
+  display: grid;
+  grid-template-columns: minmax(130px, max-content) minmax(0, 1fr);
+  gap: var(--s1) var(--s4);
+  padding: var(--s3) 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.remVersions > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s2) var(--s4);
+  padding: var(--s3) 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.remVersions > li > div:first-child {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.remOutcomes > li:last-child,
+.remVersions > li:last-child {
+  border-bottom: 0;
+}
+
+.remVersions code,
+.remNames {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 900px) {
+  .remFilesBody {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .remTree {
+    display: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .remPathBar {
+    flex-wrap: wrap;
+  }
+
+  .remPathBar > .remCrumbs {
+    flex: 1 1 60%;
+  }
+
+  .remPathBar > .remSpace {
+    flex: 0 0 0;
+  }
+
+  .remEditorBar {
+    flex-wrap: wrap;
+    padding-block: var(--s1);
+  }
+}
+
+/* Search, New and Upload stay on one line; their names stay readable aloud. */
+@media (max-width: 480px) {
+  .remIconOnPhone > .btnLabel {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}

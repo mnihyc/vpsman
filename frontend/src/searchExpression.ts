@@ -76,7 +76,8 @@ export type AgentSearchContext = {
   rulesByClient: ReadonlyMap<string, readonly VpsRuleValueRecord[]>;
 };
 
-export const VPS_RULE_SEARCH_UNAVAILABLE_MESSAGE = "VPS rule data unavailable";
+export const VPS_RULE_SEARCH_UNAVAILABLE_MESSAGE =
+  "Traffic and billing values are not loaded";
 
 export function parseSearchExpression(input: string): SearchParseResult {
   const tokenResult = tokenizeSearchExpression(input);
@@ -449,30 +450,6 @@ export function vpsRuleSearchUnavailable(
   context?: AgentSearchContext,
 ): boolean {
   return expressionReferencesVpsRules(input) && !context?.available;
-}
-
-export function addSelectorToExpression(
-  expression: string,
-  selector: string,
-): string {
-  const trimmedExpression = expression.trim();
-  const trimmedSelector = selector.trim();
-  if (!trimmedSelector) {
-    return trimmedExpression;
-  }
-  if (!trimmedExpression) {
-    return trimmedSelector;
-  }
-  const parsed = tokenizeSearchExpression(trimmedExpression);
-  if (
-    parsed.tokens.some(
-      (candidate) =>
-        candidate.kind === "term" && candidate.raw === trimmedSelector,
-    )
-  ) {
-    return trimmedExpression;
-  }
-  return `${trimmedExpression} || ${trimmedSelector}`;
 }
 
 export function selectorExpressionForClientIds(clientIds: string[]): string {

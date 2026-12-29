@@ -40,7 +40,7 @@ const renewals = new Map<string, {
 
 export class AuthSessionEndedError extends Error {
   constructor() {
-    super("This login has ended or was replaced. Sign in again.");
+    super("Your session has ended. Sign in again.");
   }
 }
 
@@ -54,7 +54,7 @@ export function authSessionEnvironmentError(): string | null {
   return typeof navigator !== "undefined" && navigator.locks && typeof globalThis.crypto?.randomUUID === "function" &&
     typeof globalThis.indexedDB !== "undefined"
     ? null
-    : "Open the console over HTTPS or localhost in a browser supporting Web Locks and IndexedDB. Authenticated browser sessions require secure cross-tab coordination.";
+    : "This page needs HTTPS (or localhost) and a current browser.";
 }
 
 function storedHint(): Partial<SessionRecord> | null {
@@ -82,8 +82,8 @@ let databasePromise: Promise<IDBDatabase> | null = null;
 
 function storageFailure(error: unknown): AuthRenewalUnavailableError {
   if (error instanceof AuthRenewalUnavailableError) return error;
-  const detail = error instanceof Error ? ` ${error.message}` : "";
-  return new AuthRenewalUnavailableError(`Browser session storage is unavailable.${detail} Restore IndexedDB access and retry; no fallback credentials were used.`);
+  const detail = error instanceof Error && error.message ? ` The browser says: ${error.message}` : "";
+  return new AuthRenewalUnavailableError(`This browser is blocking site storage, so no session can be kept. Allow it for this page, then try again.${detail}`);
 }
 
 function database(): Promise<IDBDatabase> {
@@ -97,7 +97,7 @@ function database(): Promise<IDBDatabase> {
       request.onerror = () => { failed = true; reject(storageFailure(request.error)); };
       request.onblocked = () => {
         failed = true;
-        reject(storageFailure(new Error("Another page is blocking the session database upgrade.")));
+        reject(new AuthRenewalUnavailableError("Another vpsman tab is still using the old session store. Close the other tabs, then try again."));
       };
       request.onsuccess = () => {
         const connection = request.result;
@@ -120,7 +120,7 @@ async function readCanonicalRecord(): Promise<SessionRecord | null> {
       const value: unknown = request.result;
       if (value === undefined) resolve(null);
       else if (isSessionRecord(value)) resolve(value);
-      else reject(storageFailure(new Error("The canonical session record is invalid.")));
+      else reject(new AuthRenewalUnavailableError("The saved session is damaged. Clear this site's data in your browser, then sign in."));
     };
   });
 }
@@ -202,7 +202,7 @@ function synchronize(retryFailure = false): void {
         (error instanceof AuthRenewalUnavailableError && error.credentialRevision !== null) ||
         (recoverySession && (getCurrentAuthSession() !== recoverySession ||
           readSessionCredentials(recoverySession)?.revision !== recoveryRevision))) return;
-    const message = error instanceof Error ? error.message : "Browser session storage is unavailable.";
+    const message = error instanceof Error ? error.message : "This browser is blocking site storage.";
     for (const listener of errorListeners) listener(message);
   });
 }
@@ -304,11 +304,21 @@ export function getSessionOperator(session: AuthSession): OperatorView | null {
   return record?.epoch === session.epoch && record.status === "active" ? record.operator : null;
 }
 
-/** Bind the identity loaded for a legacy pair without replacing fresher authority. */
+/**
+ * Bind the identity loaded for a legacy pair without replacing fresher
+ * authority. A known identity takes only the preferences, so that a reload
+ * starts with the units, names and time zone that were chosen last.
+ */
 export async function rememberSessionOperator(session: AuthSession, operator: OperatorView): Promise<void> {
   await withStateLock(async () => {
     const record = current(session);
-    if (!record.operator) await publish({ ...record, operator });
+    const known = record.operator;
+    if (!known) {
+      await publish({ ...record, operator });
+    } else if (known.id === operator.id &&
+        JSON.stringify(known.preferences) !== JSON.stringify(operator.preferences)) {
+      await publish({ ...record, operator: { ...known, preferences: operator.preferences } });
+    }
   });
 }
 
@@ -366,7 +376,7 @@ async function revoke(accessToken: string): Promise<void> {
     method: "POST", headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" }, body: "{}",
   });
   // A rejected bearer is already unusable; other errors leave revocation unknown.
-  if (!response.ok && response.status !== 401) throw new Error("Server session revocation could not be confirmed.");
+  if (!response.ok && response.status !== 401) throw new Error("The control plane did not confirm that the old session has ended.");
 }
 
 async function end(record: SessionRecord): Promise<void> {
@@ -419,8 +429,8 @@ export function renewAuthSession(session: AuthSession, challengedRevision: numbe
   const expiresAt = Date.now() + RENEWAL_TIMEOUT_MS;
   const timeout = globalThis.setTimeout(() => controller.abort(), RENEWAL_TIMEOUT_MS);
   const failureMessage = (error: unknown) => controller.signal.aborted
-    ? `Session renewal timed out after ${RENEWAL_TIMEOUT_MS / 1000} seconds. Retry when the connection or other tab is responsive.`
-    : error instanceof Error ? error.message : "Session renewal is unavailable.";
+    ? `The request timed out after ${RENEWAL_TIMEOUT_MS / 1000} seconds. Check the connection, then try again.`
+    : error instanceof Error ? error.message : "The control plane gave no answer.";
   const request = withAuthLock(async () => {
     const latest = await withStateLock(() => current(session));
     if (latest.revision !== challengedRevision) return;
@@ -445,9 +455,9 @@ export function renewAuthSession(session: AuthSession, challengedRevision: numbe
         });
         throw new AuthSessionEndedError();
       }
-      if (!response.ok) throw new Error(`Session renewal returned HTTP ${response.status}.`);
+      if (!response.ok) throw new Error(`The control plane answered with error ${response.status}.`);
       const auth = await response.json() as AuthResponse;
-      if (!auth.access_token || !auth.refresh_token || !auth.operator) throw new Error("Session renewal returned an incomplete response.");
+      if (!auth.access_token || !auth.refresh_token || !auth.operator) throw new Error("The control plane sent an incomplete answer.");
       const accepted = await withStateLock(async () => {
         if (getCurrentAuthSession() !== session) return false;
         const active = current(session);
@@ -467,7 +477,7 @@ export function renewAuthSession(session: AuthSession, challengedRevision: numbe
         try {
           await revoke(auth.access_token);
         } catch (error) {
-          const message = error instanceof Error ? error.message : "Server session revocation could not be confirmed.";
+          const message = error instanceof Error ? error.message : "The control plane did not confirm that the old session has ended.";
           await withStateLock(async () => {
             const ended = observed;
             if (ended?.epoch === session.epoch && ended.status === "ended") {
