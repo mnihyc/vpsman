@@ -299,11 +299,27 @@ pub(crate) struct SystemDashboardCancellationsView {
     pub(crate) awaiting_ack: i64,
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct GatewayOutputHistoryView {
+    pub(crate) capacity: usize,
+    pub(crate) issues: Vec<GatewayOutputIssueView>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct GatewayOutputIssueView {
+    #[serde(flatten)]
+    pub(crate) event: vpsman_common::GatewayOutputIssue,
+    pub(crate) job_available: bool,
+}
+
 #[derive(Clone, Debug, Default, Serialize)]
 pub(crate) struct SystemDashboardGatewayEventsView {
     pub(crate) queued_events: Option<u64>,
     pub(crate) delivered_events: Option<u64>,
     pub(crate) retry_attempts: Option<u64>,
+    pub(crate) refused_outputs: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) output_history: Option<GatewayOutputHistoryView>,
     pub(crate) active_queues: Option<u64>,
     pub(crate) current_queue_depth: Option<u64>,
     pub(crate) oldest_event_age_secs: Option<u64>,

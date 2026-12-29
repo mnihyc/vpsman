@@ -224,7 +224,16 @@ and terminal session ID. The list supports `limit` and `offset`.
   rejects command or terminal output because of invalid data, a missing
   target or a conflicting result, the gateway counts a protocol conflict
   and continues with the next event. Inactive sessions still go through
-  the normal replay check. Queue pressure must
+  the normal replay check. **Settings > Health > Gateway** reports the number
+  refused separately from the number of repeat attempts. The refusal counter
+  is absent on older gateways.
+  **Output delivery** lists the 50 most recently affected command or terminal
+  output events in gateway memory. Each repeat failure updates its event.
+  A recovered event reached the API, which by itself cannot establish that
+  a job succeeded. This list resets on gateway restart, independently of
+  the historical chart range. Only the diagnostic category, HTTP status,
+  timestamps, attempt count, host and job references and output sequence are
+  needed to investigate. The gateway retains no payloads in this list. Queue pressure must
   not delete already spooled forwarder files; they remain on disk for later
   replay. This is controlled-restart safety, not hard-crash durability for every
   RAM-resident event. Accepted residual loss boundaries are spool disabled, disk

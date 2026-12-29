@@ -205,7 +205,41 @@ export type GatewayForwardCriticalFailureCounters = {
   expired: number;
 };
 
+export type GatewayOutputIssue = {
+  client_id: string;
+  job_id: string | null;
+  job_available: boolean;
+  kind: "command" | "terminal";
+  sequence: number | null;
+  queued_unix: number;
+  updated_unix: number;
+  failed_attempts: number;
+  http_status: number | null;
+  cause:
+    | "connection"
+    | "api_response"
+    | "session_ended"
+    | "invalid"
+    | "too_large"
+    | "job_missing"
+    | "target_inactive"
+    | "conflict"
+    | "global_queue_full"
+    | "target_queue_full"
+    | "expired"
+    | "replay_failed";
+  outcome:
+    | "retrying"
+    | "replaying"
+    | "recovered"
+    | "refused"
+    | "expired"
+    | "dropped";
+};
+
 export type SystemDashboardGatewayEventsRecord = {
+  refused_outputs?: number | null;
+  output_history?: { capacity: number; issues: GatewayOutputIssue[] };
   queued_events: number | null;
   delivered_events: number | null;
   retry_attempts: number | null;

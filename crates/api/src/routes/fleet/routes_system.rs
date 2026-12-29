@@ -42,10 +42,11 @@ pub(crate) async fn system_dashboard(
         window,
         chart_points,
     );
+    let output_access = crate::security::operator_has_scope(&operator.operator.scopes, "jobs:read");
     let events = state.events.clone();
     let response = events
         .singleflight_system_dashboard(key, move || async move {
-            load_prepared_system_dashboard(&state, window, chart_points, true).await
+            load_prepared_system_dashboard(&state, window, chart_points, true, output_access).await
         })
         .await?;
     Ok(Json(response))
@@ -57,7 +58,7 @@ pub(crate) async fn load_system_dashboard(
     include_history: bool,
 ) -> Result<SystemDashboardView, ApiError> {
     let (window, chart_points) = normalize_system_dashboard_query(query)?;
-    load_prepared_system_dashboard(state, window, chart_points, include_history).await
+    load_prepared_system_dashboard(state, window, chart_points, include_history, false).await
 }
 
 fn normalize_system_dashboard_query(
@@ -92,6 +93,7 @@ async fn load_prepared_system_dashboard(
     window: &'static str,
     chart_points: i64,
     include_history: bool,
+    output_access: bool,
 ) -> Result<SystemDashboardView, ApiError> {
     let now = unix_now();
     let earliest_system_bucket = if window == "all" {
@@ -131,7 +133,7 @@ async fn load_prepared_system_dashboard(
             Ok(Vec::new())
         }
     },);
-    let collected = collected.map_err(ApiError::internal_mapper(
+    let mut collected = collected.map_err(ApiError::internal_mapper(
         "system_dashboard_unavailable",
         "The system dashboard could not be loaded.",
     ))?;
@@ -139,6 +141,19 @@ async fn load_prepared_system_dashboard(
         "system_metrics_unavailable",
         "System metric history could not be loaded.",
     ))?;
+    // Only the Health request can include job references. Home and historical
+    // samples receive counters. A lookup failure omits the details rather
+    // than exposing hidden servers or taking down the capacity dashboard.
+    if output_access {
+        if let Some(history) = collected.output_history.take() {
+            match state.repo.gateway_output_history(history).await {
+                Ok(visible) => collected.current.gateway_events.output_history = Some(visible),
+                Err(_) => collected
+                    .notes
+                    .push("Could not check the servers in the gateway delivery report.".into()),
+            }
+        }
+    }
     Ok(SystemDashboardView {
         generated_at: Utc::now().to_rfc3339(),
         window: window.to_string(),
@@ -166,6 +181,7 @@ pub(crate) async fn record_system_dashboard_sample(state: &AppState) -> anyhow::
 }
 
 pub(crate) struct CollectedSystemDashboard {
+    output_history: Option<vpsman_common::GatewayOutputHistory>,
     pub(crate) repository: crate::repository_system_dashboard::SystemDashboardRepositorySnapshot,
     pub(crate) current: SystemDashboardSnapshotView,
     pub(crate) notes: Vec<String>,
@@ -177,8 +193,15 @@ pub(crate) async fn collect_system_dashboard_snapshot(
     let snapshot = state.repo.system_dashboard_snapshot().await?;
     let mut notes = Vec::new();
     state.refresh_gateway_dispatch_timeouts();
+    let mut output_history = None;
     let gateway_events = match state.gateway.forward_metrics().await {
-        Ok(metrics) => gateway_events_view(metrics),
+        Ok(mut metrics) => {
+            output_history = metrics.output_history.take();
+            gateway_events_view(
+                metrics,
+                output_history.as_ref().map(|history| history.refused),
+            )
+        }
         Err(error) => {
             notes.push(format!("gateway event metrics unavailable: {error}"));
             SystemDashboardGatewayEventsView {
@@ -188,6 +211,7 @@ pub(crate) async fn collect_system_dashboard_snapshot(
         }
     };
     Ok(CollectedSystemDashboard {
+        output_history,
         current: SystemDashboardSnapshotView {
             db_pool: snapshot.db_pool.clone(),
             dispatch: snapshot.dispatch.clone(),
@@ -200,11 +224,16 @@ pub(crate) async fn collect_system_dashboard_snapshot(
     })
 }
 
-fn gateway_events_view(metrics: GatewayForwardMetricsSnapshot) -> SystemDashboardGatewayEventsView {
+fn gateway_events_view(
+    metrics: GatewayForwardMetricsSnapshot,
+    refused_outputs: Option<u64>,
+) -> SystemDashboardGatewayEventsView {
     SystemDashboardGatewayEventsView {
         queued_events: Some(metrics.queued_events),
         delivered_events: Some(metrics.delivered_events),
         retry_attempts: Some(metrics.retry_attempts),
+        refused_outputs,
+        output_history: None,
         active_queues: Some(metrics.active_queues),
         current_queue_depth: Some(metrics.current_queue_depth),
         oldest_event_age_secs: metrics.oldest_event_age_secs,
@@ -389,6 +418,7 @@ fn system_metric_label_unit(metric: &str) -> (&'static str, &'static str) {
         "gateway_events.dropped_events" => ("Gateway dropped events", "events"),
         "gateway_events.telemetry_dropped_events" => ("Gateway telemetry drops", "events"),
         "gateway_events.expired_events" => ("Gateway expired events", "events"),
+        "gateway_events.refused_outputs" => ("Output events refused by API", "events"),
         "gateway_events.critical_failures" => ("Gateway critical failures", "events"),
         "gateway_events.dropped_by_kind.telemetry" => ("Gateway telemetry drops by kind", "events"),
         "gateway_events.dropped_by_kind.command_output" => {

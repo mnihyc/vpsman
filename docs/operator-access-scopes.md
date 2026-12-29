@@ -160,6 +160,11 @@ and earlier. Preview and deletion use the same fixed cutoff.
 
 ## Retained evidence
 
+**Settings > Health** displays gateway delivery counters to fleet readers.
+The recent output list also requires `jobs:read`. It includes visible servers
+only, and opens a job only when the corresponding target record still exists.
+Home and historical samples receive counters without job references.
+
 **Activity > Sessions** searches retained terminals with `terminal:read` and
 `audit:read`. Each result follows the opening job. A successful sign-in with
 the same operator and session is visible here only to administrators. A later

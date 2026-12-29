@@ -660,6 +660,8 @@ const systemDashboard = {
       critical_failures: 0,
       current_queue_depth: 0,
       delivered_events: 928,
+      refused_outputs: 0,
+      output_history: {capacity:50,issues:[]},
       critical_failures_by_reason: {
         expired: 0,
         global_queue_full: 0,
@@ -674,6 +676,7 @@ const systemDashboard = {
       },
       dropped_by_reason: {
         coalesced: 1,
+        protocol_conflict: 0,
         expired: 0,
         global_queue_full: 0,
         target_queue_full: 0,

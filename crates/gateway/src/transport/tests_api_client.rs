@@ -167,6 +167,7 @@ async fn forward_once_with_route_refresh(
         &runtime_config,
         &timeouts,
         None,
+        &mut 0,
     )
     .await
 }
@@ -359,6 +360,20 @@ async fn refused_outputs_release_the_same_client_queue_but_transient_failures_re
     );
     let snapshot = forwarder.metrics.snapshot();
     assert_eq!(snapshot.dropped_by_reason.protocol_conflict, 2);
+    assert_eq!(snapshot.retry_attempts, 1);
+    let history = snapshot.output_history.unwrap();
+    assert_eq!(history.refused, 2);
+    assert_eq!(history.issues.len(), 3);
+    let [accepted, oversize, stale] = history.issues.as_slice() else {
+        unreachable!()
+    };
+    assert_eq!(accepted.outcome, Outcome::Recovered);
+    assert_eq!(accepted.failed_attempts, 1);
+    assert_eq!(accepted.http_status, Some(503));
+    assert_eq!(oversize.outcome, Outcome::Refused);
+    assert_eq!(oversize.cause, Cause::TooLarge);
+    assert_eq!(stale.outcome, Outcome::Refused);
+    assert_eq!(stale.cause, Cause::TargetInactive);
     assert_eq!(snapshot.delivered_events, 1);
     assert_eq!(snapshot.current_queue_depth, 0);
 }
@@ -635,6 +650,7 @@ async fn shutdown_defers_non_command_events_to_spool() {
         &runtime_config,
         &timeouts,
         None,
+        &mut 0,
     )
     .await;
 
@@ -669,6 +685,7 @@ async fn shutdown_interrupts_blocked_api_forward_post() {
         read: Duration::from_secs(60),
         event_post: Duration::from_secs(60),
     });
+    let mut attempts = 0;
     let forward = post_json_retry_until_expired(
         &event,
         "client-a",
@@ -680,6 +697,7 @@ async fn shutdown_interrupts_blocked_api_forward_post() {
         &runtime_config,
         &timeouts,
         None,
+        &mut attempts,
     );
     tokio::pin!(forward);
     sleep(Duration::from_millis(50)).await;
@@ -2867,4 +2885,100 @@ fn mode(path: &Path) -> u32 {
 
 fn test_timeouts() -> Arc<StdRwLock<GatewayHttpTimeouts>> {
     Arc::new(StdRwLock::new(GatewayHttpTimeouts::default()))
+}
+
+#[test]
+fn gateway_output_history_is_bounded_and_contains_no_output_or_error_text() {
+    let metrics = GatewayForwardMetrics::default();
+    let job = uuid::Uuid::new_v4();
+    let mut event = test_event(
+        "/internal/v1/gateway/terminal-output",
+        &serde_json::to_vec(&terminal_output_event(
+            job,
+            OutputStream::Status,
+            Some(44),
+            true,
+            b"private payload".to_vec(),
+        ))
+        .unwrap(),
+    );
+    event.internal_token = Some("private token".into());
+    let refused: anyhow::Error = GatewayHttpStatusError {
+        status: "400".into(),
+        status_code: 400,
+        body: r#"{"error":"private text"}"#.into(),
+    }
+    .into();
+    metrics
+        .output_history
+        .failed("client-1", &event, &refused, Outcome::Retrying);
+    metrics
+        .output_history
+        .failed("client-1", &event, &refused, Outcome::Refused);
+    let history = metrics.snapshot().output_history.unwrap();
+    let encoded = serde_json::to_string(&history).unwrap();
+    assert!(!encoded.contains("private"));
+    assert!(!encoded.contains("payload"));
+    assert_eq!(history.issues.len(), 1);
+    let entry = &history.issues[0];
+    assert_eq!(entry.job_id, Some(job));
+    assert_eq!(entry.sequence, Some(44));
+    assert_eq!(entry.kind, vpsman_common::GatewayOutputKind::Terminal);
+    assert_eq!(entry.failed_attempts, 2);
+    assert_eq!(entry.cause, Cause::Invalid);
+    assert_eq!(history.refused, 1);
+    for _ in 0..history.capacity + 1 {
+        event.enqueue_seq += 1;
+        metrics.output_history.dropped(
+            "client-1",
+            &event,
+            GatewayForwardDropReason::TargetQueueFull,
+        );
+    }
+    let history = metrics.snapshot().output_history.unwrap();
+    assert_eq!(history.issues.len(), history.capacity);
+    assert_eq!(history.refused, 1);
+    assert!(history
+        .issues
+        .iter()
+        .all(|issue| issue.cause == Cause::TargetQueueFull));
+    let idle = test_event("/internal/v1/gateway/telemetry", b"ignored");
+    metrics
+        .output_history
+        .failed("client-2", &idle, &refused, Outcome::Retrying);
+    assert!(!serde_json::to_string(&metrics.snapshot())
+        .unwrap()
+        .contains("client-2"));
+}
+
+#[test]
+fn gateway_output_expiry_keeps_the_last_failed_http_attempt() {
+    let metrics = GatewayForwardMetrics::default();
+    let job = uuid::Uuid::new_v4();
+    let body = serde_json::json!({"job_id":job,"seq":7,"output":{"data":"private bytes"}});
+    let event = test_event(
+        "/internal/v1/gateway/command-output",
+        &serde_json::to_vec(&body).unwrap(),
+    );
+    let error: anyhow::Error = GatewayHttpStatusError {
+        status: "503".into(),
+        status_code: 503,
+        body: "temporary".into(),
+    }
+    .into();
+    metrics
+        .output_history
+        .failed("client-2", &event, &error, Outcome::Retrying);
+    metrics
+        .output_history
+        .dropped("client-2", &event, GatewayForwardDropReason::Expired);
+    let history = metrics.snapshot().output_history.unwrap();
+    assert_eq!(history.refused, 0);
+    assert_eq!(history.issues.len(), 1);
+    let entry = &history.issues[0];
+    assert_eq!(entry.job_id, Some(job));
+    assert_eq!(entry.sequence, Some(7));
+    assert_eq!(entry.outcome, Outcome::Expired);
+    assert_eq!(entry.http_status, Some(503));
+    assert_eq!(entry.failed_attempts, 1);
 }

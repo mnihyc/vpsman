@@ -1528,8 +1528,68 @@ pub struct GatewayForwardCriticalFailureCounters {
     pub expired: u64,
 }
 
+/// Output diagnostics are volatile. No gateway session IDs, payloads, response
+/// bodies, transport addresses or free-form API errors belong in these records.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct GatewayOutputHistory {
+    pub capacity: usize,
+    pub refused: u64,
+    pub issues: Vec<GatewayOutputIssue>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GatewayOutputKind {
+    Command,
+    Terminal,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GatewayOutputOutcome {
+    Retrying,
+    Replaying,
+    Recovered,
+    Refused,
+    Expired,
+    Dropped,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GatewayOutputCause {
+    Connection,
+    ApiResponse,
+    SessionEnded,
+    Invalid,
+    TooLarge,
+    JobMissing,
+    TargetInactive,
+    Conflict,
+    GlobalQueueFull,
+    TargetQueueFull,
+    Expired,
+    ReplayFailed,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct GatewayOutputIssue {
+    pub client_id: String,
+    pub kind: GatewayOutputKind,
+    pub job_id: Option<Uuid>,
+    pub sequence: Option<i64>,
+    pub queued_unix: u64,
+    pub updated_unix: u64,
+    pub failed_attempts: u64,
+    pub http_status: Option<u16>,
+    pub cause: GatewayOutputCause,
+    pub outcome: GatewayOutputOutcome,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct GatewayForwardMetricsSnapshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_history: Option<GatewayOutputHistory>,
     pub queued_events: u64,
     pub delivered_events: u64,
     pub retry_attempts: u64,

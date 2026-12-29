@@ -167,7 +167,7 @@ function gatewayHealth(dashboard: SystemDashboardRecord): HealthArea {
     return {
       ...base,
       problem: {
-        note: "Jobs do not reach any server. Check that the gateway is running.",
+        note: "The API could not read gateway metrics. Check the gateway and its control connection.",
         title: "The gateway does not answer",
       },
       state: "Does not answer",
@@ -188,10 +188,19 @@ function gatewayHealth(dashboard: SystemDashboardRecord): HealthArea {
     return {
       ...base,
       problem: {
-        note: `The API did not take ${eventCount(lost.serious)} in time in the selected period. Some job results or states may be missing.`,
-        title: "The gateway lost events",
+        note:
+          lost.refused > 0
+            ? `The API refused ${eventCount(lost.refused)} from jobs or terminals in the selected period. Later results can still arrive. Check output delivery for recent causes.`
+            : `The API did not take ${eventCount(lost.serious)} in time in the selected period. Some job results or states may be missing.`,
+        title:
+          lost.refused === lost.serious
+            ? "The API refused output"
+            : "The gateway lost events",
       },
-      state: `Lost ${eventCount(lost.serious)}`,
+      state:
+        lost.refused === lost.serious
+          ? `Refused ${eventCount(lost.refused)}`
+          : `Lost ${eventCount(lost.serious)}`,
       tone: "bad",
     };
   }
@@ -199,7 +208,7 @@ function gatewayHealth(dashboard: SystemDashboardRecord): HealthArea {
     return {
       ...base,
       problem: {
-        note: `The oldest has waited ${formatDuration(oldest)}. The API or its database is too slow.`,
+        note: `The oldest has waited ${formatDuration(oldest)}. Check API connectivity, database capacity and output delivery.`,
         title: "Results and metrics arrive late",
       },
       state,
@@ -254,6 +263,8 @@ export type GatewayLosses = {
   delivered: number;
   /** Metric reports that were dropped; the next report replaces them. */
   metrics: number;
+  /** Permanent refusals, distinct from capacity or age losses. */
+  refused: number;
   /** Job results and states that never reached the control plane. */
   serious: number;
 };
@@ -284,11 +295,34 @@ export function gatewayLosses(dashboard: SystemDashboardRecord): GatewayLosses {
     "gateway_events.critical_failures",
     events.critical_failures,
   );
+  const refused = added(
+    "gateway_events.refused_outputs",
+    events.refused_outputs ?? null,
+  );
+  const nonTelemetry = (
+    ["command_output", "terminal_output", "lifecycle", "other"] as const
+  ).reduce(
+    (total, kind) =>
+      total +
+      added(
+        "gateway_events.dropped_by_kind." + kind,
+        events.dropped_by_kind[kind] ?? null,
+      ),
+    0,
+  );
   return {
-    delivered: added("gateway_events.delivered_events", events.delivered_events),
+    refused,
+    delivered: added(
+      "gateway_events.delivered_events",
+      events.delivered_events,
+    ),
     metrics,
-    // Reasons do not tell what was dropped. Metric reports are not serious.
-    serious: Math.max(critical, full - metrics, 0),
+    // By-kind counts already include the refused outputs. Older histories
+    // may only have reason counters. Avoid adding the same drop twice.
+    serious: Math.max(
+      nonTelemetry,
+      Math.max(critical, full - metrics, 0) + refused,
+    ),
   };
 }
 

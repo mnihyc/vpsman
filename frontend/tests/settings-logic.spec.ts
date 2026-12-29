@@ -289,6 +289,30 @@ test.describe("control plane health", () => {
     ]);
   });
 
+  test("counts refused output once and never confuses retries with lost events", () => {
+    const record = dashboard((next) => {
+      const events = next.current.gateway_events;
+      events.refused_outputs = 2;
+      events.dropped_by_kind.command_output = 2;
+      events.retry_attempts = 100;
+      next.series = [
+        series("gateway_events.refused_outputs", [0, 2]),
+        series("gateway_events.dropped_by_kind.command_output", [0, 2]),
+        series("gateway_events.retry_attempts", [0, 100]),
+      ];
+    });
+    expect(gatewayLosses(record)).toMatchObject({ serious: 2, refused: 2 });
+    const area = controlPlaneHealth(record).find(
+      (item) => item.id === "gateway",
+    );
+    expect(area?.problem?.note).toContain("The API refused 2 events");
+    record.series = [
+      series("gateway_events.refused_outputs", [2, 2]),
+      series("gateway_events.dropped_by_kind.command_output", [2, 2]),
+    ];
+    expect(gatewayLosses(record).serious).toBe(0);
+  });
+
   test("an old loss or a retry does not warn forever", () => {
     const record = dashboard((next) => {
       const events = next.current.gateway_events;

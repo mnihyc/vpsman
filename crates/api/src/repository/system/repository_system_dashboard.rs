@@ -159,6 +159,48 @@ pub(crate) struct SystemMetricSample {
 }
 
 impl Repository {
+    /// One bounded lookup for both server visibility and the exact job target.
+    /// Operator-visible history can outlive a retained job, so keep its ID
+    /// available for copying without offering a dead link.
+    pub(crate) async fn gateway_output_history(
+        &self,
+        history: vpsman_common::GatewayOutputHistory,
+    ) -> Result<crate::model::GatewayOutputHistoryView> {
+        use crate::model::{GatewayOutputHistoryView, GatewayOutputIssueView};
+        let mut visible = GatewayOutputHistoryView {
+            capacity: history.capacity,
+            issues: Vec::new(),
+        };
+        if history.issues.is_empty() {
+            return Ok(visible);
+        }
+        let ids = history
+            .issues
+            .iter()
+            .map(|event| event.client_id.as_str())
+            .collect::<Vec<_>>();
+        let jobs = history
+            .issues
+            .iter()
+            .map(|event| event.job_id)
+            .collect::<Vec<_>>();
+        let Self::Postgres(pool) = self;
+        let rows=sqlx::query_as::<_,(i64,bool)>(r#"
+            SELECT item.n - 1, target.job_id IS NOT NULL
+            FROM unnest($1::text[], $2::uuid[]) WITH ORDINALITY AS item(client_id,job_id,n)
+            JOIN visible_clients client ON client.id=item.client_id
+            LEFT JOIN job_targets target ON target.job_id=item.job_id AND target.client_id=item.client_id
+            ORDER BY item.n
+         "#).bind(ids).bind(jobs).fetch_all(pool).await?;
+        for (index, job_available) in rows {
+            visible.issues.push(GatewayOutputIssueView {
+                event: history.issues[index as usize].clone(),
+                job_available,
+            });
+        }
+        Ok(visible)
+    }
+
     pub(crate) async fn earliest_system_metric_bucket_unix(&self) -> Result<Option<u64>> {
         match self {
             Self::Postgres(pool) => {
@@ -468,6 +510,10 @@ pub(crate) fn system_metric_samples_from_snapshot(
         ),
     ];
     if matches!(gateway_events.status.as_str(), "live" | "unhealthy") {
+        // Older gateways do not report this counter. Preserve that gap.
+        if let Some(refused) = gateway_events.refused_outputs {
+            samples.push(sample("gateway_events.refused_outputs", refused as f64));
+        }
         samples.extend([
             sample(
                 "gateway_events.queued_events",

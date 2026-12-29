@@ -31,6 +31,11 @@ use vpsman_common::{
     GatewayForwardMetricsSnapshot, GatewayTerminalOutputIngest, OutputStream,
 };
 
+#[path = "output_history.rs"]
+mod output_history;
+use output_history::OutputHistory;
+use vpsman_common::{GatewayOutputCause as Cause, GatewayOutputOutcome as Outcome};
+
 type CriticalForwardingFailureFuture = Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
 type CriticalForwardingFailureHandler =
     Arc<dyn Fn(String, &'static str) -> CriticalForwardingFailureFuture + Send + Sync + 'static>;
@@ -558,6 +563,7 @@ struct GatewayForwardSpool {
 
 #[derive(Default)]
 pub(crate) struct GatewayForwardMetrics {
+    output_history: OutputHistory,
     queued_events: AtomicU64,
     delivered_events: AtomicU64,
     retry_attempts: AtomicU64,
@@ -1778,6 +1784,9 @@ impl GatewayEventForwarder {
         reason: GatewayForwardDropReason,
     ) -> Result<()> {
         self.record_drop(&event, reason);
+        self.metrics
+            .output_history
+            .dropped(target_key, &event, reason);
         if event.critical {
             self.record_critical_failure(reason);
             self.notify_critical_failure(target_key, reason).await;
@@ -2654,6 +2663,7 @@ fn decrement_pending_target_count(counts: &mut HashMap<String, u64>, target_key:
 impl GatewayForwardMetrics {
     pub(crate) fn snapshot(&self) -> GatewayForwardMetricsSnapshot {
         GatewayForwardMetricsSnapshot {
+            output_history: Some(self.output_history.snapshot()),
             queued_events: self.queued_events.load(Ordering::Relaxed),
             delivered_events: self.delivered_events.load(Ordering::Relaxed),
             retry_attempts: self.retry_attempts.load(Ordering::Relaxed),
@@ -3298,6 +3308,9 @@ async fn record_expired_gateway_event(
     critical_failure_handler: &StdRwLock<Option<CriticalForwardingFailureHandler>>,
 ) {
     metrics.record_drop(event.kind, GatewayForwardDropReason::Expired);
+    metrics
+        .output_history
+        .dropped(target_key, event, GatewayForwardDropReason::Expired);
     if event.critical {
         metrics.record_critical_failure(GatewayForwardDropReason::Expired);
         notify_critical_failure(
@@ -3333,6 +3346,7 @@ async fn forward_event_handle(
         finish_forward_event(metrics, spool, Some(&handle), false).await;
         return;
     }
+    let mut attempts = 0;
     let outcome = loop {
         let outcome = post_json_retry_until_expired(
             &handle.event,
@@ -3345,12 +3359,18 @@ async fn forward_event_handle(
             runtime_config,
             timeouts,
             telemetry_http_admission.take(),
+            &mut attempts,
         )
         .await;
         if outcome != GatewayForwardOutcome::NeedsDurableReplay {
             break outcome;
         }
         if let Err(error) = mark_spooled_replay_event(&mut handle.event) {
+            metrics.output_history.dropped(
+                target_key,
+                &handle.event,
+                GatewayForwardDropReason::ProtocolConflict,
+            );
             metrics.record_drop(
                 handle.event.kind,
                 GatewayForwardDropReason::ProtocolConflict,
@@ -3380,6 +3400,11 @@ async fn forward_event_handle(
                 handle.spool_bytes = candidate.disk_bytes;
             }
             Err(error) => {
+                metrics.output_history.dropped(
+                    target_key,
+                    &handle.event,
+                    GatewayForwardDropReason::ProtocolConflict,
+                );
                 metrics.record_drop(
                     handle.event.kind,
                     GatewayForwardDropReason::ProtocolConflict,
@@ -3405,6 +3430,11 @@ async fn forward_event_handle(
         GatewayForwardOutcome::DeferredForShutdown => {
             if handle.spool_path.is_none() {
                 if let Err(error) = spool.spool_event(target_key, event).await {
+                    metrics.output_history.dropped(
+                        target_key,
+                        event,
+                        GatewayForwardDropReason::ProtocolConflict,
+                    );
                     metrics.record_drop(event.kind, GatewayForwardDropReason::GlobalQueueFull);
                     metrics.record_critical_failure(GatewayForwardDropReason::GlobalQueueFull);
                     notify_critical_failure(
@@ -3580,6 +3610,7 @@ async fn post_json_retry_until_expired(
     runtime_config: &GatewayForwardRuntimeConfig,
     timeouts: &StdRwLock<GatewayHttpTimeouts>,
     mut telemetry_http_admission: Option<GatewayTelemetryHttpAdmission>,
+    attempts: &mut u64,
 ) -> GatewayForwardOutcome {
     let mut attempt = 1_u64;
     loop {
@@ -3632,6 +3663,12 @@ async fn post_json_retry_until_expired(
             );
             return GatewayForwardOutcome::NotDelivered;
         }
+        // Count actual repeat sends, including a retry after a stale session
+        // is converted to durable replay. A rejected first send is not a retry.
+        if *attempts > 0 {
+            metrics.retry_attempts.fetch_add(1, Ordering::Relaxed);
+        }
+        *attempts = attempts.saturating_add(1);
         let post_result = tokio::select! {
             result = post_json_bytes(
                 &event.api_url,
@@ -3650,6 +3687,9 @@ async fn post_json_retry_until_expired(
         drop(http_owner);
         match post_result {
             Ok(body) => {
+                if *attempts > 1 {
+                    metrics.output_history.recovered(target_key, event);
+                }
                 refresh_telemetry_route_after_commit(
                     telemetry_route_refresh_handler,
                     target_key,
@@ -3660,7 +3700,6 @@ async fn post_json_retry_until_expired(
                 return GatewayForwardOutcome::Delivered;
             }
             Err(error) => {
-                metrics.retry_attempts.fetch_add(1, Ordering::Relaxed);
                 let session_not_active = error_is_gateway_session_not_active(&error);
                 let error_message = error.to_string();
                 if session_not_active {
@@ -3675,9 +3714,15 @@ async fn post_json_retry_until_expired(
                     && event_spools_under_pressure(event)
                     && !event_marked_spooled_replay(event)
                 {
+                    metrics
+                        .output_history
+                        .failed(target_key, event, &error, Outcome::Replaying);
                     return GatewayForwardOutcome::NeedsDurableReplay;
                 }
                 if gateway_event_error_is_non_retryable(event, &error, session_not_active) {
+                    metrics
+                        .output_history
+                        .failed(target_key, event, &error, Outcome::Refused);
                     metrics.record_drop(event.kind, GatewayForwardDropReason::ProtocolConflict);
                     warn!(
                         error = %error_message,
@@ -3688,6 +3733,9 @@ async fn post_json_retry_until_expired(
                     );
                     return GatewayForwardOutcome::NotDelivered;
                 }
+                metrics
+                    .output_history
+                    .failed(target_key, event, &error, Outcome::Retrying);
                 if spool.shutdown_requested() {
                     return GatewayForwardOutcome::DeferredForShutdown;
                 }

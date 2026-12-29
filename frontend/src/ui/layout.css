@@ -427,6 +427,14 @@
   font-size: var(--fs-sm);
 }
 
+.pageSummary a:not(.btn) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .pageSummary:empty,
 .pageActions:empty,
 .pageObjectTabs:empty {

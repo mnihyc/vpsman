@@ -32,6 +32,7 @@ import {
 import { Disclosure, PageActions, PageSummary, Section } from "../../ui/page";
 import { formatTime } from "../../utils";
 import { formatDuration } from "../config/units";
+import { GatewayDelivery } from "./GatewayDelivery";
 import { systemChart, systemRange, type SystemLine } from "./healthCharts";
 import {
   controlPlaneHealth,
@@ -285,6 +286,9 @@ function Area({
               <Facts items={more.facts} />
             </Disclosure>
           )}
+          {area.id === "gateway" && (
+            <GatewayDelivery events={record.current.gateway_events} />
+          )}
           {area.id === "gateway" && record.notes.length > 0 && (
             <Disclosure label="Technical details">
               <p className="code cfgWrap">{record.notes.join("\n")}</p>
@@ -397,7 +401,8 @@ const CONTENT: Record<
       more: {
         facts: [
           { label: "Delivered", value: reported(events.delivered_events) },
-          { label: "Sent again", value: reported(events.retry_attempts) },
+          { label: "Retry attempts", value: reported(events.retry_attempts) },
+          { label: "Output events refused", value: reported(events.refused_outputs) },
           {
             label: "Lost, queue full",
             value: reported(

@@ -133,3 +133,35 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.setDelivery {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s3);
+}
+
+.setDelivery > .segmented {
+  justify-self: start;
+  max-width: 100%;
+}
+
+.setDeliveryHint {
+  display: block;
+  color: var(--ink-3);
+  white-space: normal;
+  font-size: var(--fs-sm);
+}
+
+.setDeliveryEvent {
+  display: grid;
+  gap: 1px;
+}
+
+.setDelivery .setDeliveryEvent > a:not(.btn) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  color: var(--accent-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
