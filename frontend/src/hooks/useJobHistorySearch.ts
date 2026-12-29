@@ -5,7 +5,7 @@ import type { ConsoleDataGridRemote, ConsoleDataGridRemoteRequest } from "../com
 import type { SearchCompletion } from "../components/SearchExpressionInput";
 import {
   JOB_SEARCH_HELP, jobSearchCompletion, lookupKey,
-  type JobSearchField, type JobSearchPage, type JobSearchValue,
+  type JobSearchField, type JobSearchPage, type JobSearchValue, type JobRolloutSummary,
 } from "../jobHistorySearch";
 import { composeJobQuery } from "../panels/jobs/jobQuery";
 import { useJobTargets } from "./useJobTargets";
@@ -15,6 +15,8 @@ import type { JobDetailsInvalidationSignal, JobHistoryRecord } from "../types";
 // Wait for a short typing pause, not one SQL query per keystroke. Paging,
 // Refresh and live invalidations use the existing immediate read consumer.
 const SEARCH_TYPING_DELAY_MS = 200;
+const EMPTY_ROWS: JobHistoryRecord[] = [];
+const EMPTY_STAGES: ReadonlyMap<string, JobRolloutSummary> = new Map();
 
 export function useJobHistorySearch(
   apiToken: AuthSession | null,
@@ -29,6 +31,8 @@ export function useJobHistorySearch(
   const requested = useRef<ConsoleDataGridRemoteRequest | null>(null);
   const [pageIndex, setPageIndex] = useState(0);
   const [rows, setRows] = useState<JobHistoryRecord[]>([]);
+  const [published, setPublished] = useState<string | null>(null);
+  const [stages, setStages] = useState<ReadonlyMap<string, JobRolloutSummary>>(new Map());
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [queryError, setQueryError] = useState<string | null>(null);
@@ -51,7 +55,7 @@ export function useJobHistorySearch(
   const filter = filterFor(request?.query ?? "");
   const { key: targetKey, ids: targetIds } = useJobTargets(targetClientIds);
   const filterKey = JSON.stringify([filter, targetKey]);
-  const selection = JSON.stringify([apiToken?.epoch, enabled, filterKey, request, pageIndex]);
+  const selection = JSON.stringify([apiToken?.epoch, filterKey, request, pageIndex]);
   const desiredSelection = useRef(selection);
   desiredSelection.current = selection;
 
@@ -84,6 +88,7 @@ export function useJobHistorySearch(
     if (filtered.current === filterKey) return;
     filtered.current = filterKey;
     setRows([]);
+    setStages(new Map());
     setTotal(0);
     generation.current += 1;
     active.current?.abort();
@@ -100,6 +105,7 @@ export function useJobHistorySearch(
     asked.current = null;
     setPageIndex(0);
     setRows([]);
+    setStages(new Map());
     setTotal(0);
     setNextCursor(null);
     setError(null);
@@ -157,7 +163,11 @@ export function useJobHistorySearch(
             onPageChange(Math.min(pageIndex - 1, Math.max(0, Math.ceil(page.total / request.pageSize) - 1)));
             return;
           }
+          setPublished(selection);
           setRows(page.rows);
+          setStages(new Map((page.rollouts ?? [])
+            .filter((entry) => entry.status === "running" || entry.status === "paused")
+            .map((entry) => [entry.job_id, entry])));
           setTotal(page.total);
           setNextCursor(page.next_cursor);
           cursors.current = cursors.current.slice(0, pageIndex + 1);
@@ -209,9 +219,13 @@ export function useJobHistorySearch(
 
   const completionProvider = useCallback((value: string, caret: number) =>
     jobSearchCompletion(value, caret, fields, hintValues), [fields, hintValues]);
+  // A refresh may keep its own last page. A different selection or search
+  // must never offer actions on rows from the preceding question.
+  const current = published === selection;
+  const waiting = loading || !request || (!current && !error);
   const remote = useMemo<ConsoleDataGridRemote>(() => ({
-    onRequest, onPageChange, pageIndex, hasNextPage: Boolean(nextCursor), total, loading,
+    onRequest, onPageChange, pageIndex, hasNextPage: current && Boolean(nextCursor), total, loading: waiting,
     error, queryError, help: hintError ?? JOB_SEARCH_HELP, completionProvider, onCompletionLookup,
-  }), [onRequest, onPageChange, pageIndex, nextCursor, total, loading, error, queryError, hintError, completionProvider, onCompletionLookup]);
-  return { rows, remote, refresh, refreshing, refreshNow };
+  }), [onRequest, onPageChange, pageIndex, nextCursor, total, current, waiting, error, queryError, hintError, completionProvider, onCompletionLookup]);
+  return { rows: current ? rows : EMPTY_ROWS, stages: current ? stages : EMPTY_STAGES, remote, refresh, refreshing, refreshNow };
 }

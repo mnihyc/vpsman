@@ -30,7 +30,7 @@ export function jobViewOf(tab: string | null): JobView {
 /** What a view asks for. Approvals are not jobs yet, so they ask nothing. */
 export function viewCondition(
   view: JobView,
-  { me, staged }: { me: string | null; staged: readonly string[] },
+  { me }: { me: string | null },
 ): string | null {
   switch (view) {
     case "failed":
@@ -42,17 +42,12 @@ export function viewCondition(
     case "scheduled":
       return "source = schedule";
     case "staged":
-      return jobIdCondition(staged);
+      return "rollout != none";
     case "all":
     case "artifacts":
     case "approvals":
       return null;
   }
-}
-
-/** The order of the IDs does not matter, so it must not look like a new search. */
-export function jobIdCondition(jobIds: readonly string[]): string {
-  return `id in [${[...jobIds].sort().join(", ")}]`;
 }
 
 export function serverCondition(clientId: string): string {

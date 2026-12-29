@@ -66,7 +66,6 @@ import type {
 const JOB_ERROR_SOURCE_ORDER = [
   "jobHistory",
   "jobApprovals",
-  "jobRollouts",
   "agentUpdateReleases",
   "processSupervisorInventory",
   "fileTransfers",
@@ -94,7 +93,6 @@ export function useJobsData(
 ) {
   const [jobs, setJobs] = useState<JobHistoryRecord[]>([]);
   const [jobApprovals, setJobApprovals] = useState<JobApprovalRecord[]>([]);
-  const [jobRollouts, setJobRollouts] = useState<JobRolloutRecord[]>([]);
   const [agentUpdateReleases, setAgentUpdateReleases] = useState<
     AgentUpdateReleaseRecord[]
   >([]);
@@ -114,7 +112,6 @@ export function useJobsData(
   const [commandTemplates, setCommandTemplates] = useState<
     CommandTemplateRecord[]
   >([]);
-  const [jobRolloutsTruncated, setJobRolloutsTruncated] = useState(false);
   const [agentUpdateReleasesTruncated, setAgentUpdateReleasesTruncated] =
     useState(false);
   const [
@@ -142,7 +139,6 @@ export function useJobsData(
       }
     >(),
   );
-  const jobRolloutsRef = useRef<JobRolloutRecord[]>([]);
   const jobHistoryLoadConsumer = useRef(
     new LatestReadConsumer<JobHistoryRecord[]>(),
   );
@@ -154,7 +150,6 @@ export function useJobsData(
   const jobRowRefreshInFlight = useRef(
     new Map<string, Promise<JobHistoryRecord | null>>(),
   );
-  const jobRolloutsLoadGeneration = useRef(0);
   const agentUpdateReleasesLoadGeneration = useRef(0);
   const fileTransfersLoadGeneration = useRef(0);
   const fileTransferSourcesLoadGeneration = useRef(0);
@@ -170,9 +165,6 @@ export function useJobsData(
   );
   const jobApprovalsOverlay = useRef(
     createProjectionOverlay<JobApprovalRecord>(),
-  );
-  const jobRolloutsOverlay = useRef(
-    createProjectionOverlay<JobRolloutRecord>(),
   );
   const agentUpdateReleasesOverlay = useRef(
     createProjectionOverlay<AgentUpdateReleaseRecord>(),
@@ -657,72 +649,6 @@ export function useJobsData(
     }
   }, [apiToken, onUnauthorized, publishJobsError]);
 
-  const loadJobRollouts = useCallback(async () => {
-    if (currentApiToken.current !== apiToken) {
-      return jobRolloutsRef.current;
-    }
-    const generation = jobRolloutsLoadGeneration.current + 1;
-    jobRolloutsLoadGeneration.current = generation;
-    const overlayRevision = jobRolloutsOverlay.current.revision;
-    setProjectionError(jobSourceErrors.current, "jobRollouts", null);
-    publishJobsError();
-    try {
-      const records = await apiGet<JobRolloutRecord[]>(
-        `/api/v1/job-rollouts?limit=${FLEET_DETAIL_LIMIT}`,
-        apiToken,
-      );
-      if (
-        jobRolloutsLoadGeneration.current !== generation ||
-        currentApiToken.current !== apiToken
-      ) {
-        return jobRolloutsRef.current;
-      }
-      const merged = mergeProjectionRead(
-        records,
-        jobRolloutsOverlay.current,
-        overlayRevision,
-        (record) => record.job_id,
-        compareCreatedRecords,
-        FLEET_DETAIL_LIMIT,
-      );
-      jobRolloutsRef.current = merged.records;
-      setJobRollouts(merged.records);
-      setJobRolloutsTruncated(merged.truncated);
-      setProjectionError(jobSourceErrors.current, "jobRollouts", null);
-      publishJobsError();
-      return merged.records;
-    } catch (error) {
-      if (
-        jobRolloutsLoadGeneration.current !== generation ||
-        currentApiToken.current !== apiToken
-      ) {
-        return jobRolloutsRef.current;
-      }
-      if (isApiUnauthorized(error)) {
-        onUnauthorized();
-        jobRolloutsRef.current = [];
-        setJobRollouts([]);
-        setJobRolloutsTruncated(false);
-        setProjectionError(
-          jobSourceErrors.current,
-          "jobRollouts",
-          "Operator login required",
-        );
-        publishJobsError();
-        throw new Error("Operator login required");
-      }
-      setProjectionError(
-        jobSourceErrors.current,
-        "jobRollouts",
-        error instanceof Error
-          ? `Job rollouts: ${error.message}`
-          : "Job rollouts unavailable",
-      );
-      publishJobsError();
-      throw error;
-    }
-  }, [apiToken, onUnauthorized, publishJobsError]);
-
   const loadJobRollout = useCallback(
     async (jobId: string) => {
       try {
@@ -757,19 +683,6 @@ export function useJobsData(
         jobRolloutMutationGeneration.current !== operationGeneration
       ) {
         return record;
-      }
-      recordProjectionUpsert(jobRolloutsOverlay.current, record.job_id, record);
-      const merged = upsertBoundedProjection(
-        jobRolloutsRef.current,
-        record,
-        (rollout) => rollout.job_id,
-        compareCreatedRecords,
-        FLEET_DETAIL_LIMIT,
-      );
-      jobRolloutsRef.current = merged.records;
-      setJobRollouts(merged.records);
-      if (merged.insertedBeyondBound) {
-        setJobRolloutsTruncated(true);
       }
       void onAuditChanged();
       return record;
@@ -1094,10 +1007,6 @@ export function useJobsData(
   const trackedLoadJobApprovals = useCallback(
     () => trackJobSourceLoad("jobApprovals", loadJobApprovals),
     [loadJobApprovals, trackJobSourceLoad],
-  );
-  const trackedLoadJobRollouts = useCallback(
-    () => trackJobSourceLoad("jobRollouts", loadJobRollouts),
-    [loadJobRollouts, trackJobSourceLoad],
   );
   const trackedLoadAgentUpdateReleases = useCallback(
     () => trackJobSourceLoad("agentUpdateReleases", loadAgentUpdateReleases),
@@ -1933,7 +1842,6 @@ export function useJobsData(
     jobHistoryLoadGeneration.current += 1;
     jobHistoryLoadConsumer.current.discardPending([]);
     jobApprovalsLoadGeneration.current += 1;
-    jobRolloutsLoadGeneration.current += 1;
     agentUpdateReleasesLoadGeneration.current += 1;
     processSupervisorInventoryLoadGeneration.current += 1;
     fileTransfersLoadGeneration.current += 1;
@@ -1953,7 +1861,6 @@ export function useJobsData(
     terminalSessionReadConsumers.current.clear();
     terminalSessionsRef.current = [];
     clearProjectionOverlay(jobApprovalsOverlay.current);
-    clearProjectionOverlay(jobRolloutsOverlay.current);
     clearProjectionOverlay(agentUpdateReleasesOverlay.current);
     clearProjectionOverlay(fileTransferSourcesOverlay.current);
     clearProjectionOverlay(serverJobsOverlay.current);
@@ -1965,10 +1872,8 @@ export function useJobsData(
     jobsRef.current = [];
     jobRowRefreshGeneration.current.clear();
     jobRowRefreshInFlight.current.clear();
-    jobRolloutsRef.current = [];
     setJobs([]);
     setJobApprovals([]);
-    setJobRollouts([]);
     setAgentUpdateReleases([]);
     setProcessSupervisorInventory([]);
     setFileTransfers([]);
@@ -1976,7 +1881,6 @@ export function useJobsData(
     setTerminalSessions([]);
     setServerJobs([]);
     setCommandTemplates([]);
-    setJobRolloutsTruncated(false);
     setAgentUpdateReleasesTruncated(false);
     setProcessSupervisorInventoryTruncated(false);
     setFileTransfersTruncated(false);
@@ -2004,8 +1908,6 @@ export function useJobsData(
     fileTransfersTruncated,
     fileTransferSources,
     jobApprovals,
-    jobRollouts,
-    jobRolloutsTruncated,
     jobs,
     hydrateHomeJobs,
     jobsError,
@@ -2027,7 +1929,6 @@ export function useJobsData(
     reconcileJobStatusEvent,
     refreshJobHistoryAfterEvent,
     loadJobRollout,
-    loadJobRollouts: trackedLoadJobRollouts,
     createArtifactCleanupJob,
     createFileTransferHandoff,
     previewArtifactCleanup,

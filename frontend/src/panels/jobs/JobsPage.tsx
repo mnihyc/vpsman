@@ -3,15 +3,17 @@ import { useConsole } from "../../console/ConsoleContext";
 import { RouteButton, useNavigation } from "../../console/navigation";
 import { useLoadedOnce } from "../../hooks/useLoadedOnce";
 import { useSteadyRefresh } from "../../hooks/useSteadyRefresh";
-import { Button, Tabs, type TabItem } from "../../ui/controls";
-import { Empty, LoadingRows, Notice } from "../../ui/display";
+import { Tabs, type TabItem } from "../../ui/controls";
+import { Empty } from "../../ui/display";
 import { PageActions, PageTabs } from "../../ui/page";
 import "../../ui/pages/jobs.css";
+import { hasPermission } from "../access/permissions";
 import { ArtifactInventory } from "./ArtifactInventory";
 import { ApprovalList } from "./ApprovalList";
 import { jobViewOf, viewCondition, type JobView } from "./jobQuery";
 import { JobTable } from "./JobTable";
 
+const noApprovals = async () => {};
 const APPROVALS_REFRESH_MS = 60_000;
 
 /** Every job, with the few questions people ask most as tabs. */
@@ -20,8 +22,10 @@ export function JobsPage() {
   const { jobApprovals, loadJobApprovals, operator } = dashboard;
   const { href, route, setTab } = useNavigation();
   const view = jobViewOf(route.tab);
-  const approvalsLoaded = useLoadedOnce(loadJobApprovals);
-  useSteadyRefresh(loadJobApprovals, APPROVALS_REFRESH_MS);
+  const canRead = hasPermission(operator?.scopes ?? [], "jobs:read");
+  const readApprovals = canRead ? loadJobApprovals : noApprovals;
+  const approvalsLoaded = useLoadedOnce(canRead ? loadJobApprovals : null);
+  useSteadyRefresh(readApprovals, APPROVALS_REFRESH_MS);
   const waiting = jobApprovals.filter(
     ({ status }) => status === "pending",
   ).length;
@@ -41,10 +45,13 @@ export function JobsPage() {
     tab("failed", "Failed"),
     tab("mine", "Mine"),
     tab("scheduled", "Scheduled"),
-    tab("staged", "In stages"),
+    ...(canRead ? [tab("staged", "In stages")] : []),
     tab("artifacts", "Artifacts"),
     // Most control planes never ask for an approval.
-    ...(jobApprovals.length > 0 || view === "approvals"
+    ...(canRead &&
+    (jobApprovals.length > 0 ||
+      view === "approvals" ||
+      dashboard.jobSourcesError(["jobApprovals"]))
       ? [tab("approvals", "Approvals", { count: waiting, countTone: "warn" })]
       : []),
   ];
@@ -72,10 +79,16 @@ export function JobsPage() {
       )}
       {view === "artifacts" ? (
         <ArtifactInventory />
+      ) : !canRead && (view === "approvals" || view === "staged") ? (
+        operator && (
+          <Empty
+            title={`No access to ${view === "approvals" ? "approvals" : "staged jobs"}`}
+          >
+            Your account needs permission to read job details.
+          </Empty>
+        )
       ) : view === "approvals" ? (
         <ApprovalList loaded={approvalsLoaded} />
-      ) : view === "staged" ? (
-        <StagedJobs />
       ) : (
         <JobTable
           targetClientIds={
@@ -83,10 +96,9 @@ export function JobsPage() {
           }
           condition={viewCondition(view, {
             me: operator?.id ?? null,
-            staged: [],
           })}
           empty={<Empty title={EMPTY[view]} />}
-          everyStep={view === "scheduled"}
+          everyStep={view === "scheduled" || view === "staged"}
           storageKey="vpsman.grid.jobs.history"
           title="Jobs"
         />
@@ -95,74 +107,11 @@ export function JobsPage() {
   );
 }
 
-const EMPTY: Record<
-  Exclude<JobView, "approvals" | "staged" | "artifacts">,
-  string
-> = {
+const EMPTY: Record<Exclude<JobView, "approvals" | "artifacts">, string> = {
   all: "Nothing has run yet",
   failed: "No job has failed",
   mine: "You have not started a job yet",
   running: "Nothing is running",
   scheduled: "No schedule has run anything yet",
+  staged: "No job has run in stages yet",
 };
-
-/** Jobs that go from one group of servers to the next. */
-function StagedJobs() {
-  const { dashboard, scope } = useConsole();
-  const {
-    jobRollouts,
-    jobRolloutsTruncated,
-    jobSourcesError,
-    jobSourcesLoading,
-    loadJobRollouts,
-  } = dashboard;
-  const loaded = useLoadedOnce(loadJobRollouts);
-  if (jobRollouts.length === 0) {
-    if (!loaded) return <LoadingRows label="Loading jobs in stages" />;
-    const error = jobSourcesError(["jobRollouts"]);
-    return error ? (
-      <Empty
-        actions={
-          <Button
-            busy={jobSourcesLoading(["jobRollouts"])}
-            onClick={() => void loadJobRollouts().catch(() => undefined)}
-          >
-            Try again
-          </Button>
-        }
-        title="The jobs in stages could not be loaded"
-      >
-        {error}
-      </Empty>
-    ) : (
-      <Empty title="No job has run in stages yet">
-        Choose “In stages” under Options when you run something on several
-        servers. It starts with one of them and goes on when that went well.
-      </Empty>
-    );
-  }
-  return (
-    <>
-      {jobRolloutsTruncated && (
-        <div className="pageNotice">
-          <Notice tone="info">
-            These are the newest {jobRollouts.length} jobs that ran in stages.
-          </Notice>
-        </div>
-      )}
-      <JobTable
-        targetClientIds={
-          scope.active ? scope.agents.map((server) => server.id) : undefined
-        }
-        condition={viewCondition("staged", {
-          me: null,
-          staged: jobRollouts.map(({ job_id }) => job_id),
-        })}
-        empty={<Empty title="No job in stages matches" />}
-        everyStep
-        storageKey="vpsman.grid.jobs.history"
-        title="Jobs"
-      />
-    </>
-  );
-}

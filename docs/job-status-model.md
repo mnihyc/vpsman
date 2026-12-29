@@ -56,6 +56,13 @@ describes the file on disk. The operator still has to restart the process.
 
 ## Searching Job history
 
+Use **Jobs > In stages** to find every retained rollout. The expression
+`rollout = paused` finds jobs waiting for a decision, even outside the most
+recent page. Other values are `running`, `completed`, `aborted` and `none`.
+`rollout != none` includes every staged job. Access to this field and its
+per-page stage counts requires `jobs:read` in addition to `fleet:read`.
+Opening the job fetches the complete plan and its current review hash.
+
 The search box on **Jobs** covers all retained executions on the server. The
 Home/CLI recent job list and retention policy are unchanged. The tabs above it
 (**Running**, **Failed**, **Mine**, **Scheduled**, **In stages**) narrow the same

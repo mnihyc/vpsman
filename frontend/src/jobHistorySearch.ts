@@ -1,6 +1,6 @@
 import { quoteSelectorValue, tokenizeSearchExpression } from "./searchExpression";
 import type { SearchCompletion } from "./components/SearchExpressionInput";
-import type { JobHistoryRecord } from "./types";
+import type { JobHistoryRecord, JobRolloutRecord } from "./types";
 
 export type JobSearchField = {
   name: string;
@@ -14,7 +14,13 @@ export type JobSearchField = {
 };
 
 export type JobSearchValue = { value: string; label: string };
+export type JobRolloutSummary = Pick<
+  JobRolloutRecord,
+  "job_id" | "status" | "current_batch" | "total_batches"
+> & { canary_count: number };
+
 export type JobSearchPage = {
+  rollouts?: JobRolloutSummary[];
   rows: JobHistoryRecord[];
   total: number;
   next_cursor: string | null;

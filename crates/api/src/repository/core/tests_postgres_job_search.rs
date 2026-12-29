@@ -387,6 +387,7 @@ async fn postgres_job_search_routes_validate_expressions_and_preserve_access_bou
         "type =",
         "nonsense = value",
         "status = faield",
+        "rollout = pause",
         "duration > banana",
         "created_at > tomorrow",
         "target_count > 1.5",
@@ -433,7 +434,12 @@ async fn postgres_job_search_routes_validate_expressions_and_preserve_access_bou
         .execute(&db.pool)
         .await
         .unwrap();
-    for q in ["actor = admin", "schedule = secret"] {
+    for q in [
+        "actor = admin",
+        "schedule = secret",
+        "rollout = paused",
+        "stages != none",
+    ] {
         let error = crate::routes_job_search::search_jobs(
             State(postgres_app_state(&db)),
             viewer_headers.clone(),
@@ -454,7 +460,7 @@ async fn postgres_job_search_routes_validate_expressions_and_preserve_access_bou
     .unwrap();
     assert!(!fields
         .iter()
-        .any(|f| f.name == "actor" || f.name == "schedule"));
+        .any(|f| matches!(f.name, "actor" | "schedule" | "rollout")));
     let type_hints = &fields
         .iter()
         .find(|field| field.name == "type")
@@ -564,5 +570,57 @@ async fn postgres_job_search_browser_fixture() {
     }
     task.abort();
     let _ = task.await;
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn postgres_job_search_rollouts_include_older_pauses_and_only_return_allowed_page_summaries()
+{
+    let Some(db) = PgReliabilityTestDb::maybe_new().await else {
+        return;
+    };
+    let jobs = history_fixture(&db).await;
+    let paused = jobs[4];
+    sqlx::query("INSERT INTO job_rollouts(job_id,status,canary_client_ids,batch_size,max_failures,total_batches,current_batch,updated_at)
+        VALUES($1,'paused',ARRAY['gone-vps'],1,0,2,0,now()-interval '1 month')")
+        .bind(paused).execute(&db.pool).await.unwrap();
+    sqlx::query("INSERT INTO job_rollouts(job_id,status,canary_client_ids,batch_size,max_failures,total_batches,completed_at)
+        SELECT id,'completed',ARRAY['gone-vps'],1,0,2,now() FROM jobs WHERE payload_hash='fixture' LIMIT 201")
+        .execute(&db.pool).await.unwrap();
+    let (viewer, headers) = postgres_operator_session(&db.repo, "stage-history-admin").await;
+    let query = |q: &str| {
+        crate::routes_job_search::search_jobs(
+            State(postgres_app_state(&db)),
+            headers.clone(),
+            Json(JobSearchRequest {
+                q: q.to_owned(),
+                limit: Some(1),
+                ..Default::default()
+            }),
+        )
+    };
+    let Json(all) = query("rollout != none").await.unwrap();
+    assert_eq!(all.total, 202);
+    assert_eq!(all.rollouts.len(), 1);
+    assert_eq!(all.rollouts[0].job_id, all.rows[0].id);
+    assert!(all.next_cursor.is_some());
+    let Json(found) = query("rollout = paused && target = gone-vps")
+        .await
+        .unwrap();
+    assert_eq!(found.rows[0].id, paused);
+    assert_eq!(found.rollouts[0].status, "paused");
+    assert_eq!(found.rollouts[0].canary_count, 1);
+    sqlx::query(r#"UPDATE operators SET role='viewer',scopes='["fleet:read"]'::jsonb WHERE id=$1"#)
+        .bind(viewer.operator.id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let Json(reader) = query(&format!("id = {paused}")).await.unwrap();
+    assert_eq!(reader.rows.len(), 1);
+    assert!(reader.rollouts.is_empty());
+    assert_eq!(
+        query("stages = paused").await.unwrap_err().status,
+        StatusCode::FORBIDDEN
+    );
     db.cleanup().await;
 }

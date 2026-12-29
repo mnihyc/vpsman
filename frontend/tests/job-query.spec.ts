@@ -2,7 +2,6 @@ import { expect, test } from "@playwright/test";
 import {
   asksForBackground,
   composeJobQuery,
-  jobIdCondition,
   jobViewOf,
   serverCondition,
   viewCondition,
@@ -10,7 +9,7 @@ import {
 } from "../src/panels/jobs/jobQuery";
 import { parseSearchExpression } from "../src/searchExpression";
 
-const NOBODY = { me: null, staged: [] };
+const NOBODY = { me: null };
 
 test("a tab in the address picks its view, anything else shows all jobs", () => {
   expect(jobViewOf("failed")).toBe("failed");
@@ -26,20 +25,18 @@ test("every view asks in the job search language", () => {
   }
   expect(viewCondition("all", NOBODY)).toBeNull();
   expect(viewCondition("approvals", NOBODY)).toBeNull();
-  expect(viewCondition("mine", { me: "9f1c", staged: [] })).toBe(
-    "actor_id = 9f1c",
-  );
-  // The order of the jobs must not look like another search.
-  expect(viewCondition("staged", { me: null, staged: ["b", "a"] })).toBe(
-    jobIdCondition(["a", "b"]),
-  );
+  expect(viewCondition("mine", { me: "9f1c" })).toBe("actor_id = 9f1c");
+  // No client-side list of recent rollout IDs bounds history.
+  expect(viewCondition("staged", NOBODY)).toBe("rollout != none");
   expect(serverCondition("v 1")).toBe('target = "v 1"');
   expect(parseSearchExpression(withoutBackgroundSteps()).error).toBeNull();
 });
 
 test("what a person types keeps its meaning beside the filters", () => {
   expect(composeJobQuery("", [null])).toBe("");
-  expect(composeJobQuery(" status = failed ", [null])).toBe(" status = failed ");
+  expect(composeJobQuery(" status = failed ", [null])).toBe(
+    " status = failed ",
+  );
   expect(composeJobQuery("", ["a = b"])).toBe("a = b");
   // "or" must not reach over the filter, and a comment must end somewhere.
   const query = composeJobQuery("failed || running # today", ["type = backup"]);

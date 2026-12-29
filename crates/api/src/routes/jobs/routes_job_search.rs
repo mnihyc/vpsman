@@ -26,7 +26,7 @@ pub(crate) async fn search_jobs(
     headers: HeaderMap,
     Json(request): Json<JobSearchRequest>,
 ) -> Result<Json<JobSearchPage>, ApiError> {
-    state
+    let access = state
         .require_operator_scope(&headers, SCOPE_FLEET_READ)
         .await?;
     let search = JobSearch::parse(&request)
@@ -39,7 +39,11 @@ pub(crate) async fn search_jobs(
             .require_operator_scope(&headers, SCOPE_SCHEDULES_READ)
             .await?;
     }
-    let page = state.repo.search_jobs(&search).await.map_err(|error| {
+    let read_rollouts = operator_has_scope(&access.operator.scopes, SCOPE_JOBS_READ);
+    if search.uses_field("rollout") && !read_rollouts {
+        return Err(ApiError::forbidden("operator_scope_insufficient"));
+    }
+    let mut page = state.repo.search_jobs(&search).await.map_err(|error| {
         if let Some(sqlx::Error::Database(db)) = error.downcast_ref::<sqlx::Error>() {
             if db.code().as_deref() == Some("2201B") {
                 return ApiError::bad_request_with_message(
@@ -54,6 +58,9 @@ pub(crate) async fn search_jobs(
             error,
         )
     })?;
+    if !read_rollouts {
+        page.rollouts.clear();
+    }
     Ok(Json(page))
 }
 
@@ -68,6 +75,8 @@ pub(crate) async fn job_search_fields(
         .into_iter()
         .filter(|field| {
             (field.name != "actor" || role_allows(&session.operator.role, "admin"))
+                && (field.name != "rollout"
+                    || operator_has_scope(&session.operator.scopes, SCOPE_JOBS_READ))
                 && (field.name != "schedule"
                     || operator_has_scope(&session.operator.scopes, SCOPE_SCHEDULES_READ))
         })

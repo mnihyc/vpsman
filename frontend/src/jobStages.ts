@@ -1,4 +1,5 @@
 import { targetIsFinal, type StateLook } from "./jobLabels";
+import type { JobRolloutSummary } from "./jobHistorySearch";
 import type { JobRolloutRecord } from "./types";
 
 /** One step of a job that runs in stages, the first server being step one. */
@@ -79,7 +80,7 @@ export function stageText(rollout: JobRolloutRecord): string {
   }
 }
 
-export function stagesLook(rollout: JobRolloutRecord): StateLook {
+export function stagesLook(rollout: Pick<JobRolloutRecord, "status">): StateLook {
   switch (rollout.status) {
     case "aborted":
       return { label: "Stopped", tone: "off" };
@@ -97,12 +98,11 @@ export function stagesEnded(rollout: JobRolloutRecord): boolean {
 }
 
 /** Which step it is at, for example "stage 2 of 5". */
-export function stagePosition(rollout: JobRolloutRecord): string {
+export function stagePosition(rollout: JobRolloutRecord | JobRolloutSummary): string {
   const numbered = rollout.total_batches - 1;
   if (rollout.current_batch === 0) {
-    return rollout.canary_client_ids.length === 1
-      ? "first server"
-      : `first ${rollout.canary_client_ids.length} servers`;
+    const count = "canary_count" in rollout ? rollout.canary_count : rollout.canary_client_ids.length;
+    return count === 1 ? "first server" : `first ${count} servers`;
   }
   return `stage ${Math.min(rollout.current_batch, numbered)} of ${numbered}`;
 }

@@ -6396,6 +6396,9 @@ export async function installConsoleApiMock(
               return [job.status];
             case "schedule_id":
               return [job.source_schedule_id ?? "null"];
+            case "rollout":
+            case "stages":
+              return [mutableJobRollouts.find((entry) => entry.job_id === job.id)?.status ?? "none"];
             case "source":
               return [
                 job.source_schedule_id
@@ -10733,12 +10736,13 @@ export async function installConsoleApiMock(
         }
         if (pathname === "/api/v1/jobs/search/fields" && method === "GET") {
           return jsonResponse([
-            ["type","text"],["status","status"],["target","target"],["created_at","timestamp"],["duration","duration"],
+            ["type","text"],["status","status"],["target","target"],["created_at","timestamp"],["duration","duration"],["rollout","rollout"],
           ].map(([name,kind]) => ({
             name,kind,scope:"job",aliases:[],description:"Search stored " + name,
             operators: ["=","!=","in","not in"],examples:[],
             values: name === "type" ? jobsFixture.map((job) => job.command_type)
-              : name === "status" ? ["queued","running","completed","failed","rejected"] : [],
+              : name === "status" ? ["queued","running","completed","failed","rejected"]
+              : name === "rollout" ? ["none","running","paused","completed","aborted"] : [],
           })));
         }
         if (pathname === "/api/v1/jobs/search/values" && method === "GET") {
@@ -10830,6 +10834,11 @@ export async function installConsoleApiMock(
           const rows=remaining.slice(0,request.limit ?? 12);
           return jsonResponse({
             rows,total:filtered.length,as_of:new Date().toISOString(),
+            rollouts: mutableJobRollouts
+              .filter((entry) => rows.some((row) => row.id === entry.job_id))
+              .map(({ job_id, status, current_batch, total_batches, canary_client_ids }) => ({
+                job_id, status, current_batch, total_batches, canary_count: canary_client_ids.length,
+              })),
             next_cursor:remaining.length>rows.length ? btoa(JSON.stringify(keys(rows[rows.length-1]))) : null,
           });
         }

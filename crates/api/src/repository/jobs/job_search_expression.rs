@@ -96,6 +96,15 @@ pub(crate) fn search_fields() -> Vec<SearchField> {
     );
     add(
         "job",
+        "rollout",
+        &["stages"],
+        "rollout",
+        "COALESCE(rollout.status,'none')",
+        "Delivery state of a staged job. None means it was sent without stages.",
+        &["paused", "running", "none"],
+    );
+    add(
+        "job",
         "target",
         &["client_id"],
         "target",
@@ -347,6 +356,10 @@ pub(crate) fn search_fields() -> Vec<SearchField> {
             ("status", "job") => JOB_STATUSES.iter().map(|v| (*v).into()).collect(),
             ("status", _) => JOB_TARGET_STATUSES.iter().map(|v| (*v).into()).collect(),
             ("boolean", _) => vec!["true".into(), "false".into()],
+            ("rollout", _) => ["none", "running", "paused", "completed", "aborted"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
             ("source", _) => vec!["automation".into(), "schedule".into(), "operator".into()],
             _ => Vec::new(),
         };
@@ -525,7 +538,7 @@ fn find_field(name: &str, scope: Scope) -> Result<SearchField, String> {
 fn is_text(field: &SearchField) -> bool {
     matches!(
         field.kind,
-        "text" | "status" | "source" | "target" | "lineage"
+        "text" | "status" | "source" | "rollout" | "target" | "lineage"
     )
 }
 
@@ -564,7 +577,7 @@ fn comparison(
                 _ => return Err(format!("{} expects true or false.", field.name)),
             }),
             _ => {
-                if matches!(field.kind, "status" | "source")
+                if matches!(field.kind, "status" | "source" | "rollout")
                     && !raw.contains(['*', '?'])
                     && !field.values.iter().any(|v| v.eq_ignore_ascii_case(raw))
                 {

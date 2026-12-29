@@ -36,9 +36,22 @@ pub(crate) struct JobSearchSort {
 #[derive(Debug, Serialize)]
 pub(crate) struct JobSearchPage {
     pub(crate) rows: Vec<JobHistoryView>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) rollouts: Vec<JobSearchRollout>,
     pub(crate) total: i64,
     pub(crate) next_cursor: Option<String>,
     pub(crate) as_of: String,
+}
+
+/// Only the facts a result list needs. Opening a job reads its complete,
+/// current stage membership and review hash separately.
+#[derive(Debug, Serialize)]
+pub(crate) struct JobSearchRollout {
+    pub(crate) job_id: Uuid,
+    pub(crate) status: String,
+    pub(crate) current_batch: i32,
+    pub(crate) total_batches: i32,
+    pub(crate) canary_count: i32,
 }
 
 #[derive(Debug, Deserialize)]
@@ -192,7 +205,7 @@ impl JobSearch {
             }
             sql.push(")");
         }
-        sql.push(") AS search_keys");
+        sql.push(") AS search_keys, rollout.status AS rollout_status, rollout.current_batch, rollout.total_batches, cardinality(rollout.canary_client_ids) AS canary_count");
         self.push_source(&mut sql);
         if let Some(cursor) = &self.cursor {
             let uniform_nonnull = self
@@ -270,7 +283,7 @@ impl JobSearch {
     }
 
     fn push_source(&self, sql: &mut QueryBuilder<'static, Postgres>) {
-        sql.push(" FROM jobs j LEFT JOIN operators actor ON actor.id=j.actor_id LEFT JOIN schedules schedule ON schedule.id=j.source_schedule_id WHERE j.created_at <= ")
+        sql.push(" FROM jobs j LEFT JOIN operators actor ON actor.id=j.actor_id LEFT JOIN schedules schedule ON schedule.id=j.source_schedule_id LEFT JOIN job_rollouts rollout ON rollout.job_id=j.id WHERE j.created_at <= ")
             .push_bind(self.as_of).push(" AND (");
         self.filter.push(sql, self.as_of);
         sql.push(")");
@@ -354,12 +367,25 @@ impl Repository {
         } else {
             None
         };
+        let mut rollouts = Vec::new();
+        for row in &records {
+            if let Some(status) = row.try_get("rollout_status")? {
+                rollouts.push(JobSearchRollout {
+                    job_id: row.try_get("id")?,
+                    status,
+                    current_batch: row.try_get("current_batch")?,
+                    total_batches: row.try_get("total_batches")?,
+                    canary_count: row.try_get("canary_count")?,
+                });
+            }
+        }
         let rows = records
             .iter()
             .map(history_row)
             .collect::<Result<Vec<_>>>()?;
         Ok(JobSearchPage {
             rows,
+            rollouts,
             total,
             next_cursor,
             as_of: search.as_of.to_rfc3339(),

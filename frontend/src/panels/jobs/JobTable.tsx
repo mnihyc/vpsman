@@ -38,7 +38,6 @@ import {
   withoutBackgroundSteps,
 } from "./jobQuery";
 import { jobsInTheWay } from "./jobsInTheWay";
-import { useOpenStages } from "./useOpenStages";
 import { useServerResults } from "./useServerResults";
 
 /** Live events report changes at once; this catches what they do not cover. */
@@ -74,7 +73,7 @@ export function JobTable({
     false,
   );
   const [steps, setSteps] = useBrowserFlag("vpsman.jobs.showSteps", false);
-  const { refresh, refreshing, refreshNow, remote, rows } = useJobHistorySearch(
+  const { refresh, refreshing, refreshNow, remote, rows, stages } = useJobHistorySearch(
     apiToken,
     documentVisible,
     jobs,
@@ -89,11 +88,12 @@ export function JobTable({
       ]) || null,
     clientId ? [clientId] : targetClientIds,
   );
-  useSteadyRefresh(refresh, REFRESH_MS);
+  // Pauses can change without a job event. Refresh the visible page at the
+  // usual rollout cadence while it contains active stages.
+  useSteadyRefresh(refresh, stages.size ? 10_000 : REFRESH_MS);
   useJobPeople(rows);
   const titles = useJobTitles(rows, commands);
   const results = useServerResults(rows, clientId);
-  const stages = useOpenStages(rows);
   // What a queued job waits for is mostly on the same page of the list.
   const activeHere = useMemo(
     () =>

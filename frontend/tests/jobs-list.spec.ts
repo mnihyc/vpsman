@@ -59,6 +59,7 @@ test("a tab, the search box and the switch are one question", async ({
   await expect(row(page, / Succeeded/)).toHaveCount(0);
   const failed =
     "status in [failed, partial_success, agent_timeout, control_timeout, rejected]";
+  await expect(row(page, /Failed/).first()).toBeVisible();
   expect((await lastSearch(page))?.q).toBe(`(${failed}) && (${hidden})`);
 
   // "or" in what a person types must not reach over the filters.
@@ -164,11 +165,16 @@ test("a job that waits for a person says so in the list", async ({
   page,
 }) => {
   test.skip(isMobile, "the state is the same on a phone");
-  await openAt(page, "#/jobs", stories());
+  await openAt(page, "#/settings/preferences", stories());
+  await recordPosts(page, /jobs\/search$/);
+  await goTo(page, "#/jobs");
   await expect(row(page, /Waiting for you/)).toContainText("stage 1 of 3");
   await tab(page, "In stages").click();
   await expect(page).toHaveURL(/#\/jobs\/staged$/);
   await expect(row(page, /Command/)).toHaveCount(1);
+  const jobs = await postedBodies<{ q: string }>(page);
+  expect(jobs[jobs.length-1].q).toContain("rollout != none");
+  expect(await requestCount(page, "GET", /job-rollouts$/)).toBe(0);
   await row(page, /Waiting for you/).getByRole("link").first().click();
   await expect(page).toHaveURL(new RegExp(`#/job/${JOB_IDS.staged}$`));
   await expect(page.getByRole("region", { name: "Stages" })).toBeVisible();
@@ -181,20 +187,29 @@ test("nothing is said to be missing before it was read", async ({
   test.skip(isMobile, "loading does not depend on the width");
   await openAt(page, "#/settings/preferences", stories());
   const release = await holdRequests(page, {
-    method: "GET",
-    path: /^\/api\/v1\/(?:job-rollouts|job-approvals)$/,
+    method: "POST",
+    path: /^\/api\/v1\/jobs\/search$/,
   });
   await goTo(page, "#/jobs/staged");
   await expect(
-    page.getByRole("status", { name: "Loading jobs in stages" }),
+    page.getByRole("status", { name: "Loading jobs" }),
   ).toBeVisible();
   await expect(page.getByText("No job has run in stages yet")).toHaveCount(0);
+  await release();
+  await expect(row(page, /Waiting for you/)).toBeVisible();
+});
+
+test("approval history does not show an empty queue before its first answer", async ({ page }) => {
+  await openAt(page, "#/settings/preferences", stories());
+  const releaseApprovals = await holdRequests(page, {
+    method: "GET", path: /^\/api\/v1\/job-approvals$/,
+  });
   await goTo(page, "#/jobs/approvals");
   await expect(
     page.getByRole("status", { name: "Loading requests" }),
   ).toBeVisible();
   await expect(page.getByText("Nothing waits for approval")).toHaveCount(0);
-  await release();
+  await releaseApprovals();
   await expect(page.getByText(/^Restart app service/)).toBeVisible();
   await tab(page, "In stages").click();
   await expect(row(page, /Waiting for you/)).toBeVisible();
