@@ -74,7 +74,9 @@ test("copies a backup, tests it, restores it and takes it back", async ({
       source_backup_request_id: BACKUP_ID,
       type: "restore",
     },
-    privilege_assertion: { assertion_hex: expect.stringMatching(/^[0-9a-f]+$/) },
+    privilege_assertion: {
+      assertion_hex: expect.stringMatching(/^[0-9a-f]+$/),
+    },
     privileged: true,
     selector_expression: `id:${SOURCE}`,
     target_client_ids: [SOURCE],
@@ -111,9 +113,9 @@ test("copies a backup, tests it, restores it and takes it back", async ({
   await undo.getByRole("button", { name: "Undo restore" }).click();
   await expect(undo).toBeHidden();
   await expect(steps).toContainText("Undone. 2 files put back as before.");
-  await expect(
-    sheet.getByRole("button", { name: "Undo restore" }),
-  ).toHaveCount(0);
+  await expect(sheet.getByRole("button", { name: "Undo restore" })).toHaveCount(
+    0,
+  );
   expect(server.text(`${folderOn(SOURCE)}/etc/hosts`)).toBeNull();
   expect(mock.jobs[2]).toMatchObject({
     command: "restore_rollback",
@@ -136,9 +138,9 @@ test("copies a backup, tests it, restores it and takes it back", async ({
     privileged: true,
     selector_expression: `id:${SOURCE}`,
   });
-  expect(JSON.stringify([...mock.jobs, ...mock.servers.requests])).not.toContain(
-    "local-super-password",
-  );
+  expect(
+    JSON.stringify([...mock.jobs, ...mock.servers.requests]),
+  ).not.toContain("local-super-password");
 });
 
 test("opening a prepared restore keeps the exact draft when two share a target", async ({
@@ -188,7 +190,9 @@ test("moves a backup to a new server and records what it replaces", async ({
   const mock = await installRestoreMock(page);
   const sheet = await openRestore(page);
   await sheet.getByRole("button", { name: "Another server" }).click();
-  await sheet.getByRole("button", { exact: true, name: "Other server" }).click();
+  await sheet
+    .getByRole("button", { exact: true, name: "Other server" })
+    .click();
   await page.getByRole("option", { name: /core-fra-02/ }).click();
   await expect(page).toHaveURL(new RegExp(`/${BACKUP_ID}/${OTHER}$`));
   const steps = sheet.getByRole("list", { name: "Steps" });
@@ -197,8 +201,10 @@ test("moves a backup to a new server and records what it replaces", async ({
   await sheet
     .getByRole("checkbox", { name: /core-fra-02 .*replaces edge-sfo-01/ })
     .check();
-  await sheet.getByLabel("Note (optional)", { exact: true }).fill("moved to Frankfurt");
-  await sheet.getByRole("button", { name: "Restore without a test" }).click();
+  await sheet
+    .getByLabel("Note (optional)", { exact: true })
+    .fill("moved to Frankfurt");
+  await sheet.getByRole("button", { name: "Restore", exact: true }).click();
   await fillUnlockDialog(page);
   const question = page.getByRole("dialog", {
     name: /Restore this backup on core-fra-02/,
@@ -241,7 +247,9 @@ test("moves a backup to a new server and records what it replaces", async ({
     },
     target_client_ids: [OTHER],
   });
-  expect(mock.servers.server(SOURCE).text(`/tmp/vpsman-restore-${BACKUP_ID}.tar`)).toBeNull();
+  expect(
+    mock.servers.server(SOURCE).text(`/tmp/vpsman-restore-${BACKUP_ID}.tar`),
+  ).toBeNull();
 });
 
 test("keeps the files and offers the undo when the command afterwards fails", async ({
@@ -254,7 +262,7 @@ test("keeps the files and offers the undo when the command afterwards fails", as
   const command = sheet.getByRole("textbox", { name: /^Command/ });
   await command.fill("systemctl restart nginx");
   await expect(sheet).toContainText("Start with the full path of the program");
-  const start = sheet.getByRole("button", { name: "Restore without a test" });
+  const start = sheet.getByRole("button", { name: "Restore", exact: true });
   await expect(start).toHaveAttribute("aria-disabled", "true");
   await command.fill("/usr/bin/systemctl restart 'my app'");
   await sheet.getByLabel("Time limit", { exact: true }).fill("2");
@@ -278,7 +286,8 @@ test("keeps the files and offers the undo when the command afterwards fails", as
     },
   });
 
-  // Somebody edits a restored file, so the undo leaves that one alone.
+  // A changed file stops the whole preflight. Exclude it and retry only
+  // the file that still belongs to the restore.
   const hosts = `${folderOn(SOURCE)}/etc/hosts`;
   mock.servers.server(SOURCE).file(hosts, "edited\n");
   await sheet.getByRole("button", { name: "Undo restore" }).click();
@@ -286,9 +295,28 @@ test("keeps the files and offers the undo when the command afterwards fails", as
     .getByRole("dialog", { name: /Undo the restore/ })
     .getByRole("button", { name: "Undo restore" })
     .click();
-  await expect(steps).toContainText("1 file put back, 1 not.");
+  await expect(steps).toContainText("changed since restore");
   await expect(steps).toContainText(hosts);
-  await expect(steps).toContainText("destination changed since restore");
+  const untouched = folderOn(SOURCE) + "/etc/hostname";
+  expect(mock.servers.server(SOURCE).text(untouched)).toBe("edge-sfo-01\n");
+  await sheet.getByRole("button", { name: "Undo restore" }).click();
+  const subset = page.getByRole("dialog", { name: /Undo the restore/ });
+  await subset.locator("summary").filter({ hasText: "Choose files" }).click();
+  await subset
+    .getByRole("checkbox", {
+      name: "Select Restored files row " + hosts,
+      exact: true,
+    })
+    .uncheck();
+  await subset
+    .getByRole("button", { name: "Undo 1 file", exact: true })
+    .click();
+  await expect(steps).toContainText("1 file put back. 1 file still restored.");
+  expect(mock.servers.server(SOURCE).text(untouched)).toBeNull();
+  expect(mock.jobs.at(-1)?.operation).toMatchObject({
+    type: "restore_rollback",
+    restored_files: [{ destination_path: untouched }],
+  });
   expect(mock.servers.server(SOURCE).text(hosts)).toBe("edited\n");
 });
 
@@ -392,11 +420,7 @@ test("a restore whose answer was lost is asked for again, not started twice", as
   const restore = sheet.getByRole("button", { exact: true, name: "Restore" });
   const question = page.getByRole("dialog", { name: /Restore this backup/ });
   const confirm = question.getByRole("button", { name: /^Restore on/ });
-  await answerWith(
-    page,
-    { method: "POST", path: /\/jobs$/ },
-    "no connection",
-  );
+  await answerWith(page, { method: "POST", path: /\/jobs$/ }, "no connection");
   await restore.click();
   await confirm.click();
   await expect(question.getByRole("alert")).toContainText(
@@ -422,12 +446,10 @@ test("a restore goes on after its page was left, and is listed with its result",
     finish = resolve;
   });
   const sheet = await openRestore(page);
-  await sheet.getByRole("button", { name: "Restore without a test" }).click();
+  await sheet.getByRole("button", { name: "Restore", exact: true }).click();
   await fillUnlockDialog(page);
   const question = page.getByRole("dialog", { name: /Restore this backup/ });
-  await question
-    .getByRole("button", { name: /^Restore on/ })
-    .click(COPYING);
+  await question.getByRole("button", { name: /^Restore on/ }).click(COPYING);
   await expect(sheet).toContainText("It goes on when you leave this page.");
   await sheet.getByRole("button", { name: "Close" }).click();
   await expect(sheet).toBeHidden();
@@ -484,7 +506,10 @@ async function dismissToasts(page: Page) {
     .getByRole("button", { name: "Dismiss" });
   while (await dismiss.first().isVisible()) {
     // It may leave by itself in the meantime.
-    await dismiss.first().click({ timeout: 2_000 }).catch(() => undefined);
+    await dismiss
+      .first()
+      .click({ timeout: 2_000 })
+      .catch(() => undefined);
   }
 }
 
@@ -494,3 +519,74 @@ async function openRestore(page: Page): Promise<Locator> {
   await expect(sheet).toBeVisible();
   return sheet;
 }
+
+test("canceling a direct restore copies nothing, and a partial restore keeps its folder and paths", async ({
+  page,
+}) => {
+  const mock = await installRestoreMock(page);
+  const sheet = await openRestore(page);
+  const direct = sheet.getByRole("button", { name: "Restore", exact: true });
+  await sheet.getByRole("button", { name: "Another server" }).click();
+  await expect(direct).toBeDisabled();
+  await sheet.getByRole("button", { name: /Back to edge-sfo/ }).click();
+  await direct.click();
+  await fillUnlockDialog(page);
+  const review = page.getByRole("dialog", { name: /Restore this backup on/ });
+  await review.getByRole("button", { name: "Cancel" }).click();
+  expect(mock.servers.requests).toHaveLength(0);
+  expect(mock.jobs).toHaveLength(0);
+
+  await sheet
+    .locator("summary")
+    .filter({ hasText: "Contents and destination" })
+    .click();
+  await sheet.getByLabel("Destination folder").fill("/srv/verify");
+  await sheet
+    .getByRole("checkbox", { name: "/etc/hosts", exact: true })
+    .uncheck();
+  await direct.click();
+  await expect(review).toContainText("/srv/verify");
+  await expect(review).toContainText("/etc/hostname");
+  await expect(review).not.toContainText("/etc/hosts");
+  await review.getByRole("button", { name: /Restore on/ }).click();
+  await expect(sheet).toContainText("1 file restored.");
+  expect(mock.jobs).toHaveLength(1);
+  expect(mock.jobs[0].operation).toMatchObject({
+    paths: ["/etc/hostname"],
+    destination_root: "/srv/verify",
+    dry_run: false,
+  });
+  const files = sheet.getByRole("link", { name: "Open files there" });
+  await expect(files).toHaveAttribute(
+    "href",
+    /path=%2Fsrv%2Fverify.*#\/remote\/files/,
+  );
+  expect(await pageProblems(page)).toEqual([]);
+});
+
+test("reopening a partial undo skips destinations already put back", async ({
+  page,
+}) => {
+  const mock = await installRestoreMock(page);
+  const sheet = await openRestore(page);
+  await sheet.getByRole("button", { name: "Restore", exact: true }).click();
+  await fillUnlockDialog(page);
+  await page.getByRole("button", { name: /^Restore on/ }).click();
+  await sheet.getByRole("button", { name: "Undo restore" }).click();
+  const undo = page.getByRole("dialog", { name: /Undo the restore/ });
+  await undo.locator("summary").filter({ hasText: "Choose files" }).click();
+  await undo.getByPlaceholder("Find a destination or action").fill("hostname");
+  await undo.getByRole("button", { name: /Only matches/ }).click();
+  await undo.getByRole("button", { name: "Undo 1 file" }).click();
+  await expect(sheet).toContainText("1 file still restored");
+  await sheet.getByRole("button", { name: "Undo restore" }).click();
+  await expect(undo).toContainText("1 already undone");
+  await undo.getByRole("button", { name: "Undo restore" }).click();
+  await expect(sheet).toContainText("Undone.");
+  const selections = mock.jobs.flatMap(({ operation }) =>
+    operation?.type === "restore_rollback"
+      ? [operation.restored_files.map((f) => f.archive_path)]
+      : [],
+  );
+  expect(selections).toEqual([["/etc/hostname"], ["/etc/hosts"]]);
+});

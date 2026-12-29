@@ -78,15 +78,28 @@ export class RestoreMock {
         type: "application/x-tar",
       };
     }
+    const undoPaths = pathname.match(
+      /^\/api\/v1\/jobs\/([^/]+)\/targets\/([^/]+)\/restore-undos$/,
+    );
+    if (undoPaths) {
+      const completed = [...this.finished.values()].flatMap((job) => {
+        const op = job.request.operation;
+        return op?.type === "restore_rollback" &&
+          op.source_restore_job_id === undoPaths[1] &&
+          job.clientId === undoPaths[2] &&
+          job.exitCode === 0
+          ? op.restored_files.map((file) => file.destination_path)
+          : [];
+      });
+      return json({ completed, pending: [] });
+    }
     if (pathname === "/api/v1/file-transfers") {
       return this.transfersFail
         ? json({ error: "x", message: "Transfer source failed" }, 503)
         : json(this.transfers());
     }
     if (pathname === "/api/v1/restore-plans") {
-      return json(
-        body ? this.savePlan(JSON.parse(body) as never) : this.plans,
-      );
+      return json(body ? this.savePlan(JSON.parse(body) as never) : this.plans);
     }
     if (pathname === "/api/v1/migration-links") {
       return json(body ? this.saveLink(JSON.parse(body) as never) : this.links);
@@ -220,7 +233,8 @@ export class RestoreMock {
         request.operation?.type === "restore"
           ? this.restore(clientId, request.operation, request.job_id)
           : this.undo(clientId, request.operation as UndoOperation);
-      const failed = report.status === "post_restore_failed";
+      const failed =
+        report.status === "post_restore_failed" || report.status === "partial";
       job = {
         ...base,
         exitCode: failed ? 1 : 0,
@@ -256,7 +270,12 @@ export class RestoreMock {
     if (sha256(archive) !== operation.archive_sha256_hex) {
       throw new Error("restore archive sha256 mismatch");
     }
-    const files = Object.entries(JSON.parse(archive) as typeof SAVED);
+    const files = Object.entries(JSON.parse(archive) as typeof SAVED).filter(
+      ([path]) =>
+        operation.paths.some(
+          (item) => path === item || path.startsWith(item + "/"),
+        ),
+    );
     const report = {
       destination_root: operation.destination_root,
       dry_run: operation.dry_run,
@@ -310,27 +329,24 @@ export class RestoreMock {
   /** Puts a file back only when it is still what the restore wrote. */
   private undo(clientId: string, operation: UndoOperation): Report {
     const server = this.servers.server(clientId);
-    const failures: Array<{ destination_path: string; error: string }> = [];
-    let undone = 0;
     for (const file of operation.restored_files) {
       const current = server.text(file.destination_path);
       if (current === null || sha256(current) !== file.restored_sha256_hex) {
-        failures.push({
-          destination_path: file.destination_path,
-          error: "destination changed since restore",
-        });
-        continue;
+        throw new Error(file.destination_path + " changed since restore");
       }
+    }
+    let undone = 0;
+    for (const file of operation.restored_files) {
       const before = file.rollback_path && server.text(file.rollback_path);
       if (before) server.file(file.destination_path, before);
       else server.nodes.delete(file.destination_path);
       undone += 1;
     }
     return {
-      failed_count: failures.length,
-      failures,
+      failed_count: 0,
+      failures: [],
       rolled_back_count: undone,
-      status: failures.length > 0 ? "partial" : "rolled_back",
+      status: "completed",
       type: "restore_rollback",
     };
   }

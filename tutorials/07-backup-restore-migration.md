@@ -290,10 +290,18 @@ cargo run -p vpsctl -- restore-run \
 
 ## Roll Back A Restore
 
-The rehearsal reports the number of matching files. **Undo restore** and
-`restore-rollback` support at most 64 files per restore. Split larger restores
-into smaller scopes first if you need automatic rollback. A failed post-restore
-command still allows rollback of the files it wrote.
+One directory can contain far more files than the number of selected paths.
+**Undo restore** and `restore-rollback` support the backup limit of 16,384
+files, 16 MiB of restored data and an 8 MiB list of file names and metadata
+per request. A failed post-restore command still allows undo of the files
+it wrote. Older agents may have marked their large restores unavailable for
+undo. Keep the agent, API and console up to date for new restores.
+
+**Undo restore** starts with all outstanding files selected. Expand **Choose
+files** to search and select a subset. Search keeps the selection until you
+choose **Only matches**. A new review leaves out files from completed undo
+jobs and those still in progress. For unusually long paths, select a smaller
+set and return for the rest.
 
 Keep all status rows for the restore job. A large report has numbered
 `restore_report_part` rows followed by a summary with `report_parts` and
@@ -307,11 +315,11 @@ cargo run -p vpsctl -- restore-rollback \
   --confirmed
 ```
 
-Rollback first validates the full recorded destination set, then revalidates
-each file immediately before replacing or removing it. If a service or local
-writer changes one destination after restore, rollback preserves that changed
-file, continues with independent destinations, and finishes as
-`partial_failure` with both successful rollback evidence and per-file failures.
+Undo first validates the whole selected set. If a file changed, the agent
+stops before writing anything. You can exclude that file and retry. The agent
+rechecks each destination immediately before replacing or removing it. A change
+during this second phase preserves the edited file, allows independent work to
+continue and reports `partial_failure` with per-file results.
 Inspect that evidence before retrying or applying a manual compensating change.
 
 Unprivileged targets degrade by default for privileged restore paths. Use
@@ -359,12 +367,13 @@ server-side state intact while replacing the VPS.
 3. **History** lists every backup with its file. The file is stored by itself
    when the job ends. Only when that failed, **More** offers **Recover the
    file** from the retained job output and **Upload the file** from a copy.
-4. **Restore**: choose a backup, then **Copy and test**. The console copies the
-   file to the VPS and tests it there without writing anything. **Restore**
-   writes it into `/var/lib/vpsman/restores/<backup>/<vps>` after one more
-   question. Nothing in use is overwritten: compare, and move what you need.
-   **Undo restore** puts up to 64 files back, even when the command that ran
-   afterwards failed.
+4. Under **Restore**, choose a backup and click **Restore**. Confirm the
+   destination, paths, optional command and time limit. The console copies
+   the archive if needed after confirmation. **Copy and test** is an optional
+   rehearsal. **Contents and destination** lets you select individual paths,
+   include agent settings and change the default separate folder
+   `/var/lib/vpsman/restores/<backup>/<vps>`. A custom destination can
+   replace existing files. **Open files there** opens the destination directly.
 
 To plan without copying data, choose the original or another VPS, expand
 **Save draft**, and add an optional note. **Save restore draft** records

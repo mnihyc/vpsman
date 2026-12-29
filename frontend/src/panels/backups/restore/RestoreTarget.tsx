@@ -1,7 +1,9 @@
-import { useState } from "react";
 import { ServerPicker } from "../../../components/ServerPicker";
 import { useServers } from "../../../console/navigation";
-import { exactServerExpression, parseServerChoice } from "../../../serverChoice";
+import {
+  exactServerExpression,
+  parseServerChoice,
+} from "../../../serverChoice";
 import type { MigrationLinkRecord } from "../../../types";
 import {
   Button,
@@ -15,11 +17,15 @@ import { Time } from "../../../ui/display";
 /** Back to where the backup came from, or to another server. */
 export function RestoreTarget({
   disabled,
+  other,
+  onOtherChange,
   onChange,
   serverId,
   sourceId,
 }: {
   disabled: boolean;
+  other: boolean;
+  onOtherChange: (other: boolean) => void;
   onChange: (serverId: string) => void;
   /** The chosen server, which is the source until another one is chosen. */
   serverId: string;
@@ -27,13 +33,12 @@ export function RestoreTarget({
 }) {
   const { name } = useServers();
   const elsewhere = serverId !== sourceId;
-  const [other, setOther] = useState(elsewhere);
   return (
     <div className="bakTarget">
       <Segmented
         label="Restore to"
         onChange={(choice) => {
-          setOther(choice === "other");
+          onOtherChange(choice === "other");
           if (choice === "same" && elsewhere) onChange(sourceId);
         }}
         options={[
@@ -45,11 +50,7 @@ export function RestoreTarget({
       {other && !disabled && (
         <ServerPicker
           exclude={[sourceId]}
-          hint={
-            elsewhere
-              ? undefined
-              : `Until you choose one, it goes back to ${name(sourceId)}`
-          }
+          hint={elsewhere ? undefined : "Choose the destination server"}
           label="Other server"
           onChange={(expression) => {
             const chosen = parseServerChoice(expression)?.servers[0];

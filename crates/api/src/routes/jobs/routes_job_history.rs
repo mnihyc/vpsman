@@ -147,6 +147,36 @@ pub(crate) async fn get_job_submitted_request(
     Ok(Json(request))
 }
 
+#[derive(Serialize)]
+pub(crate) struct RestoreUndoPaths {
+    completed: Vec<String>,
+    pending: Vec<String>,
+}
+
+/// Recent history is paged. Look up previous work on this exact restore,
+/// even when a new tab or a different operator started it.
+pub(crate) async fn get_restore_undo_paths(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((job_id, client_id)): Path<(Uuid, String)>,
+) -> Result<Json<RestoreUndoPaths>, ApiError> {
+    state
+        .require_operator_scope(&headers, SCOPE_JOBS_READ)
+        .await?;
+    let mut paths = RestoreUndoPaths {
+        completed: Vec::new(),
+        pending: Vec::new(),
+    };
+    for (path, done) in state.repo.restore_undo_paths(job_id, &client_id).await? {
+        if done {
+            paths.completed.push(path);
+        } else {
+            paths.pending.push(path);
+        }
+    }
+    Ok(Json(paths))
+}
+
 pub(crate) async fn list_job_targets(
     State(state): State<AppState>,
     headers: HeaderMap,

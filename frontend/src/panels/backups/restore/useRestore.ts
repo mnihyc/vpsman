@@ -11,7 +11,7 @@ import {
 } from "../../../backups/restore";
 import {
   restoreOutcome,
-  undoOperation,
+  type undoOperation,
   undoOutcome,
   type RestoreOutcome,
   type UndoOutcome,
@@ -89,7 +89,7 @@ export function useRestore({
       (transfer) => transfer.path === copyPath(backup.id) && isMoving(transfer),
     ) ?? null;
   /** The file is there, but the control plane has not confirmed it yet. */
-  const sent = useRef(false);
+  const sent = useRef<string | null>(null);
   /** Before and after the transfer itself, while the browser has to wait. */
   const [waiting, setWaiting] = useState<"confirm" | "fetch" | null>(null);
   const [problem, setProblem] = useState<{
@@ -108,18 +108,15 @@ export function useRestore({
 
   /** The copy on the server; made now when there is none yet. */
   async function ensureCopy(material: PrivilegeMaterial): Promise<CopiedFile> {
+    // When confirmation was delayed, wait for the exact transfer.
+    // Another upload of the same archive might point at another path.
+    if (sent.current) return confirmedCopy(sent.current);
     if (copy) return copy;
-    if (sent.current) {
-      // It was only not confirmed. When it still is not, it is sent again.
-      sent.current = false;
-      return confirmedCopy(null);
-    }
     return sendCopy(material);
   }
 
   /** Brings the file from the control plane to the server. */
   async function sendCopy(material: PrivilegeMaterial): Promise<CopiedFile> {
-    const earlier = copy?.sessionId ?? null;
     setWaiting("fetch");
     let content: Blob;
     try {
@@ -130,6 +127,7 @@ export function useRestore({
     const id = transfers.upload({
       clientId: serverId,
       file: new File([content], downloadName(file, backup)),
+      expectedSha256: file.sha256_hex,
       material,
       options: {
         existingPolicy: "replace",
@@ -143,8 +141,8 @@ export function useRestore({
       plan: { kind: "parts", save: "browser" },
     });
     await transferDone(transfers, id);
-    sent.current = true;
-    return confirmedCopy(earlier);
+    sent.current = id;
+    return confirmedCopy(id);
   }
 
   /**
@@ -164,9 +162,9 @@ export function useRestore({
 
   /**
    * Path, size and hash of a restore come from the control plane's record of
-   * the upload, which has to be a newer one than the `earlier` one.
+   * the specific upload started in this tab.
    */
-  async function confirmedCopy(earlier: string | null): Promise<CopiedFile> {
+  async function confirmedCopy(sessionId: string): Promise<CopiedFile> {
     setWaiting("confirm");
     try {
       const until = Date.now() + LIST_WAIT_MS;
@@ -174,8 +172,14 @@ export function useRestore({
         await latest.current.loadFileTransfers();
         await pause(100);
         const { fileTransfers, jobsError } = latest.current;
-        const [found] = copiedFiles(fileTransfers, file, serverId);
-        if (found && found.sessionId !== earlier) return found;
+        const found = copiedFiles(fileTransfers, file, serverId).find(
+          (item) =>
+            item.sessionId === sessionId && item.path === copyPath(backup.id),
+        );
+        if (found) {
+          sent.current = null;
+          return found;
+        }
         if (Date.now() > until) {
           throw new Error(
             jobsError
@@ -255,21 +259,17 @@ export function useRestore({
     return { copy: source, dryRun, scope: backup, serverId, ...options };
   }
 
-  /** Copies the file if needed and freezes the restore for the review. */
-  async function prepare(options: RestoreOptions): Promise<FrozenJob | null> {
+  /** A direct restore waits for confirmation before writing even its
+   * temporary copy. The transfer supplies the last part of the signed job. */
+  async function prepare(
+    options: RestoreOptions,
+    material: PrivilegeMaterial,
+  ): Promise<FrozenJob> {
     setProblem(null);
-    try {
-      let source = copy;
-      if (!source) {
-        const material = await privilege.ensure("to restore this backup");
-        if (!material) return null;
-        source = await ensureCopy(material);
-      }
-      return restoreAttempt.of(freezeRestoreJob(runOf(source, options, false)));
-    } catch (error) {
-      setProblem({ step: "copy", text: errorText(error) });
-      return null;
-    }
+    const source = await ensureCopy(material);
+    if (!alive.current)
+      throw new Error("The restore page closed before the file was ready.");
+    return restoreAttempt.of(freezeRestoreJob(runOf(source, options, false)));
   }
 
   /** Sends exactly the reviewed restore. Resolves once it is accepted. */
@@ -327,10 +327,17 @@ export function useRestore({
 
   /** The record that names both servers; an earlier identical one is used. */
   async function replacementPlan(
-    { folder, note, plan }: Replacement,
+    replacement: Replacement,
     material: PrivilegeMaterial,
   ): Promise<RestorePlanRecord> {
-    return plan ?? saveDraft(folder, note, material);
+    // The operator may retry the same confirmation after the plan was
+    // created but before the migration result was received.
+    replacement.plan ??= await saveDraft(
+      replacement.folder,
+      replacement.note,
+      material,
+    );
+    return replacement.plan;
   }
 
   /** Records the replacement without restoring anything. */
@@ -365,6 +372,10 @@ export function useRestore({
     ),
     copy,
     copyAgain,
+    clearTest: () => {
+      setTest(null);
+      setProblem(null);
+    },
     /** The upload to the server, while it runs. */
     copying,
     prepare,
@@ -437,24 +448,14 @@ export function useUndo({
   latest.current = dashboard;
   const attempt = useJobAttempt();
   return {
-    /** The exact files come from what the restore itself has reported. */
-    async freeze(
-      restoreJobId: string,
+    /** The review already owns the exact report and file selection. */
+    async send(
+      operation: ReturnType<typeof undoOperation>,
       options: Pick<RestoreRun, "timeLimitSecs" | "withoutRoot">,
-    ): Promise<FrozenJob> {
-      const outputs = await latest.current.loadJobOutputs(
-        restoreJobId,
-        serverId,
-      );
-      return attempt.of(
-        freezeUndoJob(
-          undoOperation(restoreJobId, serverId, outputs),
-          serverId,
-          options,
-        ),
-      );
-    },
-    async send(job: FrozenJob, material: PrivilegeMaterial): Promise<void> {
+      material: PrivilegeMaterial,
+      remaining: number,
+    ): Promise<void> {
+      const job = attempt.of(freezeUndoJob(operation, serverId, options));
       const started = await latest.current.createJob(
         await signJob(job, material),
       );
@@ -471,10 +472,18 @@ export function useUndo({
         const outputs = await latest.current
           .loadJobOutputs(started.job_id, serverId)
           .catch(() => [] as JobOutputRecord[]);
+        const result = undoOutcome(outputs, serverId);
         onStarted({
           ...run,
-          outcome: undoOutcome(outputs, serverId),
-          problem,
+          outcome: result && {
+            ...result,
+            remaining: Math.max(0, remaining - result.undone),
+          },
+          problem:
+            problem ??
+            (!result
+              ? "The agent did not return a complete undo report."
+              : null),
           running: false,
         });
       })();

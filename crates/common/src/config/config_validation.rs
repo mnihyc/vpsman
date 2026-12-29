@@ -98,7 +98,7 @@ fn validate_auth_config(config: &AgentAuthConfig) -> Result<(), String> {
 }
 
 fn validate_backup_config(config: &AgentBackupConfig) -> Result<(), String> {
-    if !(1..=16 * 1024 * 1024).contains(&config.max_uncompressed_bytes) {
+    if !(1..=crate::MAX_BACKUP_UNCOMPRESSED_BYTES).contains(&config.max_uncompressed_bytes) {
         return Err("backup_max_uncompressed_bytes_out_of_range".to_string());
     }
     if !(1..=32 * 1024 * 1024).contains(&config.max_archive_bytes) {

@@ -37,8 +37,13 @@ pub const NETWORK_TRAFFIC_IMPORT_BUCKETS_PER_OUTPUT: usize = 128;
 pub const MAX_SHELL_SCRIPT_BYTES: usize = 16 * 1024;
 /// Structured status records are consumed whole and stored inline.
 pub const STATUS_OUTPUT_MAX_BYTES: usize = 32 * 1024;
-/// One rollback request revalidates the complete destination set before writing.
-pub const MAX_RESTORE_ROLLBACK_FILES: usize = 64;
+/// One selected directory can expand to an entire archive of regular files.
+pub const MAX_BACKUP_FILES: usize = 16_384;
+pub const MAX_BACKUP_UNCOMPRESSED_BYTES: u64 = 16 * 1024 * 1024;
+pub const MAX_RESTORE_ROLLBACK_FILES: usize = MAX_BACKUP_FILES;
+/// Use the same raw request budget as a chunked file push. This leaves room
+/// for the job envelope within both the HTTP body and the 16 MiB frame.
+pub const MAX_RESTORE_ROLLBACK_MANIFEST_BYTES: usize = crate::MAX_CHUNKED_FILE_PUSH_BYTES;
 pub const MAX_TERMINAL_INPUT_BYTES: usize = 8 * 1024;
 pub const MAX_TERMINAL_REASON_BYTES: usize = 240;
 pub const MIN_TERMINAL_COLS: u16 = 20;
@@ -843,6 +848,36 @@ pub struct RestoreRollbackFile {
     pub rollback_path: Option<String>,
     pub restored_size_bytes: u64,
     pub restored_sha256_hex: String,
+}
+
+/// Check the entire selected set before scheduling or touching any paths.
+/// Repeated destinations would invalidate preflight as soon as the first
+/// copy was put back.
+pub fn validate_rollback_manifest(files: &[RestoreRollbackFile]) -> Result<(), &'static str> {
+    if files.is_empty() {
+        return Err("restore_rollback_files_required");
+    }
+    if files.len() > MAX_RESTORE_ROLLBACK_FILES {
+        return Err("restore_rollback_file_limit_exceeded");
+    }
+    let mut destinations = std::collections::HashSet::with_capacity(files.len());
+    let mut bytes = 2; // JSON array brackets
+    let mut available = MAX_BACKUP_UNCOMPRESSED_BYTES;
+    for (index, file) in files.iter().enumerate() {
+        // These are the restored file sizes from a single bounded backup.
+        available = available
+            .checked_sub(file.restored_size_bytes)
+            .ok_or("restore_rollback_size_invalid")?;
+        if !destinations.insert(std::path::Path::new(&file.destination_path)) {
+            return Err("restore_rollback_duplicate_destination");
+        }
+        let encoded = serde_json::to_vec(file).map_err(|_| "restore_rollback_file_invalid")?;
+        bytes += encoded.len() + usize::from(index > 0);
+        if bytes > MAX_RESTORE_ROLLBACK_MANIFEST_BYTES {
+            return Err("restore_rollback_manifest_too_large");
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

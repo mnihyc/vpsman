@@ -37,6 +37,36 @@ fn restore_plan_order_by(sort: Option<&str>, descending: bool) -> &'static str {
 }
 
 impl Repository {
+    /// Only confirmed completions and unfinished jobs take a destination off
+    /// the next undo review. A failed operation may have written nothing.
+    pub(crate) async fn restore_undo_paths(
+        &self,
+        source: Uuid,
+        client_id: &str,
+    ) -> Result<Vec<(String, bool)>> {
+        let Self::Postgres(pool) = self;
+        Ok(sqlx::query_as(
+            r#"
+            SELECT item.file->>'destination_path' AS path,
+                   bool_or(t.status = 'completed') AS done
+            FROM jobs j
+            JOIN job_targets t ON t.job_id=j.id
+            JOIN job_targets original ON original.job_id=$1 AND original.client_id=t.client_id
+            CROSS JOIN LATERAL jsonb_array_elements(j.operation->'restored_files') item(file)
+            WHERE t.client_id=$2
+              AND j.command_type='restore_rollback'
+              AND j.operation->>'source_restore_job_id'=$1::uuid::text
+              AND (t.completed_at IS NULL OR t.status='completed')
+            GROUP BY item.file->>'destination_path'
+            ORDER BY path
+            "#,
+        )
+        .bind(source)
+        .bind(client_id)
+        .fetch_all(pool)
+        .await?)
+    }
+
     pub(crate) async fn query_restore_plans(
         &self,
         query: &ListQuery,

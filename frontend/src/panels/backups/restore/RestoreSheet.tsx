@@ -4,6 +4,7 @@ import {
   afterCommandProblem,
   copyPath,
   DEFAULT_RESTORE_SECS,
+  freezeRestoreJob,
   restoreFolder,
 } from "../../../backups/restore";
 import {
@@ -12,11 +13,10 @@ import {
 } from "../../../components/RequestDetails";
 import { useConfirm } from "../../../console/confirm";
 import { useConsole } from "../../../console/ConsoleContext";
-import {
-  RouteLink,
-  useNavigation,
-  useServers,
-} from "../../../console/navigation";
+import { useNavigation, useServers } from "../../../console/navigation";
+import { normalizePath, pathProblem } from "../../remote/files/paths";
+import { automaticJobTimeout, jobTimeoutProblem } from "../../../jobMaxTimeout";
+import { durationText } from "../../../jobLabels";
 import { useBackupRow } from "../../../hooks/useBackupRow";
 import { agentMay, reachText } from "../../../runTargets";
 import { formatByteCount } from "../../../telemetryMetrics";
@@ -45,9 +45,15 @@ import {
 import { Sheet } from "../../../ui/overlays";
 import { Disclosure } from "../../../ui/page";
 import "../../../ui/pages/backups.css";
-import { useBackupDownload } from "../BackupSheet";
+import {
+  CopyByHand,
+  RestoreContents,
+  RestoreCopyProgress,
+} from "./RestoreContents";
+import type { FrozenJob } from "../../../frozenJob";
 import { PlanContents } from "../PlanSheet";
 import { fileCount, RestoreSteps } from "./RestoreSteps";
+import { UndoReview } from "./UndoReview";
 import { ReplacementField, RestoreTarget } from "./RestoreTarget";
 import {
   useKnownReplacement,
@@ -58,6 +64,33 @@ import {
 
 const STILL_LOCKED =
   "Nothing was started, because the console is still locked.";
+
+/** These choices describe the work. Switching the destination keeps them,
+ * while each server gets a fresh test, replacement choice and root check. */
+function useRestoreChoices() {
+  const [afterCommand, setAfterCommand] = useState("");
+  const [timeLimitSecs, setTimeLimitSecs] = useState<number | null>(
+    automaticJobTimeout(DEFAULT_RESTORE_SECS),
+  );
+  const [draftNote, setDraftNote] = useState("");
+  const [chosenPaths, setPaths] = useState<string[] | null>(null);
+  const [configChoice, setIncludeConfig] = useState<boolean | null>(null);
+  const [chosenFolder, setChosenFolder] = useState<string | null>(null);
+  return {
+    afterCommand,
+    setAfterCommand,
+    timeLimitSecs,
+    setTimeLimitSecs,
+    draftNote,
+    setDraftNote,
+    chosenPaths,
+    setPaths,
+    configChoice,
+    setIncludeConfig,
+    chosenFolder,
+    setChosenFolder,
+  };
+}
 
 /** Restores one backup: where to, copy, test, restore, undo. */
 export function RestoreSheet({
@@ -73,11 +106,13 @@ export function RestoreSheet({
   serverId: string | null;
 }) {
   const { error, loading, row } = useBackupRow(backupId);
+  const choices = useRestoreChoices();
   const { byId, name } = useServers();
   if (row?.backup && row.file && row.state.code === "ready") {
     const target = serverId ?? row.clientId;
     return (
       <RestoreFlow
+        choices={choices}
         backup={
           prepared
             ? {
@@ -125,13 +160,15 @@ export function RestoreSheet({
 }
 
 function RestoreFlow({
-  backup,
+  choices,
+  backup: original,
   file,
   onClose,
   prepared,
   server,
   serverId,
 }: {
+  choices: ReturnType<typeof useRestoreChoices>;
   backup: BackupRequestRecord;
   file: BackupArtifactRecord;
   onClose: () => void;
@@ -143,21 +180,55 @@ function RestoreFlow({
   const { go } = useNavigation();
   const { name } = useServers();
   const confirm = useConfirm();
-  const [afterCommand, setAfterCommand] = useState("");
-  const [timeLimitSecs, setTimeLimitSecs] = useState<number | null>(
-    DEFAULT_RESTORE_SECS,
-  );
+  const {
+    afterCommand,
+    setAfterCommand,
+    timeLimitSecs,
+    setTimeLimitSecs,
+    draftNote,
+    setDraftNote,
+    chosenPaths,
+    setPaths,
+    configChoice,
+    setIncludeConfig,
+    chosenFolder,
+    setChosenFolder,
+  } = choices;
   const [withoutRoot, setWithoutRoot] = useState(false);
+  const [undoing, setUndoing] = useState(false);
   const [replaces, setReplaces] = useState(false);
   const [note, setNote] = useState("");
-  const [draftNote, setDraftNote] = useState("");
   // Restore plan notes are limited in UTF-8 bytes by the API.
   const draftTooLong = new TextEncoder().encode(draftNote.trim()).length > 1024;
   const [savingDraft, setSavingDraft] = useState(false);
   const [draftError, setDraftError] = useState<string | null>(null);
 
-  const defaultFolder = restoreFolder(backup.id, serverId);
-  const folder = prepared ? prepared.destination_root : defaultFolder;
+  const paths = chosenPaths ?? original.paths;
+  const includeConfig = configChoice ?? original.include_config;
+  const backup = { ...original, paths, include_config: includeConfig };
+  const [other, setOther] = useState(serverId !== original.client_id);
+  const awaitingTarget = other && serverId === original.client_id;
+  const defaultFolder = restoreFolder(original.id, serverId);
+  const folderText = chosenFolder ?? defaultFolder;
+  const setFolderText = (value: string) =>
+    setChosenFolder(value === defaultFolder ? null : value);
+  const folderError = prepared
+    ? null
+    : (pathProblem(folderText) ??
+      (new TextEncoder().encode(folderText.trim()).length > 4096
+        ? "The folder path is longer than 4096 bytes"
+        : null));
+  const folder = prepared
+    ? prepared.destination_root
+    : folderError
+      ? folderText
+      : normalizePath(folderText);
+  const scopeError = awaitingTarget
+    ? "Choose the destination server"
+    : !paths.length && !includeConfig
+      ? "Choose at least one path or the agent settings"
+      : folderError;
+  const limitError = jobTimeoutProblem(timeLimitSecs);
   const customDestination = folder !== defaultFolder;
   const destination = folder || "Original file paths";
   const restore = useRestore({ backup, file, serverId });
@@ -166,7 +237,7 @@ function RestoreFlow({
   const options: RestoreOptions = {
     afterCommand,
     folder,
-    timeLimitSecs: timeLimitSecs ?? DEFAULT_RESTORE_SECS,
+    timeLimitSecs: timeLimitSecs ?? automaticJobTimeout(DEFAULT_RESTORE_SECS),
     withoutRoot,
   };
   const replacement: Replacement | null =
@@ -182,25 +253,41 @@ function RestoreFlow({
   const away = server && reachText(server);
   const asRoot = server !== null && agentMay(server, "restore");
   const wrongCommand = afterCommandProblem(afterCommand);
-  const blocked = !permissions.runJobs
-    ? "Your account may not run jobs"
-    : !server
-      ? "This server no longer exists"
-      : away
-        ? `${name(serverId)} is ${away.toLowerCase()}`
-        : !asRoot && !withoutRoot
-          ? "The agent there does not run as root"
-          : wrongCommand
-            ? "The command afterwards has a mistake"
-            : null;
+  const blocked =
+    scopeError ??
+    limitError ??
+    (!permissions.runJobs
+      ? "Your account may not run jobs"
+      : !server
+        ? "This server no longer exists"
+        : away
+          ? `${name(serverId)} is ${away.toLowerCase()}`
+          : !asRoot && !withoutRoot
+            ? "The agent there does not run as root"
+            : wrongCommand
+              ? "The command afterwards has a mistake"
+              : null);
   const busy = restore.busy || savingDraft;
   const tested =
     restore.test?.outcome?.kind === "tested" ? restore.test.outcome : null;
   const done = restore.restored?.outcome?.kind === "restored";
 
   async function askToRestore() {
-    const job = await restore.prepare(options);
-    if (!job) return;
+    if (blocked || busy) return;
+    if (!restore.copy && !(await privilege.ensure("to restore this backup")))
+      return;
+    // A lost submission response must not start another transfer, produce
+    // another session ID or turn a retry into a second restore.
+    let toSend: FrozenJob | null = null;
+    const existing = restore.copy
+      ? freezeRestoreJob({
+          copy: restore.copy,
+          dryRun: false,
+          scope: backup,
+          serverId,
+          ...options,
+        })
+      : null;
     await confirm({
       children: (
         <>
@@ -216,6 +303,15 @@ function RestoreFlow({
                 ),
               },
               { label: "Into", value: <code>{destination}</code> },
+              { label: "Contents", value: <PlanContents plan={backup} /> },
+              {
+                label: "Archive",
+                value: <code>{restore.copy?.path ?? copyPath(backup.id)}</code>,
+              },
+              {
+                label: "Time limit",
+                value: durationText(options.timeLimitSecs),
+              },
               {
                 label: "Afterwards",
                 value: afterCommand.trim() ? (
@@ -230,8 +326,33 @@ function RestoreFlow({
               },
             ]}
           />
+          {!existing && (
+            <RestoreCopyProgress backupId={backup.id} serverId={serverId} />
+          )}
           <LazyDetails>
-            {() => <RequestDetails operation={job.operation} />}
+            {() =>
+              existing ? (
+                <RequestDetails operation={existing.operation} />
+              ) : (
+                <Facts
+                  items={[
+                    {
+                      label: "Backup ID",
+                      value: <CopyValue label="backup ID" value={backup.id} />,
+                    },
+                    {
+                      label: "Archive SHA-256",
+                      value: (
+                        <CopyValue
+                          label="archive SHA-256"
+                          value={file.sha256_hex}
+                        />
+                      ),
+                    },
+                  ]}
+                />
+              )
+            }
           </LazyDetails>
         </>
       ),
@@ -242,35 +363,16 @@ function RestoreFlow({
       run: async () => {
         const material = await privilege.ensure("to restore this backup");
         if (!material) throw new Error(STILL_LOCKED);
-        await restore.send(job, material, replacement);
+        toSend ??= await restore.prepare(options, material);
+        await restore.send(toSend, material, replacement);
       },
       title: `Restore this backup on ${name(serverId)}?`,
       tone: "warning",
     });
   }
 
-  async function askToUndo() {
-    const { restored } = restore;
-    if (!restored) return;
-    await confirm({
-      confirmLabel: "Undo restore",
-      detail:
-        "Every restored file is put back to what was there before, unless somebody has changed it since.",
-      run: async () => {
-        const material = await privilege.ensure("to undo this restore");
-        if (!material) throw new Error(STILL_LOCKED);
-        await restore.undo.send(
-          await restore.undo.freeze(restored.jobId, options),
-          material,
-        );
-      },
-      title: `Undo the restore on ${name(serverId)}?`,
-      tone: "danger",
-    });
-  }
-
   async function saveDraft() {
-    if (busy || draftTooLong) return;
+    if (busy || draftTooLong || scopeError) return;
     setSavingDraft(true);
     setDraftError(null);
     try {
@@ -324,21 +426,17 @@ function RestoreFlow({
               disabledReason={
                 blocked ?? (busy && "Wait until the current step has ended")
               }
-              onClick={() =>
-                tested ? void restore.runTest(options) : void askToRestore()
-              }
+              onClick={() => void restore.runTest(options)}
             >
-              {tested ? "Test again" : "Restore without a test"}
+              {tested ? "Test again" : restore.copy ? "Test" : "Copy and test"}
             </Button>
             <Button
               busy={busy}
               disabledReason={blocked}
-              onClick={() =>
-                tested ? void askToRestore() : void restore.runTest(options)
-              }
+              onClick={() => void askToRestore()}
               variant="primary"
             >
-              {tested ? "Restore" : restore.copy ? "Test" : "Copy and test"}
+              Restore
             </Button>
           </>
         )
@@ -371,6 +469,8 @@ function RestoreFlow({
           </>
         ) : (
           <RestoreTarget
+            other={other}
+            onOtherChange={setOther}
             disabled={busy || done}
             onChange={(target) =>
               go("Backups", "restore", {
@@ -383,6 +483,29 @@ function RestoreFlow({
             sourceId={backup.client_id}
           />
         )}
+        {!prepared && (
+          <RestoreContents
+            original={original}
+            backup={backup}
+            disabled={busy || done}
+            folderText={folderText}
+            defaultFolder={defaultFolder}
+            folderError={folderError}
+            scopeError={awaitingTarget ? null : scopeError}
+            onFolderChange={(value) => {
+              setFolderText(value);
+              restore.clearTest();
+            }}
+            onPathsChange={(value) => {
+              setPaths(value);
+              restore.clearTest();
+            }}
+            onConfigChange={(value) => {
+              setIncludeConfig(value);
+              restore.clearTest();
+            }}
+          />
+        )}
         {elsewhere && !done && (
           <div className="bakTarget">
             <ReplacementField
@@ -391,7 +514,9 @@ function RestoreFlow({
               onChange={setReplaces}
               onNoteChange={setNote}
               onRecordOnly={
-                permissions.manageBackups ? () => void askToRecord() : null
+                permissions.manageBackups && !scopeError && !busy
+                  ? () => void askToRecord()
+                  : null
               }
               replaces={replaces}
               serverId={serverId}
@@ -424,18 +549,28 @@ function RestoreFlow({
           onCopyAgain={
             busy || done || blocked ? null : () => void restore.copyAgain()
           }
-          onUndo={() => void askToUndo()}
+          onUndo={() => setUndoing(true)}
           restore={restore}
           serverId={serverId}
         />
+        {undoing && restore.restored && (
+          <UndoReview
+            undo={restore.undo}
+            sourceId={restore.restored.jobId}
+            serverId={serverId}
+            seconds={options.timeLimitSecs}
+            withoutRoot={withoutRoot}
+            onClose={() => setUndoing(false)}
+          />
+        )}
         {!customDestination && (
           <p className="muted">
-            Nothing in use is overwritten. Compare the restored files with the
-            current ones and move what you need.
+            Compare the files in the separate restore folder and move what you
+            need.
           </p>
         )}
         <Disclosure
-          needed={wrongCommand}
+          needed={wrongCommand || limitError}
           label="Command afterwards"
           summary={afterCommand.trim() || "None"}
         >
@@ -457,6 +592,7 @@ function RestoreFlow({
             </Field>
             <Field
               hint="For the files and the command together"
+              error={limitError}
               label="Time limit"
             >
               <DurationInput
@@ -491,6 +627,7 @@ function RestoreFlow({
               <Button
                 busy={savingDraft}
                 disabled={busy || draftTooLong}
+                disabledReason={scopeError}
                 onClick={() => void saveDraft()}
               >
                 Save restore draft
@@ -498,13 +635,15 @@ function RestoreFlow({
             </div>
           </Disclosure>
         )}
-        <Disclosure
-          label="Contents"
-          needed={customDestination}
-          summary={contentsText(backup)}
-        >
-          <PlanContents plan={backup} />
-        </Disclosure>
+        {prepared && (
+          <Disclosure
+            label="Contents"
+            needed={customDestination}
+            summary={contentsText(backup)}
+          >
+            <PlanContents plan={backup} />
+          </Disclosure>
+        )}
         {!restore.copy && (
           <CopyByHand backup={backup} file={file} serverId={serverId} />
         )}
@@ -534,49 +673,5 @@ function RestoreFlow({
         </LazyDetails>
       </div>
     </Sheet>
-  );
-}
-
-/** For a browser that cannot pass the file on, or a file that is there anyway. */
-function CopyByHand({
-  backup,
-  file,
-  serverId,
-}: {
-  backup: BackupRequestRecord;
-  file: BackupArtifactRecord;
-  serverId: string;
-}) {
-  const { name } = useServers();
-  const download = useBackupDownload();
-  return (
-    <Disclosure label="Copy the file yourself" summary="Not needed">
-      <div className="autoForm">
-        <p>
-          Download the backup and upload it to {name(serverId)} in{" "}
-          <RouteLink item={serverId} subpage="files" view="Remote Operations">
-            Remote, Files
-          </RouteLink>
-          . It is recognized here by its contents, whatever its name is.
-        </p>
-        <Facts
-          items={[
-            {
-              label: "Usual path",
-              value: <CopyValue label="path" value={copyPath(backup.id)} />,
-            },
-          ]}
-        />
-        {download.problem && <Notice tone="bad">{download.problem}</Notice>}
-        <span>
-          <Button
-            busy={download.running !== null}
-            onClick={() => void download.start({ backup, file })}
-          >
-            Download the backup
-          </Button>
-        </span>
-      </div>
-    </Disclosure>
   );
 }

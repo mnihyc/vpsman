@@ -498,3 +498,52 @@ async fn postgres_job_downloads_preserve_distinct_valid_client_paths() {
     }
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn postgres_restore_undo_paths_are_bound_to_the_source_and_host() {
+    let Some(db) = PgReliabilityTestDb::maybe_new().await else {
+        return;
+    };
+    let (_, headers) = postgres_operator_session(&db.repo, "undo-admin").await;
+    let state = postgres_app_state(&db);
+    let source = Uuid::new_v4();
+    for client in ["a", "b"] {
+        insert_client(&db.pool, client, None).await;
+    }
+    insert_job_target(&db.pool, source, "a", "completed", true, None).await;
+    for (client, status, path, origin) in [
+        ("a", "completed", "/done", source),
+        ("a", "running", "/busy", source),
+        ("a", "failed", "/failed", source),
+        ("b", "completed", "/other-host", source),
+        ("a", "completed", "/other-restore", Uuid::new_v4()),
+    ] {
+        let id = Uuid::new_v4();
+        insert_job_target(&db.pool, id, client, status, true, None).await;
+        sqlx::query("UPDATE jobs SET command_type='restore_rollback',operation=$2 WHERE id=$1")
+            .bind(id)
+            .bind(
+                serde_json::json!({"type":"restore_rollback","source_restore_job_id":origin,
+             "restored_files":[{"destination_path":path}]}),
+            )
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        if status != "running" {
+            sqlx::query("UPDATE job_targets SET completed_at=now() WHERE job_id=$1")
+                .bind(id)
+                .execute(&db.pool)
+                .await
+                .unwrap();
+        }
+    }
+    let url = format!("/api/v1/jobs/{source}/targets/a/restore-undos");
+    let response = get(state, &headers, &url).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), 1024).await.unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+        serde_json::json!({"completed":["/done"],"pending":["/busy"]})
+    );
+    db.cleanup().await;
+}

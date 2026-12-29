@@ -232,8 +232,8 @@ export function App() {
           <NavigationProvider value={navigation}>
             <ServersProvider value={serversById}>
               <ConsoleProvider value={app}>
-                <ConfirmProvider>
-                  <RemoteBackgroundProvider>
+                <RemoteBackgroundProvider>
+                  <ConfirmProvider>
                     <CommandHost
                       addServerOpen={addServerOpen}
                       onCloseAddServer={() => setAddServerOpen(false)}
@@ -248,25 +248,25 @@ export function App() {
                         </PageBoundary>
                       </Shell>
                     </CommandHost>
-                  </RemoteBackgroundProvider>
-                  <PrivilegeUnlockDialog
-                    error={privilege.privilegeRestoreError}
-                    onClose={privilege.closePrivilegeUnlock}
-                    onPrivilegeMaterialChange={privilege.setPrivilegeMaterial}
-                    open={privilege.privilegeUnlockOpen}
-                    reason={privilege.unlockReason}
-                  />
-                  <ConfirmationPrompt
-                    cancelLabel="Stay here"
-                    confirmLabel="Leave without saving"
-                    detail={pendingLeave?.message}
-                    onCancel={() => pendingLeave?.cancel()}
-                    onConfirm={() => pendingLeave?.confirm()}
-                    open={pendingLeave !== null}
-                    title="Leave without saving?"
-                    tone="danger"
-                  />
-                </ConfirmProvider>
+                    <PrivilegeUnlockDialog
+                      error={privilege.privilegeRestoreError}
+                      onClose={privilege.closePrivilegeUnlock}
+                      onPrivilegeMaterialChange={privilege.setPrivilegeMaterial}
+                      open={privilege.privilegeUnlockOpen}
+                      reason={privilege.unlockReason}
+                    />
+                    <ConfirmationPrompt
+                      cancelLabel="Stay here"
+                      confirmLabel="Leave without saving"
+                      detail={pendingLeave?.message}
+                      onCancel={() => pendingLeave?.cancel()}
+                      onConfirm={() => pendingLeave?.confirm()}
+                      open={pendingLeave !== null}
+                      title="Leave without saving?"
+                      tone="danger"
+                    />
+                  </ConfirmProvider>
+                </RemoteBackgroundProvider>
               </ConsoleProvider>
             </ServersProvider>
           </NavigationProvider>

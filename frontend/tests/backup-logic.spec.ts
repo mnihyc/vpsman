@@ -455,16 +455,20 @@ test.describe("is a server protected", () => {
     );
     expect(code({ backups: [failed] })).toBe("no_good_backup");
     expect(
-      code({ backups: [backup({ artifact_id: null, status: "requested_metadata_only" })] }),
+      code({
+        backups: [
+          backup({ artifact_id: null, status: "requested_metadata_only" }),
+        ],
+      }),
     ).toBe("unconfirmed");
     expect(code({ plans: [plan()] })).toBe("unconfirmed");
-    expect(code({ plans: [plan({ last_run_at: "2026-03-10T03:00:00Z" })] })).toBe(
-      "no_good_backup",
-    );
+    expect(
+      code({ plans: [plan({ last_run_at: "2026-03-10T03:00:00Z" })] }),
+    ).toBe("no_good_backup");
     expect(code({})).toBe("none");
-    expect(code({ plans: [plan({ cadence_error: "schedule_cron_invalid" })] })).toBe(
-      "none",
-    );
+    expect(
+      code({ plans: [plan({ cadence_error: "schedule_cron_invalid" })] }),
+    ).toBe("none");
   });
 
   test("claims nothing about a server the list does not reach", () => {
@@ -502,7 +506,10 @@ test.describe("is a server protected", () => {
 
 test.describe("state of one backup", () => {
   test("uses the job to tell running from cleaned up", () => {
-    const open = backup({ artifact_id: null, status: "requested_metadata_only" });
+    const open = backup({
+      artifact_id: null,
+      status: "requested_metadata_only",
+    });
     expect(backupRunState(open, null, "running")).toMatchObject({
       code: "running",
       pulse: true,
@@ -523,7 +530,10 @@ test.describe("state of one backup", () => {
   });
 
   test("tells a clean-up by its plan from a file that is missing", () => {
-    const open = backup({ artifact_id: null, status: "requested_metadata_only" });
+    const open = backup({
+      artifact_id: null,
+      status: "requested_metadata_only",
+    });
     expect(backupRunState(open, null, "completed", 30)).toMatchObject({
       code: "cleaned_up",
       detail: "Its plan keeps backups for 30 days, so the file is gone.",
@@ -603,7 +613,9 @@ test.describe("state of one backup", () => {
       target_client_ids: record.target_client_ids,
       trigger_kind: "cron",
     });
-    expect(scheduleState(schedule, Date.parse(record.next_run_at) - 1)).toMatchObject({
+    expect(
+      scheduleState(schedule, Date.parse(record.next_run_at) - 1),
+    ).toMatchObject({
       label: "2 failed runs in a row",
     });
     expect(
@@ -757,7 +769,10 @@ test.describe("restoring", () => {
       "full path",
     );
     expect(afterCommandProblem("/bin/sh -c 'unfinished")).toBeTruthy();
-    const parts = (count: number) => ["/bin/echo", ...Array(count - 1).fill("x")];
+    const parts = (count: number) => [
+      "/bin/echo",
+      ...Array(count - 1).fill("x"),
+    ];
     expect(afterCommandProblem(parts(32).join(" "))).toBeNull();
     expect(afterCommandProblem(parts(33).join(" "))).toBe("At most 32 parts");
   });
@@ -879,7 +894,7 @@ test.describe("restoring", () => {
     });
   });
 
-  test("large restore reports are all-or-nothing, with the same undo limit as the API", () => {
+  test("large restores keep all files and require a complete, eligible manifest", () => {
     const manifest = (count: number) => ({
       type: "restore",
       status: "restored",
@@ -894,25 +909,57 @@ test.describe("restoring", () => {
     const data = Buffer.from(JSON.stringify(manifest(64)));
     const chunks = data.toString("base64").match(/.{1,20000}/g)!;
     const rows = [
-      ...report({ type: "restore", status: "restored", restored_count: 64, report_parts: chunks.length, report_bytes: data.length }),
-      ...chunks.map((data, index) => ({
-        ...report({ type: "restore_report_part", data, index })[0],
-        done: false,
-        exit_code: null,
-      })).reverse(),
+      ...report({
+        type: "restore",
+        status: "restored",
+        restored_count: 64,
+        report_parts: chunks.length,
+        report_bytes: data.length,
+      }),
+      ...chunks
+        .map((data, index) => ({
+          ...report({ type: "restore_report_part", data, index })[0],
+          done: false,
+          exit_code: null,
+        }))
+        .reverse(),
     ];
-    expect(restoreOutcome(rows, "agent-b")).toMatchObject({ files: 64, undoable: true });
+    expect(restoreOutcome(rows, "agent-b")).toMatchObject({
+      files: 64,
+      undoable: true,
+    });
     expect(undoOperation("job", "agent-b", rows)).toMatchObject({
-      restored_files: expect.arrayContaining([expect.objectContaining({destination_path: manifest(64).restored_files[63].destination_path})]),
+      restored_files: expect.arrayContaining([
+        expect.objectContaining({
+          destination_path: manifest(64).restored_files[63].destination_path,
+        }),
+      ]),
     });
-    expect(restoreOutcome(rows.slice(0,-1), "agent-b")).toMatchObject({
-      files: 64, undoable: false, incompleteReport: true,
+    expect(restoreOutcome(rows.slice(0, -1), "agent-b")).toMatchObject({
+      files: 64,
+      undoable: false,
+      incompleteReport: true,
     });
-    expect(() => undoOperation("job", "agent-b", rows.slice(0,-1))).toThrow("complete restore report");
+    expect(() => undoOperation("job", "agent-b", rows.slice(0, -1))).toThrow(
+      "complete restore report",
+    );
     expect(() => undoOperation("job", "agent-b", [...rows, rows[1]])).toThrow();
-    const oldAgent = report(manifest(65));
-    expect(restoreOutcome(oldAgent, "agent-b")).toMatchObject({ files: 65, undoable: false });
-    expect(() => undoOperation("job", "agent-b", oldAgent)).toThrow("64 files");
+    const extended = report(manifest(65));
+    expect(restoreOutcome(extended, "agent-b")).toMatchObject({
+      files: 65,
+      undoable: true,
+    });
+    expect(
+      undoOperation("job", "agent-b", extended).restored_files,
+    ).toHaveLength(65);
+    const oldAgent = report({ ...manifest(65), rollback_available: false });
+    expect(restoreOutcome(oldAgent, "agent-b")).toMatchObject({
+      files: 65,
+      undoable: false,
+    });
+    expect(() => undoOperation("job", "agent-b", oldAgent)).toThrow(
+      "agent did not offer undo",
+    );
   });
 
   test("a test run has nothing to undo", () => {

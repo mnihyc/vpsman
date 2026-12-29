@@ -4,7 +4,9 @@ import type {
   RestoreOutcome,
   UndoOutcome,
 } from "../../../backups/restoreOutcome";
-import { JobLink, RouteButton, useServers } from "../../../console/navigation";
+import { useConsole } from "../../../console/ConsoleContext";
+import { ToolLink } from "../../remote/ToolLink";
+import { JobLink, useServers } from "../../../console/navigation";
 import { Button } from "../../../ui/controls";
 import {
   CodeBlock,
@@ -140,7 +142,7 @@ function CopyStep({
 }
 
 function TestStep({ restore: { problem, test } }: { restore: Restore }) {
-  const title = "Test";
+  const title = test ? "Test" : "Test (optional)";
   if (test?.running) {
     return (
       <Step title={title} tone="info">
@@ -217,7 +219,7 @@ function RestoreStep({
         onUndo={onUndo}
         run={restored}
         serverId={serverId}
-        undone={undone !== null}
+        undone={!!undone?.running || undone?.outcome?.remaining === 0}
       />
       {undone && <UndoResult run={undone} />}
     </Step>
@@ -237,6 +239,7 @@ export function RestoreResult({
   /** Taking it back has begun, so the folder is no longer the point. */
   undone: boolean;
 }) {
+  const { permissions } = useConsole();
   const { outcome, problem } = run;
   if (outcome?.kind !== "restored") {
     return (
@@ -263,6 +266,12 @@ export function RestoreResult({
           The file report is incomplete. Undo requires the complete file list.
         </span>
       )}
+      {!outcome.incompleteReport &&
+        files > 0 &&
+        files <= UNDO_MAX_FILES &&
+        !undoable && (
+          <span>The agent did not provide an undo list for this restore.</span>
+        )}
       {files > UNDO_MAX_FILES && (
         <span>
           Undo is limited to {UNDO_MAX_FILES} files. This restore has {files}.
@@ -275,16 +284,23 @@ export function RestoreResult({
         <>
           {folder && <CopyValue label="folder" value={folder} />}
           <div className="btnRow">
-            <RouteButton
-              item={serverId}
+            <ToolLink
+              clientId={serverId}
               size="sm"
-              subpage="files"
-              view="Remote Operations"
+              tool="files"
+              params={{ path: folder ?? "/" }}
             >
               Open files there
-            </RouteButton>
+            </ToolLink>
             {undoable && (
-              <Button onClick={onUndo} size="sm" variant="quiet-danger">
+              <Button
+                onClick={onUndo}
+                disabledReason={
+                  !permissions.runJobs && "Your account cannot undo restores"
+                }
+                size="sm"
+                variant="quiet-danger"
+              >
                 Undo restore
               </Button>
             )}
@@ -323,7 +339,9 @@ export function UndoResult({ run }: { run: StepRun<UndoOutcome> }) {
     </span>
   ) : (
     <span>
-      Undone. {fileCount(run.outcome?.undone ?? 0)} put back as before.{" "}
+      {run.outcome?.remaining
+        ? `${fileCount(run.outcome.undone)} put back. ${fileCount(run.outcome.remaining)} still restored.`
+        : `Undone. ${fileCount(run.outcome?.undone ?? 0)} put back as before.`}{" "}
       <JobOf run={run} />
     </span>
   );

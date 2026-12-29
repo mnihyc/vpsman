@@ -128,6 +128,7 @@ export function RestorePage() {
           )}
           {backupId && (
             <RestoreSheet
+              key={prepared?.id??backupId}
               backupId={backupId}
               onClose={() => show(view)}
               prepared={prepared}

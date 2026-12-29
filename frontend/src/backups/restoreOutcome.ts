@@ -1,9 +1,13 @@
-import { MAX_RESTORE_ROLLBACK_FILES } from "../generated/protocolContracts";
+import {
+  MAX_RESTORE_ROLLBACK_FILES,
+  MAX_RESTORE_ROLLBACK_MANIFEST_BYTES,
+} from "../generated/protocolContracts";
 import type {
   JobOperation,
   JobOutputRecord,
   RestoreRollbackFile,
 } from "../types";
+import { base64ToBytes } from "../fileTransfer";
 import { decodeOutputPreview } from "../utils";
 
 /** What the agent reported about a restore or its undo, read from the output. */
@@ -113,6 +117,8 @@ export function restoreOutcome(
 export type UndoOutcome = {
   failures: Array<{ path: string; reason: string }>;
   undone: number;
+  /** Files from the source still to undo after this selection. */
+  remaining?: number;
 };
 
 export function undoOutcome(
@@ -140,7 +146,7 @@ export function undoOperation(
   restoreJobId: string,
   serverId: string,
   outputs: readonly JobOutputRecord[],
-): JobOperation {
+): Extract<JobOperation, { type: "restore_rollback" }> {
   const status = agentStatus(outputs, serverId, "restore");
   if (!status) {
     throw new Error("The restore has not reported which files it wrote");
@@ -155,9 +161,16 @@ export function undoOperation(
     throw new Error("Undo needs the complete restore report");
   }
   if (!status.rollback_available) {
+    if (status.restored_count || status.restored_files?.length)
+      throw new Error("The agent did not offer undo for this restore");
     throw new Error("This run wrote no files, so there is nothing to undo");
   }
   const files = (status.restored_files ?? []).map(undoFile);
+  if (new Set(files.map((f) => f.destination_path)).size !== files.length) {
+    throw new Error(
+      "The restore report contains repeated destinations. Check the original job.",
+    );
+  }
   if (!canUndo(status)) {
     throw new Error("The restore has not reported which files it wrote");
   }
@@ -168,12 +181,31 @@ export function undoOperation(
   };
 }
 
+/** A review must cover exactly the file list the API can accept. */
+export function undoSelectionProblem(
+  files: readonly RestoreRollbackFile[],
+): string | null {
+  if (!files.length) return "Choose at least one file to undo.";
+  if (files.length > MAX_RESTORE_ROLLBACK_FILES)
+    return `Select at most ${MAX_RESTORE_ROLLBACK_FILES} files.`;
+  if (
+    new TextEncoder().encode(JSON.stringify(files)).length >
+    MAX_RESTORE_ROLLBACK_MANIFEST_BYTES
+  )
+    return "The selected paths are too long for one job. Choose fewer files and undo the rest separately.";
+  return null;
+}
+
 function undoFile(file: RestoreStatusFile): RestoreRollbackFile {
   if (
     typeof file.archive_path !== "string" ||
     typeof file.destination_path !== "string" ||
+    !file.destination_path.startsWith("/") ||
     typeof file.size_bytes !== "number" ||
-    typeof file.sha256_hex !== "string"
+    !Number.isSafeInteger(file.size_bytes) ||
+    file.size_bytes < 0 ||
+    typeof file.sha256_hex !== "string" ||
+    !/^[0-9a-f]{64}$/i.test(file.sha256_hex)
   ) {
     throw new Error("The restore reported a file that cannot be read");
   }
@@ -243,11 +275,12 @@ function readReport(
     return null;
   // The agent splits on whole base64 groups. Decode UTF-8 only once,
   // because a filename can span two parts.
-  const report = decodeOutputPreview(parts.map((part) => part.data).join(""));
-  if (new TextEncoder().encode(report).length !== status.report_bytes)
-    return null;
   try {
-    const parsed = JSON.parse(report) as AgentStatus;
+    const bytes = base64ToBytes(parts.map((part) => part.data).join(""));
+    if (bytes.length !== status.report_bytes) return null;
+    const parsed = JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+    ) as AgentStatus;
     return parsed?.type === status.type && parsed.status === status.status
       ? parsed
       : null;

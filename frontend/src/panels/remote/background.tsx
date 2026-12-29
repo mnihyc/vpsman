@@ -6,6 +6,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { isRestoreCopy } from "../../backups/restore";
 import { downloadVerifiedArtifact } from "../../artifactDownload";
 import { useConsole } from "../../console/ConsoleContext";
 import { useNavigation, useServers } from "../../console/navigation";
@@ -97,6 +98,8 @@ export function RemoteBackgroundProvider({ children }: { children: ReactNode }) 
           }),
       },
       (transfer) => {
+        // The restore flow shows its own copy progress and result in place.
+        if (latest.current.route.subpage === "restore" && isRestoreCopy(transfer.path)) return;
         const text = finishedText(
           transfer,
           serversText(transfer.clientIds, latest.current.name),

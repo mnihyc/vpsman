@@ -128,3 +128,24 @@
   gap: var(--s2);
   justify-items: start;
 }
+
+.bakUndoList {
+  display: grid;
+  min-width: 0;
+  gap: var(--s2);
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.bakUndoList .gridTable,
+.bakUndoList .gridCards {
+  max-height: 36dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.bakUndoList .gridPrimary .gridCellContent {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}

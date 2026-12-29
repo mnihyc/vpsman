@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { IconButton, Menu, type MenuItem } from "../../ui/controls";
-import { gridControlId, type GridGroup } from "./gridState";
+import type { GridGroup } from "./gridState";
 import type { ConsoleDataGridColumn, GridCardState } from "./types";
 
 /** Everything the three ways of drawing rows share. */
@@ -353,7 +353,7 @@ function SelectBox<T>({
     <input
       aria-label={`Select ${model.title} row ${row.id}`}
       checked={row.getIsSelected()}
-      id={`${model.controlId}-select-${gridControlId(row.id)}`}
+      id={`${model.controlId}-select-${encodeURIComponent(row.id)}`}
       onChange={() => undefined}
       onClick={(event) => {
         event.stopPropagation();

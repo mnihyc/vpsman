@@ -25,7 +25,6 @@ pub(crate) use crate::job_files::validate_file_path;
 
 const MAX_BACKUP_PATHS: usize = 64;
 const MAX_RESTORE_PATHS: usize = 64;
-const MAX_RESTORE_ROLLBACK_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
 impl CreateJobRequest {
     pub(crate) fn fixed_target_ids(&self) -> Result<Vec<String>, ApiError> {
@@ -519,14 +518,7 @@ fn validate_observed_service_state(value: &str) -> Result<(), ApiError> {
 fn validate_restore_rollback_operation(
     restored_files: &[RestoreRollbackFile],
 ) -> Result<(), ApiError> {
-    if restored_files.is_empty() {
-        return Err(ApiError::bad_request("restore_rollback_files_required"));
-    }
-    if restored_files.len() > vpsman_common::MAX_RESTORE_ROLLBACK_FILES {
-        return Err(ApiError::bad_request(
-            "restore_rollback_file_limit_exceeded",
-        ));
-    }
+    vpsman_common::validate_rollback_manifest(restored_files).map_err(ApiError::bad_request)?;
     for file in restored_files {
         if file.archive_path.trim().is_empty() || file.archive_path.len() > 4096 {
             return Err(ApiError::bad_request(
@@ -546,9 +538,6 @@ fn validate_restore_rollback_operation(
                 ));
             }
             validate_file_path(rollback_path)?;
-        }
-        if file.restored_size_bytes > MAX_RESTORE_ROLLBACK_FILE_BYTES {
-            return Err(ApiError::bad_request("restore_rollback_size_invalid"));
         }
         if !is_sha256_hex(&file.restored_sha256_hex) {
             return Err(ApiError::bad_request("restore_rollback_sha256_invalid"));

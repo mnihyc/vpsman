@@ -235,3 +235,45 @@ async fn restore_rollback_deadline_expires_without_dropping_mutation_future() {
 
     let _ = tokio::fs::remove_dir_all(root).await;
 }
+
+#[tokio::test]
+async fn large_restore_rollback_validates_every_path_before_any_mutation() {
+    // One directory containing more files than the old input-path limit.
+    let job_id = uuid::Uuid::new_v4();
+    let root = std::env::temp_dir().join(format!("vpsman-undo-directory-{job_id}"));
+    std::fs::create_dir_all(&root).unwrap();
+    let files = (0..100)
+        .map(|i| {
+            let path = root.join(format!("conf-{i}"));
+            std::fs::write(&path, b"abc").unwrap();
+            RestoreRollbackFile {
+                archive_path: format!("/etc/app/conf-{i}"),
+                destination_path: path.display().to_string(),
+                rollback_path: None,
+                restored_size_bytes: 3,
+                restored_sha256_hex: payload_hash(b"abc"),
+            }
+        })
+        .collect::<Vec<_>>();
+    let source_restore_job_id = uuid::Uuid::new_v4();
+    let attempt = |files| RestoreRollbackCommandInput {
+        job_id: uuid::Uuid::new_v4(),
+        source_restore_job_id,
+        restored_files: files,
+        max_timeout_secs: 30,
+        cancel_token: CommandCancelToken::default(),
+    };
+    // Same size, new content. The other 99 must still be there.
+    std::fs::write(root.join("conf-99"), b"xyz").unwrap();
+    execute_restore_rollback_command(attempt(&files))
+        .await
+        .unwrap_err();
+    assert_eq!(std::fs::read_dir(&root).unwrap().count(), 100);
+    let response = execute_restore_rollback_command(attempt(&files[..99]))
+        .await
+        .unwrap();
+    assert_eq!(response.last().unwrap().exit_code, Some(0));
+    assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
+    assert_eq!(std::fs::read(root.join("conf-99")).unwrap(), b"xyz");
+    std::fs::remove_dir_all(&root).unwrap();
+}

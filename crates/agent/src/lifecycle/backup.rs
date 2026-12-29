@@ -15,7 +15,7 @@ use tokio::{
 };
 use vpsman_common::{
     payload_hash, validate_absolute_file_path, AgentConfig, BackupMissingPathPolicy, CommandOutput,
-    OutputStream,
+    OutputStream, MAX_BACKUP_FILES,
 };
 
 use crate::command_worker::{run_cancelable, CommandCancelToken};
@@ -24,7 +24,6 @@ use crate::telemetry::unix_now;
 pub(crate) const BACKUP_ARCHIVE_FORMAT: &str = "vpsman.backup_tar.v1";
 pub(crate) const BACKUP_ARCHIVE_MANIFEST_PATH: &str = "vpsman-backup/manifest.json";
 const MAX_BACKUP_PATHS: usize = 64;
-const MAX_BACKUP_FILES: usize = 16_384;
 const MAX_BACKUP_SCANNED_PATHS: usize = 65_536;
 const MAX_REPORTED_SKIPPED_PATHS: usize = 256;
 

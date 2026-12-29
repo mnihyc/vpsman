@@ -5,12 +5,13 @@ import {
   type RestoreOutcome,
   type UndoOutcome,
 } from "../../../backups/restoreOutcome";
+import { automaticJobTimeout } from "../../../jobMaxTimeout";
 import { DEFAULT_RESTORE_SECS } from "../../../backups/restore";
 import {
   ConsoleDataGrid,
   type ConsoleDataGridColumn,
 } from "../../../components/ConsoleDataGrid";
-import { useConfirm } from "../../../console/confirm";
+import { UndoReview } from "./UndoReview";
 import { useConsole } from "../../../console/ConsoleContext";
 import {
   JobLink,
@@ -32,7 +33,6 @@ import { useUndo, type StepRun } from "./useRestore";
 
 /** What each of these jobs did is read from its output, one by one. */
 const RESTORES_SHOWN = 20;
-const STILL_LOCKED = "Nothing was started, because the console is still locked.";
 
 /** What one restore job did, and where. */
 type Report = {
@@ -174,9 +174,7 @@ function toneOf({ job, report }: Row) {
 }
 
 function RestoreReport({ row }: { row: Row }) {
-  const { privilege } = useConsole();
-  const { byId, name } = useServers();
-  const confirm = useConfirm();
+  const { byId } = useServers();
   const { job, report } = row;
   const serverId = report?.serverId ?? null;
   const [undone, setUndone] = useState<StepRun<UndoOutcome> | null>(null);
@@ -187,28 +185,8 @@ function RestoreReport({ row }: { row: Row }) {
     running: !jobIsFinal(job.status),
   };
 
-  async function askToUndo() {
-    if (!serverId) return;
-    const server = byId.get(serverId);
-    await confirm({
-      confirmLabel: "Undo restore",
-      detail:
-        "Every restored file is put back to what was there before, unless somebody has changed it since.",
-      run: async () => {
-        const material = await privilege.ensure("to undo this restore");
-        if (!material) throw new Error(STILL_LOCKED);
-        await undo.send(
-          await undo.freeze(job.id, {
-            timeLimitSecs: DEFAULT_RESTORE_SECS,
-            withoutRoot: server ? !agentMay(server, "restore") : false,
-          }),
-          material,
-        );
-      },
-      title: `Undo the restore on ${name(serverId)}?`,
-      tone: "danger",
-    });
-  }
+  const [undoing, setUndoing] = useState(false);
+  const server = serverId ? byId.get(serverId) : null;
 
   return (
     <div className="autoSheet">
@@ -232,13 +210,25 @@ function RestoreReport({ row }: { row: Row }) {
       />
       {serverId && report?.restored?.kind === "restored" && (
         <RestoreResult
-          onUndo={() => void askToUndo()}
+          onUndo={() => setUndoing(true)}
           run={{ ...run, outcome: report.restored }}
           serverId={serverId}
-          undone={undone !== null}
+          undone={!!undone?.running || undone?.outcome?.remaining === 0}
         />
       )}
-      {report?.undone && <UndoResult run={{ ...run, outcome: report.undone }} />}
+      {undoing && serverId && (
+        <UndoReview
+          undo={undo}
+          sourceId={job.id}
+          serverId={serverId}
+          seconds={automaticJobTimeout(DEFAULT_RESTORE_SECS)}
+          withoutRoot={server ? !agentMay(server, "restore") : false}
+          onClose={() => setUndoing(false)}
+        />
+      )}
+      {report?.undone && (
+        <UndoResult run={{ ...run, outcome: report.undone }} />
+      )}
       {undone && <UndoResult run={undone} />}
     </div>
   );

@@ -91,9 +91,7 @@ async fn validate_restore_rollback_files(
     deadline: time::Instant,
     cancel_token: &CommandCancelToken,
 ) -> Result<()> {
-    if restored_files.is_empty() {
-        anyhow::bail!("restore rollback files are required");
-    }
+    vpsman_common::validate_rollback_manifest(restored_files).map_err(anyhow::Error::msg)?;
     for file in restored_files {
         cancel_token.check("restore_rollback")?;
         ensure_restore_rollback_deadline(deadline)?;
@@ -101,7 +99,9 @@ async fn validate_restore_rollback_files(
         if let Some(rollback_path) = &file.rollback_path {
             validate_safe_absolute_path(rollback_path)?;
         }
-        validate_current_restored_file(file, deadline, cancel_token).await?;
+        validate_current_restored_file(file, deadline, cancel_token)
+            .await
+            .map_err(|error| anyhow::anyhow!("{}: {error:#}", file.destination_path))?;
         ensure_restore_rollback_deadline(deadline)?;
     }
     Ok(())

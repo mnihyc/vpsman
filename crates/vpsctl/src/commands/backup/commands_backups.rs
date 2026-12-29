@@ -1422,11 +1422,6 @@ fn restore_rollback_operation_from_outputs(
         "job output is not a completed restore"
     );
     ensure!(
-        status.restored_files.len() <= vpsman_common::MAX_RESTORE_ROLLBACK_FILES,
-        "rollback is limited to {} files",
-        vpsman_common::MAX_RESTORE_ROLLBACK_FILES
-    );
-    ensure!(
         status.rollback_available,
         "restore status does not allow rollback"
     );
@@ -1447,7 +1442,10 @@ fn restore_rollback_operation_from_outputs(
             restored_size_bytes: file.size_bytes,
             restored_sha256_hex: file.sha256_hex,
         })
-        .collect();
+        .collect::<Vec<_>>();
+    vpsman_common::validate_rollback_manifest(&restored_files)
+        .map_err(anyhow::Error::msg)
+        .context("cannot submit this file list in one job, select a smaller set under Undo restore in the console")?;
     Ok(JobCommand::RestoreRollback {
         source_restore_job_id: restore_job_id,
         restored_files,

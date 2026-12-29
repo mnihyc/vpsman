@@ -1515,3 +1515,31 @@ fn agent_identity_payload_hash_normalizes_operator_input() {
         })
     );
 }
+
+#[test]
+fn rollback_budgets_the_encoded_file_list_and_rejects_duplicate_destinations() {
+    use crate::{validate_rollback_manifest, RestoreRollbackFile, MAX_BACKUP_FILES};
+    let mut files = (0..MAX_BACKUP_FILES)
+        .map(|i| RestoreRollbackFile {
+            archive_path: format!("/src/{i}"),
+            destination_path: format!("/restored/{i}"),
+            rollback_path: None,
+            restored_size_bytes: 4,
+            restored_sha256_hex: "a".repeat(64),
+        })
+        .collect::<Vec<_>>();
+    validate_rollback_manifest(&files).unwrap();
+    files[0].destination_path = "/restored/1".into();
+    assert_eq!(
+        validate_rollback_manifest(&files),
+        Err("restore_rollback_duplicate_destination")
+    );
+    files[0].destination_path = "/restored/0".into();
+    for file in &mut files {
+        file.archive_path = format!("/{}", "文".repeat(128));
+    }
+    assert_eq!(
+        validate_rollback_manifest(&files),
+        Err("restore_rollback_manifest_too_large")
+    );
+}
