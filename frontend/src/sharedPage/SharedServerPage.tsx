@@ -10,7 +10,7 @@ import { useHistoryEntryState } from "../historyEntryState";
 import { fromPublicDetail, historyStart } from "../monitoring/history";
 import { useFirstRange } from "../monitoring/useFirstRange";
 import { useByteCountFormatter } from "../panelDisplay";
-import { trafficText } from "../servers/serverWords";
+import { trafficPeriodText } from "../servers/serverWords";
 import { Button } from "../ui/controls";
 import { Facts, Time, type Fact } from "../ui/display";
 import { formatVirtualizationLabel } from "../utils";
@@ -73,7 +73,6 @@ export function SharedServerPage({
     [entry.view, primaryName, sees],
   );
   const current = entry.stale ? null : data;
-  const counted = trafficText(server.traffic, formatBytes);
   const online = server.state.key === "online";
   const facts = serverFacts(server, sees, formatBytes);
 
@@ -146,7 +145,11 @@ export function SharedServerPage({
           section={sections.includes(section) ? section : sections[0]}
           sections={sections}
           trafficCounted={server.card.traffic?.configured === true}
-          trafficNote={counted && `${counted} since the last reset`}
+          trafficNote={trafficPeriodText(
+            server.traffic,
+            formatBytes,
+            server.card.traffic?.reset_day,
+          )}
         />
       )}
     </section>

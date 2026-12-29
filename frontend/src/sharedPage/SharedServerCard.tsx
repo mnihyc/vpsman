@@ -240,9 +240,11 @@ function trafficRow({
         ? traffic.unlimited
           ? `${text}, no limit`
           : text
-        : traffic.state === "not_set_up"
-          ? NOT_SET_UP
-          : NONE,
+        : traffic.state === "period_ended"
+          ? "New period"
+          : traffic.state === "not_set_up"
+            ? NOT_SET_UP
+            : NONE,
   };
 }
 

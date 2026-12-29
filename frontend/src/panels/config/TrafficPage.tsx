@@ -3,6 +3,9 @@ import {
   ConsoleDataGrid,
   type ConsoleDataGridColumn,
 } from "../../components/ConsoleDataGrid";
+import { LoadProblem } from "../../components/LoadProblem";
+import { TrafficReadProblem } from "./TrafficCalculation";
+import { useTrafficTime } from "../../servers/useTrafficTime";
 import { useConsole } from "../../console/ConsoleContext";
 import { NoServers } from "../../console/NoServers";
 import { useNavigation, useServers } from "../../console/navigation";
@@ -72,6 +75,7 @@ export function TrafficPage() {
     setFilter(address.filter);
   }
 
+  const now = useTrafficTime({ records: dashboard.trafficAccounting });
   const rows = useMemo(() => {
     const facts = factsByServer(dashboard.vpsRuleValues);
     const traffic = new Map(
@@ -86,31 +90,46 @@ export function TrafficPage() {
           facts.get(agent.id)?.["billing.price"]?.value_raw ?? null,
           facts.get(agent.id)?.["billing.cycle"]?.value_raw ?? "",
         ),
-        traffic: serverTraffic(traffic.get(agent.id)),
+        traffic: serverTraffic(traffic.get(agent.id), now),
       }),
     );
   }, [
     dashboard.trafficAccounting,
     dashboard.vpsRuleValues,
     name,
+    now,
     scope.agents,
   ]);
   const columns = useMemo(() => trafficColumns(bytes), [bytes]);
   const fix = rows.filter(FILTERS.fix).length;
   const listed = dashboard.fleetCoreEvidenceAvailable || agents.length > 0;
-  // Nought would claim that all is well before the traffic of any server came.
+  const readings = dashboard.fleetListReads["traffic accounting"];
+  const settings = dashboard.fleetListReads["VPS rules"];
+  const missing = rows.filter(
+    ({ traffic }) =>
+      traffic.state === "unknown" || traffic.state === "period_ended",
+  ).length;
+  // A clean bill requires every server in scope and a successful current read.
   const counted =
-    listed &&
-    (rows.length === 0 || rows.some((row) => row.traffic.state !== "unknown"));
+    dashboard.fleetCoreEvidenceAvailable &&
+    readings?.error === null &&
+    missing === 0;
   const known = (amount: number) => (counted ? amount : undefined);
 
   return (
     <>
       <PageSummary>
         {rows.length > 0 &&
-          (fix > 0
-            ? `${serverCount(fix)} ${fix === 1 ? "needs" : "need"} fixing`
-            : "Kept here only. Nothing is sent to servers")}
+          [
+            fix > 0 &&
+              `${serverCount(fix)} ${fix === 1 ? "needs" : "need"} fixing`,
+            missing > 0 &&
+              readings?.error === null &&
+              `Traffic is unknown for ${serverCount(missing)}`,
+            counted && !fix && "Kept here only. Nothing is sent to servers",
+          ]
+            .filter(Boolean)
+            .join(" · ")}
       </PageSummary>
       <PageActions>
         <ChangeLink
@@ -122,14 +141,23 @@ export function TrafficPage() {
           Change several servers
         </ChangeLink>
       </PageActions>
-      {!dashboard.vpsRuleEvidenceAvailable && rows.length > 0 && (
-        <div className="pageNotice">
-          <Notice title="Prices and quotas are not loaded yet" tone="warn">
-            Missing values may still exist. They appear as soon as the control
-            plane answers.
-          </Notice>
-        </div>
-      )}
+      {!address.serverId && <TrafficReadProblem />}
+      <LoadProblem
+        what="traffic and billing settings"
+        available={!!settings?.known}
+        error={settings?.error ?? null}
+        onRetry={() => dashboard.loadFleet(true)}
+      />
+      {!dashboard.vpsRuleEvidenceAvailable &&
+        !settings?.error &&
+        rows.length > 0 && (
+          <div className="pageNotice">
+            <Notice title="Prices and quotas are not loaded yet" tone="warn">
+              Missing values may still exist. They appear as soon as the control
+              plane answers.
+            </Notice>
+          </div>
+        )}
       <ConsoleDataGrid
         actions={
           mayChange
@@ -165,7 +193,7 @@ export function TrafficPage() {
                       go("Config", "rules", { item: null, replace: true }),
                     title: counted
                       ? NOTHING[filter]
-                      : "The traffic of the servers is not known yet",
+                      : "Some traffic readings are unavailable",
                   }
             }
           />

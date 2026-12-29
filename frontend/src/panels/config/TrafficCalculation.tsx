@@ -1,10 +1,16 @@
+import { LoadProblem } from "../../components/LoadProblem";
 import { useConsole } from "../../console/ConsoleContext";
 import {
   useByteCountFormatter,
   type ByteCountFormatter,
 } from "../../panelDisplay";
 import { countedBytes } from "../../servers/page/interfaces";
-import { serverTraffic, trafficProblem } from "../../servers/serverTraffic";
+import { useTrafficTime } from "../../servers/useTrafficTime";
+import {
+  serverTraffic,
+  hasTrafficReading,
+  trafficProblem,
+} from "../../servers/serverTraffic";
 import { formatShare, usedOf } from "../../servers/serverWords";
 import type {
   TrafficAccountingRecord,
@@ -15,7 +21,7 @@ import { Disclosure } from "../../ui/page";
 import { formatFullTime } from "../../utils";
 import { resetDayText, trafficLook } from "./trafficLook";
 
-function period(record: TrafficAccountingRecord) {
+function period(record: TrafficAccountingRecord, ended: boolean) {
   if (record.reset_day === -1) return "No reset · all retained samples";
   if (!record.cycle_start || !record.cycle_end) {
     return record.reset_day === null
@@ -35,7 +41,7 @@ function period(record: TrafficAccountingRecord) {
     <>
       <span className="cfgUtc">{utc(from)}</span> –{" "}
       <span className="cfgUtc">{utc(end)} UTC</span>
-      {end.getTime() <= Date.now() && <strong> · Ended</strong>}
+      {ended && <strong> · Ended</strong>}
     </>
   );
 }
@@ -146,6 +152,21 @@ function explain(
   return rule + formula + (entry.state === "stale" ? " · Last known" : "");
 }
 
+/** The detailed form can remain open during an accounting outage, covering
+ * the warning in the list. Keep the retry beside the amounts in both views. */
+export function TrafficReadProblem() {
+  const { dashboard } = useConsole();
+  const readings = dashboard.fleetListReads["traffic accounting"];
+  return (
+    <LoadProblem
+      what="traffic readings"
+      available={!!readings?.known}
+      error={readings?.error ?? null}
+      onRetry={() => dashboard.loadFleet(true)}
+    />
+  );
+}
+
 /** These are measured results for the saved rules. Editing fields below
  * does not simulate new totals over samples the browser does not have. */
 export function TrafficCalculation({
@@ -157,9 +178,12 @@ export function TrafficCalculation({
 }) {
   const { dashboard } = useConsole();
   const bytes = useByteCountFormatter();
-  const traffic = serverTraffic(
-    dashboard.trafficAccounting.find((row) => row.client_id === clientId),
+  const reading = dashboard.trafficAccounting.find(
+    (row) => row.client_id === clientId,
   );
+  const now = useTrafficTime({ record: reading });
+  const traffic = serverTraffic(reading, now);
+  const ended = traffic.state === "period_ended";
   const look = trafficLook(traffic);
   const { record, usedBytes, quotaBytes, percent, direction } = traffic;
   const limit =
@@ -172,6 +196,7 @@ export function TrafficCalculation({
           : null;
   return (
     <div className="stack" data-gap="sm">
+      <TrafficReadProblem />
       <Facts
         items={[
           {
@@ -205,17 +230,24 @@ export function TrafficCalculation({
           },
           record !== null &&
             record.reset_day !== null && {
-              label: "Period",
-              value: period(record),
+              label: ended ? "Previous period" : "Period",
+              value: period(record, ended),
             },
         ]}
       />
       {record && traffic.state !== "not_set_up" && (
         <Disclosure label="How traffic is counted">
+          {ended && (
+            <p>These are the last readings from the previous period.</p>
+          )}
           <Breakdown
             record={record}
             bytes={bytes}
-            counted={usedBytes !== null}
+            counted={
+              ended
+                ? hasTrafficReading(record.state, record.last_sample_at)
+                : usedBytes !== null
+            }
           />
         </Disclosure>
       )}

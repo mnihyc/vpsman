@@ -6,6 +6,7 @@ import { OFF, readRenewal } from "./factParts";
 
 const LOOKS: Record<TrafficState, { label: string; tone: Tone }> = {
   counting: { label: "Counting", tone: "ok" },
+  period_ended: { label: "Waiting for the new period", tone: "off" },
   incomplete: { label: "Needs fixing", tone: "warn" },
   no_recent_data: { label: "No recent data", tone: "warn" },
   not_set_up: { label: "Not set up", tone: "off" },

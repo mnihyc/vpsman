@@ -4,7 +4,6 @@ import { formatMoment } from "../utils";
 import type { ServerAlerts } from "./serverAlerts";
 import type { Capacity, ServerNetwork } from "./serverMetrics";
 import type { ServerPing } from "./serverPing";
-import { formatLoss } from "./serverRow";
 import type { ServerTraffic } from "./serverTraffic";
 
 /** Values of a server in words, the same in the table, on cards and its page. */
@@ -61,6 +60,19 @@ export function trafficText(
   return direction ? `${amount} ${direction}` : amount;
 }
 
+/** A chart has its own date range. Label the live amount independently. */
+export function trafficPeriodText(
+  traffic: ServerTraffic,
+  bytes: ByteCountFormatter,
+  resetDay?: number | null,
+): string | null {
+  const counted = trafficText(traffic, bytes);
+  if (!counted) return null;
+  return resetDay === -1
+    ? `${counted} across all retained samples`
+    : `${counted} since the last reset`;
+}
+
 /** Why there is no traffic number, for the place where it would be. */
 export function trafficGap(traffic: ServerTraffic): string {
   switch (traffic.state) {
@@ -70,6 +82,8 @@ export function trafficGap(traffic: ServerTraffic): string {
       return "Traffic could not be loaded";
     case "waiting":
       return "Waiting for the first count";
+    case "period_ended":
+      return "Waiting for the new period";
     default:
       return traffic.problem ?? "Not counted yet";
   }
@@ -97,6 +111,11 @@ export function trafficHint(
   ]
     .filter(Boolean)
     .join(". ");
+}
+
+export function formatLoss(ratio: number): string {
+  const percent = ratio * 100;
+  return `${percent > 0 && percent < 1 ? percent.toFixed(1) : Math.round(percent)}%`;
 }
 
 /** One decimal while it still matters, none from 100 % on. */

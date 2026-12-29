@@ -97,7 +97,7 @@ export const METRICS: readonly Metric[] = [
   },
   {
     additive: true,
-    help: "Bytes counted since the last reset, on the interfaces chosen for traffic accounting.",
+    help: "Bytes counted for the current period, or across all retained samples if there is no reset.",
     id: "traffic",
     label: "Traffic",
     now: (row, { direction }) => trafficNow(row, direction),
@@ -267,8 +267,8 @@ export function byDirection(
 }
 
 function trafficNow(row: ServerRow, direction: Direction): number | null {
-  const { record, state } = row.traffic;
-  if (!record || state === "not_set_up" || state === "unknown") return null;
+  const { record, usedBytes } = row.traffic;
+  if (!record || usedBytes === null) return null;
   return direction === "both"
     ? record.total_bytes
     : direction === "received"

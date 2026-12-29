@@ -272,7 +272,7 @@ export function serverColumns({
     {
       cell: (row) => <TrafficNow bytes={bytes} none={none(row)} row={row} />,
       header: "Traffic",
-      headerTitle: "Share of the quota since the last reset",
+      headerTitle: "Share of the traffic quota in the current period",
       hideBelow: 1040,
       id: "traffic",
       // Keep room for the fractional share or ">100%" next to the bar.
@@ -496,7 +496,9 @@ export function serverColumns({
     },
     {
       cell: (row) =>
-        row.traffic.record?.reset_day === -1 ? (
+        row.traffic.state === "period_ended" ? (
+          "Reset"
+        ) : row.traffic.record?.reset_day === -1 ? (
           "Never"
         ) : (
           <Time empty="–" value={row.traffic.record?.cycle_end} />
@@ -506,7 +508,9 @@ export function serverColumns({
       id: "resets",
       searchValue: notSearched,
       sortValue: number("resets", (row) =>
-        timestampMillis(row.traffic.record?.cycle_end ?? ""),
+        row.traffic.state === "period_ended"
+          ? null
+          : timestampMillis(row.traffic.record?.cycle_end ?? ""),
       ),
       tooltip: () => null,
       width: "fit",
@@ -632,6 +636,8 @@ function TrafficNow({
     );
   }
   if (traffic.usedBytes !== null) return trafficText(traffic, bytes);
+  if (traffic.state === "period_ended")
+    return <span className="srvGap">New period</span>;
   return traffic.state === "incomplete" ? (
     <span className="srvGap">Needs fixing</span>
   ) : (

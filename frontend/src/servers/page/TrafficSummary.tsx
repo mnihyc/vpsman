@@ -26,7 +26,7 @@ export function TrafficSummary({
   const used = trafficText(traffic, bytes);
   const priced = billing && !billing.disabled ? billing : null;
   const renewal = nextRenewal(billing);
-  const nothing = used === null && traffic.state !== "incomplete" && !priced;
+  const nothing = traffic.state === "not_set_up" && !priced;
   return (
     <Section
       actions={

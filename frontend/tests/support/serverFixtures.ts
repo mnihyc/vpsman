@@ -82,12 +82,16 @@ export function measuredCard(
     udp_sockets_latest: Math.min(1, values.connections),
     updated_at: observedAt,
   };
+  const sample = new Date(observedAt);
+  const month = sample.getUTCMonth() - (sample.getUTCDate() < 14 ? 1 : 0);
+  const reset = (index: number) =>
+    new Date(Date.UTC(sample.getUTCFullYear(), index, 14)).toISOString();
   const traffic: TrafficAccountingRecord = {
     client_id: agent.id,
     counter_epochs_seen: values.trafficConfigured ? 1 : 0,
-    cycle_end: values.trafficConfigured ? observedAt : null,
+    cycle_end: values.trafficConfigured ? reset(month + 1) : null,
     cycle_percent: values.trafficRatio,
-    cycle_start: values.trafficConfigured ? observedAt : null,
+    cycle_start: values.trafficConfigured ? reset(month) : null,
     diagnostic_rx_bytes: Math.floor(values.trafficRaw / 2),
     diagnostic_total_bytes: values.trafficRaw,
     diagnostic_tx_bytes: Math.ceil(values.trafficRaw / 2),

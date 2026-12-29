@@ -1868,9 +1868,9 @@ const vpsRuleValues: VpsRuleValueRecord[] = [
 const trafficAccounting: TrafficAccountingRecord[] = [
   {
     client_id: "agent-sfo-01",
-    cycle_end: "2026-07-14T00:00:00Z",
+    cycle_end: null,
     cycle_percent: 80.33,
-    cycle_start: "2026-06-14T00:00:00Z",
+    cycle_start: null,
     counter_epochs_seen: 2,
     diagnostic_rx_bytes: 1310000000000,
     diagnostic_total_bytes: 3210000000000,
@@ -4469,6 +4469,7 @@ export async function installConsoleApiMock(
       totpSetupSwitchSessionFixture,
       topologyGraphFixture,
       trafficAccountingFixture,
+      trafficAccountingOverride,
       trafficAfterRuleChange,
       tunnelPlansFixture,
       portSpeedRulesDelayMsFixture,
@@ -4480,6 +4481,23 @@ export async function installConsoleApiMock(
       webhookDeliveriesFixture,
       webhookRulesFixture,
     }) => {
+      // Anchor the default bill to the browser clock, including frozen-time tests.
+      // Keep explicitly supplied periods fixed to exercise stale answers.
+      {
+        const now = new Date();
+        const boundary = (month: number) =>
+          Date.UTC(now.getUTCFullYear(), month, 14, 5);
+        const month = now.getUTCMonth();
+        const start = now.getTime() < boundary(month) ? month - 1 : month;
+        const traffic = trafficAccountingFixture[0];
+        if (trafficAccountingOverride?.reset_day !== -1) {
+          traffic.cycle_start = new Date(boundary(start)).toISOString();
+          traffic.cycle_end = new Date(boundary(start + 1)).toISOString();
+        }
+        traffic.last_sample_at = new Date(now.getTime() - 60_000).toISOString();
+        traffic.updated_at = now.toISOString();
+        Object.assign(traffic, trafficAccountingOverride);
+      }
       if (storedAuthSessionFixture) {
         window.localStorage.setItem("vpsman.accessToken", "a".repeat(64));
         window.localStorage.setItem("vpsman.refreshToken", "b".repeat(64));
@@ -14734,13 +14752,8 @@ export async function installConsoleApiMock(
       totpSetupSwitchSessionFixture: options.totpSetupSwitchSession ?? false,
       topologyGraphFixture: topologyGraph,
       trafficAfterRuleChange: options.trafficAfterRuleChange,
-      trafficAccountingFixture: options.trafficAccountingOverride
-        ? trafficAccounting.map((record, index) =>
-            index === 0
-              ? { ...record, ...options.trafficAccountingOverride }
-              : record,
-          )
-        : trafficAccounting,
+      trafficAccountingFixture: trafficAccounting,
+      trafficAccountingOverride: options.trafficAccountingOverride,
       tunnelPlansFixture: options.adapterTunnelPlans ?? tunnelPlans,
       portSpeedRulesDelayMsFixture: options.portSpeedRulesDelayMs ?? 0,
       vpsRulesApplyDelayMsFixture: options.vpsRulesApplyDelayMs ?? 0,

@@ -10,6 +10,8 @@ import {
   useByteCountFormatter,
   useByteRateFormatter,
 } from "../../panelDisplay";
+import { trafficPeriodText } from "../../servers/serverWords";
+import { useTrafficTime } from "../../servers/useTrafficTime";
 import { serverTraffic } from "../../servers/serverTraffic";
 import type { ClientMonitoringView } from "../../types";
 import { Disclosure } from "../../ui/page";
@@ -40,10 +42,8 @@ export function ServerHistory({ clientId }: { clientId: string }) {
     () => (entry.view ? fromClientMonitoring(entry.view) : null),
     [entry.view],
   );
-  const traffic = useMemo(
-    () => serverTraffic(entry.view?.traffic),
-    [entry.view],
-  );
+  const now = useTrafficTime({ record: entry.view?.traffic });
+  const traffic = serverTraffic(entry.view?.traffic, now);
   const formatBytes = useByteCountFormatter();
 
   const current = entry.stale ? null : data;
@@ -91,13 +91,11 @@ export function ServerHistory({ clientId }: { clientId: string }) {
       trafficCounted={
         traffic.state !== "not_set_up" && traffic.state !== "unknown"
       }
-      trafficNote={
-        traffic.usedBytes === null
-          ? null
-          : traffic.quotaBytes === null
-            ? `${formatBytes(traffic.usedBytes)} since the last reset`
-            : `${formatBytes(traffic.usedBytes)} of ${formatBytes(traffic.quotaBytes)} since the last reset`
-      }
+      trafficNote={trafficPeriodText(
+        traffic,
+        formatBytes,
+        traffic.record?.reset_day,
+      )}
     />
   );
 }

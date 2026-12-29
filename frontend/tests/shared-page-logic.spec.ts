@@ -477,3 +477,52 @@ test("clearing visibility also removes old evidence from search and comparison",
   expect(visible.traffic.usedBytes).toBeNull();
   expect(visible.ping).toBeNull();
 });
+
+test("the public report excludes missing and expired readings from every current amount", () => {
+  const record = card({
+    traffic: {
+      configured: true,
+      diagnostic_total_bytes: 1500,
+      diagnostic_rx_bytes: 400,
+      diagnostic_tx_bytes: 1100,
+      cycle_end: new Date(NOW).toISOString(),
+      reset_day: 10,
+      reset_hour: 12,
+      quota_total_bytes: 1000,
+      cycle_percent: 110,
+      total_bytes: 1100,
+      state: "ok",
+      observed_at: RECENT,
+    },
+  });
+  const before = sharedServer(record, ALL, NOW - 1);
+  expect(before.traffic.over).toBe(true);
+  expect(sharedTotals([before], ALL).traffic).toEqual({
+    total: 1100,
+    servers: 1,
+  });
+  const after = sharedServer(record, ALL, NOW);
+  const missing = sharedServer(
+    card({
+      traffic: {
+        configured: true,
+        state: "incomplete",
+        total_bytes: 0,
+        quota_total_bytes: 1000,
+        cycle_percent: 0,
+      },
+    }),
+    ALL,
+    NOW,
+  );
+  expect(after.traffic.state).toBe("period_ended");
+  expect(after.problems).not.toContain("Over the traffic limit");
+  for (const row of [after, missing]) {
+    expect(row.traffic.usedBytes).toBeNull();
+    expect(row.traffic.percent).toBeNull();
+    expect(compareSharedServers(before, row, "traffic")).toBeLessThan(0);
+    expect(compareSharedServers(before, row, "traffic_share")).toBeLessThan(0);
+  }
+  expect(sharedTotals([after, missing], ALL).traffic).toBeNull();
+  expect(record.traffic?.total_bytes).toBe(1100);
+});

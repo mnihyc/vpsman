@@ -17,6 +17,7 @@ import { Empty, Notice, Status, Time } from "../../ui/display";
 import { Section } from "../../ui/page";
 import { formatMoment } from "../../utils";
 import { newestRates } from "../serverMetrics";
+import { trafficGap } from "../serverWords";
 import type { ServerRow } from "../serverRow";
 import { useServerAccess } from "../useServerAccess";
 import {
@@ -161,17 +162,26 @@ function Interfaces({ row, tabs }: { row: ServerRow; tabs: ServerTabs }) {
 /** Since when traffic is counted, and until when. */
 function TrafficPeriod({ row }: { row: ServerRow }) {
   const { record } = row.traffic;
-  if (!record?.cycle_start || record.selectors.length === 0) {
-    return <>No traffic is counted.</>;
+  if (!record || record.reset_day === null || record.selectors.length === 0) {
+    return <>{trafficGap(row.traffic)}.</>;
   }
+  if (record.reset_day === -1)
+    return <>All retained samples count. Traffic never resets.</>;
+  if (row.traffic.state === "period_ended" && record.cycle_end) {
+    return (
+      <>
+        Counts below cover the previous period, ending{" "}
+        {formatMoment(record.cycle_end)}.
+      </>
+    );
+  }
+  if (!record.cycle_start) return <>The traffic period is unavailable.</>;
   return (
     <>
       Traffic is counted since {formatMoment(record.cycle_start)}
-      {record.reset_day === -1
-        ? " and never resets."
-        : record.cycle_end
-          ? ` and resets ${formatMoment(record.cycle_end)}.`
-          : "."}
+      {record.cycle_end
+        ? ` and resets ${formatMoment(record.cycle_end)}.`
+        : "."}
     </>
   );
 }

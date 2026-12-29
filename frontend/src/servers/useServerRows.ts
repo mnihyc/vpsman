@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
+import { useTrafficTime } from "./useTrafficTime";
 import { useConsole } from "../console/ConsoleContext";
 import type { SnapshotSource } from "../homeSnapshot";
 import type { AgentView, MonitoringCardView } from "../types";
@@ -78,6 +79,7 @@ export function useRows(
   { cards, error, settled }: Pick<ServerCards, "cards" | "error" | "settled">,
 ): ServerRow[] {
   const { dashboard, preferences } = useConsole();
+  const now = useTrafficTime({ records: dashboard.trafficAccounting, cards });
   return useMemo(
     () =>
       buildServerRows({
@@ -90,6 +92,7 @@ export function useRows(
         // Cards carry metrics too: before both have answered, a gap says nothing.
         metricsKnown: dashboard.fleetMetricsKnown && settled,
         nameMode: preferences.vps_name_display_mode,
+        now,
         rates: dashboard.telemetryNetworkRates,
         rollups: dashboard.telemetryRollups,
         rules: dashboard.vpsRuleValues,
@@ -112,6 +115,7 @@ export function useRows(
       dashboard.vpsRuleEvidenceAvailable,
       dashboard.vpsRuleValues,
       error,
+      now,
       preferences.vps_name_display_mode,
       servers,
       settled,

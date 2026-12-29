@@ -4,7 +4,12 @@ import {
 } from "../agentDisplayState";
 import { finite } from "../monitoring/history";
 import { serverPing, type ServerPing } from "../servers/serverPing";
-import type { ServerTraffic, TrafficState } from "../servers/serverTraffic";
+import {
+  hasTrafficReading,
+  trafficPeriodEnd,
+  type ServerTraffic,
+  type TrafficState,
+} from "../servers/serverTraffic";
 import { countryTagValue } from "../tagDisplay";
 import type {
   MonitoringShareVisibilityView,
@@ -54,6 +59,8 @@ export function sharedServer(
 ): SharedServer {
   // Use the current publication policy for search and comparison as well as
   // rendering, including during a refresh that narrows the available data.
+  const reading = sees.traffic ? record.traffic : undefined;
+  const traffic = sharedTraffic(reading, now);
   const card: PublicMonitoringCardView = {
     client_key: record.client_key,
     display_name: record.display_name,
@@ -78,7 +85,7 @@ export function sharedServer(
       network: record.network,
       network_history: record.network_history,
     }),
-    ...(sees.traffic && { traffic: record.traffic }),
+    ...(sees.traffic && { traffic: currentTraffic(reading, traffic) }),
     ...(sees.ping && {
       primary_ping: record.primary_ping,
       primary_ping_history: record.primary_ping_history,
@@ -87,7 +94,7 @@ export function sharedServer(
   const state = visitorState(card.status);
   const tags = card.tags ?? [];
   const problems =
-    state.key === "online" ? sharedProblems(card, sees, now) : [];
+    state.key === "online" ? sharedProblems(card, sees, traffic, now) : [];
   return {
     card,
     country: countryTagValue(tags),
@@ -104,7 +111,7 @@ export function sharedServer(
     providers: tagValues(tags, "provider"),
     regions: tagValues(tags, "region"),
     state,
-    traffic: sharedTraffic(card.traffic),
+    traffic,
     updatedAt: newest([
       sees.resources ? card.resources?.observed_at : null,
       sees.network ? card.network?.observed_at : null,
@@ -135,6 +142,7 @@ function visitorState(status: string): ServerStateLook {
 function sharedProblems(
   card: PublicMonitoringCardView,
   sees: SharedSees,
+  traffic: ServerTraffic,
   now: number,
 ): string[] {
   const problems: Array<string | null> = [];
@@ -148,7 +156,7 @@ function sharedProblems(
   ) {
     problems.push("No network speed yet");
   }
-  if (sees.traffic) problems.push(trafficProblem(card.traffic));
+  if (sees.traffic) problems.push(trafficProblem(traffic));
   if (sees.ping) problems.push(pingProblem(card.primary_ping, now));
   if (projectedValues(sees) && isDelayed(card)) {
     problems.push("Metrics are delayed");
@@ -179,17 +187,29 @@ function isDelayed(card: PublicMonitoringCardView): boolean {
 
 /* Traffic --------------------------------------------------------------------------- */
 
-function trafficProblem(
-  traffic: PublicTrafficMetricView | undefined,
-): string | null {
-  if (!traffic) return "No traffic counted yet";
-  if (!traffic.configured) return null;
-  const percent = finite(traffic.cycle_percent);
-  if (percent !== null && percent > 100) return "Over the traffic limit";
+/** Exclude outdated and placeholder amounts from sorting, totals, exports
+ * and comparison. Keep the port speed and whether counting is configured. */
+function currentTraffic(
+  reading: PublicTrafficMetricView | undefined,
+  traffic: ServerTraffic,
+): PublicTrafficMetricView | undefined {
+  if (!reading || traffic.usedBytes !== null) return reading;
+  return {
+    configured: reading.configured,
+    state: reading.state,
+    reset_day: reading.reset_day,
+    port_speed: reading.port_speed,
+  };
+}
+
+function trafficProblem(traffic: ServerTraffic): string | null {
+  if (traffic.over) return "Over the traffic limit";
   switch (traffic.state) {
-    case "ok":
+    case "counting":
+    case "period_ended":
+    case "not_set_up":
       return null;
-    case "stale":
+    case "no_recent_data":
       return "Traffic is out of date";
     case "incomplete":
       return "Traffic is only partly counted";
@@ -207,8 +227,16 @@ const TRAFFIC_STATES: Record<string, TrafficState> = {
 /** The same reading as in the console, from what a shared page carries. */
 export function sharedTraffic(
   traffic: PublicTrafficMetricView | undefined,
+  now = Date.now(),
 ): ServerTraffic {
-  const configured = traffic?.configured ? traffic : null;
+  const end = trafficPeriodEnd(traffic);
+  const ended = end !== null && now >= end;
+  const configured =
+    traffic?.configured &&
+    !ended &&
+    hasTrafficReading(traffic.state, traffic.observed_at)
+      ? traffic
+      : null;
   const limiting = configured && trafficLimitingQuota(configured);
   const unlimited =
     configured && trafficQuotaState(configured) === "unlimited"
@@ -225,9 +253,11 @@ export function sharedTraffic(
     record: null,
     state: !traffic
       ? "unknown"
-      : !configured
+      : !traffic.configured
         ? "not_set_up"
-        : (TRAFFIC_STATES[configured.state] ?? "waiting"),
+        : ended
+          ? "period_ended"
+          : (TRAFFIC_STATES[traffic.state] ?? "waiting"),
     unlimited: unlimited !== null,
     usedBytes: configured
       ? (limiting?.used ?? unlimited?.used ?? finite(configured.total_bytes))

@@ -8,6 +8,7 @@ import {
 } from "./historyEntryState";
 import { parsePublicShareRouteHash } from "./publicShareRoute";
 import { sharedPageHref, type SharedLink } from "./sharedPage/requests";
+import { useTrafficTime } from "./servers/useTrafficTime";
 import { sharedServer } from "./sharedPage/sharedServer";
 import {
   FIRST_VIEW,
@@ -68,12 +69,13 @@ function SharedPage({
   const { close, open, openKey } = useOpenServer(link, initialClientKey, () =>
     setScrollY(window.scrollY),
   );
+  const now = useTrafficTime({ cards: page.servers });
   const servers = useMemo(
     () =>
       share
-        ? page.servers.map((card) => sharedServer(card, share.visibility))
+        ? page.servers.map((card) => sharedServer(card, share.visibility, now))
         : [],
-    [page.servers, share],
+    [now, page.servers, share],
   );
   const opened = servers.find((server) => server.key === openKey);
   const complete = page.loadedAt !== null;

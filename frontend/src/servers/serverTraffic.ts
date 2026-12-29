@@ -17,6 +17,7 @@ export type TrafficState =
   | "incomplete"
   | "no_recent_data"
   | "not_set_up"
+  | "period_ended"
   | "unknown"
   | "waiting";
 
@@ -37,8 +38,33 @@ export type ServerTraffic = {
   usedBytes: number | null;
 };
 
+export type TrafficPeriod = {
+  cycle_end?: string | null;
+  reset_day?: number | null;
+};
+
+/** A missing reset day can still have fallback bounds from accounting.
+ * No-reset plans count across all retained samples. Neither expires here. */
+export function trafficPeriodEnd(period?: TrafficPeriod | null): number | null {
+  if (!period?.cycle_end || (period.reset_day ?? 0) <= 0) return null;
+  const end = Date.parse(period.cycle_end);
+  return Number.isFinite(end) ? end : null;
+}
+
+export function hasTrafficReading(
+  state: string,
+  lastSample?: string | null,
+): boolean {
+  return (
+    state === "ok" ||
+    state === "stale" ||
+    (state === "incomplete" && Boolean(lastSample))
+  );
+}
+
 export function serverTraffic(
   record: TrafficAccountingRecord | null | undefined,
+  now = Date.now(),
 ): ServerTraffic {
   if (!record) {
     return {
@@ -53,14 +79,18 @@ export function serverTraffic(
       usedBytes: null,
     };
   }
-  const state = trafficState(record);
   const configured = record.selectors.length > 0 && record.reset_day !== null;
-  // Until a single selected stream reports, the API's zero placeholders
-  // describe missing evidence. A partial report can still show real use.
+  const end = trafficPeriodEnd(record);
+  const state =
+    configured && end !== null && now >= end
+      ? "period_ended"
+      : trafficState(record);
+  // A partial reading can still be useful, including after going over quota.
+  // Never count the API's placeholder zeros for streams yet to report.
   const counted =
     configured &&
-    state !== "waiting" &&
-    (state !== "incomplete" || Boolean(record.last_sample_at));
+    state !== "period_ended" &&
+    hasTrafficReading(record.state, record.last_sample_at);
   const limiting = counted ? trafficLimitingQuota(record) : null;
   const unlimited =
     counted && trafficQuotaState(record) === "unlimited"

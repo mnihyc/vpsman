@@ -145,7 +145,9 @@ export function ServerCard({
       measures={measures}
       pending={pending}
       rows={[
-        (trafficNow !== null || traffic.state === "incomplete") && {
+        (trafficNow !== null ||
+          traffic.state === "incomplete" ||
+          traffic.state === "period_ended") && {
           detail:
             trafficNow === null
               ? trafficGap(traffic)
@@ -162,7 +164,9 @@ export function ServerCard({
                   tone: traffic.over ? "bad" : alerts.tones.traffic,
                   value: traffic.percent,
                 },
-          value: trafficNow ?? "Needs fixing",
+          value:
+            trafficNow ??
+            (traffic.state === "period_ended" ? "New period" : "Needs fixing"),
         },
         ping && {
           hint: pingHint(ping),

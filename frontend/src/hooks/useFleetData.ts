@@ -68,6 +68,7 @@ const FLEET_ERROR_SOURCE_ORDER = [
 const FLEET_DETAIL_LIST_ERROR_SOURCE_ORDER = [
   "fleet alert policies",
   "VPS rules",
+  "traffic accounting",
   "notification channels",
   "webhook rules",
   "webhook deliveries",
@@ -75,7 +76,6 @@ const FLEET_DETAIL_LIST_ERROR_SOURCE_ORDER = [
 const FLEET_DETAIL_ERROR_SOURCE_ORDER = [
   "fleet alerts",
   "fleet alert history",
-  "traffic accounting",
   "policy alert history",
   "current policy alerts",
   "notification deliveries",
@@ -551,13 +551,17 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
           "VPS rules",
           snapshotSourceFailure(vpsRuleValuesSource),
         );
-      }
-      if (vpsRulesAreCurrent && trafficAccountingSource.data) {
-        setTrafficAccounting(
-          withoutDeletedClients(
-            trafficAccountingSource.data,
-            deletedClientIds.current,
-          ),
+        if (trafficAccountingSource.data) {
+          setTrafficAccounting(
+            withoutDeletedClients(
+              trafficAccountingSource.data,
+              deletedClientIds.current,
+            ),
+          );
+        }
+        publishFleetDetailListError(
+          "traffic accounting",
+          snapshotSourceFailure(trafficAccountingSource),
         );
       }
       if (notificationChannelsAreCurrent) {
@@ -600,12 +604,6 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
         publishFleetDetailListError(
           "webhook deliveries",
           snapshotSourceFailure(webhookDeliveriesSource),
-        );
-      }
-      if (vpsRulesAreCurrent) {
-        publishFleetDetailError(
-          "traffic accounting",
-          snapshotSourceFailure(trafficAccountingSource),
         );
       }
       if (alertsAreCurrent) {
@@ -851,7 +849,7 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
             }
             if (detailFence.vpsRules === vpsRuleListGeneration.current) {
               setVpsRuleEvidenceAvailable(false);
-              publishFleetDetailError("traffic accounting", message);
+              publishFleetDetailListError("traffic accounting", message);
             }
             if (
               detailFence.notificationDeliveries ===

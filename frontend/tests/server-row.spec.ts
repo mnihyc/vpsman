@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { metricById } from "../src/monitoring/metrics";
 import {
   attentionRows,
   buildServerRows,
@@ -490,6 +491,9 @@ test("traffic is a problem when it is over quota or half set up, not when nobody
     })[0];
   expect(withTraffic({ cycle_percent: 100 }).reasons).toEqual([]);
   expect(withTraffic({ cycle_percent: 104 }).traffic.over).toBe(true);
+  expect(withTraffic({ cycle_percent: 100.01 }).reasons[0].text).toBe(
+    "Traffic >100% of quota",
+  );
   const missing = withTraffic({
     incomplete_reasons: ["eth0+tx sample missing"],
     state: "incomplete",
@@ -729,4 +733,37 @@ test("durations use their largest whole unit", () => {
   expect(elapsed(59 * 60_000)).toBe("59 min");
   expect(elapsed(47 * 3_600_000)).toBe("47 h");
   expect(elapsed(48 * 3_600_000)).toBe("2 d");
+});
+
+test("the reset instant excludes a previous quota from alerts and live charts", () => {
+  const ends = new Date(NOW).toISOString();
+  const sources = {
+    servers: [server("v-1")],
+    traffic: [
+      traffic("v-1", {
+        cycle_end: ends,
+        cycle_start: "2026-05-01T12:00:00Z",
+        reset_hour: 12,
+        cycle_percent: 105,
+        total_bytes: 1050,
+        state: "stale",
+      }),
+    ],
+  };
+  const last = rows({ ...sources, now: NOW - 1 })[0];
+  const next = rows({ ...sources, now: NOW })[0];
+  expect(last.traffic.over).toBe(true);
+  expect(next.traffic).toMatchObject({
+    state: "period_ended",
+    over: false,
+    percent: null,
+    usedBytes: null,
+  });
+  expect(next.reasons).toEqual([]);
+  const metric = metricById("traffic")!;
+  for (const direction of ["both", "received", "sent"] as const) {
+    const extra = { direction, rollup: undefined };
+    expect(metric.now(last, extra)).not.toBeNull();
+    expect(metric.now(next, extra)).toBeNull();
+  }
 });

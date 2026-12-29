@@ -43,6 +43,7 @@ import {
 } from "./serverMetrics";
 import { serverPing, type ServerPing } from "./serverPing";
 import { serverTraffic, type ServerTraffic } from "./serverTraffic";
+import { formatLoss, formatShare } from "./serverWords";
 
 /** Everything the console knows about one server right now, ready to show. */
 export type ServerRow = {
@@ -193,6 +194,7 @@ export function buildServerRows(sources: ServerRowSources): ServerRow[] {
         system: card?.system_information ?? null,
         traffic: serverTraffic(
           newerTraffic(traffic.get(server.id), card?.traffic),
+          now,
         ),
         uptime: newerUptime(uptimes.get(server.id), card?.system_information),
       };
@@ -304,11 +306,11 @@ function serverReasons(
       );
     }
   }
-  if (traffic.over) {
+  if (traffic.over && traffic.percent !== null) {
     add(
       "over_quota",
       "bad",
-      `Traffic ${Math.round(traffic.percent ?? 0)}% of quota`,
+      `Traffic ${formatShare(traffic.percent)} of quota`,
       "network",
     );
   }
@@ -465,11 +467,6 @@ export function elapsed(ms: number): string {
   if (minutes < 60) return `${Math.max(1, minutes)} min`;
   const hours = Math.floor(minutes / 60);
   return hours < 48 ? `${hours} h` : `${Math.floor(hours / 24)} d`;
-}
-
-export function formatLoss(ratio: number): string {
-  const percent = ratio * 100;
-  return `${percent > 0 && percent < 1 ? percent.toFixed(1) : Math.round(percent)}%`;
 }
 
 /** Only the newest backup counts; one that failed last month is history. */
