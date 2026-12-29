@@ -10,12 +10,16 @@ use crate::{
 impl Repository {
     pub(crate) async fn list_file_transfer_source_artifacts(
         &self,
-        limit: i64,
+        query: &crate::model::ListQuery,
     ) -> Result<Vec<FileTransferSourceArtifactView>> {
-        let limit = limit.clamp(1, 200);
+        let order = if query.sort.as_deref() == Some("id") {
+            "artifact.id ASC"
+        } else {
+            "artifact.created_at DESC, artifact.id DESC"
+        };
         match self {
             Self::Postgres(pool) => {
-                let rows = sqlx::query(
+                let rows = sqlx::query(&format!(
                     r#"
                     SELECT
                         artifact.id,
@@ -29,11 +33,13 @@ impl Repository {
                     FROM file_transfer_source_artifacts artifact
                     LEFT JOIN server_artifacts server_artifact
                       ON server_artifact.object_key = artifact.object_key
-                    ORDER BY artifact.created_at DESC, artifact.id DESC
+                    WHERE $2::uuid IS NULL OR artifact.id > $2
+                    ORDER BY {order}
                     LIMIT $1
                     "#,
-                )
-                .bind(limit)
+                ))
+                .bind(crate::util::limit_or_default(query.limit))
+                .bind(query.after_id)
                 .fetch_all(pool)
                 .await?;
                 rows.into_iter()

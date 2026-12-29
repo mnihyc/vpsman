@@ -125,15 +125,16 @@ pub(crate) async fn get_saved_file(
 pub(crate) async fn list_file_transfer_source_artifacts(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<crate::model::HistoryQuery>,
+    Query(query): Query<crate::model::ListQuery>,
 ) -> Result<Json<Vec<FileTransferSourceArtifactView>>, ApiError> {
     let _operator = state
         .require_operator_scope(&headers, SCOPE_JOBS_READ)
         .await?;
+    crate::util::validate_definition_page(&query)?;
     Ok(Json(
         state
             .repo
-            .list_file_transfer_source_artifacts(limit_or_default(query.limit))
+            .list_file_transfer_source_artifacts(&query)
             .await
             .map_err(ApiError::internal_mapper(
                 "file_transfer_source_artifacts_unavailable",

@@ -400,31 +400,28 @@ export function useJobsData(
     if (currentApiToken.current !== apiToken) return;
     const generation = ++fileTransferSourcesLoadGeneration.current;
     const overlayRevision = fileTransferSourcesOverlay.current.revision;
-    setProjectionError(jobSourceErrors.current, "fileTransferSources", null);
-    publishJobsError();
+    const current = () =>
+      currentApiToken.current === apiToken &&
+      fileTransferSourcesLoadGeneration.current === generation;
     try {
-      const records = await apiGet<FileTransferSourceArtifactRecord[]>(
-        `/api/v1/file-transfer-sources?limit=${FLEET_DETAIL_LIMIT}`,
+      const records = await readDefinitions<FileTransferSourceArtifactRecord>(
         apiToken,
+        "/api/v1/file-transfer-sources",
+        (record) => record.id,
+        current,
       );
-      if (
-        fileTransferSourcesLoadGeneration.current !== generation ||
-        currentApiToken.current !== apiToken
-      ) return;
+      if (!current()) return;
       const merged = mergeProjectionRead(
         records,
         fileTransferSourcesOverlay.current,
         overlayRevision,
         (record) => record.id,
         compareCreatedRecords,
-        FLEET_DETAIL_LIMIT,
       );
       setFileTransferSources(merged.records);
+      setProjectionError(jobSourceErrors.current, "fileTransferSources", null);
     } catch (error) {
-      if (
-        fileTransferSourcesLoadGeneration.current !== generation ||
-        currentApiToken.current !== apiToken
-      ) return;
+      if (!current()) return;
       if (isApiUnauthorized(error)) onUnauthorized();
       setProjectionError(
         jobSourceErrors.current,
@@ -1454,7 +1451,6 @@ export function useJobsData(
             response,
             (artifact) => artifact.id,
             compareCreatedRecords,
-            FLEET_DETAIL_LIMIT,
           );
           return merged.records;
         });

@@ -227,3 +227,38 @@ async fn postgres_process_inventory_respects_named_and_complete_reports_beyond_p
     store.delete_confirmed(&key).await.unwrap();
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn postgres_inventory_pages_find_the_exact_older_saved_file_even_when_names_repeat() {
+    let Some(db) = PgReliabilityTestDb::maybe_new().await else {
+        return;
+    };
+    let (_, headers) = postgres_operator_session(&db.repo, "saved-files-reader").await;
+    sqlx::query("INSERT INTO file_transfer_source_artifacts(id,name,object_key,sha256_hex,size_bytes,created_at)
+        SELECT lpad(to_hex(n),32,'0')::uuid,'config.toml','file-transfer-sources/'||n,repeat(md5(n::text),2),10,now()-n*interval '1 minute'
+        FROM generate_series(1,1001)n")
+        .execute(&db.pool).await.unwrap();
+    let files = |query| {
+        crate::routes_file_transfers::list_file_transfer_source_artifacts(
+            State(postgres_app_state(&db)),
+            headers.clone(),
+            Query(query),
+        )
+    };
+    let mut page = ListQuery {
+        sort: Some("id".into()),
+        dir: Some("asc".into()),
+        limit: Some(1000),
+        ..Default::default()
+    };
+    let Json(first) = files(page.clone()).await.unwrap();
+    assert_eq!(first.len(), 1000);
+    page.after_id = Some(first.last().unwrap().id);
+    let Json(last) = files(page.clone()).await.unwrap();
+    assert_eq!(last.len(), 1);
+    assert_eq!(last[0].object_key, "file-transfer-sources/1001");
+    assert_ne!(last[0].sha256_hex, first[0].sha256_hex);
+    page.sort = None;
+    assert!(files(page).await.is_err());
+    db.cleanup().await;
+}

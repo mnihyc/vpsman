@@ -498,7 +498,10 @@ File-transfer handoffs and source-artifact downloads use the same binary
 streaming path as job-output downloads, so routine downloads are bounded by the
 configured artifact max rather than by the small JSON response limit. In the
 browser these files are under **Remote > Transfers > Saved files**, and every
-upload form can use them.
+upload form can use them. If a list is long or names repeat, search by
+name, file ID or SHA-256. The short digest distinguishes versions. Click
+it to copy the full digest. The console verifies the contents before
+adding a saved file to an upload.
 
 ### Files of one server
 

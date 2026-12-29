@@ -33,7 +33,11 @@ fn builds_file_transfer_source_paths() {
     let artifact_id = Uuid::parse_str("11111111-2222-4333-8444-555555555555").unwrap();
     assert_eq!(
         file_transfer_sources_path(500),
-        "/api/v1/file-transfer-sources?limit=200"
+        "/api/v1/file-transfer-sources?limit=500"
+    );
+    assert_eq!(
+        file_transfer_sources_path(1001),
+        "/api/v1/file-transfer-sources?limit=1000"
     );
     assert_eq!(
         file_transfer_source_download_path(artifact_id),

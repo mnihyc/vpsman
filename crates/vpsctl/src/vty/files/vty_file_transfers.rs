@@ -98,7 +98,7 @@ fn submit_vty_file_transfer_sources(
     while index < parts.len() {
         match parts[index] {
             "--limit" => {
-                limit = parse_u16("--limit", parts.get(index + 1).copied(), 1, 200)?;
+                limit = parse_u16("--limit", parts.get(index + 1).copied(), 1, 1000)?;
                 index += 2;
             }
             value if value.starts_with("--limit=") => {
@@ -106,11 +106,11 @@ fn submit_vty_file_transfer_sources(
                     "--limit",
                     Some(value.trim_start_matches("--limit=")),
                     1,
-                    200,
+                    1000,
                 )?;
                 index += 1;
             }
-            _ => anyhow::bail!("usage: file-transfer-sources [--limit <1-200>]"),
+            _ => anyhow::bail!("usage: file-transfer-sources [--limit <1-1000>]"),
         }
     }
     file_transfer_sources_output(api_url, token, limit)

@@ -184,7 +184,7 @@ const FILE_TRANSFERS_USAGE: &str = concat!(
     "handoff_unavailable_reason\n",
     "       file-transfer-handoff --client-id <id> --session-id <uuid> ",
     "[--output-file <file>] --confirmed\n",
-    "       file-transfer-sources [--limit <1-200>]\n",
+    "       file-transfer-sources [--limit <1-1000>]\n",
     "       file-transfer-source-upload --source <file> [--name <name>] --confirmed\n",
     "       file-transfer-source-download --artifact-id <uuid> --output-file <file>"
 );
@@ -705,7 +705,7 @@ impl Session<'_> {
                     Ok(path) => path,
                     Err(error) => {
                         println!("usage error: {error}");
-                        println!("usage: process-supervisor-inventory [--limit <1-200>]");
+                        println!("usage: process-supervisor-inventory [--client-id <id>] [--limit <1-1000>]");
                         return Ok(());
                     }
                 };

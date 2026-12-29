@@ -51,7 +51,7 @@ pub(crate) fn file_transfer_sources_output(
 pub(crate) fn file_transfer_sources_path(limit: u16) -> String {
     format!(
         "/api/v1/file-transfer-sources?limit={}",
-        limit.clamp(1, 200)
+        limit.clamp(1, 1000)
     )
 }
 

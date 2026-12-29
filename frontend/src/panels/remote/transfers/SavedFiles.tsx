@@ -1,12 +1,25 @@
 import { ChevronDown, FileText, Plus } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { useRecordById } from "../../../hooks/useRecordById";
 import { useConsole } from "../../../console/ConsoleContext";
-import { bytesToBase64, sha256Hex } from "../../../fileTransfer";
+import { bytesToBase64, sha256Hex, sha256FileHex } from "../../../fileTransfer";
 import { useByteCountFormatter } from "../../../panelDisplay";
 import type { FileTransferSourceArtifactRecord } from "../../../typesFileTransfer";
-import { Button, Field, Menu, TextInput } from "../../../ui/controls";
 import {
+  Button,
+  Field,
+  Menu,
+  SearchInput,
+  TextInput,
+} from "../../../ui/controls";
+import {
+  CopyValue,
   Empty,
   LoadingRows,
   Notice,
@@ -22,24 +35,40 @@ import { describeTransferError } from "./transferErrors";
 /** Of the control plane: a saved file is sent to it in one piece. */
 const SAVED_FILE_LIMIT_BYTES = 16 * 1024 * 1024;
 const SOURCE = ["fileTransferSources"] as const;
+// Use the same small-list threshold as the server tools. Larger collections
+// are searchable and rendered in ordinary 25-row pages.
+const SHORT_LIST = 10;
+const PAGE_SIZE = 25;
 
 /** Files kept on the control plane, for uploads to any server. */
-function useSavedFiles() {
+function useSavedFiles(loadList = true) {
   const {
     dashboard,
     permissions: { readJobDetails },
   } = useConsole();
   const { downloadFileTransferSource, loadFileTransferSources } = dashboard;
   useEffect(() => {
-    if (readJobDetails) void loadFileTransferSources();
-  }, [loadFileTransferSources, readJobDetails]);
+    if (readJobDetails && loadList) void loadFileTransferSources();
+  }, [loadFileTransferSources, readJobDetails, loadList]);
   return {
     files: readJobDetails ? dashboard.fileTransferSources : [],
-    get: async (saved: FileTransferSourceArtifactRecord) =>
-      new File(
+    error: readJobDetails && dashboard.jobSourcesError(SOURCE),
+    retry: loadFileTransferSources,
+    get: async (saved: FileTransferSourceArtifactRecord) => {
+      const file = new File(
         [await downloadFileTransferSource(saved.download_path)],
         saved.name,
-      ),
+      );
+      if (
+        file.size !== saved.size_bytes ||
+        (await sha256FileHex(file)) !== saved.sha256_hex.toLowerCase()
+      ) {
+        throw new Error(
+          "The contents differ from the selected version. Reopen Saved files and try again.",
+        );
+      }
+      return file;
+    },
   };
 }
 
@@ -49,18 +78,29 @@ export function SavedFilesMenu({
 }: {
   onChoose: (file: File) => void;
 }) {
-  const { files, get } = useSavedFiles();
+  const { files, get, error, retry } = useSavedFiles();
   const formatBytes = useByteCountFormatter();
   const [getting, setGetting] = useState(false);
+  const [choosing, setChoosing] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const usable = files.filter(({ status }) => status === "active");
-  if (usable.length === 0) return null;
+  if (usable.length === 0)
+    return error ? (
+      <Button size="sm" onClick={() => void retry()}>
+        Retry loading saved files
+      </Button>
+    ) : null;
+  // A menu of identical names and sizes cannot distinguish two versions.
+  const searchable =
+    usable.length > SHORT_LIST ||
+    new Set(usable.map((file) => file.name)).size !== usable.length;
 
   async function choose(saved: FileTransferSourceArtifactRecord) {
     setProblem(null);
     setGetting(true);
     try {
       onChoose(await get(saved));
+      setChoosing(false);
     } catch (error) {
       setProblem(
         `${saved.name} could not be read. ${describeTransferError(error).text}`,
@@ -70,6 +110,40 @@ export function SavedFilesMenu({
     }
   }
 
+  if (searchable) {
+    return (
+      <>
+        <Button
+          variant="quiet"
+          onClick={() => {
+            setProblem(null);
+            setChoosing(true);
+          }}
+        >
+          Use a saved file
+        </Button>
+        <Sheet
+          title="Choose a saved file"
+          open={choosing}
+          onClose={() => setChoosing(false)}
+        >
+          {problem && <Notice tone="bad">{problem}</Notice>}
+          <FileList
+            files={usable}
+            actions={(saved) => (
+              <Button
+                size="sm"
+                disabled={getting}
+                onClick={() => void choose(saved)}
+              >
+                Use file
+              </Button>
+            )}
+          />
+        </Sheet>
+      </>
+    );
+  }
   return (
     <>
       <Menu
@@ -130,7 +204,7 @@ function SavedFiles({
     dashboard,
     permissions: { readJobDetails },
   } = useConsole();
-  const { files: all, get } = useSavedFiles();
+  const { files: all, get } = useSavedFiles(!selectedId);
   const listed = all.find((file) => file.id === selectedId);
   const remote = useRecordById<FileTransferSourceArtifactRecord>(
     "/api/v1/file-transfer-sources",
@@ -138,7 +212,6 @@ function SavedFiles({
   );
   const selected = listed ?? remote.value;
   const files = selectedId ? (selected ? [selected] : []) : all;
-  const formatBytes = useByteCountFormatter();
   const [adding, setAdding] = useState<File | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -232,8 +305,82 @@ function SavedFiles({
       ) : files.length === 0 ? (
         !loadError && <Empty compact title="No saved files" />
       ) : (
-        <ul className="remTransfers">
-          {files.map((saved) => (
+        <FileList
+          files={files}
+          actions={(saved) => (
+            <div className="btnRow">
+              <Button
+                busy={busy === saved.id}
+                disabledReason={blocked}
+                onClick={() =>
+                  void act(saved, async () => onUpload(await get(saved)))
+                }
+                size="sm"
+              >
+                Upload to a server
+              </Button>
+              <Button
+                onClick={() =>
+                  void act(saved, () =>
+                    dashboard.saveFileTransferHandoff(saved.download_path, {
+                      expectedSha256Hex: saved.sha256_hex,
+                      expectedSizeBytes: saved.size_bytes,
+                      fileName: saved.name,
+                      mode: "browser-download",
+                    }),
+                  )
+                }
+                size="sm"
+                variant="quiet"
+              >
+                Download
+              </Button>
+            </div>
+          )}
+        />
+      )}
+    </div>
+  );
+}
+
+function FileList({
+  files,
+  actions,
+}: {
+  files: FileTransferSourceArtifactRecord[];
+  actions: (file: FileTransferSourceArtifactRecord) => ReactNode;
+}) {
+  const formatBytes = useByteCountFormatter();
+  const [query, setQuery] = useState("");
+  const [limit, setLimit] = useState(PAGE_SIZE);
+  const term = query.trim().toLowerCase();
+  const found = term
+    ? files.filter((row) =>
+        [row.name, row.id, row.sha256_hex].some((value) =>
+          value.toLowerCase().includes(term),
+        ),
+      )
+    : files;
+  return (
+    <div className="stack" data-gap="sm">
+      {(files.length > SHORT_LIST ||
+        !!query ||
+        new Set(files.map((item) => item.name)).size !== files.length) && (
+        <SearchInput
+          label="Search saved files"
+          placeholder="File name, ID or SHA-256"
+          value={query}
+          onChange={(value) => {
+            setQuery(value);
+            setLimit(PAGE_SIZE);
+          }}
+        />
+      )}
+      {found.length === 0 ? (
+        <Empty compact title="No saved file matches" />
+      ) : (
+        <ul className="remTransfers remSources">
+          {found.slice(0, limit).map((saved) => (
             <li aria-label={saved.name} key={saved.id}>
               <FileText aria-hidden />
               <div>
@@ -242,45 +389,26 @@ function SavedFiles({
                   {formatBytes(saved.size_bytes)}, saved{" "}
                   <Time value={saved.created_at} />
                 </span>
+                <span>
+                  <CopyValue value={saved.sha256_hex} label="file SHA-256">
+                    {saved.sha256_hex.slice(0, 12)}…
+                  </CopyValue>
+                </span>
                 {STATES[saved.status] && (
                   <Status tone={STATES[saved.status].tone}>
                     {STATES[saved.status].label}
                   </Status>
                 )}
               </div>
-              {saved.status === "active" && (
-                <div className="btnRow">
-                  <Button
-                    busy={busy === saved.id}
-                    disabledReason={blocked}
-                    onClick={() =>
-                      void act(saved, async () => onUpload(await get(saved)))
-                    }
-                    size="sm"
-                  >
-                    Upload to a server
-                  </Button>
-                  <Button
-                    onClick={() =>
-                      void act(saved, () =>
-                        dashboard.saveFileTransferHandoff(saved.download_path, {
-                          expectedSha256Hex: saved.sha256_hex,
-                          expectedSizeBytes: saved.size_bytes,
-                          fileName: saved.name,
-                          mode: "browser-download",
-                        }),
-                      )
-                    }
-                    size="sm"
-                    variant="quiet"
-                  >
-                    Download
-                  </Button>
-                </div>
-              )}
+              {saved.status === "active" && actions(saved)}
             </li>
           ))}
         </ul>
+      )}
+      {found.length > limit && (
+        <Button variant="quiet" onClick={() => setLimit(limit + PAGE_SIZE)}>
+          Show more ({found.length - limit} left)
+        </Button>
       )}
     </div>
   );

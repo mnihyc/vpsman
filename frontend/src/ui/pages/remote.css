@@ -901,6 +901,22 @@
   overflow-wrap: anywhere;
 }
 
+/* Let a saved file and its actions wrap onto separate lines when the
+   sheet has little room. Keep long, similar names readable in full. */
+.remSources > li {
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+
+.remSources > li > div:not(.btnRow) {
+  flex-basis: 22ch;
+  overflow-wrap: anywhere;
+}
+
+.remSources .btnRow {
+  flex-wrap: wrap;
+}
+
 .remTransfers .meter {
   width: 100%;
   margin-top: var(--s1);

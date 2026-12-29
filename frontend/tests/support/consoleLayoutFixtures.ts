@@ -11216,7 +11216,15 @@ export async function installConsoleApiMock(
           });
         }
         if (pathname === "/api/v1/file-transfer-sources" && method === "GET") {
-          return jsonResponse(fileTransferSourceArtifactsFixture);
+          const params = new URL(url, window.location.href).searchParams;
+          const after = params.get("after_id") ?? "";
+          const limit = Number(params.get("limit") ?? 100);
+          const files = fileTransferSourceArtifactsFixture.filter(
+            (record) => record.id > after,
+          );
+          if (params.get("sort") === "id")
+            files.sort((left, right) => left.id.localeCompare(right.id));
+          return jsonResponse(files.slice(0, limit));
         }
         if (pathname === "/api/v1/file-transfer-sources" && method === "POST") {
           const body = await readJsonBody(input, init);
