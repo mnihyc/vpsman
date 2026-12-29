@@ -3,6 +3,7 @@ import * as PopoverPrimitive from "@radix-ui/react-popover";
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
 import {
   Check,
+  ChevronDown,
   CircleHelp,
   LoaderCircle,
   Search,
@@ -479,15 +480,22 @@ function useVisibleChoice(
   strip: RefObject<HTMLElement>,
   value: string,
   length: number,
+  onOverflow?: (overflow: boolean) => void,
 ) {
   useLayoutEffect(() => {
     const list = strip.current;
-    const active = list?.querySelector<HTMLElement>(
-      "[aria-current=page], [aria-selected=true], [aria-pressed=true]",
-    );
-    if (!list || !active) return;
+    if (!list) return;
     const reveal = () => {
-      if (list.scrollWidth <= list.clientWidth) return;
+      // Include the menu's own space in the fit test, so it disappears
+      // again as soon as the choices alone would fit.
+      if (onOverflow) {
+        const menu = list.nextElementSibling;
+        onOverflow(list.scrollWidth > list.clientWidth + (menu?.clientWidth ?? 0));
+      }
+      const active = list.querySelector<HTMLElement>(
+        "[aria-current=page], [aria-selected=true], [aria-pressed=true]",
+      );
+      if (!active || list.scrollWidth <= list.clientWidth) return;
       const frame = list.getBoundingClientRect();
       const item = active.getBoundingClientRect();
       if (item.left < frame.left || item.right > frame.right) {
@@ -500,7 +508,7 @@ function useVisibleChoice(
     observer.observe(list);
     for (const child of list.children) observer.observe(child);
     return () => observer.disconnect();
-  }, [strip, value, length]);
+  }, [strip, value, length, onOverflow]);
 }
 
 /** Two to five short, mutually exclusive choices that stay visible. */
@@ -571,7 +579,8 @@ export function Tabs<T extends string>({
 }) {
   const linked = items.some((item) => item.href);
   const strip = useRef<HTMLElement>(null);
-  useVisibleChoice(strip,value,items.length);
+  const [overflow, setOverflow] = useState(false);
+  useVisibleChoice(strip, value, items.length, setOverflow);
   function handleKeyDown(event: KeyboardEvent<HTMLElement>) {
     const step =
       event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
@@ -596,42 +605,58 @@ export function Tabs<T extends string>({
       )}
     </>
   );
-  if (linked) {
-    return (
-      <nav aria-label={label} className="tabs" ref={strip}>
-        {items.map((item) => (
-          <a
-            aria-current={item.id === value ? "page" : undefined}
-            href={item.href}
-            key={item.id}
-            onClick={(event) => followInApp(event, () => onChange?.(item.id))}
-          >
-            {body(item)}
-          </a>
-        ))}
-      </nav>
-    );
-  }
   return (
-    <div
-      aria-label={label}
-      className="tabs"
-      onKeyDown={handleKeyDown}
-      ref={strip as RefObject<HTMLDivElement>}
-      role="tablist"
-    >
-      {items.map((item) => (
-        <button
-          aria-selected={item.id === value}
-          key={item.id}
-          onClick={() => onChange?.(item.id)}
-          role="tab"
-          tabIndex={item.id === value ? 0 : -1}
-          type="button"
+    <div className="tabs">
+      {linked ? (
+        <nav aria-label={label} className="tabStrip" ref={strip}>
+          {items.map((item) => (
+            <a
+              aria-current={item.id === value ? "page" : undefined}
+              href={item.href}
+              key={item.id}
+              onClick={onChange ? (event) => followInApp(event, () => onChange(item.id)) : undefined}
+            >
+              {body(item)}
+            </a>
+          ))}
+        </nav>
+      ) : (
+        <div
+          aria-label={label}
+          className="tabStrip"
+          onKeyDown={handleKeyDown}
+          ref={strip as RefObject<HTMLDivElement>}
+          role="tablist"
         >
-          {body(item)}
-        </button>
-      ))}
+          {items.map((item) => (
+            <button
+              aria-selected={item.id === value}
+              key={item.id}
+              onClick={() => onChange?.(item.id)}
+              role="tab"
+              tabIndex={item.id === value ? 0 : -1}
+              type="button"
+            >
+              {body(item)}
+            </button>
+          ))}
+        </div>
+      )}
+      {overflow && (
+        <span className="tabMenu">
+          <Menu
+            label={label}
+            trigger={<IconButton icon={ChevronDown} label={`Show all tabs for ${label}`} />}
+            items={items.map((item) => ({
+              key: item.id,
+              label: item.count ? `${item.label} (${item.count})` : item.label,
+              icon: item.id === value ? Check : undefined,
+              href: onChange ? undefined : item.href,
+              onSelect: () => onChange?.(item.id),
+            }))}
+          />
+        </span>
+      )}
     </div>
   );
 }

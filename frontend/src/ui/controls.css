@@ -271,14 +271,28 @@
 
 .tabs {
   display: flex;
+  min-width: 0;
+}
+
+.tabMenu {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  padding-left: 4px;
+  box-shadow: -1px 0 var(--line);
+}
+
+.tabStrip {
+  display: flex;
+  flex: 1;
   gap: 2px;
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
 }
 
-.tabs > button,
-.tabs > a {
+.tabStrip > button,
+.tabStrip > a {
   position: relative;
   display: inline-flex;
   flex: none;
@@ -296,18 +310,18 @@
   text-decoration: none;
 }
 
-.tabs > :hover {
+.tabStrip > :hover {
   color: var(--ink);
   text-decoration: none;
 }
 
-.tabs > [aria-selected="true"],
-.tabs > [aria-current="page"] {
+.tabStrip > [aria-selected="true"],
+.tabStrip > [aria-current="page"] {
   color: var(--ink);
 }
 
-.tabs > [aria-selected="true"]::after,
-.tabs > [aria-current="page"]::after {
+.tabStrip > [aria-selected="true"]::after,
+.tabStrip > [aria-current="page"]::after {
   position: absolute;
   inset: auto 10px 0;
   height: 2px;
@@ -316,7 +330,7 @@
   content: "";
 }
 
-.tabs > :focus-visible {
+.tabStrip > :focus-visible {
   outline-offset: -2px;
 }
 

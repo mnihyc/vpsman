@@ -97,7 +97,9 @@ test("one review, one accepted cleanup and only the changed type is reviewed aga
     window.fetch = async (input, init) => {
       const path = input instanceof Request ? input.url : String(input);
       if (!path.includes("/history/retention-prune")) return mock(input, init);
-      const { domain, dry_run, preview_hash, metadata_only } = JSON.parse(String(init?.body));
+      const { domain, dry_run, preview_hash, metadata_only } = JSON.parse(
+        String(init?.body),
+      );
       const reply = (value: unknown, status = 200) =>
         new Response(JSON.stringify(value), {
           status,
@@ -211,4 +213,40 @@ test("a retained cleanup receipt can be checked again without deleting anything"
   );
   expect(checked).toHaveLength(1);
   expect(checked[0]).toMatchObject({ domain: "job_outputs", dry_run: true });
+});
+
+test("overflowing tabs stay reachable by name and the extra menu retires when they fit", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await openAt(page, "#/jobs");
+  const more = page.getByRole("button", { name: "Show all tabs for Jobs" });
+  await expect(more).toBeVisible();
+  await more.focus();
+  await page.keyboard.press("Enter");
+  const menu = page.getByRole("menu", { name: "Jobs" });
+  await expect(
+    menu.getByRole("menuitem", { name: "Approval", exact: false }),
+  ).toContainText("Approvals (1)");
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/#\/jobs\/approvals$/);
+  const selected = page
+    .getByRole("navigation", { name: "Jobs" })
+    .locator('[aria-current="page"]');
+  await expect(selected).toBeInViewport({ ratio: 0.99 });
+  const [tab, button] = await Promise.all([
+    selected.boundingBox(),
+    more.boundingBox(),
+  ]);
+  expect(tab!.x + tab!.width).toBeLessThanOrEqual(button!.x + 1);
+  await more.click();
+  await menu.getByRole("menuitem", { name: "In stages" }).click();
+  await expect(page).toHaveURL(/#\/jobs\/staged$/);
+  await expect(selected).toHaveText("In stages");
+  await expect(selected).toBeInViewport({ ratio: 0.99 });
+  await page.setViewportSize({ width: 1420, height: 840 });
+  await expect(more).toHaveCount(0);
+  await expect(selected).toBeInViewport({ ratio: 0.99 });
+  expect(await pageProblems(page)).toEqual([]);
 });
