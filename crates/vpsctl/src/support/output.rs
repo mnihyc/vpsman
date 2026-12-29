@@ -29,7 +29,7 @@ impl fmt::Display for OutputMode {
     }
 }
 
-pub(crate) fn run_with_output_mode<F>(mode: OutputMode, run: F) -> Result<()>
+pub(crate) fn run_with_output_mode<F>(mode: OutputMode, keep_progress: bool, run: F) -> Result<()>
 where
     F: FnOnce() -> Result<()>,
 {
@@ -38,6 +38,21 @@ where
     }
 
     let (result, stdout) = capture_stdout(run)?;
+    if keep_progress && result.is_err() && !stdout.is_empty() {
+        // Preserve the receipt and observed results even if a job fails.
+        // Generated recovery tokens must never be embedded in error messages.
+        let items = parse_json_lines(stdout.trim());
+        if !items.is_empty() {
+            let mut progress = json!({"kind":"jsonl","items":items});
+            if items
+                .last()
+                .is_none_or(|item| item["event"] != "job_follow_complete")
+            {
+                progress["status"] = json!("interrupted");
+            }
+            emit_normalized_stdout(&progress.to_string(), mode)?;
+        }
+    }
     result?;
     emit_normalized_stdout(&stdout, mode)
 }

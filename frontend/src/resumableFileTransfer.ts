@@ -226,7 +226,6 @@ export async function runBrowserResumableUpload(request: ResumableUploadRequest)
     start.job_id,
     sessionId,
     "file_transfer_start",
-    start.target_count,
     request.clientIds,
   );
   // Without `onServersFailed` this is everybody, or the step has thrown.
@@ -289,7 +288,6 @@ export async function runBrowserResumableUpload(request: ResumableUploadRequest)
         chunkJob.job_id,
         sessionId,
         "file_transfer_chunk_ack",
-        chunkJob.target_count,
         targetClientIds,
       );
       if (request.sharedOffset) uniformNextOffset(chunkStatuses, sizeBytes);
@@ -329,7 +327,6 @@ export async function runBrowserResumableUpload(request: ResumableUploadRequest)
     commit.job_id,
     sessionId,
     "file_transfer_commit",
-    commit.target_count,
     activeClientIds,
   );
   const committedOffsets = targetOffsetsFromStatuses(commitStatuses, sizeBytes);
@@ -385,7 +382,13 @@ export async function runBrowserResumableDownload(request: ResumableDownloadRequ
     follow_symlinks: request.followSymlinks,
     resume_token_hash: resumeTokenHash,
   });
-  const startStatuses = await waitForTransferStatus(request, start.job_id, sessionId, "file_transfer_download_start", start.target_count);
+  const startStatuses = await waitForTransferStatus(
+    request,
+    start.job_id,
+    sessionId,
+    "file_transfer_download_start",
+    [clientId],
+  );
   const sizeBytes = startStatuses[0].payload.size_bytes ?? null;
   if (sizeBytes == null) {
     throw new Error("Resumable download start did not report size");
@@ -444,11 +447,14 @@ export async function runBrowserResumableDownload(request: ResumableDownloadRequ
         max_bytes: chunkSizeBytes,
         resume_token_hash: resumeTokenHash,
       });
-      const chunkStatuses = await waitForTransferStatus(request, chunkJob.job_id, sessionId, "file_transfer_download_chunk", 1);
+      const chunkStatuses = await waitForTransferStatus(
+        request,
+        chunkJob.job_id,
+        sessionId,
+        "file_transfer_download_chunk",
+        [clientId],
+      );
       const status = chunkStatuses[0];
-      if (status.clientId !== clientId) {
-        throw new Error(`Resumable download returned ${status.clientId}, expected ${clientId}`);
-      }
       const acknowledgedOffset = uniformNextOffset(chunkStatuses, sizeBytes);
       if (acknowledgedOffset <= nextOffset) {
         throw new Error(`Resumable download made no progress at offset ${nextOffset}`);
@@ -561,7 +567,7 @@ function firstAcceptedTransferStep(
 }
 
 /** Some servers did not confirm a step. Those that did are listed. */
-class TransferStepIncomplete extends Error {
+export class TransferStepIncomplete extends Error {
   constructor(
     message: string,
     readonly confirmed: TransferClientStatus[],
@@ -578,7 +584,6 @@ async function waitForServers(
   jobId: string,
   sessionId: string,
   expectedType: string,
-  expectedTargets: number,
   clientIds: string[],
 ): Promise<TransferClientStatus[]> {
   try {
@@ -587,7 +592,6 @@ async function waitForServers(
       jobId,
       sessionId,
       expectedType,
-      expectedTargets,
       clientIds,
     );
   } catch (error) {
@@ -608,13 +612,12 @@ async function waitForTransferStatus(
   jobId: string,
   sessionId: string,
   expectedType: string,
-  expectedTargets: number,
-  expectedClientIds?: string[],
+  expectedClientIds: readonly string[],
 ): Promise<TransferClientStatus[]> {
   const statuses = new Map<string, TransferClientStatus>();
   const failureReasons = new Map<string, string>();
-  const expectedClientSet = expectedClientIds ? new Set(expectedClientIds) : null;
-  const expectedStatusCount = expectedClientIds?.length ?? expectedTargets;
+  const expectedClientSet = new Set(expectedClientIds);
+  const expectedStatusCount = expectedClientSet.size;
   const startedAt = Date.now();
   let lastOutputReadAt = startedAt;
   let lastJobReadAt = startedAt;
@@ -637,9 +640,10 @@ async function waitForTransferStatus(
     }
     if (outputs !== null) {
       for (const output of outputs) {
+        if (!expectedClientSet.has(output.client_id)) continue;
         try {
           const payload = parseTransferStatus(output, sessionId, expectedType);
-          if (payload && (!expectedClientSet || expectedClientSet.has(output.client_id))) {
+          if (payload) {
             statuses.set(output.client_id, { clientId: output.client_id, payload });
           }
         } catch (error) {
@@ -670,7 +674,7 @@ async function waitForTransferStatus(
         continue;
       }
       const unconfirmed = new Map(
-        (expectedClientIds ?? [...failureReasons.keys()])
+        expectedClientIds
           .filter((clientId) => !statuses.has(clientId))
           .map((clientId) => [
             clientId,
@@ -688,7 +692,7 @@ async function waitForTransferStatus(
         );
       }
       if (statuses.size !== expectedStatusCount) {
-        const missing = expectedClientIds?.filter((clientId) => !statuses.has(clientId)) ?? [];
+        const missing = [...unconfirmed.keys()];
         const missingText = missing.length > 0 ? `; missing ${missing.join(", ")}` : "";
         const outputErrorText = outputReadError
           ? `; output evidence read failed: ${outputReadError}`
@@ -703,7 +707,7 @@ async function waitForTransferStatus(
     }
     request.onStepPending?.(
       jobId,
-      (expectedClientIds ?? request.clientIds).filter((clientId) => !statuses.has(clientId)),
+      expectedClientIds.filter((clientId) => !statuses.has(clientId)),
     );
     if (request.signal?.aborted && job?.status === "queued" && request.cancelJob) {
       // No server has begun, so there is nothing to wait for before stopping.

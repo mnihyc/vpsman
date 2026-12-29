@@ -3,8 +3,8 @@ use uuid::Uuid;
 use vpsman_common::{JobCommand, MAX_CONFIGURABLE_JOB_TIMEOUT_SECS};
 
 use crate::{
-    commands_config::validate_update_input, commands_schedules::selector_expression_from_targets,
-    http::http_post_json, privilege::build_privilege_for_job_command, vty_jobs::VtyJobSelection,
+    commands_config::validate_update_input, http::http_post_json,
+    privilege::build_privilege_for_job_command, vty_jobs::VtyJobSelection,
 };
 
 #[derive(Debug)]
@@ -197,7 +197,7 @@ pub(crate) fn parse_vty_agent_update_check(tokens: &[&str]) -> Result<VtyAgentUp
     }
     validate_config_dispatch_bounds(max_timeout_secs, privilege_ttl_secs, "agent-update-check")?;
     if let Some(version_url) = version_url.as_deref() {
-        validate_update_check_version_url(version_url)?;
+        vpsman_common::validate_update_version_url(version_url).map_err(anyhow::Error::msg)?;
     }
     let selection = VtyJobSelection::parse(&target_tokens)?;
     anyhow::ensure!(
@@ -485,17 +485,6 @@ fn validate_config_dispatch_bounds(
     anyhow::ensure!(
         (15..=300).contains(&privilege_ttl_secs),
         "{command} --privilege-ttl must be between 15 and 300"
-    );
-    Ok(())
-}
-
-fn validate_update_check_version_url(version_url: &str) -> Result<()> {
-    anyhow::ensure!(
-        version_url.starts_with("https://")
-            || version_url.starts_with("http://localhost")
-            || version_url.starts_with("http://127.0.0.1")
-            || version_url.starts_with("file://"),
-        "agent-update-check --version-url must use https://, localhost http://, or file://"
     );
     Ok(())
 }

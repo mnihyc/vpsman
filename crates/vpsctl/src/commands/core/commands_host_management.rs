@@ -318,10 +318,7 @@ pub(crate) fn os_update_refresh(
 }
 
 pub(crate) fn os_update_plans(api_url: &str, token: Option<&str>) -> Result<()> {
-    println!(
-        "{}",
-        http_get(api_url, "/api/v1/host-package-updates", token)?
-    );
+    println!("{}", http_get(api_url, "/api/v1/os-updates", token)?);
     Ok(())
 }
 
@@ -333,7 +330,7 @@ pub(crate) fn os_update_plan(
     print_client_view(
         api_url,
         token,
-        "/api/v1/host-package-updates",
+        "/api/v1/os-updates",
         &command.client_id,
         None,
     )

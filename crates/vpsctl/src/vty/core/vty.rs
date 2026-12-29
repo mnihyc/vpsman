@@ -1,4 +1,4 @@
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, IsTerminal, Write};
 
 use crate::http::http_get;
 use crate::vty_agent_update::{is_vty_agent_update_command, submit_vty_agent_update_command};
@@ -121,8 +121,8 @@ Files, terminals, and processes:
   process-status | process-logs | process-supervisor-inventory
 
 Agent updates:
-  agent-update-check [--version-url <https-url>] <target ...> [--no-activate]
-    [--no-restart-agent] [--max-timeout <secs>] [--privilege-ttl <15-300>]
+  agent-update-check [--version-url <https-url>] <target ...> [--activate]
+    [--restart-agent] [--max-timeout <secs>] [--privilege-ttl <15-300>]
     [--force-unprivileged] --confirmed
   agent-update --artifact-url <https-url> --sha256-hex <sha256> <target ...>
     [--max-timeout <secs>] [--privilege-ttl <15-300>] [--force-unprivileged]
@@ -165,7 +165,7 @@ Audit and history:
 
 Targets:
   bulk-resolve <target ...>
-  id:<client-id> | name:<display-name> | tag:<name>
+  --client=<exact-id> | id:<pattern> | name:<display-name> | tag:<name>
   Bare target tokens are treated as tags.
 "#;
 
@@ -175,7 +175,7 @@ const PRIVILEGE_UNLOCK_REQUIRED: &str = concat!(
 );
 
 const TARGET_SELECTION_USAGE: &str =
-    "targets: id:<client-id> name:<display-name> tag:<name>; bare targets are tags";
+    "targets: --client=<exact-id> id:<pattern> name:<display-name> tag:<name>, or a bare tag";
 
 const FILE_TRANSFERS_USAGE: &str = concat!(
     "usage: file-transfers [--limit <1-200>] [--client-id <id>] ",
@@ -271,17 +271,20 @@ fn render_vty_help() -> String {
     format!("{VTY_COMMAND_HELP}\n{}", vty_privilege_help())
 }
 
-pub(crate) fn run_vty(api_url: &str) -> Result<()> {
+pub(crate) fn run_vty(api_url: &str, token: Option<&str>) -> Result<()> {
     println!("vpsman VTY connected to {api_url}");
     println!("{}", render_vty_help());
     let stdin = io::stdin();
-    let mut privilege_context = VtyPrivilegeContext::default();
-    let token = std::env::var("VPSMAN_API_TOKEN").ok();
+    let mut session = Session {
+        api_url,
+        token,
+        privilege_context: VtyPrivilegeContext::default(),
+    };
 
     loop {
         print!(
             "{}",
-            if privilege_context.enabled {
+            if session.privilege_context.enabled {
                 "vpsman# "
             } else {
                 "vpsman> "
@@ -298,22 +301,47 @@ pub(crate) fn run_vty(api_url: &str) -> Result<()> {
         if command.is_empty() {
             continue;
         }
-        if let Some(output) =
-            submit_vty_direct_command(api_url, token.as_deref(), command, &privilege_context)?
+        if matches!(command, "quit" | "exit") {
+            break;
+        }
+        if let Err(error) = session.execute(command) {
+            // A failed command in an interactive session can be corrected
+            // immediately. Piped callers still receive a failing exit status.
+            if !stdin.is_terminal() {
+                return Err(error);
+            }
+            eprintln!("{error:#}");
+        }
+    }
+    Ok(())
+}
+
+struct Session<'a> {
+    api_url: &'a str,
+    token: Option<&'a str>,
+    privilege_context: VtyPrivilegeContext,
+}
+
+impl Session<'_> {
+    fn execute(&mut self, command: &str) -> Result<()> {
+        let api_url = self.api_url;
+        let token = self.token;
+        let privilege_context = &self.privilege_context;
+        if let Some(output) = submit_vty_direct_command(api_url, token, command, privilege_context)?
         {
             println!("{output}");
-            continue;
+            return Ok(());
         }
 
         match command {
             command if is_vty_totp_command(command) => {
-                match submit_vty_totp_command(api_url, token.as_deref(), command) {
+                match submit_vty_totp_command(api_url, token, command) {
                     Ok(output) => println!("{output}"),
                     Err(error) => println!("usage error: {error}"),
                 }
             }
             command if is_vty_file_transfers_command(command) => {
-                match submit_vty_file_transfers_command(api_url, token.as_deref(), command) {
+                match submit_vty_file_transfers_command(api_url, token, command) {
                     Ok(output) => println!("{output}"),
                     Err(error) => {
                         println!("usage error: {error}");
@@ -322,7 +350,7 @@ pub(crate) fn run_vty(api_url: &str) -> Result<()> {
                 }
             }
             command if is_vty_terminal_sessions_command(command) => {
-                match submit_vty_terminal_sessions_command(api_url, token.as_deref(), command) {
+                match submit_vty_terminal_sessions_command(api_url, token, command) {
                     Ok(output) => println!("{output}"),
                     Err(error) => {
                         println!("usage error: {error}");
@@ -336,19 +364,19 @@ pub(crate) fn run_vty(api_url: &str) -> Result<()> {
                     Err(error) => {
                         println!("usage error: {error}");
                         println!("usage: gateway-sessions [--limit <1-200>]");
-                        continue;
+                        return Ok(());
                     }
                 };
-                println!("{}", http_get(api_url, &path, token.as_deref())?);
+                println!("{}", http_get(api_url, &path, token)?);
             }
             command if is_vty_agent_update_releases_command(command) => println!(
                 "{}",
-                submit_vty_agent_update_releases(api_url, token.as_deref(), command)?
+                submit_vty_agent_update_releases(api_url, token, command)?
             ),
             command if command.starts_with("agent-update-release-record ") => {
                 let parts = command.split_whitespace().collect::<Vec<_>>();
                 match parse_vty_agent_update_release_record(&parts[1..]).and_then(|request| {
-                    submit_vty_agent_update_release_record(api_url, token.as_deref(), request)
+                    submit_vty_agent_update_release_record(api_url, token, request)
                 }) {
                     Ok(output) => println!("{output}"),
                     Err(error) => println!("usage error: {error}"),
@@ -356,19 +384,19 @@ pub(crate) fn run_vty(api_url: &str) -> Result<()> {
             }
             command if is_vty_network_evidence_command(command) => println!(
                 "{}",
-                submit_vty_network_evidence_command(api_url, token.as_deref(), command)?
+                submit_vty_network_evidence_command(api_url, token, command)?
             ),
             command if command.starts_with("schedule-event-create ") => {
                 let parts = command.split_whitespace().collect::<Vec<_>>();
                 if parts.len() < 4 {
                     println!("{SCHEDULE_CREATE_USAGE}");
-                    continue;
+                    return Ok(());
                 }
                 let schedule_options = match parse_vty_event_schedule_create_options(&parts[3..]) {
                     Ok(options) => options,
                     Err(error) => {
                         println!("usage error: {error}");
-                        continue;
+                        return Ok(());
                     }
                 };
                 let target_refs = schedule_options
@@ -380,25 +408,25 @@ pub(crate) fn run_vty(api_url: &str) -> Result<()> {
                     Ok(selection) => selection,
                     Err(error) => {
                         println!("usage error: {error}");
-                        continue;
+                        return Ok(());
                     }
                 };
                 if !privilege_context.enabled {
                     println!(
                         "usage error: schedule-event-create requires privilege unlock; run enable first"
                     );
-                    continue;
+                    return Ok(());
                 }
                 println!(
                     "{}",
                     submit_vty_event_schedule_create(VtyEventScheduleCreateRequest {
                         api_url,
-                        token: token.as_deref(),
+                        token,
                         name: parts[1],
                         event_expression: parts[2],
                         selection,
                         options: &schedule_options,
-                        privilege_context: &privilege_context,
+                        privilege_context,
                     })?
                 );
             }
@@ -406,14 +434,14 @@ pub(crate) fn run_vty(api_url: &str) -> Result<()> {
                 let parts = command.split_whitespace().collect::<Vec<_>>();
                 if parts.len() < 8 {
                     println!("{SCHEDULE_CREATE_USAGE}");
-                    continue;
+                    return Ok(());
                 }
                 let cron_expr = parts[2..7].join(" ");
                 let schedule_options = match parse_vty_schedule_create_options(&parts[8..]) {
                     Ok(options) => options,
                     Err(error) => {
                         println!("usage error: {error}");
-                        continue;
+                        return Ok(());
                     }
                 };
                 let target_refs = schedule_options
@@ -425,30 +453,30 @@ pub(crate) fn run_vty(api_url: &str) -> Result<()> {
                     Ok(selection) => selection,
                     Err(error) => {
                         println!("usage error: {error}");
-                        continue;
+                        return Ok(());
                     }
                 };
                 if selection.destructive {
                     println!("usage error: schedule-create does not accept --destructive");
-                    continue;
+                    return Ok(());
                 }
                 if !privilege_context.enabled {
                     println!(
                         "usage error: schedule-create requires privilege unlock; run enable first"
                     );
-                    continue;
+                    return Ok(());
                 }
                 println!(
                     "{}",
                     submit_vty_schedule_create(VtyScheduleCreateRequest {
                         api_url,
-                        token: token.as_deref(),
+                        token,
                         name: parts[1],
                         cron_expr: &cron_expr,
                         command: parts[7],
                         selection,
                         options: &schedule_options,
-                        privilege_context: &privilege_context,
+                        privilege_context,
                     })?
                 );
             }
@@ -456,14 +484,14 @@ pub(crate) fn run_vty(api_url: &str) -> Result<()> {
                 let parts = command.split_whitespace().collect::<Vec<_>>();
                 if parts.len() < 3 {
                     println!(
-                        "usage: job-create <command> <target ...> [--pty --destructive --confirmed]"
+                        "usage: job-create <command> <target ...> [--pty] [--destructive] --confirmed"
                     );
                     println!("{TARGET_SELECTION_USAGE}");
-                    continue;
+                    return Ok(());
                 }
                 if !privilege_context.enabled {
                     println!("{PRIVILEGE_UNLOCK_REQUIRED}");
-                    continue;
+                    return Ok(());
                 }
                 let pty = parts.contains(&"--pty");
                 let target_parts = parts[2..]
@@ -475,46 +503,39 @@ pub(crate) fn run_vty(api_url: &str) -> Result<()> {
                     Ok(selection) => selection,
                     Err(error) => {
                         println!("usage error: {error}");
-                        continue;
+                        return Ok(());
                     }
                 };
                 println!(
                     "{}",
-                    vty_create_job(
-                        api_url,
-                        token.as_deref(),
-                        &privilege_context,
-                        parts[1],
-                        pty,
-                        selection
-                    )?
+                    vty_create_job(api_url, token, privilege_context, parts[1], pty, selection)?
                 );
             }
             command if command.starts_with("job-shell ") => {
                 let body = command.trim_start_matches("job-shell ").trim();
                 let Some((script, target_text)) = body.split_once(" -- ") else {
-                    println!("usage: job-shell <shell-script> -- <target ...>");
+                    println!("usage: job-shell <shell-script> -- <target ...> --confirmed");
                     println!("{TARGET_SELECTION_USAGE}");
-                    continue;
+                    return Ok(());
                 };
                 if !privilege_context.enabled {
                     println!("{PRIVILEGE_UNLOCK_REQUIRED}");
-                    continue;
+                    return Ok(());
                 }
                 let target_parts = target_text.split_whitespace().collect::<Vec<_>>();
                 let selection = match VtyJobSelection::parse(&target_parts) {
                     Ok(selection) => selection,
                     Err(error) => {
                         println!("usage error: {error}");
-                        continue;
+                        return Ok(());
                     }
                 };
                 println!(
                     "{}",
                     vty_create_shell_script(
                         api_url,
-                        token.as_deref(),
-                        &privilege_context,
+                        token,
+                        privilege_context,
                         script.trim(),
                         selection
                     )?
@@ -523,14 +544,9 @@ pub(crate) fn run_vty(api_url: &str) -> Result<()> {
             command if is_vty_terminal_command(command) => {
                 if command.starts_with("terminal-open ") && !privilege_context.enabled {
                     println!("{PRIVILEGE_UNLOCK_REQUIRED}");
-                    continue;
+                    return Ok(());
                 }
-                match submit_vty_terminal_command(
-                    api_url,
-                    token.as_deref(),
-                    &privilege_context,
-                    command,
-                ) {
+                match submit_vty_terminal_command(api_url, token, privilege_context, command) {
                     Ok(response) => println!("{response}"),
                     Err(error) => {
                         println!("usage error: {error}");
@@ -542,7 +558,7 @@ pub(crate) fn run_vty(api_url: &str) -> Result<()> {
                 let parts = command.split_whitespace().collect::<Vec<_>>();
                 if !privilege_context.enabled {
                     println!("{PRIVILEGE_UNLOCK_REQUIRED}");
-                    continue;
+                    return Ok(());
                 }
                 let request = if parts[0] == "file-pull" {
                     match parse_vty_file_pull(&parts[1..]) {
@@ -552,7 +568,7 @@ pub(crate) fn run_vty(api_url: &str) -> Result<()> {
                             println!(
                                 "usage: file-pull --path <remote-abs> <target ...> [--max-timeout <secs>] [--confirmed]"
                             );
-                            continue;
+                            return Ok(());
                         }
                     }
                 } else {
@@ -561,7 +577,7 @@ pub(crate) fn run_vty(api_url: &str) -> Result<()> {
                         Err(error) => {
                             println!("usage error: {error}");
                             println!("{FILE_PUSH_USAGE}");
-                            continue;
+                            return Ok(());
                         }
                     }
                 };
@@ -569,8 +585,8 @@ pub(crate) fn run_vty(api_url: &str) -> Result<()> {
                     "{}",
                     vty_submit_operation(
                         api_url,
-                        token.as_deref(),
-                        &privilege_context,
+                        token,
+                        privilege_context,
                         request.command_label,
                         &request.operation,
                         request.selection,
@@ -582,57 +598,36 @@ pub(crate) fn run_vty(api_url: &str) -> Result<()> {
                 let parts = command.split_whitespace().collect::<Vec<_>>();
                 if !privilege_context.enabled {
                     println!("{PRIVILEGE_UNLOCK_REQUIRED}");
-                    continue;
+                    return Ok(());
                 }
                 let request = match parse_vty_file_transfer_upload(&parts[1..]) {
                     Ok(request) => request,
                     Err(error) => {
                         println!("usage error: {error}");
                         println!("{FILE_TRANSFER_UPLOAD_USAGE}");
-                        continue;
+                        return Ok(());
                     }
                 };
-                println!(
-                    "{}",
-                    submit_vty_file_transfer_upload(
-                        api_url,
-                        token.as_deref(),
-                        &privilege_context,
-                        request,
-                    )?
-                );
+                submit_vty_file_transfer_upload(api_url, token, privilege_context, request)?;
             }
             command if command.starts_with("file-transfer-download ") => {
                 let parts = command.split_whitespace().collect::<Vec<_>>();
                 if !privilege_context.enabled {
                     println!("{PRIVILEGE_UNLOCK_REQUIRED}");
-                    continue;
+                    return Ok(());
                 }
                 let request = match parse_vty_file_transfer_download(&parts[1..]) {
                     Ok(request) => request,
                     Err(error) => {
                         println!("usage error: {error}");
                         println!("{FILE_TRANSFER_DOWNLOAD_USAGE}");
-                        continue;
+                        return Ok(());
                     }
                 };
-                println!(
-                    "{}",
-                    submit_vty_file_transfer_download(
-                        api_url,
-                        token.as_deref(),
-                        &privilege_context,
-                        request,
-                    )?
-                );
+                submit_vty_file_transfer_download(api_url, token, privilege_context, request)?;
             }
             command if is_vty_agent_update_command(command) => {
-                match submit_vty_agent_update_command(
-                    api_url,
-                    token.as_deref(),
-                    &privilege_context,
-                    command,
-                ) {
+                match submit_vty_agent_update_command(api_url, token, privilege_context, command) {
                     Ok(response) => println!("{response}"),
                     Err(error) => println!("usage error: {error}"),
                 }
@@ -641,7 +636,7 @@ pub(crate) fn run_vty(api_url: &str) -> Result<()> {
                 let parts = command.split_whitespace().collect::<Vec<_>>();
                 if !privilege_context.enabled {
                     println!("{PRIVILEGE_UNLOCK_REQUIRED}");
-                    continue;
+                    return Ok(());
                 }
                 let request = match parse_vty_user_sessions(&parts[1..]) {
                     Ok(request) => request,
@@ -650,15 +645,15 @@ pub(crate) fn run_vty(api_url: &str) -> Result<()> {
                         println!(
                             "usage: user-sessions <target ...> [--max-timeout <secs>] [--confirmed]"
                         );
-                        continue;
+                        return Ok(());
                     }
                 };
                 println!(
                     "{}",
                     vty_submit_operation(
                         api_url,
-                        token.as_deref(),
-                        &privilege_context,
+                        token,
+                        privilege_context,
                         request.command_label,
                         &request.operation,
                         request.selection,
@@ -673,20 +668,20 @@ pub(crate) fn run_vty(api_url: &str) -> Result<()> {
                 let parts = command.split_whitespace().collect::<Vec<_>>();
                 if parts.len() < 2 {
                     println!("usage: host-process-refresh <target ...> [--limit <1-512>]");
-                    continue;
+                    return Ok(());
                 }
                 let request = match parse_vty_host_process_refresh(&parts[1..]) {
                     Ok(request) => request,
                     Err(error) => {
                         println!("usage error: {error}");
-                        continue;
+                        return Ok(());
                     }
                 };
                 println!(
                     "{}",
                     vty_submit_read_only_operation(
                         api_url,
-                        token.as_deref(),
+                        token,
                         request.command_label,
                         &request.operation,
                         request.selection,
@@ -700,10 +695,10 @@ pub(crate) fn run_vty(api_url: &str) -> Result<()> {
                     Err(error) => {
                         println!("usage error: {error}");
                         println!("usage: host-processes --client-id <id> [--limit <1-512>]");
-                        continue;
+                        return Ok(());
                     }
                 };
-                println!("{}", http_get(api_url, &path, token.as_deref())?);
+                println!("{}", http_get(api_url, &path, token)?);
             }
             command if is_vty_process_supervisor_inventory_command(command) => {
                 let path = match process_supervisor_inventory_path(command) {
@@ -711,10 +706,10 @@ pub(crate) fn run_vty(api_url: &str) -> Result<()> {
                     Err(error) => {
                         println!("usage error: {error}");
                         println!("usage: process-supervisor-inventory [--limit <1-200>]");
-                        continue;
+                        return Ok(());
                     }
                 };
-                println!("{}", http_get(api_url, &path, token.as_deref())?);
+                println!("{}", http_get(api_url, &path, token)?);
             }
             command
                 if command.starts_with("process-start ")
@@ -726,22 +721,22 @@ pub(crate) fn run_vty(api_url: &str) -> Result<()> {
                 let parts = command.split_whitespace().collect::<Vec<_>>();
                 if !privilege_context.enabled {
                     println!("{PRIVILEGE_UNLOCK_REQUIRED}");
-                    continue;
+                    return Ok(());
                 }
                 let request = match parse_vty_process_supervisor(parts[0], &parts[1..]) {
                     Ok(request) => request,
                     Err(error) => {
                         println!("usage error: {error}");
                         println!("{}", process_supervisor_usage(parts[0]));
-                        continue;
+                        return Ok(());
                     }
                 };
                 println!(
                     "{}",
                     vty_submit_operation_with_force(
                         api_url,
-                        token.as_deref(),
-                        &privilege_context,
+                        token,
+                        privilege_context,
                         request.command_label,
                         &request.operation,
                         request.selection,
@@ -753,7 +748,7 @@ pub(crate) fn run_vty(api_url: &str) -> Result<()> {
             command if is_vty_job_output_command(command) => {
                 println!(
                     "{}",
-                    submit_vty_job_output_command(api_url, token.as_deref(), command)?
+                    submit_vty_job_output_command(api_url, token, command)?
                 );
             }
             command if command.starts_with("backup-policy-upsert ") => {
@@ -762,32 +757,32 @@ pub(crate) fn run_vty(api_url: &str) -> Result<()> {
                     Ok(request) => request,
                     Err(error) => {
                         println!("usage error: {error}");
-                        continue;
+                        return Ok(());
                     }
                 };
                 println!(
                     "{}",
-                    submit_vty_backup_policy_upsert(api_url, token.as_deref(), request)?
+                    submit_vty_backup_policy_upsert(api_url, token, request)?
                 );
             }
             command if command.starts_with("backup-request ") => {
                 let parts = command.split_whitespace().collect::<Vec<_>>();
                 if !privilege_context.enabled {
                     println!("{PRIVILEGE_UNLOCK_REQUIRED}");
-                    continue;
+                    return Ok(());
                 }
                 let request = match parse_vty_backup_request(&parts[1..]) {
                     Ok(request) => request,
                     Err(error) => {
                         println!("usage error: {error}");
-                        continue;
+                        return Ok(());
                     }
                 };
                 println!(
                     "{}",
                     submit_vty_backup_request(
                         api_url,
-                        token.as_deref(),
+                        token,
                         &privilege_context.password,
                         &privilege_context.salt_hex,
                         request,
@@ -798,18 +793,18 @@ pub(crate) fn run_vty(api_url: &str) -> Result<()> {
                 let parts = command.split_whitespace().collect::<Vec<_>>();
                 if !privilege_context.enabled {
                     println!("{PRIVILEGE_UNLOCK_REQUIRED}");
-                    continue;
+                    return Ok(());
                 }
                 let request = match parse_vty_backup_run(&parts[1..]) {
                     Ok(request) => request,
                     Err(error) => {
                         println!("usage error: {error}");
-                        continue;
+                        return Ok(());
                     }
                 };
                 println!(
                     "{}",
-                    submit_vty_backup_run(api_url, token.as_deref(), &privilege_context, request,)?
+                    submit_vty_backup_run(api_url, token, privilege_context, request,)?
                 );
             }
             command if command.starts_with("backup-artifact-record ") => {
@@ -818,12 +813,12 @@ pub(crate) fn run_vty(api_url: &str) -> Result<()> {
                     Ok(request) => request,
                     Err(error) => {
                         println!("usage error: {error}");
-                        continue;
+                        return Ok(());
                     }
                 };
                 println!(
                     "{}",
-                    submit_vty_backup_artifact_record(api_url, token.as_deref(), request)?
+                    submit_vty_backup_artifact_record(api_url, token, request)?
                 );
             }
             command if command.starts_with("backup-artifact-upload-chunked ") => {
@@ -832,12 +827,12 @@ pub(crate) fn run_vty(api_url: &str) -> Result<()> {
                     Ok(request) => request,
                     Err(error) => {
                         println!("usage error: {error}");
-                        continue;
+                        return Ok(());
                     }
                 };
                 println!(
                     "{}",
-                    submit_vty_backup_artifact_upload_chunked(api_url, token.as_deref(), request)?
+                    submit_vty_backup_artifact_upload_chunked(api_url, token, request)?
                 );
             }
             command if command.starts_with("backup-artifact-upload ") => {
@@ -846,12 +841,12 @@ pub(crate) fn run_vty(api_url: &str) -> Result<()> {
                     Ok(request) => request,
                     Err(error) => {
                         println!("usage error: {error}");
-                        continue;
+                        return Ok(());
                     }
                 };
                 println!(
                     "{}",
-                    submit_vty_backup_artifact_upload(api_url, token.as_deref(), request)?
+                    submit_vty_backup_artifact_upload(api_url, token, request)?
                 );
             }
             command if command.starts_with("backup-artifact-handoff ") => {
@@ -860,32 +855,32 @@ pub(crate) fn run_vty(api_url: &str) -> Result<()> {
                     Ok(request) => request,
                     Err(error) => {
                         println!("usage error: {error}");
-                        continue;
+                        return Ok(());
                     }
                 };
                 println!(
                     "{}",
-                    submit_vty_backup_artifact_handoff(api_url, token.as_deref(), request)?
+                    submit_vty_backup_artifact_handoff(api_url, token, request)?
                 );
             }
             command if command.starts_with("restore-plan ") => {
                 let parts = command.split_whitespace().collect::<Vec<_>>();
                 if !privilege_context.enabled {
                     println!("{PRIVILEGE_UNLOCK_REQUIRED}");
-                    continue;
+                    return Ok(());
                 }
                 let request = match parse_vty_restore_plan(&parts[1..]) {
                     Ok(request) => request,
                     Err(error) => {
                         println!("usage error: {error}");
-                        continue;
+                        return Ok(());
                     }
                 };
                 println!(
                     "{}",
                     submit_vty_restore_plan(
                         api_url,
-                        token.as_deref(),
+                        token,
                         &privilege_context.password,
                         &privilege_context.salt_hex,
                         request,
@@ -896,49 +891,44 @@ pub(crate) fn run_vty(api_url: &str) -> Result<()> {
                 let parts = command.split_whitespace().collect::<Vec<_>>();
                 if !privilege_context.enabled {
                     println!("{PRIVILEGE_UNLOCK_REQUIRED}");
-                    continue;
+                    return Ok(());
                 }
                 let request = match parse_vty_restore_run(&parts[1..]) {
                     Ok(request) => request,
                     Err(error) => {
                         println!("usage error: {error}");
                         println!("{RESTORE_RUN_USAGE}");
-                        continue;
+                        return Ok(());
                     }
                 };
                 println!(
                     "{}",
-                    submit_vty_restore_run(api_url, token.as_deref(), &privilege_context, request)?
+                    submit_vty_restore_run(api_url, token, privilege_context, request)?
                 );
             }
             command if command.starts_with("restore-rollback ") => {
                 let parts = command.split_whitespace().collect::<Vec<_>>();
                 if !privilege_context.enabled {
                     println!("{PRIVILEGE_UNLOCK_REQUIRED}");
-                    continue;
+                    return Ok(());
                 }
                 let request = match parse_vty_restore_rollback(&parts[1..]) {
                     Ok(request) => request,
                     Err(error) => {
                         println!("usage error: {error}");
                         println!("{RESTORE_ROLLBACK_USAGE}");
-                        continue;
+                        return Ok(());
                     }
                 };
                 println!(
                     "{}",
-                    submit_vty_restore_rollback(
-                        api_url,
-                        token.as_deref(),
-                        &privilege_context,
-                        request,
-                    )?
+                    submit_vty_restore_rollback(api_url, token, privilege_context, request,)?
                 );
             }
             command if command.starts_with("migration-link ") => {
                 if !privilege_context.enabled {
                     println!("enter privileged mode first with: enable");
-                    continue;
+                    return Ok(());
                 }
                 let parts = command.split_whitespace().collect::<Vec<_>>();
                 let request = match parse_vty_migration_link(&parts[1..]) {
@@ -948,23 +938,18 @@ pub(crate) fn run_vty(api_url: &str) -> Result<()> {
                         println!(
                             "usage: migration-link <restore_plan_uuid> [--note <text>] --confirmed"
                         );
-                        continue;
+                        return Ok(());
                     }
                 };
                 println!(
                     "{}",
-                    submit_vty_migration_link(
-                        api_url,
-                        token.as_deref(),
-                        &privilege_context,
-                        request,
-                    )?
+                    submit_vty_migration_link(api_url, token, privilege_context, request,)?
                 );
             }
             command if command.starts_with("migration-run ") => {
                 if !privilege_context.enabled {
                     println!("enter privileged mode first with: enable");
-                    continue;
+                    return Ok(());
                 }
                 let parts = command.split_whitespace().collect::<Vec<_>>();
                 let request = match parse_vty_migration_run(&parts[1..]) {
@@ -972,68 +957,54 @@ pub(crate) fn run_vty(api_url: &str) -> Result<()> {
                     Err(error) => {
                         println!("usage error: {error}");
                         println!("{MIGRATION_RUN_USAGE}");
-                        continue;
+                        return Ok(());
                     }
                 };
                 println!(
                     "{}",
-                    submit_vty_migration_run(
-                        api_url,
-                        token.as_deref(),
-                        &privilege_context,
-                        request,
-                    )?
+                    submit_vty_migration_run(api_url, token, privilege_context, request,)?
                 );
             }
             command if is_vty_port_forward_command(command) => {
-                if let Err(error) =
-                    submit_vty_port_forward_command(api_url, token.as_deref(), command)
-                {
+                if let Err(error) = submit_vty_port_forward_command(api_url, token, command) {
                     println!("usage error: {error}");
                 }
             }
             command if is_vty_network_dispatch_command(command) => {
-                submit_vty_network_dispatch_command(
-                    api_url,
-                    token.as_deref(),
-                    &privilege_context,
-                    command,
-                )?;
+                submit_vty_network_dispatch_command(api_url, token, privilege_context, command)?;
             }
             command if is_vty_inventory_command(command) => {
-                match submit_vty_inventory_command(api_url, token.as_deref(), command) {
+                match submit_vty_inventory_command(api_url, token, command) {
                     Ok(output) => println!("{output}"),
                     Err(error) => println!("usage error: {error}"),
                 }
             }
             "enable" => match VtyPrivilegeContext::from_env() {
                 Ok(context) => {
-                    privilege_context = context;
+                    self.privilege_context = context;
                     println!(
                         "privileged mode enabled locally; privilege assertions will be \
                          generated without sending the super password"
                     );
                 }
                 Err(error) => {
-                    privilege_context = VtyPrivilegeContext::default();
+                    self.privilege_context = VtyPrivilegeContext::default();
                     println!("enable failed: {error}");
                 }
             },
             "disable" => {
-                privilege_context = VtyPrivilegeContext::default();
+                self.privilege_context = VtyPrivilegeContext::default();
                 println!(
                     "privileged mode disabled; local privilege unlock material cleared for this \
                      VTY session"
                 );
             }
-            "show privilege" => println!("{}", render_vty_privilege_status(&privilege_context)),
+            "show privilege" => println!("{}", render_vty_privilege_status(privilege_context)),
             "show capabilities" => println!("{}", render_vty_capabilities()),
             "show degraded-policy" => println!("{}", render_vty_degraded_policy()),
-            "exit" | "quit" => break,
             "help" | "?" => println!("{}", render_vty_help()),
             other => println!("unknown command: {other}"),
         }
+        Ok(())
     }
-
-    Ok(())
 }

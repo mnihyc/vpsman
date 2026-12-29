@@ -17,7 +17,7 @@ if [[ ! -x "$bin" ]]; then
 fi
 
 commands=(
-  health bootstrap login refresh me operators operator-create operator-update operator-disable operator-enable operator-delete operator-password-reset operator-totp-clear operator-sessions operator-session-revoke operator-auth-events totp-setup totp-confirm totp-disable
+  health run update-agents install-updates bootstrap login refresh me operators operator-create operator-update operator-disable operator-enable operator-delete operator-password-reset operator-totp-clear operator-sessions operator-session-revoke operator-auth-events totp-setup totp-confirm totp-disable
   agent-identity-upsert client-key-revocations client-key-revoke key-lifecycle-report compose-secrets
   summary agents fleet-alerts fleet-alert-export fleet-alert-states fleet-alert-state-update vps-rules alert-policies alert-policy fleet-alert-notification-channels fleet-alert-notification-channel-upsert fleet-alert-notifications fleet-alert-notification-dispatch fleet-alert-notification-process gateway-sessions telemetry-rollups telemetry-network-rates telemetry-tunnels tags tag-create agent-tag
   config-presets config-preset-create config-preset-clone config-preset-preview config-preset-update config-preset-delete config-sources config-source-set config-source-reset config-render
@@ -73,7 +73,7 @@ workflow_for_command() {
     config-presets|config-preset-create|config-preset-clone|config-preset-preview|config-preset-update|config-preset-delete|config-sources|config-source-set|config-source-reset|config-render)
       printf 'configuration_sources\n'
       ;;
-    jobs|job-rollouts|job-rollout|job-rollout-pause|job-rollout-resume|job-cancel|job-create|job-shell|job-targets|job-target-status-download|job-outputs|job-follow|job-output-download|server-jobs|server-job-cancel|artifact-cleanup-preview|artifact-cleanup-create)
+    run|jobs|job-rollouts|job-rollout|job-rollout-pause|job-rollout-resume|job-cancel|job-create|job-shell|job-targets|job-target-status-download|job-outputs|job-follow|job-output-download|server-jobs|server-job-cancel|artifact-cleanup-preview|artifact-cleanup-create)
       printf 'job_dispatch_and_history\n'
       ;;
     schedules|schedule-create|schedule-update|schedule-refresh-targets|schedule-enable|schedule-disable|schedule-defer|schedule-apply-now|schedule-delete)
@@ -88,10 +88,10 @@ workflow_for_command() {
     user-sessions|process-start|process-stop|process-restart|process-status|process-logs|process-supervisor-inventory)
       printf 'process_and_session_inventory\n'
       ;;
-    host-process-refresh|host-processes|host-service-refresh|host-services|host-service-logs|host-service-action|host-storage-refresh|host-storage|os-update-check|os-update-refresh|os-update-plans|os-update-plan|os-update-apply)
+    install-updates|host-process-refresh|host-processes|host-service-refresh|host-services|host-service-logs|host-service-action|host-storage-refresh|host-storage|os-update-check|os-update-refresh|os-update-plans|os-update-plan|os-update-apply)
       printf 'host_management\n'
       ;;
-    config-patch|agent-update|agent-update-check|agent-update-activate|agent-update-rollback|agent-update-release-record|agent-update-release-latest|agent-update-releases)
+    update-agents|config-patch|agent-update|agent-update-check|agent-update-activate|agent-update-rollback|agent-update-release-record|agent-update-release-latest|agent-update-releases)
       printf 'runtime_config_and_agent_updates\n'
       ;;
     audit|history-retention|history-retention-upsert|history-retention-prune|history-export)

@@ -387,6 +387,26 @@ test("multipart uploads commit the reviewed owner and respect missing accounts",
   });
 });
 
+test("a download waits for the selected server even when another server answers", async () => {
+  const { manager, server, until } = setup();
+  const bytes = content(PART + 1);
+  server.files.set("/srv/dump.sql", bytes);
+  const load = server.api.loadOutputs;
+  server.api.loadOutputs = async (id) =>
+    (await load(id)).map((row) => ({ ...row, client_id: "Edge-1" }));
+  const id = await manager.download({
+    clientId: "edge-1",
+    item: { is_dir: false, is_symlink: false, path: "/srv/dump.sql", size_bytes: bytes.length },
+    material,
+    plan: { kind: "parts", save: "browser" },
+    rateLimitKbps: 0,
+  });
+  const result = await until(id!, "failed");
+  expect(result.error?.text).toContain("edge-1 did not confirm");
+  expect(result.error?.detail).toContain("missing edge-1");
+  expect(server.types()).toEqual(["file_transfer_download_start"]);
+});
+
 test("a large download keeps what has arrived across a stop", async () => {
   const saved: Array<{ name: string; bytes: number }> = [];
   const page = globalThis as Record<string, unknown>;

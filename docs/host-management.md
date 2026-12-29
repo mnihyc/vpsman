@@ -162,8 +162,12 @@ vpsctl os-update-apply \
 ```
 
 `os-update-apply` accepts one explicit VPS because its hash belongs to that
-VPS's package state. Refresh each target, review each plan, and submit matching
-per-VPS applies. Standard job target evidence reports queued, running,
+VPS's package state. For a selection, `vpsctl install-updates edge-01 edge-02`
+previews the package lists for each server and names exclusions. Repeat it
+with `-y` to submit the current eligible plans together. Supply the optional
+`--review-hash` from the preview to require an exact match. A previous
+installation consumes that server's check. Refresh it before trying again.
+Standard job target evidence reports queued, running,
 completed, failed, skipped, or timed-out outcomes without collapsing mixed
 fleet results.
 

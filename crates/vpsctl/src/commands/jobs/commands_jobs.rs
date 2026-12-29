@@ -213,7 +213,7 @@ pub(crate) fn job_create(
     Ok(())
 }
 
-fn build_job_rollout_policy(
+pub(crate) fn build_job_rollout_policy(
     canary_clients: &[String],
     batch_size: Option<u16>,
     max_failures: Option<u16>,
@@ -325,7 +325,10 @@ pub(crate) fn job_shell(
     Ok(())
 }
 
-fn load_shell_script(script: Option<String>, script_file: Option<PathBuf>) -> Result<String> {
+pub(crate) fn load_shell_script(
+    script: Option<String>,
+    script_file: Option<PathBuf>,
+) -> Result<String> {
     match (script, script_file) {
         (Some(_), Some(_)) => anyhow::bail!("use either --script or --script-file, not both"),
         (Some(script), None) => {
@@ -406,6 +409,62 @@ pub(crate) fn job_follow_output(
     json: bool,
 ) -> Result<String> {
     let job_id = Uuid::parse_str(&job_id).context("invalid --job-id UUID")?;
+    let mut rendered = String::new();
+    follow(
+        api_url,
+        token,
+        job_id,
+        Follow {
+            interval_ms,
+            max_polls,
+            json,
+            staged: false,
+        },
+        |line| rendered.push_str(line),
+    )?;
+    Ok(rendered)
+}
+
+pub(crate) fn follow_submitted_job(
+    ctx: &crate::commands::CommandContext,
+    job_id: Uuid,
+    staged: bool,
+) -> Result<JobStatus> {
+    // Match job-follow defaults. A deliberate pause hands control back to
+    // the operator, with the current review hash for a subsequent resume.
+    follow(
+        &ctx.api_url,
+        ctx.token(),
+        job_id,
+        Follow {
+            interval_ms: 1_000,
+            max_polls: 0,
+            json: ctx.structured,
+            staged,
+        },
+        |line| print!("{line}"),
+    )
+}
+
+struct Follow {
+    interval_ms: u64,
+    max_polls: u32,
+    json: bool,
+    staged: bool,
+}
+
+fn follow(
+    api_url: &str,
+    token: Option<&str>,
+    job_id: Uuid,
+    Follow {
+        interval_ms,
+        max_polls,
+        json,
+        staged,
+    }: Follow,
+    mut emit: impl FnMut(&str),
+) -> Result<JobStatus> {
     let interval = Duration::from_millis(interval_ms.clamp(100, 10_000));
     let max_polls = if max_polls == 0 {
         None
@@ -413,7 +472,6 @@ pub(crate) fn job_follow_output(
         Some(max_polls.clamp(1, 100_000))
     };
     let mut seen = BTreeSet::new();
-    let mut rendered = String::new();
     let mut cursor = None;
 
     let mut poll = 0_u32;
@@ -423,12 +481,27 @@ pub(crate) fn job_follow_output(
         let job_json = http_get(api_url, &format!("/api/v1/jobs/{job_id}"), token)?;
         let job =
             serde_json::from_str::<JobHistoryRecord>(&job_json).context("failed to parse job")?;
+        anyhow::ensure!(job_id == job.id, "job follow received a different job ID");
+        let status = JobStatus::parse(&job.status).context("unknown job status")?;
+        let done = status.is_terminal();
+        let pause = if staged && !done {
+            let raw = http_get(api_url, &format!("/api/v1/job-rollouts/{job_id}"), token)?;
+            let info: serde_json::Value =
+                serde_json::from_str(&raw).context("invalid rollout response")?;
+            anyhow::ensure!(
+                info["job_id"] == job_id.to_string(),
+                "rollout belongs to a different job"
+            );
+            (info["status"] == "paused").then_some(info)
+        } else {
+            None
+        };
         loop {
             let page =
                 fetch_job_output_page(api_url, token, job_id, cursor.as_deref(), None, None)?;
             for output in &page.items {
                 if seen.insert((output.client_id.clone(), output.seq)) {
-                    rendered.push_str(&render_job_output(output, json)?);
+                    emit(&render_job_output(output, json)?);
                 }
             }
             if page.has_more {
@@ -445,27 +518,30 @@ pub(crate) fn job_follow_output(
             }
         }
 
-        if JobStatus::parse(&job.status).is_some_and(JobStatus::is_terminal) {
+        if done || pause.is_some() {
             if json {
-                rendered.push_str(
-                    &serde_json::json!({
-                        "event": "job_follow_complete",
-                        "job_id": job.id,
-                        "status": job.status,
-                        "outputs": seen.len(),
-                    })
-                    .to_string(),
-                );
-                rendered.push('\n');
+                let mut result = serde_json::json!({
+                  "event":if done{"job_follow_complete"}else{"job_rollout_paused"},
+                  "job_id":job.id,
+                  "status":job.status,
+                  "outputs":seen.len(),
+                });
+                if let Some(info) = pause {
+                    result["rollout"] = info;
+                }
+                emit(&format!("{result}\n"));
+            } else if let Some(info) = pause {
+                emit(&format!("[job {job_id}] rollout paused. {}\nInspect with vpsctl job-rollout --job-id {job_id}\n",
+                    info["pause_reason"].as_str().unwrap_or("Review the current stage.")));
             } else {
-                rendered.push_str(&format!(
+                emit(&format!(
                     "[job {}] status={} outputs={}\n",
                     job.id,
                     job.status,
                     seen.len()
                 ));
             }
-            return Ok(rendered);
+            return Ok(status);
         }
         poll = poll.saturating_add(1);
         if max_polls.is_some_and(|max_polls| poll >= max_polls) {

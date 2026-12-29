@@ -1,5 +1,6 @@
 import { ApiResponseError, ApiTransportError } from "../../../api";
 import { errorText } from "../../../errorText";
+import { TransferStepIncomplete } from "../../../resumableFileTransfer";
 import { fileErrorText, knownFileError } from "../files/fileErrors";
 import { ServerJobError } from "../serverJob";
 import { PlainError } from "../text";
@@ -51,6 +52,14 @@ export function describeTransferError(error: unknown): {
   }
   const known = knownFileError(message);
   if (known) return { detail: message, text: known };
+  if (error instanceof TransferStepIncomplete && error.reasons.size > 0) {
+    const missing = [...error.reasons.keys()];
+    const subject = missing.length === 1 ? missing[0] : `${missing.length} servers`;
+    return {
+      detail: message,
+      text: `${subject} did not confirm the transfer step. Check the job before resuming.`,
+    };
+  }
   // Messages of the transfer itself name jobs and offsets; only the plain
   // ones are meant for people.
   return /\bjob\b|offset|hash|ACK|bytes;/.test(message)

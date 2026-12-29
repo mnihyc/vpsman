@@ -446,7 +446,7 @@ pub(crate) fn dispatch(ctx: &CommandContext, command: Command) -> Result<Option<
             Ok(None)
         }
         Command::Vty => {
-            run_vty(api_url)?;
+            run_vty(api_url, token)?;
             Ok(None)
         }
         other => Ok(Some(other)),

@@ -16,6 +16,8 @@ mod commands_auth;
 mod commands_backups;
 #[path = "commands/core/commands_config.rs"]
 mod commands_config;
+#[path = "commands/jobs/commands_direct.rs"]
+mod commands_direct;
 #[path = "commands/access/commands_dispatch_access.rs"]
 mod commands_dispatch_access;
 #[path = "commands/backup/commands_dispatch_backups.rs"]

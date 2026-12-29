@@ -208,13 +208,7 @@ pub(crate) fn agent_update_check(
         "--restart-agent requires --activate"
     );
     if let Some(version_url) = options.version_url.as_deref() {
-        anyhow::ensure!(
-            version_url.starts_with("https://")
-                || version_url.starts_with("http://localhost")
-                || version_url.starts_with("http://127.0.0.1")
-                || version_url.starts_with("file://"),
-            "version URL must use https://, localhost http://, or file://"
-        );
+        vpsman_common::validate_update_version_url(version_url).map_err(anyhow::Error::msg)?;
     }
     let operation = JobCommand::AgentUpdateCheck {
         version_url: options.version_url,

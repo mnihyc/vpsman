@@ -121,7 +121,7 @@ fn validate_update_config(config: &AgentUpdateConfig) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_update_version_url(value: &str) -> Result<(), String> {
+pub fn validate_update_version_url(value: &str) -> Result<(), String> {
     let value = value.trim();
     if value.len() > 2048 || value.as_bytes().contains(&0) {
         return Err("update_unmanaged_version_url_invalid".to_string());

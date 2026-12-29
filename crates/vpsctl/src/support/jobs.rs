@@ -10,13 +10,17 @@ use crate::{
 };
 
 #[derive(Debug, Deserialize)]
-struct BulkResolveResponse {
-    targets: Vec<BulkTarget>,
+pub(crate) struct BulkResolveResponse {
+    pub(crate) targets: Vec<BulkTarget>,
+    pub(crate) max_job_timeout_secs: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
-struct BulkTarget {
-    id: String,
+pub(crate) struct BulkTarget {
+    pub(crate) id: String,
+    #[serde(default)]
+    pub(crate) status: String,
+    pub(crate) capabilities: Option<vpsman_common::AgentCapabilitySnapshot>,
 }
 
 pub(crate) fn resolve_target_ids(
@@ -26,21 +30,19 @@ pub(crate) fn resolve_target_ids(
     tags: &[String],
 ) -> Result<Vec<String>> {
     let expression = selector_expression_from_targets(clients, tags);
-    let targets = resolve_expression(api_url, token, &expression)?;
-    for id in clients {
-        anyhow::ensure!(
-            targets.iter().any(|target| target == id.trim()),
-            "server ID {id:?} was not found in the selected inventory"
-        );
-    }
-    Ok(targets)
+    Ok(resolve_expression(api_url, token, &expression, clients)?
+        .targets
+        .into_iter()
+        .map(|target| target.id)
+        .collect())
 }
 
 pub(crate) fn resolve_expression(
     api_url: &str,
     token: Option<&str>,
     expression: &str,
-) -> Result<Vec<String>> {
+    required: &[String],
+) -> Result<BulkResolveResponse> {
     anyhow::ensure!(
         !expression.trim().is_empty(),
         "choose at least one client or tag"
@@ -49,22 +51,21 @@ pub(crate) fn resolve_expression(
         api_url,
         "/api/v1/bulk/resolve",
         token,
-        &serde_json::json!({
-            "selector_expression": expression,
-        }),
+        &serde_json::json!({"selector_expression":expression}),
     )?;
     let response: BulkResolveResponse =
         serde_json::from_str(&body).context("failed to parse bulk target response")?;
-    let target_ids = response
-        .targets
-        .into_iter()
-        .map(|target| target.id)
-        .collect::<Vec<_>>();
+    for id in required {
+        anyhow::ensure!(
+            response.targets.iter().any(|target| target.id == id.trim()),
+            "server ID {id:?} was not found in the selected inventory"
+        );
+    }
     anyhow::ensure!(
-        !target_ids.is_empty(),
+        !response.targets.is_empty(),
         "no server matches the requested client IDs or selector"
     );
-    Ok(target_ids)
+    Ok(response)
 }
 
 /// Job audit text is a single line of at most 2,048 bytes. Resolve the

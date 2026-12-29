@@ -105,11 +105,7 @@ pub(crate) fn file_transfer_download(
 ) -> Result<()> {
     let password = load_super_password(&options.password_env)?;
     let salt_hex = load_super_salt_hex(options.super_salt_hex.as_deref())?;
-    print!(
-        "{}",
-        execute_file_transfer_download(api_url, token, options.plan, &password, &salt_hex)?
-    );
-    Ok(())
+    execute_file_transfer_download(api_url, token, options.plan, &password, &salt_hex)
 }
 
 pub(crate) fn execute_file_transfer_download(
@@ -118,7 +114,7 @@ pub(crate) fn execute_file_transfer_download(
     plan: FileTransferDownloadPlan,
     password: &str,
     salt_hex: &str,
-) -> Result<String> {
+) -> Result<()> {
     anyhow::ensure!(
         plan.confirmed,
         "file-transfer-download requires --confirmed because it writes a local file"
@@ -143,7 +139,6 @@ pub(crate) fn execute_file_transfer_download(
     )
     .map_err(|error| anyhow::anyhow!(error.to_string()))?;
     let target_ids = resolve_target_ids(api_url, token, &plan.clients, &plan.tags)?;
-    let mut events = String::new();
     let destinations = download_destination_specs(
         &plan.destination,
         &plan.path,
@@ -173,10 +168,9 @@ pub(crate) fn execute_file_transfer_download(
             resume_token_hash: &resume_token_hash,
             target_id: &target_id,
             destination: &destination,
-            events: &mut events,
         })?;
     }
-    Ok(events)
+    Ok(())
 }
 
 struct DownloadTargetInput<'a> {
@@ -190,26 +184,22 @@ struct DownloadTargetInput<'a> {
     resume_token_hash: &'a str,
     target_id: &'a str,
     destination: &'a Path,
-    events: &'a mut String,
 }
 
 fn execute_file_transfer_download_for_target(input: DownloadTargetInput<'_>) -> Result<()> {
-    push_event(
-        input.events,
-        serde_json::json!({
-            "event": "file_transfer_download_ready",
-            "session_id": input.session_id,
-        "path": &input.plan.path,
-        "follow_symlinks": input.plan.follow_symlinks,
-            "destination": input.destination.display().to_string(),
-            "chunk_size_bytes": input.plan.chunk_size_bytes,
-            "rate_limit_kbps": input.plan.rate_limit_kbps,
-            "target": input.target_id,
-            "multi_target_policy": input.plan.multi_target_policy.as_str(),
-            "resume_token_generated": input.generated_resume_token,
-            "resume_token": input.generated_resume_token.then_some(input.resume_token),
-        }),
-    )?;
+    push_event(serde_json::json!({
+        "event": "file_transfer_download_ready",
+        "session_id": input.session_id,
+    "path": &input.plan.path,
+    "follow_symlinks": input.plan.follow_symlinks,
+        "destination": input.destination.display().to_string(),
+        "chunk_size_bytes": input.plan.chunk_size_bytes,
+        "rate_limit_kbps": input.plan.rate_limit_kbps,
+        "target": input.target_id,
+        "multi_target_policy": input.plan.multi_target_policy.as_str(),
+        "resume_token_generated": input.generated_resume_token,
+        "resume_token": input.generated_resume_token.then_some(input.resume_token),
+    }))?;
     let start = submit_transfer_step(
         input.submit,
         "file_transfer_download_start",
@@ -228,7 +218,7 @@ fn execute_file_transfer_download_for_target(input: DownloadTargetInput<'_>) -> 
         start.job_id,
         input.session_id,
         "file_transfer_download_start",
-        start.target_count,
+        input.submit.target_ids,
         input.plan.poll_interval_ms,
         input.plan.max_polls,
     )?;
@@ -250,19 +240,16 @@ fn execute_file_transfer_download_for_target(input: DownloadTargetInput<'_>) -> 
         .context("download start did not report sha256_hex")?
         .to_string();
     let mut next_offset = uniform_next_offset(&start_statuses, size_bytes)?;
-    push_event(
-        input.events,
-        serde_json::json!({
-            "event": "file_transfer_download_started",
-            "job_id": start.job_id,
-            "session_id": input.session_id,
-            "size_bytes": size_bytes,
-            "sha256_hex": &file_sha256_hex,
-            "next_offset": next_offset,
-            "target": input.target_id,
-            "multi_target_policy": input.plan.multi_target_policy.as_str(),
-        }),
-    )?;
+    push_event(serde_json::json!({
+        "event": "file_transfer_download_started",
+        "job_id": start.job_id,
+        "session_id": input.session_id,
+        "size_bytes": size_bytes,
+        "sha256_hex": &file_sha256_hex,
+        "next_offset": next_offset,
+        "target": input.target_id,
+        "multi_target_policy": input.plan.multi_target_policy.as_str(),
+    }))?;
 
     anyhow::ensure!(
         !input.destination.exists(),
@@ -294,7 +281,7 @@ fn execute_file_transfer_download_for_target(input: DownloadTargetInput<'_>) -> 
             input.api_url,
             input.token,
             chunk_job.job_id,
-            input.target_id,
+            input.submit.target_ids,
             input.session_id,
             next_offset,
             input.plan.poll_interval_ms,
@@ -313,20 +300,17 @@ fn execute_file_transfer_download_for_target(input: DownloadTargetInput<'_>) -> 
         );
         destination.write_all(&step.chunk)?;
         next_offset = step.status.payload.next_offset;
-        push_event(
-            input.events,
-            serde_json::json!({
-                "event": "file_transfer_download_chunk",
-                "job_id": chunk_job.job_id,
-                "session_id": input.session_id,
-                "offset": step.offset,
-                "chunk_size_bytes": step.chunk.len(),
-                "next_offset": next_offset,
-                "size_bytes": size_bytes,
-                "target": input.target_id,
-                "multi_target_policy": input.plan.multi_target_policy.as_str(),
-            }),
-        )?;
+        push_event(serde_json::json!({
+            "event": "file_transfer_download_chunk",
+            "job_id": chunk_job.job_id,
+            "session_id": input.session_id,
+            "offset": step.offset,
+            "chunk_size_bytes": step.chunk.len(),
+            "next_offset": next_offset,
+            "size_bytes": size_bytes,
+            "target": input.target_id,
+            "multi_target_policy": input.plan.multi_target_policy.as_str(),
+        }))?;
     }
     destination.flush()?;
     drop(destination);
@@ -342,19 +326,16 @@ fn execute_file_transfer_download_for_target(input: DownloadTargetInput<'_>) -> 
             input.destination.display()
         )
     })?;
-    push_event(
-        input.events,
-        serde_json::json!({
-            "event": "file_transfer_download_complete",
-            "session_id": input.session_id,
-            "path": &input.plan.path,
-            "destination": input.destination.display().to_string(),
-            "size_bytes": size_bytes,
-            "sha256_hex": file_sha256_hex,
-            "target": input.target_id,
-            "multi_target_policy": input.plan.multi_target_policy.as_str(),
-        }),
-    )?;
+    push_event(serde_json::json!({
+        "event": "file_transfer_download_complete",
+        "session_id": input.session_id,
+        "path": &input.plan.path,
+        "destination": input.destination.display().to_string(),
+        "size_bytes": size_bytes,
+        "sha256_hex": file_sha256_hex,
+        "target": input.target_id,
+        "multi_target_policy": input.plan.multi_target_policy.as_str(),
+    }))?;
     Ok(())
 }
 
@@ -362,19 +343,22 @@ fn wait_for_download_chunk(
     api_url: &str,
     token: Option<&str>,
     job_id: Uuid,
-    client_id: &str,
+    target_ids: &[String],
     session_id: Uuid,
     offset: u64,
     poll_interval_ms: u64,
     max_polls: u32,
 ) -> Result<DownloadChunkStep> {
+    let [client_id] = target_ids else {
+        anyhow::bail!("a download chunk requires one target");
+    };
     let statuses = wait_for_transfer_status(
         api_url,
         token,
         job_id,
         session_id,
         "file_transfer_download_chunk",
-        1,
+        target_ids,
         poll_interval_ms,
         max_polls,
     )?;
@@ -382,11 +366,6 @@ fn wait_for_download_chunk(
         .into_iter()
         .next()
         .context("download chunk did not return status")?;
-    anyhow::ensure!(
-        status.client_id == client_id,
-        "download chunk returned status for {}, expected {client_id}",
-        status.client_id
-    );
     anyhow::ensure!(
         status.payload.next_offset > offset,
         "download chunk acknowledged no progress at offset {offset}"

@@ -12,6 +12,18 @@ pub(crate) fn dispatch(ctx: &CommandContext, command: Command) -> Result<Option<
     let api_url = &ctx.api_url;
     let token = ctx.token();
     match command {
+        Command::Run(args) => {
+            crate::commands_direct::run(ctx, args)?;
+            Ok(None)
+        }
+        Command::UpdateAgents(args) => {
+            crate::commands_direct::update_agents(ctx, args)?;
+            Ok(None)
+        }
+        Command::InstallUpdates(args) => {
+            crate::commands_direct::install_updates(ctx, args)?;
+            Ok(None)
+        }
         Command::Jobs { limit } => {
             commands_jobs::jobs(api_url, token, limit)?;
             Ok(None)

@@ -23,6 +23,21 @@ The release tag owns the shipped version. Release binaries embed the same
 tag-derived version that appears in `version.json`, so an agent reports
 `current` only when its embedded release version matches the manifest.
 
+## Update a selection now
+
+Select servers in **All servers** or **Automation > Agent updates** and use
+**Update agents**. The final review defaults to installing a newer build and
+restarting the agent, with all selected targets together. Use **Update options**
+for another manifest or **Set up stages** for an optional rollout. Automatic
+checks remain an independent setting.
+
+The one-shot equivalent is `vpsctl update-agents -y edge-01 edge-02`. Omit
+`-y` to preview. Use `--tag edge`, `--selector` or exact IDs to select the
+servers. Choose `--version-url` for another manifest or `--configured-source`
+to let each agent use its own configured source. `--stage-only` skips
+activation. `--no-restart` activates and leaves the restart to you.
+The existing `agent-update-check` keeps its download-only default.
+
 ## Rolling Update Contract
 
 The control plane, gateways, and agents use explicit required protocol versions.

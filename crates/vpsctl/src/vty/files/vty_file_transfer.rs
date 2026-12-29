@@ -547,7 +547,7 @@ pub(crate) fn submit_vty_file_transfer_upload(
     token: Option<&str>,
     privilege_context: &VtyPrivilegeContext,
     request: FileTransferUploadPlan,
-) -> Result<String> {
+) -> Result<()> {
     execute_file_transfer_upload(
         api_url,
         token,
@@ -562,7 +562,7 @@ pub(crate) fn submit_vty_file_transfer_download(
     token: Option<&str>,
     privilege_context: &VtyPrivilegeContext,
     request: FileTransferDownloadPlan,
-) -> Result<String> {
+) -> Result<()> {
     execute_file_transfer_download(
         api_url,
         token,

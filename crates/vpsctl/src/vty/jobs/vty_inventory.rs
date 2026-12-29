@@ -193,6 +193,7 @@ enum VtyInventoryCommand {
         confirmed: bool,
     },
     BulkResolve {
+        clients: Vec<String>,
         tags: Vec<String>,
     },
     TelemetryRollups {
@@ -1011,12 +1012,12 @@ pub(crate) fn submit_vty_inventory_command(
                 &body,
             )
         }
-        VtyInventoryCommand::BulkResolve { tags } => http_post_json(
+        VtyInventoryCommand::BulkResolve { clients, tags } => http_post_json(
             api_url,
             "/api/v1/bulk/resolve",
             token,
             &serde_json::json!({
-                "selector_expression": selector_expression_from_targets(&[], &tags),
+                "selector_expression": selector_expression_from_targets(&clients,&tags),
             }),
         ),
         VtyInventoryCommand::TelemetryRollups {
@@ -1193,13 +1194,13 @@ fn parse_vty_inventory_command(command: &str) -> Result<VtyInventoryCommand> {
         }
         "fleet-alert-notification-dispatch" => parse_fleet_alert_notification_dispatch(&parts),
         "fleet-alert-notification-process" => parse_fleet_alert_notification_process(&parts),
-        "bulk-resolve" => Ok(VtyInventoryCommand::BulkResolve {
-            tags: parts
-                .iter()
-                .skip(1)
-                .map(|value| (*value).to_string())
-                .collect(),
-        }),
+        "bulk-resolve" => {
+            let selection = crate::vty_jobs::VtyJobSelection::parse(&parts[1..])?;
+            Ok(VtyInventoryCommand::BulkResolve {
+                clients: selection.clients,
+                tags: selection.tags,
+            })
+        }
         "telemetry-rollups" => {
             let (limit, client_id, bucket_secs, latest) = parse_telemetry_rollups_args(&parts)?;
             Ok(VtyInventoryCommand::TelemetryRollups {

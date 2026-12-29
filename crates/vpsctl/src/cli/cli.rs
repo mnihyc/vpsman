@@ -74,6 +74,12 @@ pub(crate) struct Args {
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
     Health,
+    /// Run an exact argument list, e.g. run -y -w edge -- uname -a. Omit -y for a preview.
+    Run(crate::commands_direct::RunArgs),
+    /// Update and restart selected agents. Omit -y for a preview.
+    UpdateAgents(crate::commands_direct::AgentUpdateArgs),
+    /// Install the last checked OS updates on eligible servers. No reboot.
+    InstallUpdates(crate::commands_direct::DeliveryArgs),
     Bootstrap(BootstrapCommand),
     Login(LoginCommand),
     Refresh(RefreshCommand),

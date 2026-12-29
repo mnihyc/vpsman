@@ -118,7 +118,8 @@ fn parses_inventory_commands() {
     assert_eq!(
         parse_vty_inventory_command("bulk-resolve edge bgp").unwrap(),
         VtyInventoryCommand::BulkResolve {
-            tags: vec!["edge".to_string(), "bgp".to_string()],
+            clients: Vec::new(),
+            tags: vec!["bgp".to_string(), "edge".to_string()],
         }
     );
     assert_eq!(

@@ -174,3 +174,65 @@ fn parses_transfer_status_from_job_output() {
     assert_eq!(parsed.next_offset, 0);
     assert_eq!(parsed.size_bytes, Some(7));
 }
+
+#[test]
+fn transfer_reads_only_after_commit_and_checks_the_exact_server() {
+    use std::io::{BufRead, BufReader, Write};
+    for client in ["Edge", "edge"] {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let job = Uuid::new_v4();
+        let session = Uuid::new_v4();
+        let api = std::thread::spawn(move || {
+            let mut committed = false;
+            for _ in 0..2 {
+                let (mut socket, _) = listener.accept().unwrap();
+                let mut input = BufReader::new(&socket);
+                let mut line = String::new();
+                input.read_line(&mut line).unwrap();
+                for header in input.lines() {
+                    if header.unwrap().is_empty() {
+                        break;
+                    }
+                }
+                let body=if line.contains("/outputs?"){
+              let mut items=Vec::new();
+              if committed{
+                 let status=serde_json::json!({"type":"file_transfer_download_chunk","session_id":session,"next_offset":16,"size_bytes":128});
+                 items.push(serde_json::json!({"client_id":client,"stream":"status","data_base64":BASE64.encode(status.to_string())}));
+              }
+              serde_json::json!({"items":items,"next_cursor":null,"has_more":false})
+          }else{
+             committed=true;
+             serde_json::json!({"status":"completed"})
+          }.to_string();
+                write!(
+                    socket,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                )
+                .unwrap();
+            }
+        });
+        let reports = wait_for_transfer_status(
+            &url,
+            None,
+            job,
+            session,
+            "file_transfer_download_chunk",
+            &["Edge".to_owned()],
+            100,
+            1,
+        );
+        api.join().unwrap();
+        if client == "Edge" {
+            assert_eq!(reports.unwrap()[0].payload.next_offset, 16);
+        } else {
+            assert!(reports
+                .unwrap_err()
+                .to_string()
+                .contains("acknowledgment from Edge"));
+        }
+    }
+}

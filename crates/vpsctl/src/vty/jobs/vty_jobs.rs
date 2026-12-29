@@ -83,7 +83,7 @@ pub(crate) fn vty_create_job(
         api_url,
         token,
         privilege_context,
-        if pty { "shell_pty" } else { command },
+        vpsman_common::job_command_type_label(&operation),
         &operation,
         selection,
         DEFAULT_MAX_JOB_TIMEOUT_SECS,

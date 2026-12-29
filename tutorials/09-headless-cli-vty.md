@@ -19,6 +19,59 @@ export VPSMAN_SUPER_PASSWORD=<local_super_password>
 source ./path/to/secrets/operator-privilege.env
 ```
 
+## Run, update and follow
+
+Use `-y` to send immediately with the usual operator and privilege checks.
+Omit it for a preview. The server IDs before `--` are exact. The program and
+its arguments after `--` preserve spaces and commas.
+
+```sh
+vpsctl run -yw edge-01 -- uptime
+vpsctl run -y edge-01 edge-02 -- printf '%s\n' 'one argument, with spaces'
+vpsctl run -y --tag edge --script-file ./check.sh
+vpsctl run -y --selector 'tag:edge && status:online' --timeout 120 -- uname -a
+vpsctl update-agents -y edge-01 edge-02
+vpsctl install-updates -y edge-01 edge-02
+```
+
+All three commands send to eligible servers together. Add `--first edge-01`
+to try one first and pause. An optional `--batch-size`, `--max-failures`
+and `--delay` control later groups. `--continue-after-first` allows them to
+continue automatically. `-w` follows a submitted job through completion or
+a pause. The exit code is zero for a completed job or a planned pause.
+A failed, partial, skipped or canceled job exits nonzero and keeps the job
+receipt and observed output. Without `-w`, success only confirms submission.
+Structured output includes the current rollout on a pause.
+Use [the resume commands](../docs/host-management.md) to continue.
+
+An optional `--review-hash` protects a previous preview. The CLI resolves
+the same arguments again before signing. It refuses to dispatch when the
+resolved IDs, operation, limits, delivery options or excluded package targets
+change. The review hash binds the request. The contents of a remote URL can still
+change before an agent downloads it.
+
+```sh
+vpsctl --output pretty-json install-updates --tag edge
+vpsctl install-updates --tag edge -y --review-hash "$review_hash"
+```
+
+Use the `review_hash` value from the first command for `$review_hash`.
+An OS installation uses each eligible host's last checked package list,
+reports exclusions, and leaves reboot to the operator.
+
+### Save the recovery token for a file transfer
+
+Raw CLI and VTY transfers print each event as it arrives. For a new session,
+save the first event privately. It contains the session ID and generated
+resume token. If you supply your own token, keep your original copy.
+Structured CLI output collects the events in `items`. A handled transfer
+failure after the first event returns `status: "interrupted"` and a nonzero
+exit code. For a process that could be killed mid-transfer use raw output
+or supply a token you have already saved. To resume, use the same path,
+file, settings, session ID and token.
+
+### Full command inventory
+
 Check available commands:
 
 ```sh
@@ -136,7 +189,8 @@ alert-policies --selector tag:edge
 fleet-alert-notification-channels --delivery-kind webhook
 fleet-alert-notification-dispatch --dry-run --include-muted
 terminal-sessions --limit 20
-job-create uptime tag:edge
+job-create uptime tag:edge --confirmed
+job-create uptime --client=edge-01 --confirmed
 job-follow <job_uuid> --interval-ms 1000 --max-polls 120
 disable
 quit

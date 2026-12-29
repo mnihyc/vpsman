@@ -1,7 +1,7 @@
 use std::{
     collections::BTreeMap,
     fs::{self, File},
-    io::{Read, Seek, SeekFrom},
+    io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     thread,
     time::Duration,
@@ -205,11 +205,7 @@ pub(crate) fn file_transfer_upload(
 ) -> Result<()> {
     let password = load_super_password(&options.password_env)?;
     let salt_hex = load_super_salt_hex(options.super_salt_hex.as_deref())?;
-    print!(
-        "{}",
-        execute_file_transfer_upload(api_url, token, options.plan, &password, &salt_hex)?
-    );
-    Ok(())
+    execute_file_transfer_upload(api_url, token, options.plan, &password, &salt_hex)
 }
 
 pub(crate) fn execute_file_transfer_upload(
@@ -218,7 +214,7 @@ pub(crate) fn execute_file_transfer_upload(
     plan: FileTransferUploadPlan,
     password: &str,
     salt_hex: &str,
-) -> Result<String> {
+) -> Result<()> {
     anyhow::ensure!(
         plan.confirmed,
         "file-transfer-upload requires --confirmed because it writes a remote file"
@@ -256,27 +252,23 @@ pub(crate) fn execute_file_transfer_upload(
     .map_err(|error| anyhow::anyhow!(error.to_string()))?;
 
     let target_ids = resolve_target_ids(api_url, token, &plan.clients, &plan.tags)?;
-    let mut events = String::new();
-    push_event(
-        &mut events,
-        serde_json::json!({
-            "event": "file_transfer_upload_ready",
-            "session_id": session_id,
-            "source": prepared_source.source.label(),
-            "source_kind": prepared_source.source.kind(),
-            "path": &plan.path,
-            "size_bytes": size_bytes,
-            "sha256_hex": &sha256_hex,
-            "chunk_size_bytes": plan.chunk_size_bytes,
-            "rate_limit_kbps": plan.rate_limit_kbps,
-            "existing_policy": file_existing_policy_label(plan.existing_policy),
-            "ownership": &plan.ownership,
-            "multi_target_policy": plan.multi_target_policy.as_str(),
-            "targets": &target_ids,
-            "resume_token_generated": generated_resume_token,
-            "resume_token": generated_resume_token.then_some(resume_token.as_str()),
-        }),
-    )?;
+    push_event(serde_json::json!({
+        "event": "file_transfer_upload_ready",
+        "session_id": session_id,
+        "source": prepared_source.source.label(),
+        "source_kind": prepared_source.source.kind(),
+        "path": &plan.path,
+        "size_bytes": size_bytes,
+        "sha256_hex": &sha256_hex,
+        "chunk_size_bytes": plan.chunk_size_bytes,
+        "rate_limit_kbps": plan.rate_limit_kbps,
+        "existing_policy": file_existing_policy_label(plan.existing_policy),
+        "ownership": &plan.ownership,
+        "multi_target_policy": plan.multi_target_policy.as_str(),
+        "targets": &target_ids,
+        "resume_token_generated": generated_resume_token,
+        "resume_token": generated_resume_token.then_some(resume_token.as_str()),
+    }))?;
 
     let submit = TransferSubmitContext {
         api_url,
@@ -310,7 +302,7 @@ pub(crate) fn execute_file_transfer_upload(
         start.job_id,
         session_id,
         "file_transfer_start",
-        start.target_count,
+        submit.target_ids,
         plan.poll_interval_ms,
         plan.max_polls,
     )?;
@@ -326,18 +318,15 @@ pub(crate) fn execute_file_transfer_upload(
         )?),
         FileTransferMultiTargetPolicy::IndependentOffsets => None,
     };
-    push_event(
-        &mut events,
-        serde_json::json!({
-            "event": "file_transfer_upload_started",
-            "job_id": start.job_id,
-            "session_id": session_id,
-            "next_offset": next_offset,
-            "target_offsets": &target_offsets,
-            "multi_target_policy": plan.multi_target_policy.as_str(),
-            "target_count": start.target_count,
-        }),
-    )?;
+    push_event(serde_json::json!({
+        "event": "file_transfer_upload_started",
+        "job_id": start.job_id,
+        "session_id": session_id,
+        "next_offset": next_offset,
+        "target_offsets": &target_offsets,
+        "multi_target_policy": plan.multi_target_policy.as_str(),
+        "target_count": start.target_count,
+    }))?;
 
     match plan.multi_target_policy {
         FileTransferMultiTargetPolicy::SameOffset => {
@@ -368,7 +357,7 @@ pub(crate) fn execute_file_transfer_upload(
                     chunk_job.job_id,
                     session_id,
                     "file_transfer_chunk_ack",
-                    chunk_job.target_count,
+                    active_submit.target_ids,
                     plan.poll_interval_ms,
                     plan.max_polls,
                 )?;
@@ -378,21 +367,18 @@ pub(crate) fn execute_file_transfer_upload(
                     "file transfer chunk acknowledged no progress at offset {offset}"
                 );
                 target_offsets.extend(target_offsets_from_statuses(&chunk_statuses, size_bytes)?);
-                push_event(
-                    &mut events,
-                    serde_json::json!({
-                        "event": "file_transfer_upload_chunk",
-                        "job_id": chunk_job.job_id,
-                        "session_id": session_id,
-                        "offset": offset,
-                        "chunk_size_bytes": chunk_len,
-                        "next_offset": acknowledged_offset,
-                        "target_offsets": &target_offsets,
-                        "multi_target_policy": plan.multi_target_policy.as_str(),
-                        "targets": &active_target_ids,
-                        "size_bytes": size_bytes,
-                    }),
-                )?;
+                push_event(serde_json::json!({
+                    "event": "file_transfer_upload_chunk",
+                    "job_id": chunk_job.job_id,
+                    "session_id": session_id,
+                    "offset": offset,
+                    "chunk_size_bytes": chunk_len,
+                    "next_offset": acknowledged_offset,
+                    "target_offsets": &target_offsets,
+                    "multi_target_policy": plan.multi_target_policy.as_str(),
+                    "targets": &active_target_ids,
+                    "size_bytes": size_bytes,
+                }))?;
                 offset = acknowledged_offset;
             }
         }
@@ -424,7 +410,7 @@ pub(crate) fn execute_file_transfer_upload(
                         chunk_job.job_id,
                         session_id,
                         "file_transfer_chunk_ack",
-                        chunk_job.target_count,
+                        subset_submit.target_ids,
                         plan.poll_interval_ms,
                         plan.max_polls,
                     )?;
@@ -436,21 +422,18 @@ pub(crate) fn execute_file_transfer_upload(
                         );
                     }
                     target_offsets.extend(chunk_offsets);
-                    push_event(
-                        &mut events,
-                        serde_json::json!({
-                            "event": "file_transfer_upload_chunk",
-                            "job_id": chunk_job.job_id,
-                            "session_id": session_id,
-                            "offset": offset,
-                            "chunk_size_bytes": chunk_len,
-                            "next_offset": target_offsets.values().copied().min().unwrap_or(size_bytes),
-                            "target_offsets": &target_offsets,
-                            "multi_target_policy": plan.multi_target_policy.as_str(),
-                            "targets": targets,
-                            "size_bytes": size_bytes,
-                        }),
-                    )?;
+                    push_event(serde_json::json!({
+                        "event": "file_transfer_upload_chunk",
+                        "job_id": chunk_job.job_id,
+                        "session_id": session_id,
+                        "offset": offset,
+                        "chunk_size_bytes": chunk_len,
+                        "next_offset": target_offsets.values().copied().min().unwrap_or(size_bytes),
+                        "target_offsets": &target_offsets,
+                        "multi_target_policy": plan.multi_target_policy.as_str(),
+                        "targets": targets,
+                        "size_bytes": size_bytes,
+                    }))?;
                 }
             }
         }
@@ -486,7 +469,7 @@ pub(crate) fn execute_file_transfer_upload(
                 commit.job_id,
                 session_id,
                 "file_transfer_commit",
-                commit.target_count,
+                commit_submit.target_ids,
                 plan.poll_interval_ms,
                 plan.max_polls,
             )?;
@@ -505,23 +488,20 @@ pub(crate) fn execute_file_transfer_upload(
             (commit.job_id, commit.target_count, target_offsets.clone())
         };
     ensure_all_targets_at_offset(&committed_offsets, size_bytes, "file transfer commit")?;
-    push_event(
-        &mut events,
-        serde_json::json!({
-            "event": "file_transfer_upload_complete",
-            "ownership_skipped": skipped_ownership,
-            "job_id": complete_job_id,
-            "session_id": session_id,
-            "path": &plan.path,
-            "size_bytes": size_bytes,
-            "sha256_hex": &sha256_hex,
-            "target_offsets": &committed_offsets,
-            "active_targets": &active_target_ids,
-            "multi_target_policy": plan.multi_target_policy.as_str(),
-            "target_count": complete_target_count,
-        }),
-    )?;
-    Ok(events)
+    push_event(serde_json::json!({
+        "event": "file_transfer_upload_complete",
+        "ownership_skipped": skipped_ownership,
+        "job_id": complete_job_id,
+        "session_id": session_id,
+        "path": &plan.path,
+        "size_bytes": size_bytes,
+        "sha256_hex": &sha256_hex,
+        "target_offsets": &committed_offsets,
+        "active_targets": &active_target_ids,
+        "multi_target_policy": plan.multi_target_policy.as_str(),
+        "target_count": complete_target_count,
+    }))?;
+    Ok(())
 }
 
 pub(crate) struct TransferSubmitContext<'a> {
@@ -616,53 +596,66 @@ pub(crate) fn wait_for_transfer_status(
     job_id: Uuid,
     session_id: Uuid,
     expected_status_type: &str,
-    expected_targets: usize,
+    expected_ids: &[String],
     poll_interval_ms: u64,
     max_polls: u32,
 ) -> Result<Vec<TransferClientStatus>> {
     let interval = Duration::from_millis(poll_interval_ms.clamp(100, 10_000));
     let max_polls = transfer_poll_limit(max_polls);
-    let mut statuses = BTreeMap::new();
-    let mut polls = 0_u32;
-    loop {
-        let outputs = fetch_job_outputs(api_url, token, job_id, Some("status"))
-            .context("failed to fetch file transfer job outputs")?;
-        for output in &outputs {
-            if let Some(payload) = parse_transfer_status(output, session_id, expected_status_type)?
-            {
-                statuses.insert(
-                    output.client_id.clone(),
-                    TransferClientStatus {
-                        client_id: output.client_id.clone(),
-                        payload,
-                    },
-                );
-            }
-        }
-        let job_json = http_get(api_url, &format!("/api/v1/jobs/{job_id}"), token)?;
-        let job =
-            serde_json::from_str::<JobRecord>(&job_json).context("failed to parse transfer job")?;
-        if JobStatus::parse(&job.status).is_some_and(JobStatus::is_terminal) {
-            anyhow::ensure!(
-                job.status == "completed",
-                "{expected_status_type} job {job_id} ended with status {}; outputs: {}",
-                job.status,
-                summarize_outputs(&outputs)
-            );
-            anyhow::ensure!(
-                statuses.len() == expected_targets,
-                "{expected_status_type} job {job_id} returned {} of {} target status ACKs",
-                statuses.len(),
-                expected_targets
-            );
-            return Ok(statuses.into_values().collect());
+    let mut polls = 0u32;
+    let job = loop {
+        let text = http_get(api_url, &format!("/api/v1/jobs/{job_id}"), token)?;
+        let job: JobRecord = serde_json::from_str(&text).context("failed to parse transfer job")?;
+        if JobStatus::parse(&job.status)
+            .context("unknown transfer job status")?
+            .is_terminal()
+        {
+            break job;
         }
         polls = polls.saturating_add(1);
-        if max_polls.is_some_and(|max_polls| polls >= max_polls) {
+        if max_polls.is_some_and(|max| polls >= max) {
             anyhow::bail!("{expected_status_type} job {job_id} exceeded max polls");
         }
         thread::sleep(interval);
+    };
+
+    // Terminal status is published after the final output has committed.
+    // Fetching output before status can miss an ACK that arrives in between.
+    let outputs = fetch_job_outputs(api_url, token, job_id, Some("status"))
+        .context("failed to fetch file transfer job outputs")?;
+    anyhow::ensure!(
+        job.status == "completed",
+        "{expected_status_type} job {job_id} ended with status {}. Outputs: {}",
+        job.status,
+        summarize_outputs(&outputs)
+    );
+    let mut statuses = BTreeMap::new();
+    for output in &outputs {
+        if let Some(payload) = parse_transfer_status(output, session_id, expected_status_type)? {
+            statuses.insert(
+                output.client_id.as_str(),
+                TransferClientStatus {
+                    client_id: output.client_id.clone(),
+                    payload,
+                },
+            );
+        }
     }
+    let missing = expected_ids
+        .iter()
+        .filter(|id| !statuses.contains_key(id.as_str()))
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    anyhow::ensure!(
+        missing.is_empty(),
+        "{expected_status_type} job {job_id} is missing the transfer acknowledgment from {}",
+        missing.join(", ")
+    );
+    anyhow::ensure!(
+        statuses.len() == expected_ids.len(),
+        "{expected_status_type} job {job_id} returned an unexpected server"
+    );
+    Ok(statuses.into_values().collect())
 }
 
 fn transfer_poll_limit(max_polls: u32) -> Option<u32> {
@@ -980,10 +973,14 @@ pub(crate) fn generate_resume_token() -> String {
     hex::encode(bytes)
 }
 
-pub(crate) fn push_event(events: &mut String, event: serde_json::Value) -> Result<()> {
-    events.push_str(&serde_json::to_string(&event)?);
-    events.push('\n');
-    Ok(())
+/// Emit the session details before dispatch. If the connection drops, the
+/// operator can still resume from the last durable remote acknowledgment.
+pub(crate) fn push_event(event: serde_json::Value) -> Result<()> {
+    let mut output = std::io::stdout().lock();
+    writeln!(output, "{event}")?;
+    output
+        .flush()
+        .context("failed to publish transfer progress")
 }
 
 #[cfg(test)]
