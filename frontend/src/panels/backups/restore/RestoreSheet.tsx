@@ -105,7 +105,7 @@ export function RestoreSheet({
   /** Named in the address when it is not the server the backup came from. */
   serverId: string | null;
 }) {
-  const { error, loading, row } = useBackupRow(backupId);
+  const { error, loading, row, retry } = useBackupRow(backupId);
   const choices = useRestoreChoices();
   const { byId, name } = useServers();
   if (row?.backup && row.file && row.state.code === "ready") {
@@ -142,7 +142,7 @@ export function RestoreSheet({
         <LoadingRows label="Loading the backup" rows={4} />
       ) : (
         <Empty
-          actions={<Button onClick={onClose}>Choose another backup</Button>}
+          actions={<>{error&&<Button onClick={retry}>Retry</Button>}<Button onClick={onClose}>Choose another backup</Button></>}
           title={
             error
               ? "The backup could not be read"

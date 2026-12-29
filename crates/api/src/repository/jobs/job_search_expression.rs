@@ -10,6 +10,29 @@ use vpsman_common::{
 pub(super) enum Scope {
     Job,
     Target,
+    Terminal,
+    Artifact,
+}
+
+impl Scope {
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Job => "job",
+            Self::Target => "target",
+            Self::Terminal => "terminal",
+            Self::Artifact => "artifact",
+        }
+    }
+
+    pub(super) fn fields(self) -> Vec<SearchField> {
+        match self {
+            Self::Job | Self::Target => search_fields()
+                .into_iter()
+                .filter(|f| f.scope == self.name())
+                .collect(),
+            Self::Terminal | Self::Artifact => super::evidence::fields(self),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -23,7 +46,7 @@ pub(crate) struct SearchField {
     pub(crate) values: Vec<String>,
     pub(crate) scope: &'static str,
     #[serde(skip)]
-    sql: &'static str,
+    pub(super) sql: &'static str,
 }
 
 pub(crate) fn search_fields() -> Vec<SearchField> {
@@ -362,13 +385,21 @@ pub(super) enum Value {
 }
 
 pub(super) fn parse(input: &str, now: DateTime<Utc>) -> Result<Filter, String> {
+    parse_history(input, Scope::Job, now)
+}
+
+pub(super) fn parse_history(
+    input: &str,
+    scope: Scope,
+    now: DateTime<Utc>,
+) -> Result<Filter, String> {
     // Bound SQL expansion, not history depth. 16 KiB supports long ID lists in
     // one operator query while rejecting accidental pasted command output.
     if input.len() > 16 * 1024 {
         return Err("Search expressions may contain at most 16 KiB.".into());
     }
     let mut budget = 256;
-    parse_scoped(input, Scope::Job, now, &mut budget)
+    parse_scoped(input, scope, now, &mut budget)
 }
 
 fn parse_scoped(
@@ -479,16 +510,14 @@ fn find_field(name: &str, scope: Scope) -> Result<SearchField, String> {
         .strip_prefix("job.")
         .filter(|_| scope == Scope::Job)
         .unwrap_or(&name);
-    search_fields()
+    scope
+        .fields()
         .into_iter()
-        .find(|f| {
-            f.scope == if scope == Scope::Job { "job" } else { "target" }
-                && (f.name == name || f.aliases.contains(&name))
-        })
+        .find(|f| f.name == name || f.aliases.contains(&name))
         .ok_or_else(|| {
             format!(
                 "Unknown {} field '{name}'. Choose a field from the search hints.",
-                if scope == Scope::Job { "job" } else { "target" }
+                scope.name()
             )
         })
 }
@@ -669,12 +698,19 @@ impl Filter {
             }
             Self::Bare(raw, scope) => {
                 sql.push("(");
-                sql.push(if *scope == Scope::Job {
-                    "concat_ws(' ',j.id,j.command_type,replace(j.command_type,'_',' '),j.status,j.actor_id,CASE WHEN j.actor_id IS NULL THEN 'worker automation' ELSE 'operator' END,CASE WHEN j.privileged THEN 'privileged' ELSE 'unprivileged' END,j.source_schedule_id,j.causation_id,j.payload_hash)"
-                } else {"concat_ws(' ',t.client_id,c.display_name,t.status,t.message,t.exit_code,t.capability_degraded_reason)"});
+                sql.push(match scope {
+                    Scope::Job => "concat_ws(' ',j.id,j.command_type,replace(j.command_type,'_',' '),j.status,j.actor_id,CASE WHEN j.actor_id IS NULL THEN 'worker automation' ELSE 'operator' END,CASE WHEN j.privileged THEN 'privileged' ELSE 'unprivileged' END,j.source_schedule_id,j.causation_id,j.payload_hash)"
+                    ,Scope::Target=>"concat_ws(' ',t.client_id,c.display_name,t.status,t.message,t.exit_code,t.capability_degraded_reason)",
+                    Scope::Artifact | Scope::Terminal => "r.search_text",
+                });
                 sql.push(" ILIKE ")
                     .push_bind(like_pattern(raw, !raw.contains(['*', '?'])))
                     .push(" ESCAPE '\\'");
+                if *scope == Scope::Terminal {
+                    sql.push(" OR EXISTS (SELECT 1 FROM job_audit_references linked WHERE linked.job_reference=r.job_id::text AND concat_ws(' ',linked.id,linked.action) ILIKE ")
+                        .push_bind(like_pattern(raw, !raw.contains(['*', '?'])))
+                        .push(" ESCAPE '\\')");
+                }
                 if *scope == Scope::Job {
                     sql.push(" OR ");
                     target_start(sql);

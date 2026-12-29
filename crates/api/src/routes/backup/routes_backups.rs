@@ -71,6 +71,44 @@ enum BackupPolicyTargetResolutionMode {
 }
 const RETENTION_DAY_SECS: u64 = 86_400;
 
+#[derive(serde::Serialize)]
+pub(crate) struct BackupRecordView {
+    backup: BackupRequestView,
+    artifact: Option<BackupArtifactView>,
+}
+
+pub(crate) async fn get_backup_record(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<uuid::Uuid>,
+) -> Result<Json<BackupRecordView>, ApiError> {
+    state
+        .require_operator_scope(&headers, SCOPE_BACKUPS_READ)
+        .await?;
+    let backup = state
+        .repo
+        .find_backup_request(id)
+        .await
+        .map_err(ApiError::internal_mapper(
+            "backup_request_unavailable",
+            "The backup could not be loaded.",
+        ))?
+        .ok_or_else(|| ApiError::not_found("backup_request_not_found"))?;
+    let artifact = match backup.artifact_id {
+        Some(id) => state
+            .repo
+            .find_backup_artifact(id)
+            .await
+            .map_err(ApiError::internal_mapper(
+                "backup_artifact_unavailable",
+                "The backup file could not be loaded.",
+            ))?
+            .filter(|file| file.client_id == backup.client_id),
+        None => None,
+    };
+    Ok(Json(BackupRecordView { backup, artifact }))
+}
+
 pub(crate) async fn list_backup_requests(
     State(state): State<AppState>,
     headers: HeaderMap,

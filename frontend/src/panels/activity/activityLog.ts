@@ -173,6 +173,7 @@ export function searchesFor(
   filters: ActivityFilters,
 ): readonly string[] {
   // One person or server is the narrower question; the type then filters it.
+  if (filters.session && UUID.test(filters.session)) return [filters.session];
   if (filters.person && UUID.test(filters.person)) return [filters.person];
   if (filters.server) {
     // Terminals are recorded under an address of their own. Requests of jobs

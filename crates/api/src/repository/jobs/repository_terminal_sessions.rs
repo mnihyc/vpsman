@@ -1480,7 +1480,9 @@ async fn upsert_postgres_terminal_session_in_tx(
     Ok(existing.try_get("state")?)
 }
 
-fn terminal_session_from_row(row: PgRow) -> std::result::Result<TerminalSessionView, sqlx::Error> {
+pub(crate) fn terminal_session_from_row(
+    row: PgRow,
+) -> std::result::Result<TerminalSessionView, sqlx::Error> {
     let argv: SqlJson<Vec<String>> = row.try_get("argv")?;
     Ok(TerminalSessionView {
         session_id: row.try_get("session_id")?,

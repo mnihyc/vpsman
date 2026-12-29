@@ -32,12 +32,16 @@ import { StoreFileDialog, type StoreFileMode } from "./StoreFileDialog";
 /** One backup: what is in it, and what can be done with it. */
 export function BackupSheet({
   loading,
+  lookupError,
+  onRetry,
   onClose,
   onRunAgain,
   open,
   row,
 }: {
   loading: boolean;
+  lookupError?: string | null;
+  onRetry?: () => void;
   onClose: () => void;
   /** Opens "Back up now" with the same servers and contents. */
   onRunAgain: (backup: BackupRequestRecord) => void;
@@ -114,7 +118,14 @@ export function BackupSheet({
       size="lg"
       title={row ? `Backup of ${name(row.clientId)}` : "Backup"}
     >
-      {row ? (
+      {lookupError ? (
+        <Notice
+          tone="bad"
+          action={onRetry && <Button onClick={onRetry}>Retry</Button>}
+        >
+          {lookupError}
+        </Notice>
+      ) : row ? (
         <div className="autoSheet">
           {download.problem && (
             <Notice
@@ -144,15 +155,17 @@ export function BackupSheet({
       ) : loading ? (
         <LoadingRows label="Loading the backup" rows={4} />
       ) : (
-        <Empty title="This backup is not among the loaded ones">
-          Only the newest 1000 are listed here. It may also have been removed.
-        </Empty>
+        <Empty title="This backup is no longer available" />
       )}
     </Sheet>
   );
 }
 
-function BackupFacts({ row: { backup, clientId, createdAt, file } }: { row: BackupRow }) {
+function BackupFacts({
+  row: { backup, clientId, createdAt, file },
+}: {
+  row: BackupRow;
+}) {
   const note = backup && writtenNote(backup);
   const facts: Array<Fact | null> = [
     { label: "Server", value: <ServerLink id={clientId} /> },

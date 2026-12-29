@@ -32,7 +32,7 @@ use crate::{
     routes_backups::{
         abort_backup_artifact_upload_session, commit_backup_artifact_upload_session,
         create_backup_artifact_handoff, create_backup_artifact_upload_session,
-        create_backup_policy, create_backup_request, download_backup_artifact,
+        create_backup_policy, create_backup_request, download_backup_artifact, get_backup_record,
         list_backup_artifacts, list_backup_policies, list_backup_requests, prune_backup_policies,
         record_backup_artifact_metadata, update_backup_policy, upload_backup_artifact,
         upload_backup_artifact_session_chunk, MAX_BACKUP_ARTIFACT_UPLOAD_BODY_BYTES,
@@ -52,7 +52,7 @@ use crate::{
     routes_dashboard::{dashboard_overview, selected_dashboard_overview},
     routes_file_transfers::{
         create_file_transfer_handoff, download_file_transfer_handoff,
-        download_file_transfer_source_artifact, list_file_transfer_sessions,
+        download_file_transfer_source_artifact, get_saved_file, list_file_transfer_sessions,
         list_file_transfer_source_artifacts, upload_file_transfer_source_artifact,
         MAX_FILE_TRANSFER_SOURCE_UPLOAD_BODY_BYTES,
     },
@@ -93,7 +93,10 @@ use crate::{
     routes_job_rollouts::{
         get_job_rollout, list_job_rollouts, pause_job_rollout, resume_job_rollout,
     },
-    routes_job_search::{job_search_fields, job_search_values, search_jobs},
+    routes_job_search::{
+        job_search_fields, job_search_values, linked_job_events, search_artifacts, search_jobs,
+        search_terminals,
+    },
     routes_jobs::{
         approve_job_approval, cancel_job, create_job, create_job_approval,
         get_job_approval_submitted_request, list_job_approvals, reject_job_approval,
@@ -146,7 +149,8 @@ use crate::{
         terminal_ws_handler,
     },
     routes_update_releases::{
-        create_agent_update_release, latest_agent_update_release, list_agent_update_releases,
+        create_agent_update_release, get_agent_update_release, latest_agent_update_release,
+        list_agent_update_releases,
     },
     routes_webhook_rules::{
         bulk_mutate_webhook_rules, delete_webhook_rule, dispatch_webhook_rules,
@@ -619,6 +623,21 @@ pub(crate) fn build_router(state: AppState) -> Router {
             "/api/v1/agent-update-releases/latest",
             get(latest_agent_update_release),
         )
+        .route(
+            "/api/v1/agent-update-releases/{release_id}",
+            get(get_agent_update_release),
+        )
+        .route(
+            "/api/v1/file-transfer-sources/{artifact_id}",
+            get(get_saved_file),
+        )
+        .route(
+            "/api/v1/backups/{backup_request_id}",
+            get(get_backup_record),
+        )
+        .route("/api/v1/terminal-sessions/search", post(search_terminals))
+        .route("/api/v1/job-artifacts/search", post(search_artifacts))
+        .route("/api/v1/jobs/{job_id}/audit", get(linked_job_events))
         .route("/api/v1/jobs/search", post(search_jobs))
         .route("/api/v1/jobs/search/fields", get(job_search_fields))
         .route("/api/v1/jobs/search/values", get(job_search_values))

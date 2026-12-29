@@ -1,243 +1,248 @@
-import { useCallback } from "react";
+import { useState } from "react";
 import {
   ConsoleDataGrid,
   type ConsoleDataGridColumn,
 } from "../../components/ConsoleDataGrid";
 import { useConsole } from "../../console/ConsoleContext";
-import { RouteButton, useServers } from "../../console/navigation";
-import { FLEET_DETAIL_LIMIT } from "../../constants";
-import { useLoadedOnce } from "../../hooks/useLoadedOnce";
+import { RouteButton, ServerLink } from "../../console/navigation";
+import { useEvidenceSearch } from "../../hooks/useEvidenceSearch";
 import { useByteCountFormatter } from "../../panelDisplay";
-import { Button } from "../../ui/controls";
+import { Button, Select } from "../../ui/controls";
 import { CopyValue, Empty, Facts, Notice, Time } from "../../ui/display";
+import { PageSummary } from "../../ui/page";
 import { hasPermission } from "../access/permissions";
 
 type Artifact = {
   id: string;
-  type: string;
+  kind: "Backup" | "Saved file" | "Agent" | "Rollback";
+  client_id: string | null;
+  backup_id: string | null;
   name: string;
   state: string;
-  size: number | null;
-  hash: string;
-  key: string;
-  created: string;
-  link: React.ReactNode;
+  size_bytes: number | null;
+  sha256_hex: string;
+  object_key: string | null;
+  url_hash: string | null;
+  created_at: string;
 };
 
-/** A read-only inventory. Opening a record takes the operator back to the
- * workflow that owns it. Load these three collections only on this tab. */
 export function ArtifactInventory() {
   const { dashboard } = useConsole();
-  const { name } = useServers();
-  const bytes = useByteCountFormatter();
   const scopes = dashboard.operator?.scopes ?? [];
-  const backups = hasPermission(scopes, "backups:read");
-  const jobs = hasPermission(scopes, "jobs:read");
-  const {
-    loadBackupRequestArtifactProjections,
-    loadAgentUpdateReleases,
-    loadFileTransferSources,
-  } = dashboard;
-  const refresh = useCallback(async () => {
-    await Promise.allSettled([
-      ...(backups ? [loadBackupRequestArtifactProjections()] : []),
-      ...(jobs ? [loadAgentUpdateReleases(), loadFileTransferSources()] : []),
-    ]);
-  }, [
-    backups,
-    jobs,
-    loadBackupRequestArtifactProjections,
-    loadAgentUpdateReleases,
-    loadFileTransferSources,
-  ]);
-  const loaded = useLoadedOnce(refresh);
-  const issues = [
-    backups && dashboard.backupSourcesError(["requests", "artifacts"]),
-    jobs &&
-      dashboard.jobSourcesError(["agentUpdateReleases", "fileTransferSources"]),
-  ].filter(Boolean);
-  const runs = new Map(
-    dashboard.backups.map((backup) => [backup.artifact_id, backup.id]),
+  const kinds = [
+    ...(hasPermission(scopes, "backups:read") ? ["Backup"] : []),
+    ...(hasPermission(scopes, "jobs:read") ? ["Saved file"] : []),
+    ...(hasPermission(scopes, "config:read") ? ["Agent", "Rollback"] : []),
+  ];
+  if (!kinds.length)
+    return <Empty title="Your account cannot read these artifacts" />;
+  return <Inventory kinds={kinds} />;
+}
+
+function Inventory({ kinds }: { kinds: string[] }) {
+  const { scope } = useConsole();
+  const [picked, setPicked] = useState("");
+  const kind = kinds.includes(picked) ? picked : "";
+  const bytes = useByteCountFormatter();
+  const { rows, remote, refresh } = useEvidenceSearch<Artifact>(
+    "/api/v1/job-artifacts/search",
+    "Search all retained artifacts. Try size > 1048576 && created >= now-7d or hash = abc*.",
+    kind ? `type = "${kind}"` : null,
   );
-  const rows: Artifact[] = [];
-  if (backups)
-    for (const file of dashboard.backupArtifacts) {
-      const run = runs.get(file.id);
-      rows.push({
-        id: file.id,
-        name: name(file.client_id),
-        type: "Backup",
-        hash: file.sha256_hex,
-        key: file.object_key,
-        state: file.content_available ? file.status : "Unavailable",
-        size: file.size_bytes,
-        created: file.created_at,
-        link: (
-          <RouteButton view="Backups" subpage="requests" item={run}>
-            {run ? "Open backup" : "Backup history"}
-          </RouteButton>
-        ),
-      });
-    }
-  if (jobs) {
-    for (const file of dashboard.fileTransferSources) {
-      rows.push({
-        id: file.id,
-        name: file.name,
-        type: "Saved file",
-        hash: file.sha256_hex,
-        key: file.object_key,
-        state: file.status,
-        size: file.size_bytes,
-        created: file.created_at,
-        link: (
-          <RouteButton
-            view="Remote Operations"
-            subpage="transfers"
-            tab={"saved:" + file.id}
-          >
-            Open saved file
-          </RouteButton>
-        ),
-      });
-    }
-    for (const release of dashboard.agentUpdateReleases) {
-      const link = (
-        <RouteButton view="Automation" subpage="agent_updates" tab={release.id}>
-          Open build
-        </RouteButton>
-      );
-      const build = {
-        id: release.id,
-        name: release.name + " " + release.version + " · " + release.channel,
-        state: release.status,
-        created: release.created_at,
-        link,
-      };
-      rows.push({
-        ...build,
-        type: "Agent",
-        hash: release.artifact_sha256_hex,
-        key: release.artifact_url_sha256_hex ?? "",
-        size: release.size_bytes,
-      });
-      if (release.rollback_artifact_sha256_hex)
-        rows.push({
-          ...build,
-          type: "Rollback",
-          hash: release.rollback_artifact_sha256_hex,
-          key: release.rollback_artifact_url_sha256_hex ?? "",
-          size: release.rollback_size_bytes,
-        });
-    }
-  }
   const columns: ConsoleDataGridColumn<Artifact>[] = [
     {
       id: "name",
       header: "Name",
       cell: (r) => r.name,
-      searchValue: (r) => [r.name, r.id, r.key].join(" "),
+      sortValue: (r) => r.name,
       width: "grow",
     },
     {
       id: "type",
       header: "Kind",
-      cell: (r) => r.type,
-      searchValue: (r) => r.type,
+      cell: (r) => r.kind,
+      sortValue: (r) => r.kind,
       width: "fit",
     },
     {
       id: "state",
       header: "State",
-      cell: (r) => r.state,
-      searchValue: (r) => r.state,
+      cell: (r) => stateLabel(r.state),
+      sortValue: (r) => r.state,
       width: "fit",
+      mobileState: true,
     },
     {
       id: "size",
       header: "Size",
-      cell: (r) => (r.size == null ? "–" : bytes(r.size)),
-      sortValue: (r) => r.size ?? -1,
+      cell: (r) => (r.size_bytes == null ? "–" : bytes(r.size_bytes)),
+      sortValue: (r) => r.size_bytes ?? -1,
       width: "fit",
     },
     {
       id: "hash",
       header: "SHA-256",
-      cell: (r) => <code>{r.hash.slice(0, 12)}</code>,
-      searchValue: (r) => r.hash,
+      cell: (r) => <code>{r.sha256_hex.slice(0, 12)}</code>,
+      sortValue: (r) => r.sha256_hex,
       width: "fit",
     },
     {
       id: "created",
       header: "Created",
-      cell: (r) => <Time value={r.created} />,
-      sortValue: (r) => r.created,
+      cell: (r) => <Time value={r.created_at} />,
+      sortValue: (r) => r.created_at,
       width: "fit",
     },
   ];
   return (
     <>
-      {!!issues.length && (
-        <Notice tone="warn" title="Some artifacts could not be read">
-          {issues.join(" ")}
+      <PageSummary>
+        {scope.active
+          ? "Backups follow the fleet filter. Saved files and builds are shared across the fleet."
+          : "All retained artifacts"}
+      </PageSummary>
+      {remote.error && !remote.queryError && (
+        <Notice tone="bad" action={<Button onClick={refresh}>Retry</Button>}>
+          {remote.error}
         </Notice>
       )}
       <ConsoleDataGrid
         fill
+        selectable={false}
+        title="Job artifacts"
+        itemLabel="artifacts"
         rows={rows}
         columns={columns}
-        selectable={false}
+        remote={remote}
+        getRowId={(r) => r.kind + ":" + r.id}
+        defaultSorting={[{ id: "created", desc: true }]}
+        storageKey="vpsman.jobs.artifacts"
         empty={
           <Empty
-            title={
-              jobs || backups
-                ? "No recorded artifacts"
-                : "Your account cannot read these artifacts"
-            }
+            title={kind ? "No matching artifacts" : "No recorded artifacts"}
           />
         }
-        title="Job artifacts"
-        storageKey="vpsman.jobs.artifacts"
-        itemLabel="artifacts"
-        loading={!loaded}
-        getRowId={(r) => r.type + ":" + r.id}
-        defaultSorting={[{ id: "created", desc: true }]}
-        rowsTruncated={
-          (backups && dashboard.backupArtifactsTruncated) ||
-          (jobs &&
-            (dashboard.agentUpdateReleasesTruncated ||
-              dashboard.fileTransferSources.length >= FLEET_DETAIL_LIMIT))
-        }
         searchPlaceholder="Name, kind, ID, object key or hash"
-        toolbarActions={<Button onClick={() => void refresh()}>Refresh</Button>}
+        toolbarActions={
+          <>
+            <Select
+              aria-label="Artifact kind"
+              value={kind}
+              options={[
+                { label: "All kinds", value: "" },
+                ...kinds.map((value) => ({ label: value, value })),
+              ]}
+              onChange={(event) => setPicked(event.target.value)}
+            />
+            <Button busy={remote.loading} onClick={refresh}>
+              Refresh
+            </Button>
+          </>
+        }
         detailTitle={() => "Artifact"}
         renderExpandedRow={(row) => (
-          <>
+          <div className="stack">
             <Facts
               items={[
-                { label: row.type, value: row.name },
+                { label: row.kind, value: row.name },
+                row.client_id
+                  ? {
+                      label: "Server",
+                      value: <ServerLink id={row.client_id} />,
+                    }
+                  : null,
+                { label: "State", value: stateLabel(row.state) },
+                {
+                  label: "Size",
+                  value:
+                    row.size_bytes == null
+                      ? "Not reported"
+                      : bytes(row.size_bytes),
+                },
+                { label: "Created", value: <Time value={row.created_at} /> },
                 {
                   label: "ID",
                   value: <CopyValue label="artifact ID" value={row.id} />,
                 },
                 {
                   label: "SHA-256",
-                  value: <CopyValue label="file hash" value={row.hash} />,
+                  value: <CopyValue label="file hash" value={row.sha256_hex} />,
                 },
-                !!row.key && {
-                  label: ["Agent", "Rollback"].includes(row.type)
-                    ? "URL hash"
-                    : "Object key",
-                  value: (
-                    <CopyValue label="storage reference" value={row.key} />
-                  ),
-                },
+                row.object_key
+                  ? {
+                      label: "Object key",
+                      value: (
+                        <CopyValue
+                          label="storage reference"
+                          value={row.object_key}
+                        />
+                      ),
+                    }
+                  : null,
+                row.url_hash
+                  ? {
+                      label: "URL hash",
+                      value: (
+                        <CopyValue
+                          label="storage reference"
+                          value={row.url_hash}
+                        />
+                      ),
+                    }
+                  : null,
               ]}
             />
-            {row.link}
-          </>
+            <div className="btnRow">
+              <ArtifactActions row={row} />
+            </div>
+          </div>
         )}
       />
     </>
   );
+}
+
+function ArtifactActions({ row }: { row: Artifact }) {
+  if (row.kind === "Backup") {
+    if (!row.backup_id)
+      return (
+        <p className="muted">
+          No matching backup request is retained. The file cannot be downloaded
+          or restored from this record.
+        </p>
+      );
+    return (
+      <>
+        <RouteButton view="Backups" subpage="requests" item={row.backup_id}>
+          Open backup
+        </RouteButton>
+        {row.state === "active" && (
+          <RouteButton view="Backups" subpage="restore" item={row.backup_id}>
+            Restore…
+          </RouteButton>
+        )}
+      </>
+    );
+  }
+  if (row.kind === "Saved file")
+    return (
+      <RouteButton
+        view="Remote Operations"
+        subpage="transfers"
+        tab={"saved:" + row.id}
+      >
+        Open saved file
+      </RouteButton>
+    );
+  return (
+    <RouteButton view="Automation" subpage="agent_updates" tab={row.id}>
+      Open build
+    </RouteButton>
+  );
+}
+
+function stateLabel(value: string) {
+  if (value === "published_external") return "Registered";
+  if (value === "missing") return "Unavailable";
+  return value.charAt(0).toUpperCase() + value.slice(1).replace(/_/g, " ");
 }

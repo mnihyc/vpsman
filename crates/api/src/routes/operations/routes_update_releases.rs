@@ -1,5 +1,5 @@
 use axum::{
-    extract::{Query, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
     Json,
 };
@@ -19,6 +19,26 @@ const MAX_RELEASE_CHANNEL_BYTES: usize = 32;
 const MAX_RELEASE_NOTES_BYTES: usize = 1024;
 const MAX_RELEASE_ARTIFACT_URL_BYTES: usize = 2048;
 const MAX_RELEASE_ARTIFACT_BYTES: i64 = 16 * 1024 * 1024;
+
+pub(crate) async fn get_agent_update_release(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<uuid::Uuid>,
+) -> Result<Json<AgentUpdateReleaseView>, ApiError> {
+    state
+        .require_operator_scope(&headers, SCOPE_CONFIG_READ)
+        .await?;
+    let release = state
+        .repo
+        .find_agent_update_release(id)
+        .await
+        .map_err(ApiError::internal_mapper(
+            "agent_update_release_unavailable",
+            "The registered build could not be loaded.",
+        ))?
+        .ok_or_else(|| ApiError::not_found("agent_update_release_not_found"))?;
+    Ok(Json(release))
+}
 
 pub(crate) async fn list_agent_update_releases(
     State(state): State<AppState>,

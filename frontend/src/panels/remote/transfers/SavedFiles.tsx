@@ -1,5 +1,6 @@
 import { ChevronDown, FileText, Plus } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useRecordById } from "../../../hooks/useRecordById";
 import { useConsole } from "../../../console/ConsoleContext";
 import { bytesToBase64, sha256Hex } from "../../../fileTransfer";
 import { useByteCountFormatter } from "../../../panelDisplay";
@@ -40,7 +41,11 @@ function useSavedFiles() {
 }
 
 /** Adds saved files to an upload. Not shown while there are none. */
-export function SavedFilesMenu({ onChoose }: { onChoose: (file: File) => void }) {
+export function SavedFilesMenu({
+  onChoose,
+}: {
+  onChoose: (file: File) => void;
+}) {
   const { files, get } = useSavedFiles();
   const formatBytes = useByteCountFormatter();
   const [getting, setGetting] = useState(false);
@@ -85,6 +90,8 @@ export function SavedFilesMenu({ onChoose }: { onChoose: (file: File) => void })
 }
 
 const STATES: Record<string, { label: string; tone: Tone }> = {
+  deleted: { label: "Deleted", tone: "off" },
+  tombstoned: { label: "Removed", tone: "off" },
   creating: { label: "Being saved", tone: "info" },
   delete_failed: { label: "Could not be deleted", tone: "warn" },
   deleting: { label: "Being deleted", tone: "off" },
@@ -109,17 +116,33 @@ export function SavedFilesSheet({
   );
 }
 
-function SavedFiles({ onUpload, selectedId }: { selectedId?: string | null; onUpload: (file: File) => void }) {
+function SavedFiles({
+  onUpload,
+  selectedId,
+}: {
+  selectedId?: string | null;
+  onUpload: (file: File) => void;
+}) {
   const { dashboard } = useConsole();
   const { files: all, get } = useSavedFiles();
-  const files = selectedId ? all.filter(file => file.id === selectedId) : all;
+  const listed = all.find((file) => file.id === selectedId);
+  const remote = useRecordById<FileTransferSourceArtifactRecord>(
+    "/api/v1/file-transfer-sources",
+    listed ? null : (selectedId ?? null),
+  );
+  const selected = listed ?? remote.value;
+  const files = selectedId ? (selected ? [selected] : []) : all;
   const formatBytes = useByteCountFormatter();
   const [adding, setAdding] = useState<File | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const picker = useRef<HTMLInputElement>(null);
-  const loading = files.length === 0 && dashboard.jobSourcesLoading(SOURCE);
-  const loadError = dashboard.jobSourcesError(SOURCE);
+  const loading = selectedId
+    ? remote.loading
+    : files.length === 0 && dashboard.jobSourcesLoading(SOURCE);
+  const loadError = selectedId
+    ? remote.error
+    : dashboard.jobSourcesError(SOURCE);
   const blocked = remotePermissionsOf(dashboard.operator).operate
     ? null
     : LOOK_ONLY;
@@ -178,7 +201,11 @@ function SavedFiles({ onUpload, selectedId }: { selectedId?: string | null; onUp
           action={
             loadError && (
               <Button
-                onClick={() => void dashboard.loadFileTransferSources()}
+                onClick={
+                  selectedId
+                    ? remote.retry
+                    : () => void dashboard.loadFileTransferSources()
+                }
                 size="sm"
               >
                 Retry

@@ -1,16 +1,23 @@
 use axum::{
-    extract::{Query, State},
+    extract::{Path, Query, State},
     http::HeaderMap,
     Json,
 };
 
 use crate::{
     error::ApiError,
+    model::{AuditLogView, ListQuery},
+    repository_job_search::evidence::{
+        ArtifactAccess, ArtifactEvidence, EvidencePage, EvidenceRequest, TerminalEvidence,
+    },
     repository_job_search::{
         search_fields, JobSearch, JobSearchPage, JobSearchRequest, JobSearchValue,
         JobSearchValuesQuery, SearchField,
     },
-    security::{operator_has_scope, role_allows, SCOPE_FLEET_READ, SCOPE_SCHEDULES_READ},
+    security::{
+        operator_has_scope, role_allows, SCOPE_AUDIT_READ, SCOPE_BACKUPS_READ, SCOPE_CONFIG_READ,
+        SCOPE_FLEET_READ, SCOPE_JOBS_READ, SCOPE_SCHEDULES_READ, SCOPE_TERMINAL_READ,
+    },
     state::AppState,
 };
 
@@ -105,4 +112,67 @@ pub(crate) async fn job_search_values(
             "Job search hints could not be loaded.",
         ),
     )?))
+}
+
+pub(crate) async fn search_terminals(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<EvidenceRequest>,
+) -> Result<Json<EvidencePage<TerminalEvidence>>, ApiError> {
+    let access = state
+        .require_operator_scope(&headers, SCOPE_TERMINAL_READ)
+        .await?;
+    if !operator_has_scope(&access.operator.scopes, SCOPE_AUDIT_READ) {
+        return Err(ApiError::forbidden("operator_scope_insufficient"));
+    }
+    let admin = role_allows(&access.operator.role, "admin");
+    let jobs = operator_has_scope(&access.operator.scopes, SCOPE_FLEET_READ);
+    state
+        .repo
+        .terminal_evidence(request, admin, jobs)
+        .await
+        .map(Json)
+}
+
+pub(crate) async fn search_artifacts(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<EvidenceRequest>,
+) -> Result<Json<EvidencePage<ArtifactEvidence>>, ApiError> {
+    let session = state.require_operator(&headers).await?;
+    let scopes = &session.operator.scopes;
+    let allowed = ArtifactAccess {
+        backups: operator_has_scope(scopes, SCOPE_BACKUPS_READ),
+        transfers: operator_has_scope(scopes, SCOPE_JOBS_READ),
+        releases: operator_has_scope(scopes, SCOPE_CONFIG_READ),
+    };
+    if !allowed.backups && !allowed.transfers && !allowed.releases {
+        return Err(ApiError::forbidden("operator_scope_insufficient"));
+    }
+    state
+        .repo
+        .artifact_evidence(request, allowed)
+        .await
+        .map(Json)
+}
+
+pub(crate) async fn linked_job_events(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(job_id): Path<uuid::Uuid>,
+    Query(page): Query<ListQuery>,
+) -> Result<Json<Vec<AuditLogView>>, ApiError> {
+    state
+        .require_operator_scope(&headers, SCOPE_AUDIT_READ)
+        .await?;
+    let limit = crate::util::limit_or_default(page.limit);
+    state
+        .repo
+        .linked_job_events(job_id, page.offset.unwrap_or_default().max(0), limit)
+        .await
+        .map(Json)
+        .map_err(ApiError::internal_mapper(
+            "job_audit_unavailable",
+            "The events for this job could not be loaded.",
+        ))
 }

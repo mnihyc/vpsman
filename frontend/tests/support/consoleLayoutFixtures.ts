@@ -10560,6 +10560,55 @@ export async function installConsoleApiMock(
         if (pathname === "/api/v1/jobs/search/values" && method === "GET") {
           return jsonResponse([]);
         }
+        if ((pathname === "/api/v1/job-artifacts/search" || pathname === "/api/v1/terminal-sessions/search") && method === "POST") {
+          // These fixtures exercise navigation and response presentation. The
+          // complete typed filter and access checks run against PostgreSQL.
+          const request=await readJsonBody(input,init) as {q:string;limit:number;offset:number;client_ids?:string[]};
+          const may=(scope:string)=>currentOperatorRecord.scopes.includes("*")||currentOperatorRecord.scopes.includes(scope);
+          const within=(id:string)=>!request.client_ids||request.client_ids.includes(id);
+          const rows:Array<Record<string,unknown>>=[];
+          if(pathname.includes("/terminal-sessions/")){
+            for(const session of terminalSessionsFixture){
+              if(!within(session.client_id))continue;
+              const events=auditLogsFixture.filter(log=>log.metadata?.job_id===session.job_id ||
+                (log.metadata?.job_id==null && log.metadata?.client_id===session.client_id && log.metadata?.terminal_session_id===session.session_id));
+              const opening=events.find(event=>event.action==="job.dispatch_requested");
+              rows.push({session,events:events.length,actor:opening?.metadata?.operator_username??null,opening_id:opening?.id??null});
+            }
+          }else{
+            if(may("backups:read"))for(const file of artifactsFixture){
+              if(!within(file.client_id))continue;
+              rows.push({...file,kind:"Backup",name:dashboardAgents().find(agent=>agent.id===file.client_id)?.display_name??file.client_id,
+                 backup_id:backupsFixture.find(backup=>backup.artifact_id===file.id)?.id??null,state:file.status});
+            }
+            if(may("jobs:read")) for(const file of fileTransferSourceArtifactsFixture){
+              rows.push({...file,kind:"Saved file",state:file.status});
+            }
+            if(may("config:read")) for(const build of agentUpdateReleasesFixture){
+              const name=build.name+" "+build.version+" · "+build.channel;
+              rows.push({id:build.id,kind:"Agent",name,state:build.status,sha256_hex:build.artifact_sha256_hex,
+                url_hash:build.artifact_url_sha256_hex,size_bytes:build.size_bytes,created_at:build.created_at});
+            }
+          }
+          const type=request.q.match(/type\s*=\s*"([^"]+)"/i);
+          const text=request.q.replace(/type\s*=\s*"[^"]+"/i,"").replace(/[()&"]/g,"").trim().toLowerCase();
+          const found=rows.filter(row=>(!type||row.kind===type[1])&&(!text||JSON.stringify(row).toLowerCase().includes(text)));
+          return jsonResponse({rows:found.slice(request.offset,request.offset+request.limit),total:found.length,fields:[]});
+        }
+        const auditForJob=pathname.match(/^\/api\/v1\/jobs\/([^/]+)\/audit$/);
+        if(auditForJob && method==="GET"){
+          const session=terminalSessionsFixture.find(item=>item.job_id===auditForJob[1]);
+          return jsonResponse(auditLogsFixture.filter(log=>log.metadata?.job_id===auditForJob[1] ||
+            (session && log.metadata?.job_id==null && log.metadata?.client_id===session.client_id && log.metadata?.terminal_session_id===session.session_id)));
+        }
+        const historical=pathname.match(/^\/api\/v1\/(backups|agent-update-releases|file-transfer-sources)\/([0-9a-f-]{36})$/);
+        if(historical && method==="GET"){
+          const [,kind,id]=historical;
+          const backup=backupsFixture.find(row=>row.id===id);
+          const record=kind==="backups"?(backup?{backup,artifact:artifactsFixture.find(file=>file.id===backup.artifact_id)??null}:null):
+            kind==="agent-update-releases"?agentUpdateReleasesFixture.find(row=>row.id===id):fileTransferSourceArtifactsFixture.find(row=>row.id===id);
+          return record?jsonResponse(record):jsonResponse({error:"record_not_found"},404);
+        }
         if (pathname === "/api/v1/jobs/search" && method === "POST") {
           // Presentation fixture only. Typed predicates, target correlation and
           // database cursors are verified against PostgreSQL in repository tests.

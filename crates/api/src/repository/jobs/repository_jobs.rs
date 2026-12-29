@@ -1699,7 +1699,7 @@ fn job_approval_from_row(row: PgRow) -> Result<JobApprovalView> {
     })
 }
 
-fn audit_log_from_row(row: PgRow) -> Result<AuditLogView> {
+pub(crate) fn audit_log_from_row(row: PgRow) -> Result<AuditLogView> {
     let metadata: sqlx::types::Json<serde_json::Value> = row.try_get("metadata")?;
     Ok(AuditLogView {
         id: row.try_get("id")?,
@@ -2571,6 +2571,10 @@ impl Repository {
                         OR action ILIKE $3 ESCAPE '\'
                         OR target ILIKE $3 ESCAPE '\'
                         OR command_hash ILIKE $3 ESCAPE '\'
+                        OR metadata->>'job_id' ILIKE $3 ESCAPE '\'
+                        OR metadata->>'terminal_session_id' ILIKE $3 ESCAPE '\'
+                        OR metadata->>'operator_session_id' ILIKE $3 ESCAPE '\'
+                        OR metadata->>'gateway_session_id' ILIKE $3 ESCAPE '\'
                     )
                     ORDER BY {order_by}
                     LIMIT $1

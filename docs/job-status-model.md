@@ -115,6 +115,20 @@ the set. Matching is case-sensitive and includes historical targets. An
 empty array matches no jobs. A missing array leaves the target filter open.
 The cursor is tied to the set of IDs as well as the query, sort and page size.
 
+### Other retained records
+
+`POST /api/v1/terminal-sessions/search` and `POST /api/v1/job-artifacts/search`
+use the same expression grammar with fields specific to each inventory.
+Pass `q`, `sort`, `limit`, `offset` and an optional `client_ids` array. The
+response includes the allowed field descriptions, the matching count and the
+requested page. Search conditions apply before paging. Try
+`opened >= now-7d && dropped > 0` for terminal output gaps and
+`type = Backup && size >= 1048576` for backups of at least one MiB.
+
+`GET /api/v1/jobs/{job_id}/audit` lists the events for one job. Earlier
+terminal events without a job reference are matched by the pair of server ID
+and terminal session ID. The list supports `limit` and `offset`.
+
 ## Rules
 
 - The database `jobs.status` and `job_targets.status` CHECK constraints are the durable truth boundary.

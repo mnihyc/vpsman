@@ -7,6 +7,8 @@ use uuid::Uuid;
 
 use crate::{model::JobHistoryView, repository::Repository};
 
+#[path = "retained_evidence.rs"]
+pub(crate) mod evidence;
 #[path = "job_search_expression.rs"]
 mod expression;
 pub(crate) use expression::{search_fields, SearchField};

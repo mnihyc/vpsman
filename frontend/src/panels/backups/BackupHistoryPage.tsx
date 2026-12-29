@@ -12,6 +12,7 @@ import {
 } from "../../components/ConsoleDataGrid";
 import { useConsole } from "../../console/ConsoleContext";
 import { useNavigation, useServers } from "../../console/navigation";
+import { useBackupRow } from "../../hooks/useBackupRow";
 import { useBackupRows } from "../../hooks/useBackupRows";
 import { exactServerExpression } from "../../serverChoice";
 import { formatByteCount } from "../../telemetryMetrics";
@@ -55,7 +56,11 @@ export function BackupHistoryPage() {
     FILTERS.find(({ value }) => value === lastFilter.current)?.value ?? "all";
   const count = (value: Filter) =>
     rows.filter((row) => inFilter(row, value)).length;
-  const opened = all.find((row) => row.id === route.item) ?? null;
+  const listed = all.find((row) => row.id === route.item);
+  const remote = useBackupRow(
+    !listed || (listed.backup?.artifact_id && !listed.file) ? route.item : null,
+  );
+  const opened = remote.row ?? listed ?? null;
   const available = dashboard.backupsEvidenceAvailable;
   const truncated =
     dashboard.backupsTruncated || dashboard.backupArtifactsTruncated;
@@ -105,7 +110,9 @@ export function BackupHistoryPage() {
       disabled: (chosen) => chosen.every((row) => !row.file),
       label: "Copy paths in storage",
       onSelect: (chosen) =>
-        void copy(chosen.flatMap((row) => row.file?.object_key ?? []).join("\n")),
+        void copy(
+          chosen.flatMap((row) => row.file?.object_key ?? []).join("\n"),
+        ),
     },
   ];
 
@@ -188,7 +195,9 @@ export function BackupHistoryPage() {
           }
         />
         <BackupSheet
-          loading={!available}
+          lookupError={remote.error}
+          onRetry={remote.retry}
+          loading={remote.loading}
           onClose={() => open(null)}
           onRunAgain={backUpAgain}
           open={route.item !== null}
@@ -270,17 +279,27 @@ export function historyColumns(
     },
     {
       cell: ({ backup }) =>
-        backup ? <StartedBy backup={backup} /> : <span className="muted">–</span>,
+        backup ? (
+          <StartedBy backup={backup} />
+        ) : (
+          <span className="muted">–</span>
+        ),
       header: "Started by",
       id: "origin",
       searchValue: ({ backup }) =>
-        backup?.source_schedule_id ? `plan ${backup.source_schedule_id}` : "by hand",
+        backup?.source_schedule_id
+          ? `plan ${backup.source_schedule_id}`
+          : "by hand",
       sortValue: ({ backup }) => backup?.source_schedule_id ?? "",
       width: "fit",
     },
     {
       cell: ({ backup }) =>
-        backup ? contentsText(backup) : <span className="muted">Not known</span>,
+        backup ? (
+          contentsText(backup)
+        ) : (
+          <span className="muted">Not known</span>
+        ),
       header: "Contents",
       id: "contents",
       minSize: 120,

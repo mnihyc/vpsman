@@ -90,6 +90,26 @@ pub(crate) async fn list_file_transfer_sessions(
     Ok(Json(sessions))
 }
 
+pub(crate) async fn get_saved_file(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<Json<FileTransferSourceArtifactView>, ApiError> {
+    state
+        .require_operator_scope(&headers, SCOPE_JOBS_READ)
+        .await?;
+    let saved = state
+        .repo
+        .get_file_transfer_source_artifact(id)
+        .await
+        .map_err(ApiError::internal_mapper(
+            "file_transfer_source_artifact_unavailable",
+            "The saved file could not be loaded.",
+        ))?
+        .ok_or_else(|| ApiError::not_found("file_transfer_source_artifact_not_found"))?;
+    Ok(Json(saved))
+}
+
 pub(crate) async fn list_file_transfer_source_artifacts(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -219,6 +239,11 @@ pub(crate) async fn download_file_transfer_source_artifact(
             "The file-transfer source artifact could not be loaded.",
         ))?
         .ok_or_else(|| ApiError::not_found("file_transfer_source_artifact_not_found"))?;
+    if matches!(artifact.status.as_str(), "deleted" | "tombstoned") {
+        return Err(ApiError::not_found(
+            "file_transfer_source_artifact_not_found",
+        ));
+    }
     if artifact.status == "deleting" || artifact.status == "creating" {
         return Err(ApiError::conflict(
             "file_transfer_source_artifact_delete_in_progress",

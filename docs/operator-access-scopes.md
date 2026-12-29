@@ -145,6 +145,20 @@ artifacts. The age filter uses midnight UTC on the cutoff day. For example,
 `artifact.created_at < "2026-11-29T00:00:00Z"` includes files from November 28
 and earlier. Preview and deletion use the same fixed cutoff.
 
+## Retained evidence
+
+**Activity > Sessions** searches retained terminals with `terminal:read` and
+`audit:read`. Each result follows the opening job. A successful sign-in with
+the same operator and session is visible here only to administrators. A later
+control event never identifies the opener. Opening the job uses the usual
+`fleet:read` permission. The exact events for a job use `audit:read`.
+
+**Jobs > Artifacts** returns only the sources the operator can read. A user
+with `backups:read` sees backup metadata, one with `jobs:read` sees saved files
+and one with `config:read` sees registered builds and rollback files. Each
+direct link checks the same permission again. Fleet filters constrain backups
+and terminals. Saved files and builds are shared across the fleet.
+
 ## Public Monitoring Share Boundary
 
 Creating a shared view resolves and freezes an exact VPS list, visible metric

@@ -52,6 +52,24 @@ impl Repository {
         }
     }
 
+    pub(crate) async fn find_agent_update_release(
+        &self,
+        id: Uuid,
+    ) -> Result<Option<AgentUpdateReleaseView>> {
+        let Self::Postgres(pool) = self;
+        sqlx::query(
+            "SELECT id,actor_id,name,version,channel,status,artifact_sha256_hex,
+            artifact_url_sha256_hex,rollback_artifact_sha256_hex,rollback_artifact_url_sha256_hex,
+            rollback_size_bytes,size_bytes,notes,created_at::text AS created_at
+            FROM agent_update_releases WHERE id=$1",
+        )
+        .bind(id)
+        .fetch_optional(pool)
+        .await?
+        .map(agent_update_release_from_row)
+        .transpose()
+    }
+
     pub(crate) async fn list_agent_update_releases(
         &self,
         limit: i64,

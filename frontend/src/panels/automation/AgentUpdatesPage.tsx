@@ -15,6 +15,7 @@ import {
   type ConsoleDataGridAction,
   type ConsoleDataGridColumn,
 } from "../../components/ConsoleDataGrid";
+import { useRecordById } from "../../hooks/useRecordById";
 import { useConsole } from "../../console/ConsoleContext";
 import { NoServers } from "../../console/NoServers";
 import { useNavigation, useServers } from "../../console/navigation";
@@ -22,7 +23,7 @@ import { agentMay } from "../../runTargets";
 import { formatByteCount } from "../../telemetryMetrics";
 import type { AgentUpdateReleaseRecord, AgentView } from "../../types";
 import { Button, Segmented } from "../../ui/controls";
-import { Empty, Status, Time } from "../../ui/display";
+import { Empty, LoadingRows, Notice, Status, Time } from "../../ui/display";
 import { Sheet } from "../../ui/overlays";
 import { PageActions, PageSummary } from "../../ui/page";
 import "../../ui/pages/automation.css";
@@ -250,7 +251,12 @@ function Releases() {
     agentUpdateReleasesTruncated: truncated,
   } = dashboard;
   const registering = route.tab === "new";
-  const opened = releases.find((release) => release.id === route.tab) ?? null;
+  const listed = releases.find((release) => release.id === route.tab);
+  const remote = useRecordById<AgentUpdateReleaseRecord>(
+    "/api/v1/agent-update-releases",
+    listed || registering || route.tab === "releases" ? null : route.tab,
+  );
+  const opened = listed ?? remote.value;
   const rule = registrationRule(
     dashboard.registeredUpdatesRequired,
     dashboard.suiteConfigError,
@@ -316,6 +322,17 @@ function Releases() {
           toolbarActions={<ViewSwitch value="releases" />}
         />
       </LoadProblem>
+      {remote.loading && (
+        <LoadingRows label="Loading the registered build" rows={2} />
+      )}
+      {remote.error && (
+        <Notice
+          tone="bad"
+          action={<Button onClick={remote.retry}>Retry</Button>}
+        >
+          {remote.error}
+        </Notice>
+      )}
       <ReleaseSheet onClose={() => open(null)} release={opened} />
       {registering && <RegisterRelease onClose={() => open(null)} />}
     </>

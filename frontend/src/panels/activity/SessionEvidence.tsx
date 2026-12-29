@@ -1,5 +1,10 @@
-import { useEffect, useMemo } from "react";
-import { auditText } from "../../auditMetadata";
+import { useEffect, useState } from "react";
+import { apiGet } from "../../api";
+import { commandLine } from "../../operationText";
+import { errorText } from "../../errorText";
+import { useEvidenceSearch } from "../../hooks/useEvidenceSearch";
+import type { TerminalSessionRecord } from "../../typesTerminal";
+import { Button } from "../../ui/controls";
 import { presentAudit } from "../../auditPresentation";
 import {
   ConsoleDataGrid,
@@ -8,17 +13,24 @@ import {
 import { useConsole } from "../../console/ConsoleContext";
 import {
   JobLink,
+  ServerLink,
   RouteButton,
   RouteLink,
   useServers,
 } from "../../console/navigation";
 import { useByteCountFormatter } from "../../panelDisplay";
 import type { AuditLogRecord } from "../../types";
-import { CopyValue, Empty, Facts, Notice, Time } from "../../ui/display";
+import {
+  CopyValue,
+  Empty,
+  Facts,
+  Notice,
+  Time,
+  LoadingRows,
+} from "../../ui/display";
 import { PageActions, PageSummary } from "../../ui/page";
 import { hasPermission } from "../access/permissions";
 import { terminalStateLook } from "../remote/terminal/sessionModel";
-import { useTerminalSessions } from "../remote/terminal/useTerminals";
 
 export function SessionEvidence() {
   const { dashboard, permissions } = useConsole();
@@ -45,153 +57,86 @@ export function SessionEvidence() {
   );
 }
 
+type Row = {
+  session: TerminalSessionRecord;
+  actor: string | null;
+  actor_id: string | null;
+  opening_id: string | null;
+  login_id: string | null;
+  sign_in_at: string | null;
+  remote_ip: string | null;
+  events: number;
+};
+
 function Terminals() {
-  const { dashboard, permissions } = useConsole();
   const { name } = useServers();
   const bytes = useByteCountFormatter();
-  const { sessions, loading, error } = useTerminalSessions(null);
-  const {
-    loadTeam,
-    audits,
-    jobs,
-    operatorSessions,
-    operatorAuthEvents,
-    operators,
-  } = dashboard;
-  useEffect(() => {
-    if (permissions.admin) void loadTeam();
-  }, [permissions.admin, loadTeam]);
-
-  const rows = useMemo(() => {
-    const people = new Map(
-      operators.map((person) => [person.id, person.username]),
-    );
-    const owners = new Map(jobs.map((job) => [job.id, job.actor_id]));
-    const accounts = new Map(
-      operatorSessions.map((session) => [session.id, session]),
-    );
-    const signIns = new Map(
-      operatorAuthEvents
-        .filter((event) => event.session_id && event.result === "success")
-        .map((event) => [event.session_id, event]),
-    );
-    const byReference = new Map<string, AuditLogRecord[]>();
-    for (const audit of audits) {
-      for (const ref of presentAudit(audit).references) {
-        if (ref.kind !== "terminal" && ref.kind !== "job") continue;
-        const key = ref.kind + ":" + ref.id;
-        const list = byReference.get(key) ?? [];
-        list.push(audit);
-        byReference.set(key, list);
-      }
-    }
-    return sessions.map((record) => {
-      const events = [
-        ...new Set([
-          ...(byReference.get("job:" + record.job_id) ?? []),
-          ...(byReference.get("terminal:" + record.session_id) ?? []),
-        ]),
-      ];
-      // Correlate through the opening job, never through an unrelated
-      // operator who subsequently watched or closed this terminal.
-      const owner = owners.get(record.job_id);
-      const opening = events.find((a) => a.action === "job.dispatch_requested");
-      const loginId = opening && auditText(opening, "operator_session_id");
-      const account =
-        loginId && permissions.admin ? accounts.get(loginId) : undefined;
-      const signIn =
-        loginId && permissions.admin ? signIns.get(loginId) : undefined;
-      const actor =
-        account?.operator_username ??
-        signIn?.username ??
-        (opening && auditText(opening, "operator_username")) ??
-        (owner && (people.get(owner) ?? owner)) ??
-        "Unknown";
-      return {
-        id: record.session_id,
-        record,
-        actor,
-        events,
-        account,
-        signIn,
-        loginId,
-        server: name(record.client_id),
-        state: terminalStateLook(record).label,
-      };
-    });
-  }, [
-    sessions,
-    audits,
-    jobs,
-    operatorSessions,
-    operatorAuthEvents,
-    operators,
-    permissions.admin,
-    name,
-  ]);
-  type Row = (typeof rows)[number];
+  const { rows, remote, refresh } = useEvidenceSearch<Row>(
+    "/api/v1/terminal-sessions/search",
+    "Search retained terminals by server, operator, session, job or event. Try state = closed && opened >= now-7d, or dropped > 0.",
+  );
   const columns: ConsoleDataGridColumn<Row>[] = [
     {
       id: "server",
       header: "Server",
-      cell: (r) => r.server,
-      searchValue: (r) =>
-        [r.server, r.record.client_id, r.id, r.record.job_id].join(" "),
+      cell: (r) => name(r.session.client_id),
+      sortValue: (r) => r.session.client_id,
       width: "grow",
     },
     {
       id: "actor",
       header: "Opened by",
-      cell: (r) => r.actor,
-      searchValue: (r) => [r.actor, r.signIn?.remote_ip, r.loginId].join(" "),
+      cell: (r) => r.actor ?? "Unknown",
+      sortValue: (r) => r.actor ?? "",
       width: "fit",
     },
     {
       id: "state",
       header: "State",
-      cell: (r) => r.state,
-      searchValue: (r) => r.state,
+      cell: (r) => terminalStateLook(r.session).label,
+      sortValue: (r) => r.session.state,
       width: "fit",
+      mobileState: true,
     },
     {
       id: "command",
       header: "Program",
-      cell: (r) => r.record.argv.join(" "),
-      searchValue: (r) => r.record.argv.join(" "),
+      cell: (r) => commandLine(r.session.argv),
+      sortValue: (r) => r.session.argv.join(" "),
       width: "grow",
     },
     {
       id: "recording",
       header: "Output kept",
       cell: (r) =>
-        r.record.output_retained_bytes === null
+        r.session.output_retained_bytes === null
           ? "–"
-          : bytes(r.record.output_retained_bytes),
-      sortValue: (r) => r.record.output_retained_bytes ?? 0,
+          : bytes(r.session.output_retained_bytes),
+      sortValue: (r) => r.session.output_retained_bytes ?? -1,
       width: "fit",
     },
     {
       id: "events",
       header: "Events",
-      cell: (r) => r.events.length,
-      searchValue: (r) => r.events.flatMap((e) => [e.id, e.action]).join(" "),
+      cell: (r) => r.events,
+      sortValue: (r) => r.events,
       width: "fit",
     },
     {
       id: "last",
       header: "Last activity",
-      cell: (r) => <Time value={r.record.observed_at} />,
-      sortValue: (r) => r.record.observed_at,
+      cell: (r) => <Time value={r.session.observed_at} />,
+      sortValue: (r) => r.session.observed_at,
       width: "fit",
     },
   ];
   return (
     <>
-      <PageSummary>
-        Terminal sessions · correlations use recent records
-      </PageSummary>
-      {(error || dashboard.auditError) && (
-        <Notice tone="warn">{error || dashboard.auditError}</Notice>
+      <PageSummary>Retained terminal sessions</PageSummary>
+      {remote.error && !remote.queryError && (
+        <Notice tone="bad" action={<Button onClick={refresh}>Retry</Button>}>
+          {remote.error}
+        </Notice>
       )}
       <ConsoleDataGrid
         fill
@@ -200,68 +145,206 @@ function Terminals() {
         itemLabel="sessions"
         rows={rows}
         columns={columns}
-        getRowId={(r) => r.record.client_id + ":" + r.id}
+        remote={remote}
+        getRowId={(r) => r.session.client_id + ":" + r.session.session_id}
         defaultSorting={[{ id: "last", desc: true }]}
         storageKey="vpsman.activity.terminals"
-        loading={loading && !sessions.length}
-        rowsTruncated={dashboard.terminalSessionsTruncated}
         empty={<Empty title="No recorded terminals" />}
         searchPlaceholder="Server, operator, session, job or event"
+        toolbarActions={
+          <Button busy={remote.loading} onClick={refresh}>
+            Refresh
+          </Button>
+        }
         detailTitle={() => "Terminal session"}
-        renderExpandedRow={({ id, record, actor, events, signIn, account }) => (
-          <>
-            <Facts
-              items={[
-                {
-                  label: "Session",
-                  value: <CopyValue label="terminal session ID" value={id} />,
-                },
-                { label: "Opening job", value: <JobLink id={record.job_id} /> },
-                { label: "Opened by", value: actor },
-                { label: "Opened", value: <Time value={record.opened_at} /> },
-                account && {
-                  label: "Sign-in session",
-                  value: (
-                    <CopyValue label="sign-in session ID" value={account.id} />
-                  ),
-                },
-                signIn && {
-                  label: "Sign-in",
-                  value: (
-                    <>
-                      {signIn.remote_ip} · <Time value={signIn.created_at} />
-                    </>
-                  ),
-                },
-                {
-                  label: "Output dropped",
-                  value: bytes(record.output_dropped_bytes ?? 0),
-                },
-              ]}
-            />
-            <div className="btnRow">
-              <RouteButton
-                view="Remote Operations"
-                subpage="terminal"
-                item={record.client_id}
-                tab={id}
-              >
-                Open terminal
-              </RouteButton>
-              <RouteButton view="Audit" subpage="events" tab={"session:" + id}>
-                Find activity
-              </RouteButton>
-            </div>
-            {events.map((audit) => (
-              <p key={audit.id}>
-                <RouteLink view="Audit" subpage="events" item={audit.id}>
-                  {presentAudit(audit).what} · <Time value={audit.created_at} />
-                </RouteLink>
-              </p>
-            ))}
-          </>
+        renderExpandedRow={(row) => (
+          <SessionDetails key={row.session.job_id} row={row} />
         )}
       />
     </>
+  );
+}
+
+function SessionDetails({ row }: { row: Row }) {
+  const { dashboard, permissions } = useConsole();
+  const bytes = useByteCountFormatter();
+  const {
+    session: record,
+    actor,
+    opening_id,
+    remote_ip,
+    sign_in_at,
+    login_id,
+  } = row;
+  const id = record.session_id;
+  const readJobs = hasPermission(
+    dashboard.operator?.scopes ?? [],
+    "fleet:read",
+  );
+  return (
+    <div className="stack">
+      <Facts
+        items={[
+          { label: "Server", value: <ServerLink id={record.client_id} /> },
+          {
+            label: "Session",
+            value: <CopyValue label="terminal session ID" value={id} />,
+          },
+          {
+            label: "Opening job",
+            value: readJobs ? (
+              <JobLink id={record.job_id} />
+            ) : (
+              <CopyValue label="job ID" value={record.job_id} />
+            ),
+          },
+          { label: "Opened by", value: actor ?? "Unknown" },
+          {
+            label: "Opened",
+            value: record.opened_at ? (
+              <Time value={record.opened_at} />
+            ) : (
+              "Unknown"
+            ),
+          },
+          { label: "Program", value: <code>{commandLine(record.argv)}</code> },
+          record.close_reason
+            ? { label: "Close reason", value: record.close_reason }
+            : null,
+          !!opening_id && {
+            label: "Opening event",
+            value: (
+              <RouteLink view="Audit" subpage="events" item={opening_id}>
+                View dispatch
+              </RouteLink>
+            ),
+          },
+          permissions.admin &&
+            !!login_id && {
+              label: "Sign-in session",
+              value: <CopyValue label="sign-in session ID" value={login_id} />,
+            },
+          permissions.admin &&
+            !!sign_in_at && {
+              label: "Sign-in",
+              value: (
+                <>
+                  {remote_ip ?? "Address unknown"} · <Time value={sign_in_at} />
+                </>
+              ),
+            },
+          {
+            label: "Output kept",
+            value:
+              record.output_retained_bytes == null
+                ? "Unknown"
+                : bytes(record.output_retained_bytes),
+          },
+          {
+            label: "Output dropped",
+            value:
+              record.output_dropped_bytes == null
+                ? "Unknown"
+                : bytes(record.output_dropped_bytes),
+          },
+        ]}
+      />
+      {!opening_id && (
+        <p className="muted">
+          No matching dispatch event is retained. The opening sign-in is
+          unknown.
+        </p>
+      )}
+      {permissions.admin && opening_id && !sign_in_at && (
+        <p className="muted">No matching successful sign-in was found.</p>
+      )}
+      <div className="btnRow">
+        <RouteButton
+          view="Remote Operations"
+          subpage="terminal"
+          item={record.client_id}
+          tab={id}
+        >
+          Open terminal
+        </RouteButton>
+        <RouteButton view="Audit" subpage="events" tab={"session:" + id}>
+          Find activity
+        </RouteButton>
+      </div>
+      <JobEvents id={record.job_id} total={row.events} />
+    </div>
+  );
+}
+
+// Keep event bodies out of the list and page only the selected job.
+const EVENTS_PER_PAGE = 50;
+function JobEvents({ id, total }: { id: string; total: number }) {
+  const { apiToken } = useConsole().dashboard;
+  const [events, setEvents] = useState<AuditLogRecord[]>([]);
+  const [older, setOlder] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [offset, setOffset] = useState(0);
+  useEffect(() => {
+    if (!apiToken || !total) return;
+    let current = true;
+    setBusy(true);
+    setError(null);
+    apiGet<AuditLogRecord[]>(
+      `/api/v1/jobs/${encodeURIComponent(id)}/audit?offset=${offset}&limit=${EVENTS_PER_PAGE + 1}`,
+      apiToken,
+    )
+      .then((next) => {
+        if (!current) return;
+        setEvents((known) => [
+          ...new Map(
+            [...(offset ? known : []), ...next.slice(0, EVENTS_PER_PAGE)].map(
+              (event) => [event.id, event],
+            ),
+          ).values(),
+        ]);
+        setOlder(next.length > EVENTS_PER_PAGE);
+      })
+      .catch((cause) => {
+        if (current) setError(errorText(cause));
+      })
+      .finally(() => {
+        if (current) setBusy(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [apiToken, id, total, offset, revision]);
+  return (
+    <section className="stack">
+      <h3>Events for this job ({total})</h3>
+      {error && (
+        <Notice
+          tone="bad"
+          action={
+            <Button onClick={() => setRevision((n) => n + 1)}>Retry</Button>
+          }
+        >
+          {error}
+        </Notice>
+      )}
+      {busy && <LoadingRows label="Loading events" rows={3} />}
+      {events.map((audit) => (
+        <p key={audit.id}>
+          <RouteLink view="Audit" subpage="events" item={audit.id}>
+            {presentAudit(audit).what} · <Time value={audit.created_at} />
+          </RouteLink>
+        </p>
+      ))}
+      {older && !error && (
+        <Button
+          disabled={busy}
+          onClick={() => setOffset((n) => n + EVENTS_PER_PAGE)}
+        >
+          Show older events
+        </Button>
+      )}
+    </section>
   );
 }

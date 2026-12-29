@@ -10,7 +10,7 @@ export type JobSearchField = {
   operators: string[];
   examples: string[];
   values: string[];
-  scope: "job" | "target";
+  scope: "job" | "target" | "terminal" | "artifact";
 };
 
 export type JobSearchValue = { value: string; label: string };
@@ -46,7 +46,7 @@ export function jobSearchCompletion(
   start += value.slice(start, caret).match(/^\s*/)?.[0].length ?? 0;
   const fragment = value.slice(start, caret);
   const word = fragment.match(/^([a-z_][\w.]*)/i)?.[0] ?? "";
-  const jobFields = fields.filter((field) => field.scope === "job");
+  const jobFields = fields.filter((field) => field.scope !== "target");
   const name = word.replace(/^job\./i, "").toLowerCase();
   const field = jobFields.find((field) => field.name === name || field.aliases.includes(name));
   const tail = fragment.slice(word.length);
@@ -87,7 +87,7 @@ export function jobSearchCompletion(
   valueStart += value.slice(valueStart, caret).match(/^\s*/)?.[0].length ?? 0;
   const raw = value.slice(valueStart, caret);
   const prefix = raw.replace(/^["']/, "").replace(/["']$/, "").toLowerCase();
-  const lookup = REMOTE_VALUE_FIELDS.has(field.name) ? { field: field.name, prefix } : undefined;
+  const lookup = field.scope==="job" && REMOTE_VALUE_FIELDS.has(field.name) ? { field: field.name, prefix } : undefined;
   const known = lookup ? remoteValues.get(lookupKey(lookup)) ?? [] : [];
   const candidates = [
     ...known,

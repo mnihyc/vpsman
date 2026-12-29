@@ -29,7 +29,6 @@ impl Repository {
                     FROM file_transfer_source_artifacts artifact
                     LEFT JOIN server_artifacts server_artifact
                       ON server_artifact.object_key = artifact.object_key
-                     AND server_artifact.status <> 'deleted'
                     ORDER BY artifact.created_at DESC, artifact.id DESC
                     LIMIT $1
                     "#,
@@ -64,7 +63,6 @@ impl Repository {
                     FROM file_transfer_source_artifacts artifact
                     LEFT JOIN server_artifacts server_artifact
                       ON server_artifact.object_key = artifact.object_key
-                     AND server_artifact.status <> 'deleted'
                     WHERE artifact.id = $1
                     "#,
                 )
