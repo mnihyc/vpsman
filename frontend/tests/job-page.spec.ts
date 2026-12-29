@@ -107,11 +107,18 @@ test("running it again on the failed servers is reviewed and sent to them only",
   page,
 }) => {
   test.skip(isMobile, "the rules do not depend on the width");
-  await openAt(page, `#/job/${JOB_IDS.mixed}`, stories());
+  const mock = stories();
+  await openAt(page, `#/job/${JOB_IDS.mixed}`, {
+    ...mock,
+    jobsOverride: mock.jobsOverride.map((job) =>
+      job.id === JOB_IDS.mixed ? { ...job, has_rollout: false } : job,
+    ),
+  });
   await unlockPrivilegeFromTop(page);
   await page.getByRole("button", { name: "Run again on 3 failed" }).click();
   const review = page.getByRole("dialog", { name: "Run on 3 servers?" });
   await expect(review).toContainText("df -h / | tail -1");
+  expect(await requestCount(page, "GET", /job-rollouts/)).toBe(0);
   // Two of them gave no answer, so nobody knows whether it ran there.
   await expect(review).toContainText(/It may already have run on/);
   await review.getByRole("button", { name: "Run on 3 servers" }).click();

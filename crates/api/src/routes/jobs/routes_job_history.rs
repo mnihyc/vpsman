@@ -99,12 +99,22 @@ pub(crate) async fn list_jobs(
     headers: HeaderMap,
     Query(query): Query<ListQuery>,
 ) -> Result<Json<Vec<JobHistoryView>>, ApiError> {
-    let _operator = state
+    let operator = state
         .require_operator_scope(&headers, SCOPE_FLEET_READ)
         .await?;
-    Ok(Json(state.repo.query_jobs(&query).await.map_err(
-        ApiError::internal_mapper("jobs_unavailable", "Jobs could not be loaded."),
-    )?))
+    Ok(Json(
+        state
+            .repo
+            .query_jobs(
+                &query,
+                operator_has_scope(&operator.operator.scopes, SCOPE_JOBS_READ),
+            )
+            .await
+            .map_err(ApiError::internal_mapper(
+                "jobs_unavailable",
+                "Jobs could not be loaded.",
+            ))?,
+    ))
 }
 
 pub(crate) async fn get_job(
@@ -112,12 +122,15 @@ pub(crate) async fn get_job(
     headers: HeaderMap,
     Path(job_id): Path<Uuid>,
 ) -> Result<Json<JobHistoryView>, ApiError> {
-    let _operator = state
+    let operator = state
         .require_operator_scope(&headers, SCOPE_FLEET_READ)
         .await?;
     let job = state
         .repo
-        .get_job(job_id)
+        .get_job_for_reader(
+            job_id,
+            operator_has_scope(&operator.operator.scopes, SCOPE_JOBS_READ),
+        )
         .await
         .map_err(ApiError::internal_mapper(
             "job_unavailable",

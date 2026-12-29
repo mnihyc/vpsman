@@ -137,7 +137,11 @@ async fn build_home_snapshot(
     ) = tokio::join!(
         load_home_fleet_sources(state, scopes, agents),
         load_home_monitoring_cards(state, fleet_read, monitoring_agents),
-        load_source("jobs", fleet_read, load_jobs(state, &jobs_query)),
+        load_source(
+            "jobs",
+            fleet_read,
+            state.repo.query_jobs(&jobs_query, jobs_read)
+        ),
         load_source(
             "file_transfers",
             jobs_read,
@@ -274,13 +278,6 @@ fn schedule_query() -> ListQuery {
         dir: Some("asc".to_string()),
         ..ListQuery::default()
     }
-}
-
-async fn load_jobs(
-    state: &AppState,
-    query: &ListQuery,
-) -> anyhow::Result<Vec<crate::model::JobHistoryView>> {
-    state.repo.query_jobs(query).await
 }
 
 async fn load_file_transfer_sessions(

@@ -62,6 +62,9 @@ pub(crate) async fn search_jobs(
     })?;
     if !read_rollouts {
         page.rollouts.clear();
+        for job in &mut page.rows {
+            job.has_rollout = None;
+        }
     }
     Ok(Json(page))
 }

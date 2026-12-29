@@ -2,10 +2,10 @@ use anyhow::Result;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{postgres::PgRow, Postgres, QueryBuilder, Row};
+use sqlx::{Postgres, QueryBuilder, Row};
 use uuid::Uuid;
 
-use crate::{model::JobHistoryView, repository::Repository};
+use crate::{model::JobHistoryView, repository::Repository, repository_jobs::history_row};
 
 #[path = "retained_evidence.rs"]
 pub(crate) mod evidence;
@@ -205,7 +205,7 @@ impl JobSearch {
             }
             sql.push(")");
         }
-        sql.push(") AS search_keys, rollout.status AS rollout_status, rollout.current_batch, rollout.total_batches, cardinality(rollout.canary_client_ids) AS canary_count");
+        sql.push(") AS search_keys, rollout.job_id IS NOT NULL AS has_rollout, rollout.status AS rollout_status, rollout.current_batch, rollout.total_batches, cardinality(rollout.canary_client_ids) AS canary_count");
         self.push_source(&mut sql);
         if let Some(cursor) = &self.cursor {
             let uniform_nonnull = self
@@ -418,24 +418,6 @@ impl Repository {
             })
             .collect()
     }
-}
-
-fn history_row(row: &PgRow) -> Result<JobHistoryView> {
-    Ok(JobHistoryView {
-        id: row.try_get("id")?,
-        actor_id: row.try_get("actor_id")?,
-        command_type: row.try_get("command_type")?,
-        source_schedule_id: row.try_get("source_schedule_id")?,
-        causation_id: row.try_get("causation_id")?,
-        schedule_lineage: row.try_get("schedule_lineage")?,
-        privileged: row.try_get("privileged")?,
-        status: row.try_get("status")?,
-        target_count: row.try_get("target_count")?,
-        payload_hash: row.try_get("payload_hash")?,
-        max_timeout_secs: row.try_get::<i64, _>("max_timeout_secs")?.max(1) as u64,
-        created_at: row.try_get("created_at")?,
-        completed_at: row.try_get("completed_at")?,
-    })
 }
 
 mod timestamp_wire {

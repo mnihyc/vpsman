@@ -1993,6 +1993,8 @@ export type TotpSetupResponse = {
 
 export type JobHistoryRecord = {
   id: string;
+  /** Absent on older panels and for readers without access to job details. */
+  has_rollout?: boolean;
   actor_id: string | null;
   command_type: string;
   source_schedule_id: string | null;

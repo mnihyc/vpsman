@@ -123,10 +123,13 @@ async fn postgres_job_search_finds_older_records_and_correlates_target_evidence(
     let ids = history_fixture(&db).await;
     let recent = db
         .repo
-        .query_jobs(&ListQuery {
-            limit: Some(1000),
-            ..Default::default()
-        })
+        .query_jobs(
+            &ListQuery {
+                limit: Some(1000),
+                ..Default::default()
+            },
+            true,
+        )
         .await
         .unwrap();
     assert_eq!(recent.len(), 1000);
@@ -610,6 +613,27 @@ async fn postgres_job_search_rollouts_include_older_pauses_and_only_return_allow
     assert_eq!(found.rows[0].id, paused);
     assert_eq!(found.rollouts[0].status, "paused");
     assert_eq!(found.rollouts[0].canary_count, 1);
+    assert_eq!(found.rows[0].has_rollout, Some(true));
+    let detail = |id| {
+        crate::routes_job_history::get_job(
+            State(postgres_app_state(&db)),
+            headers.clone(),
+            axum::extract::Path(id),
+        )
+    };
+    let batch = || {
+        crate::routes_job_history::list_jobs(
+            State(postgres_app_state(&db)),
+            headers.clone(),
+            Query(ListQuery {
+                q: Some(paused.to_string()),
+                ..Default::default()
+            }),
+        )
+    };
+    assert_eq!(detail(paused).await.unwrap().0.has_rollout, Some(true));
+    assert_eq!(batch().await.unwrap().0[0].has_rollout, Some(true));
+    assert_eq!(detail(jobs[0]).await.unwrap().0.has_rollout, Some(false));
     sqlx::query(r#"UPDATE operators SET role='viewer',scopes='["fleet:read"]'::jsonb WHERE id=$1"#)
         .bind(viewer.operator.id)
         .execute(&db.pool)
@@ -618,6 +642,9 @@ async fn postgres_job_search_rollouts_include_older_pauses_and_only_return_allow
     let Json(reader) = query(&format!("id = {paused}")).await.unwrap();
     assert_eq!(reader.rows.len(), 1);
     assert!(reader.rollouts.is_empty());
+    assert!(reader.rows[0].has_rollout.is_none());
+    assert!(detail(paused).await.unwrap().0.has_rollout.is_none());
+    assert!(batch().await.unwrap().0[0].has_rollout.is_none());
     assert_eq!(
         query("stages = paused").await.unwrap_err().status,
         StatusCode::FORBIDDEN

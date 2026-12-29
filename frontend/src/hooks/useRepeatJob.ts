@@ -81,7 +81,10 @@ export function useRepeatJob(): RepeatJob {
           load(job.id, {
             keep: titleNeedsRequest(baseJobType(job.command_type)),
           }),
-          permissions.readJobDetails && job.target_count > 1 ? loadJobRollout(job.id) : null,
+          permissions.readJobDetails &&
+          (job.has_rollout ?? job.target_count > 1)
+            ? loadJobRollout(job.id)
+            : null,
         ]);
         if (!current.current) return;
         if (!operation) {

@@ -129,9 +129,14 @@ export function useJobDetail(jobId: string): JobDetail {
         targetRead.status === "rejected"
       )
         return;
-      // Rollouts are fixed at creation. Only a specific absence is definitive,
-      // since the recent rollout list is bounded.
-      if (targetRead.value.length < 2) {
+      // A rollout is fixed at creation. An ordinary multi-server job has
+      // nothing to look up. Older responses can omit the delivery mode.
+      const hasRollout =
+        jobRead.status === "fulfilled" ? jobRead.value?.has_rollout : undefined;
+      if (
+        hasRollout === false ||
+        (hasRollout === undefined && targetRead.value.length < 2)
+      ) {
         staged.current = false;
         return;
       }

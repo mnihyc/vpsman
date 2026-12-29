@@ -550,6 +550,9 @@ pub(crate) struct TagView {
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct JobHistoryView {
     pub(crate) id: Uuid,
+    /// Delivery order is fixed at creation. Only job readers may see it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) has_rollout: Option<bool>,
     pub(crate) actor_id: Option<Uuid>,
     pub(crate) command_type: String,
     pub(crate) source_schedule_id: Option<Uuid>,

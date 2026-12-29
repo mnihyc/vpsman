@@ -1699,6 +1699,25 @@ pub(crate) fn job_approval_from_row(row: PgRow) -> Result<JobApprovalView, sqlx:
     })
 }
 
+pub(crate) fn history_row(row: &PgRow) -> Result<JobHistoryView> {
+    Ok(JobHistoryView {
+        id: row.try_get("id")?,
+        has_rollout: row.try_get("has_rollout")?,
+        actor_id: row.try_get("actor_id")?,
+        command_type: row.try_get("command_type")?,
+        source_schedule_id: row.try_get("source_schedule_id")?,
+        causation_id: row.try_get("causation_id")?,
+        schedule_lineage: row.try_get("schedule_lineage")?,
+        privileged: row.try_get("privileged")?,
+        status: row.try_get("status")?,
+        target_count: row.try_get("target_count")?,
+        payload_hash: row.try_get("payload_hash")?,
+        max_timeout_secs: row.try_get::<i64, _>("max_timeout_secs")?.max(1) as u64,
+        created_at: row.try_get("created_at")?,
+        completed_at: row.try_get("completed_at")?,
+    })
+}
+
 pub(crate) fn audit_log_from_row(row: PgRow) -> Result<AuditLogView> {
     let metadata: sqlx::types::Json<serde_json::Value> = row.try_get("metadata")?;
     Ok(AuditLogView {
@@ -1792,6 +1811,14 @@ impl Repository {
     }
 
     pub(crate) async fn get_job(&self, job_id: Uuid) -> Result<Option<JobHistoryView>> {
+        self.get_job_for_reader(job_id, false).await
+    }
+
+    pub(crate) async fn get_job_for_reader(
+        &self,
+        job_id: Uuid,
+        read_rollouts: bool,
+    ) -> Result<Option<JobHistoryView>> {
         match self {
             Self::Postgres(pool) => {
                 let Some(row) = sqlx::query(
@@ -1809,32 +1836,22 @@ impl Repository {
                         payload_hash,
                         max_timeout_secs,
                         created_at::text AS created_at,
-                        completed_at::text AS completed_at
+                        completed_at::text AS completed_at,
+                        CASE WHEN $2 THEN EXISTS(
+                            SELECT 1 FROM job_rollouts WHERE job_id = jobs.id
+                        ) END AS has_rollout
                     FROM jobs
                     WHERE id = $1
                     "#,
                 )
                 .bind(job_id)
+                .bind(read_rollouts)
                 .fetch_optional(pool)
                 .await?
                 else {
                     return Ok(None);
                 };
-                Ok(Some(JobHistoryView {
-                    id: row.try_get("id")?,
-                    actor_id: row.try_get("actor_id")?,
-                    command_type: row.try_get("command_type")?,
-                    source_schedule_id: row.try_get("source_schedule_id")?,
-                    causation_id: row.try_get("causation_id")?,
-                    schedule_lineage: row.try_get("schedule_lineage")?,
-                    privileged: row.try_get("privileged")?,
-                    status: row.try_get("status")?,
-                    target_count: row.try_get("target_count")?,
-                    payload_hash: row.try_get("payload_hash")?,
-                    max_timeout_secs: row.try_get::<i64, _>("max_timeout_secs")?.max(1) as u64,
-                    created_at: row.try_get("created_at")?,
-                    completed_at: row.try_get("completed_at")?,
-                }))
+                Ok(Some(history_row(&row)?))
             }
         }
     }
@@ -2225,7 +2242,7 @@ impl Repository {
                         j.payload_hash,
                         j.max_timeout_secs,
                         j.created_at::text AS created_at,
-                        j.completed_at::text AS completed_at
+                        j.completed_at::text AS completed_at, NULL::boolean AS has_rollout
                     FROM jobs AS j
                     WHERE j.status IN ('queued', 'running')
                       AND EXISTS (
@@ -2242,31 +2259,16 @@ impl Repository {
                 .bind(limit)
                 .fetch_all(pool)
                 .await?;
-                rows.into_iter()
-                    .map(|row| {
-                        Ok(JobHistoryView {
-                            id: row.try_get("id")?,
-                            actor_id: row.try_get("actor_id")?,
-                            command_type: row.try_get("command_type")?,
-                            source_schedule_id: row.try_get("source_schedule_id")?,
-                            causation_id: row.try_get("causation_id")?,
-                            schedule_lineage: row.try_get("schedule_lineage")?,
-                            privileged: row.try_get("privileged")?,
-                            status: row.try_get("status")?,
-                            target_count: row.try_get("target_count")?,
-                            payload_hash: row.try_get("payload_hash")?,
-                            max_timeout_secs: row.try_get::<i64, _>("max_timeout_secs")?.max(1)
-                                as u64,
-                            created_at: row.try_get("created_at")?,
-                            completed_at: row.try_get("completed_at")?,
-                        })
-                    })
-                    .collect()
+                rows.iter().map(history_row).collect()
             }
         }
     }
 
-    pub(crate) async fn query_jobs(&self, query: &ListQuery) -> Result<Vec<JobHistoryView>> {
+    pub(crate) async fn query_jobs(
+        &self,
+        query: &ListQuery,
+        read_rollouts: bool,
+    ) -> Result<Vec<JobHistoryView>> {
         let limit = limit_or_default(query.limit);
         let offset = offset_or_default(query.offset);
         let descending = sort_descending(query.dir.as_deref(), true);
@@ -2288,7 +2290,10 @@ impl Repository {
                         payload_hash,
                         max_timeout_secs,
                         created_at::text AS created_at,
-                        completed_at::text AS completed_at
+                        completed_at::text AS completed_at,
+                        CASE WHEN $4 THEN EXISTS(
+                            SELECT 1 FROM job_rollouts WHERE job_id = jobs.id
+                        ) END AS has_rollout
                     FROM jobs
                     WHERE (
                         $3::text IS NULL
@@ -2308,28 +2313,10 @@ impl Repository {
                 .bind(limit)
                 .bind(offset)
                 .bind(search_pattern(&query.q))
+                .bind(read_rollouts)
                 .fetch_all(pool)
                 .await?;
-                rows.into_iter()
-                    .map(|row| {
-                        Ok(JobHistoryView {
-                            id: row.try_get("id")?,
-                            actor_id: row.try_get("actor_id")?,
-                            command_type: row.try_get("command_type")?,
-                            source_schedule_id: row.try_get("source_schedule_id")?,
-                            causation_id: row.try_get("causation_id")?,
-                            schedule_lineage: row.try_get("schedule_lineage")?,
-                            privileged: row.try_get("privileged")?,
-                            status: row.try_get("status")?,
-                            target_count: row.try_get("target_count")?,
-                            payload_hash: row.try_get("payload_hash")?,
-                            max_timeout_secs: row.try_get::<i64, _>("max_timeout_secs")?.max(1)
-                                as u64,
-                            created_at: row.try_get("created_at")?,
-                            completed_at: row.try_get("completed_at")?,
-                        })
-                    })
-                    .collect()
+                rows.iter().map(history_row).collect()
             }
         }
     }
