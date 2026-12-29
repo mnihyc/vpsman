@@ -1867,6 +1867,13 @@ async fn main() -> Result<()> {
             runtime_config.backup_policy_prune_config.clone(),
         )
         .await?;
+        // A one-shot worker has no independent deletion task. Claim manual
+        // jobs first so recovered work has a live owner before a new attempt.
+        let artifact_cleanup = process_artifact_cleanup_jobs(
+            &pool,
+            CleanupConsumer::Inline(&runtime_config.backup_object_store),
+        )
+        .await?;
         let mut backup_artifact_deletions = 0_u64;
         while process_next_artifact_deletion_intent(
             &pool,
@@ -1898,7 +1905,6 @@ async fn main() -> Result<()> {
             }
             tokio::task::yield_now().await;
         }
-        let artifact_cleanup = process_artifact_cleanup_jobs(&pool).await?;
         info!(
             schedules_processed,
             alert_notification_processed = alert_notifications.processed,
@@ -2565,7 +2571,7 @@ async fn run_artifact_producer_lane(
             Ok(_) => {}
             Err(error) => warn!(%error, "failed to process backup policy retention prune"),
         }
-        match process_artifact_cleanup_jobs(&pool).await {
+        match process_artifact_cleanup_jobs(&pool, CleanupConsumer::Background).await {
             Ok(run) if run.jobs > 0 || run.deleted_rows > 0 => info!(
                 jobs = run.jobs,
                 failed_jobs = run.failed_jobs,
@@ -3392,8 +3398,7 @@ async fn consume_manual_artifact_deletion(
     };
 
     match delete_artifact_cleanup_object(pool, object_store, &job, &candidate, owner).await {
-        Ok(ArtifactCleanupDisposition::Deleted) => Ok(()),
-        Ok(_) => bail!("manual artifact deletion returned an invalid disposition"),
+        Ok(()) => Ok(()),
         Err(error) => {
             let message = error.to_string();
             let mut tx = pool.begin().await?;
@@ -3610,13 +3615,22 @@ fn artifact_deletion_identity_i64(identity: &Value, field: &str) -> Result<i64> 
         .with_context(|| format!("artifact deletion {field} missing"))
 }
 
-async fn process_artifact_cleanup_jobs(pool: &PgPool) -> Result<ArtifactCleanupRun> {
+#[derive(Clone, Copy)]
+enum CleanupConsumer<'a> {
+    Background,
+    Inline(&'a BackupObjectStore),
+}
+
+async fn process_artifact_cleanup_jobs(
+    pool: &PgPool,
+    consumer: CleanupConsumer<'_>,
+) -> Result<ArtifactCleanupRun> {
     let Some(frontier) = artifact_cleanup_round_frontier(pool).await? else {
         return Ok(ArtifactCleanupRun::default());
     };
     let mut run = ArtifactCleanupRun::default();
     loop {
-        let page = process_next_artifact_cleanup_job(pool, frontier).await?;
+        let page = process_next_artifact_cleanup_job(pool, frontier, consumer).await?;
         if page.jobs == 0 {
             return Ok(run);
         }
@@ -3631,6 +3645,7 @@ async fn process_artifact_cleanup_jobs(pool: &PgPool) -> Result<ArtifactCleanupR
 async fn process_next_artifact_cleanup_job(
     pool: &PgPool,
     frontier: ArtifactCleanupRoundFrontier,
+    consumer: CleanupConsumer<'_>,
 ) -> Result<ArtifactCleanupRun> {
     let Some(job) = claim_artifact_cleanup_job_through(pool, Some(frontier)).await? else {
         return Ok(ArtifactCleanupRun::default());
@@ -3657,7 +3672,7 @@ async fn process_next_artifact_cleanup_job(
             });
         }
     }
-    let result = run_artifact_cleanup_job(pool, &job).await;
+    let result = run_artifact_cleanup_job(pool, &job, consumer).await;
     let _ = heartbeat_stop.send(true);
     ensure!(
         heartbeat
@@ -3915,66 +3930,71 @@ fn artifact_cleanup_job_required_scopes(metadata: &Value) -> Result<Vec<&'static
 async fn run_artifact_cleanup_job(
     pool: &PgPool,
     job: &ArtifactCleanupJob,
+    consumer: CleanupConsumer<'_>,
 ) -> Result<ArtifactCleanupRun> {
-    let mut run = load_artifact_cleanup_progress(pool, job.id).await?;
+    ensure_artifact_cleanup_job_owner_healthy(pool, job).await?;
+    let candidates = artifact_cleanup_targets(pool, job.id).await?;
+    validate_artifact_cleanup_candidate_sizes(&candidates)?;
+    for candidate in &candidates {
+        if !candidate.identity_matches_review
+            || !matches!(
+                candidate.status.as_str(),
+                "creating" | "active" | "deleting" | "delete_failed"
+            )
+        {
+            ensure!(
+                mark_artifact_cleanup_target_outcome(
+                    pool,
+                    job,
+                    candidate.id,
+                    "skipped",
+                    "reviewed_identity_no_longer_eligible",
+                )
+                .await?,
+                "artifact cleanup ownership lost while skipping target"
+            );
+            continue;
+        }
+        apply_artifact_cleanup_candidate(pool, job, candidate).await?;
+    }
+
+    // Enqueue each reviewed target once. A notification from a different
+    // job is only a hint to check for progress, never a reason to submit the
+    // remaining files again.
     loop {
-        ensure_artifact_cleanup_job_owner_healthy(pool, job).await?;
-        // Register before observing the durable target frontier so a fast
-        // consumer completion cannot be lost between the query and wait.
+        if let CleanupConsumer::Inline(store) = consumer {
+            // Use the ordinary durable claim, identity checks and completion
+            // transaction. Another worker may already own a deletion.
+            while let Some(owner) =
+                claim_artifact_deletion(pool, Some("manual_cleanup"), Some(job.id), None).await?
+            {
+                let result = consume_manual_artifact_deletion(pool, store, &owner).await;
+                publish_artifact_deletion_completion();
+                result?;
+            }
+        }
+        // Register before reading the durable outcome so a fast completion
+        // cannot be lost between the query and the wait.
         let completed = artifact_deletion_completion_signal().notified();
         tokio::pin!(completed);
         completed.as_mut().enable();
-
-        let candidates = artifact_cleanup_targets(pool, job.id).await?;
-        validate_artifact_cleanup_candidate_sizes(&candidates)?;
-        if candidates.is_empty() {
+        let pending = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM server_job_artifact_cleanup_targets
+             WHERE server_job_id=$1 AND outcome='pending')",
+        )
+        .bind(job.id)
+        .fetch_one(pool)
+        .await?;
+        ensure_artifact_cleanup_job_owner_healthy(pool, job).await?;
+        if !pending {
             return load_artifact_cleanup_progress(pool, job.id).await;
         }
-        let mut waiting_for_consumer = false;
-        for candidate in &candidates {
-            if !candidate.identity_matches_review
-                || !matches!(
-                    candidate.status.as_str(),
-                    "creating" | "active" | "deleting" | "delete_failed"
-                )
-            {
-                ensure!(
-                    mark_artifact_cleanup_target_outcome(
-                        pool,
-                        job,
-                        candidate.id,
-                        "skipped",
-                        "reviewed_identity_no_longer_eligible",
-                    )
-                    .await?,
-                    "artifact cleanup ownership lost while skipping target"
-                );
-                run.skipped_rows += 1;
-                persist_artifact_cleanup_progress(pool, job, &run).await?;
-                continue;
-            }
-            match apply_artifact_cleanup_candidate(pool, job, candidate).await? {
-                ArtifactCleanupDisposition::Pending => waiting_for_consumer = true,
-                ArtifactCleanupDisposition::Deleted => {
-                    run.deleted_rows += 1;
-                    run.deleted_bytes = run
-                        .deleted_bytes
-                        .checked_add(candidate.size_bytes)
-                        .context("artifact cleanup deleted byte total overflow")?;
-                }
-                ArtifactCleanupDisposition::Tombstoned => {
-                    run.tombstoned_rows += 1;
-                    run.tombstoned_bytes =
-                        run.tombstoned_bytes
-                            .checked_add(candidate.size_bytes)
-                            .context("artifact cleanup tombstoned byte total overflow")?;
-                }
-                ArtifactCleanupDisposition::Skipped => run.skipped_rows += 1,
-            }
-            persist_artifact_cleanup_progress(pool, job, &run).await?;
-        }
-        if waiting_for_consumer {
-            completed.await;
+        // The one-shot process does not listen for PostgreSQL notifications.
+        // Recheck at the job lease renewal cadence in case a peer finished,
+        // its lease expired, or the long-running listener missed a commit.
+        tokio::select! {
+            _ = completed => {}
+            _ = time::sleep(Duration::from_secs(ARTIFACT_CLEANUP_JOB_RENEW_SECS)) => {}
         }
     }
 }
@@ -4082,56 +4102,11 @@ async fn mark_artifact_cleanup_target_outcome(
     Ok(updated.rows_affected() == 1)
 }
 
-async fn persist_artifact_cleanup_progress(
-    pool: &PgPool,
-    job: &ArtifactCleanupJob,
-    run: &ArtifactCleanupRun,
-) -> Result<()> {
-    let updated = sqlx::query(
-        r#"
-        UPDATE server_jobs
-        SET deleted_count = $2,
-            deleted_bytes = $3,
-            metadata = metadata || jsonb_build_object(
-                'tombstoned_count', $4::bigint,
-                'tombstoned_bytes', $5::bigint,
-                'skipped_count', $6::bigint
-            )
-        WHERE id = $1
-          AND status = $7
-          AND lease_id = $8
-          AND lease_until > now()
-        "#,
-    )
-    .bind(job.id)
-    .bind(run.deleted_rows)
-    .bind(run.deleted_bytes)
-    .bind(run.tombstoned_rows)
-    .bind(run.tombstoned_bytes)
-    .bind(run.skipped_rows)
-    .bind(SERVER_JOB_STATUS_RUNNING)
-    .bind(job.lease_id)
-    .execute(pool)
-    .await?;
-    ensure!(
-        updated.rows_affected() == 1,
-        "artifact cleanup ownership lost while persisting progress"
-    );
-    Ok(())
-}
-
-enum ArtifactCleanupDisposition {
-    Pending,
-    Deleted,
-    Tombstoned,
-    Skipped,
-}
-
 async fn apply_artifact_cleanup_candidate(
     pool: &PgPool,
     job: &ArtifactCleanupJob,
     candidate: &ArtifactCleanupCandidate,
-) -> Result<ArtifactCleanupDisposition> {
+) -> Result<()> {
     if candidate.status == "creating" {
         ensure!(
             mark_artifact_cleanup_target_outcome(
@@ -4144,7 +4119,7 @@ async fn apply_artifact_cleanup_candidate(
             .await?,
             "artifact cleanup ownership lost while skipping reservation"
         );
-        return Ok(ArtifactCleanupDisposition::Skipped);
+        return Ok(());
     }
     if candidate.domain == "backup_artifact"
         && backup_artifact_is_referenced(pool, candidate.backup_artifact_id, &candidate.object_key)
@@ -4207,9 +4182,9 @@ async fn apply_artifact_cleanup_candidate(
             .await?,
             "artifact cleanup ownership lost while skipping owned target"
         );
-        return Ok(ArtifactCleanupDisposition::Skipped);
+        return Ok(());
     }
-    Ok(ArtifactCleanupDisposition::Pending)
+    Ok(())
 }
 
 async fn delete_artifact_cleanup_object(
@@ -4218,7 +4193,7 @@ async fn delete_artifact_cleanup_object(
     job: &ArtifactCleanupJob,
     candidate: &ArtifactCleanupCandidate,
     owner: &ArtifactDeletionOwner,
-) -> Result<ArtifactCleanupDisposition> {
+) -> Result<()> {
     let (heartbeat_stop, heartbeat) =
         spawn_artifact_deletion_heartbeat(pool.clone(), owner.clone());
     let delete_result = delete_object_key_confirmed(object_store, &candidate.object_key).await;
@@ -4236,8 +4211,7 @@ async fn delete_artifact_cleanup_object(
         );
         return Err(error);
     }
-    finalize_artifact_cleanup_deletion(pool, job, candidate, owner).await?;
-    Ok(ArtifactCleanupDisposition::Deleted)
+    finalize_artifact_cleanup_deletion(pool, job, candidate, owner).await
 }
 
 async fn lock_artifact_cleanup_job_in_tx(
@@ -4388,6 +4362,16 @@ async fn finalize_artifact_cleanup_deletion(
         finish_artifact_deletion_in_tx(&mut tx, owner).await?,
         "artifact deletion ownership lost during finalization"
     );
+    // A user watching a large or partially failed clean-up should see bytes
+    // freed as each deletion commits. The pending target fences this count.
+    sqlx::query(
+        "UPDATE server_jobs SET deleted_count=deleted_count+1, deleted_bytes=deleted_bytes+$2
+         WHERE id=$1",
+    )
+    .bind(job.id)
+    .bind(candidate.size_bytes)
+    .execute(&mut *tx)
+    .await?;
     publish_artifact_deletion_completion_in_tx(&mut tx, job.id).await?;
     tx.commit().await?;
     Ok(())
@@ -4398,7 +4382,7 @@ async fn tombstone_server_artifact(
     job: &ArtifactCleanupJob,
     candidate: &ArtifactCleanupCandidate,
     reason: &str,
-) -> Result<ArtifactCleanupDisposition> {
+) -> Result<()> {
     let mut tx = pool.begin().await?;
     ensure!(
         lock_artifact_cleanup_job_in_tx(&mut tx, job).await?,
@@ -4438,7 +4422,7 @@ async fn tombstone_server_artifact(
             .await?,
             "artifact cleanup ownership lost while skipping tombstone"
         );
-        return Ok(ArtifactCleanupDisposition::Skipped);
+        return Ok(());
     }
     let target = sqlx::query(
         r#"
@@ -4459,7 +4443,7 @@ async fn tombstone_server_artifact(
         "artifact cleanup target already resolved"
     );
     tx.commit().await?;
-    Ok(ArtifactCleanupDisposition::Tombstoned)
+    Ok(())
 }
 
 async fn backup_artifact_is_referenced(

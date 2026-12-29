@@ -486,3 +486,103 @@ async fn manual_cleanup_producer_commits_intent_before_named_consumer_deletes() 
     tokio::fs::remove_dir_all(&root).await.unwrap();
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn one_shot_cleanup_finishes_new_and_recovered_jobs_without_another_worker() {
+    use crate::{test_support::PgWorkerTestDb, CleanupConsumer};
+    use sha2::{Digest, Sha256};
+    use std::time::Duration;
+    use uuid::Uuid;
+    use vpsman_object_store::BackupObjectStore;
+    let Some(db) = PgWorkerTestDb::maybe_new().await else {
+        return;
+    };
+    let pool = db.additional_pool(1).await.unwrap();
+    let actor = Uuid::new_v4();
+    sqlx::query(
+        r#"INSERT INTO operators(id,username,password_hash,status,role,scopes)
+        VALUES($1,'cleanup-owner','test-fixture','active','operator','["jobs:write"]')"#,
+    )
+    .bind(actor)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let root = std::env::temp_dir();
+    let store = BackupObjectStore::filesystem(root.clone()).unwrap();
+    let payload = b"reviewed";
+    let digest = hex::encode(Sha256::digest(payload));
+    let mut keys = Vec::new();
+    for recovering in [true, false] {
+        let job = Uuid::new_v4();
+        sqlx::query(r#"INSERT INTO server_jobs(id,job_type,status,created_by,metadata,matched_count,matched_bytes)
+          VALUES ($1,'artifact_cleanup','queued',$2,'{"domains":["job_output"]}',2,16)"#)
+            .bind(job).bind(actor).execute(&pool).await.unwrap();
+        for _ in 0..2 {
+            let artifact = Uuid::new_v4();
+            let key = format!("vpsman-worker-output-{artifact}");
+            tokio::fs::write(root.join(&key), payload).await.unwrap();
+            sqlx::query(
+                "WITH created AS (
+                  INSERT INTO server_artifacts(id,domain,object_key,sha256_hex,size_bytes,status)
+                  VALUES($1,'job_output',$2,$3,8,'active') RETURNING *)
+                 INSERT INTO server_job_artifact_cleanup_targets(server_job_id,artifact_id,domain,object_key,sha256_hex,size_bytes,status_at_review)
+                 SELECT $4,id,domain,object_key,sha256_hex,size_bytes,status FROM created"
+            ).bind(artifact).bind(&key).bind(&digest).bind(job).execute(&pool).await.unwrap();
+            keys.push(key);
+        }
+        if recovering {
+            // Simulate exit after the first commit and before the delete.
+            let interrupted = crate::claim_artifact_cleanup_job(&pool)
+                .await
+                .unwrap()
+                .unwrap();
+            let candidates = crate::artifact_cleanup_targets(&pool, interrupted.id)
+                .await
+                .unwrap();
+            crate::apply_artifact_cleanup_candidate(&pool, &interrupted, &candidates[0])
+                .await
+                .unwrap();
+            sqlx::query("UPDATE server_jobs SET lease_until=now()-interval '1 second' WHERE id=$1")
+                .bind(job)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    }
+
+    // One whole lease is generous for four local files. A producer stranded
+    // on a notification would instead renew this lease indefinitely.
+    let result = tokio::time::timeout(
+        Duration::from_secs(crate::ARTIFACT_CLEANUP_JOB_LEASE_SECS as u64),
+        crate::process_artifact_cleanup_jobs(&pool, CleanupConsumer::Inline(&store)),
+    )
+    .await
+    .expect("one-shot worker waited for a nonexistent consumer")
+    .unwrap();
+    assert_eq!(
+        (
+            result.jobs,
+            result.failed_jobs,
+            result.deleted_rows,
+            result.deleted_bytes
+        ),
+        (2, 0, 4, 32)
+    );
+    for key in keys {
+        assert!(!tokio::fs::try_exists(root.join(key)).await.unwrap());
+    }
+    let state: (i64,i64,i64,i64)=sqlx::query_as(
+        "SELECT count(*) FILTER(WHERE status='completed' AND lease_id IS NULL AND deleted_count=2 AND deleted_bytes=16),
+              count(*) FILTER(WHERE metadata ? 'owner_recovered_at'),
+              (SELECT count(*) FROM server_job_artifact_cleanup_targets WHERE outcome='deleted'),
+              (SELECT count(*) FROM server_artifact_deletion_intents)
+         FROM server_jobs"
+    ).fetch_one(&pool).await.unwrap();
+    assert_eq!(state, (2, 1, 4, 0));
+    let repeated = crate::process_artifact_cleanup_jobs(&pool, CleanupConsumer::Inline(&store))
+        .await
+        .unwrap();
+    assert_eq!(repeated.jobs, 0);
+    pool.close().await;
+    db.cleanup().await;
+}
