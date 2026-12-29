@@ -440,14 +440,28 @@ cargo run -p vpsctl -- tunnel-plan \
   --confirmed
 ```
 
-An adapter definition is desired-state input, not proof that its executable is
-installed or converged. A definition that a tunnel or rule uses cannot be
-deleted. **Edit commands** names the tunnels and servers that use it before
-anything is saved; each server then cleans up with the old commands and starts
-again with the new ones. Disabling a plan runs only its declared stop/cleanup
-command and then stops telemetry. vpsman never deletes the adapter executable.
-The adapter owns any routes or daemon state its commands need; Agent builtin
-route/cleanup fields are rejected for this mode.
+Open **Network > Adapters** and choose a name to check what depends on it.
+Each line identifies a bound end and its peer. The peer only changes when
+it has its own binding to the same adapter. A referenced definition cannot
+be deleted. **Edit commands** shows the current impact and lets you compare
+the arguments and limits before you save.
+
+* An active tunnel may be interrupted while its server cleans up with
+  the previous commands and starts again with the new ones. A disabled
+  tunnel stays off. Disabling runs its declared stop or cleanup command
+  and ends telemetry.
+* Changed forwarding commands can also affect a former binding which
+  still needs cleanup. The review identifies that work separately.
+* Changing the routing adapter clears cost and verification evidence
+  for the active ends that use it. It does not send a new cost. Run a
+  check to get current evidence.
+
+Saving records the desired settings. Use **Check application** for the
+revision, the linked job when available, and the server's confirmation.
+If a later save overtakes this one, check the current settings for that
+server. The executable itself must be installed on each server. vpsman
+never deletes it. A custom adapter owns its routes and daemon state.
+Agent builtin route and cleanup fields are rejected for this mode.
 
 ## Optional OSPF Cost Control
 

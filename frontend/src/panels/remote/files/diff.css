@@ -1,0 +1,57 @@
+/* What a save changes */
+.remDiff {
+  display: grid;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.remDiffLines {
+  max-height: 52dvh;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  font-family: var(--font-code);
+  font-size: var(--fs-xs);
+  line-height: 1.7;
+  overflow: auto;
+}
+
+.remDiffHunk {
+  width: max-content;
+  min-width: 100%;
+}
+
+.remDiffHunk + .remDiffHunk {
+  border-top: 1px solid var(--line);
+}
+
+.remDiffHunk > div {
+  display: grid;
+  grid-template-columns: 7ch 2ch minmax(0, 1fr);
+  padding: 0 var(--s3) 0 var(--s1);
+  color: var(--ink-2);
+}
+
+.remDiffHunk .num {
+  padding-right: 1ch;
+  color: var(--ink-3);
+  text-align: right;
+}
+
+.remDiffHunk code {
+  font: inherit;
+  white-space: pre;
+}
+
+.remDiffHunk [data-kind="added"] {
+  background: var(--ok-soft);
+  color: var(--ok-ink);
+}
+
+.remDiffHunk [data-kind="removed"] {
+  background: var(--bad-soft);
+  color: var(--bad-ink);
+}
+
+.remDiffHunk :is([data-kind="added"], [data-kind="removed"]) > .num {
+  color: inherit;
+}

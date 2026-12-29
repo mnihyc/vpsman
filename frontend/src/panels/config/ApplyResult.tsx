@@ -8,7 +8,7 @@ import { useConsole } from "../../console/ConsoleContext";
 import { serverCount } from "../../runTargets";
 import { Status } from "../../ui/display";
 import { Section } from "../../ui/page";
-import { syncRank, type SyncLook } from "./syncState";
+import { confirmationJob, syncRank, type SyncLook } from "./syncState";
 import { useApplyProgress, type SavedChange } from "./useApplyProgress";
 
 type ResultRow = { clientId: string; look: SyncLook; name: string };
@@ -31,9 +31,12 @@ export function ApplyResult({
     ([clientId, look]): ResultRow => ({ clientId, look, name: name(clientId) }),
   );
   const jobOf = (clientId: string) =>
-    dashboard.runtimeConfigApplyStates.find(
-      (state) => state.client_id === clientId,
-    )?.pending_job_id ?? null;
+    confirmationJob(
+      change.outcomes.find((item) => item.client_id === clientId),
+      dashboard.runtimeConfigApplyStates.find(
+        (item) => item.client_id === clientId,
+      ),
+    );
   return (
     <Section
       actions={actions}
@@ -114,11 +117,22 @@ function progressText(rows: readonly ResultRow[]): string {
   const parts = [
     [count("failed", "outdated"), "need attention", "needs attention"],
     [count("synced"), "run the new settings", "runs the new settings"],
-    [count("sending", "unconfirmed", "checking"), "are being changed", "is being changed"],
-    [count("offline", "paused"), "get it when they connect", "gets it when it connects"],
+    [
+      count("sending", "unconfirmed", "checking"),
+      "are being changed",
+      "is being changed",
+    ],
+    [
+      count("offline", "paused"),
+      "get it when they connect",
+      "gets it when it connects",
+    ],
   ] as const;
   return `${parts
     .filter(([amount]) => amount > 0)
-    .map(([amount, many, one]) => `${serverCount(amount)} ${amount === 1 ? one : many}`)
+    .map(
+      ([amount, many, one]) =>
+        `${serverCount(amount)} ${amount === 1 ? one : many}`,
+    )
     .join(", ")}.`;
 }

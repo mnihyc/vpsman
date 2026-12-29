@@ -75,6 +75,10 @@ test("an adapter shows what it is for, who uses it and its commands", async ({
   const details = dialog(page, "SFO routing cost");
   await expect(details.getByRole("link", { name: "sfo-fra-gre" })).toBeVisible();
   await expect(details).toContainText("Read the cost");
+  await expect(details).toContainText("Last cost 14");
+  await expect(details).toContainText("Left · edge-sfo-01");
+  await expect(details).toContainText("Peer core-fra-02");
+  await expect(details).toContainText("Verify again");
   await expect(details).toContainText("{desired_cost}");
   await details.getByRole("link", { name: "sfo-fra-gre" }).click();
   await expect(
@@ -129,6 +133,10 @@ test("commands are compared, signed and saved exactly as they were reviewed", as
   await expect(review).toContainText("edge-sfo-01 (fo01)");
   // Only what runs a tunnel or a rule is stopped and started again.
   await expect(review).toContainText("Nothing runs right now.");
+  await review.getByText("Compare commands").click();
+  await expect(review.getByRole("group", { name: "Changes" })).toContainText(
+    "--reviewed",
+  );
   await button(review, "Cancel").click();
 
   const second = `${first}\n--final`;

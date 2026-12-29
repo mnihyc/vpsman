@@ -1,4 +1,5 @@
 import { useEffect, useMemo } from "react";
+import { hasPermission } from "../access/permissions";
 import { useConsole } from "../../console/ConsoleContext";
 import type { RuntimeConfigDispatchRecord } from "../../types";
 import {
@@ -28,6 +29,9 @@ export function useApplyProgress(change: SavedChange): {
 } {
   const { agents, dashboard } = useConsole();
   const { loadRuntimeConfigApplyStates, runtimeConfigApplyStates } = dashboard;
+  const watch =
+    dashboard.documentVisible &&
+    hasPermission(dashboard.operator?.scopes ?? [], "config:read");
   const looks = useMemo(() => {
     const applied = applyBaseline(runtimeConfigApplyStates);
     const status = new Map(agents.map((agent) => [agent.id, agent.status]));
@@ -69,7 +73,7 @@ export function useApplyProgress(change: SavedChange): {
   const settled = ![...looks.values()].some(isSettling);
 
   useEffect(() => {
-    if (settled) return undefined;
+    if (settled || !watch) return undefined;
     let disposed = false;
     let timer: number;
     const read = async () => {
@@ -85,7 +89,7 @@ export function useApplyProgress(change: SavedChange): {
       disposed = true;
       window.clearTimeout(timer);
     };
-  }, [change.savedAt, loadRuntimeConfigApplyStates, settled]);
+  }, [change.savedAt, loadRuntimeConfigApplyStates, settled, watch]);
 
   return { looks, settled };
 }

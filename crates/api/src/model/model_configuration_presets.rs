@@ -265,7 +265,20 @@ pub(crate) struct UpdateNetworkAdapterMetadataRequest {
 }
 
 #[derive(Clone, Debug, Serialize)]
+pub(crate) struct NetworkAdapterEndpointView {
+    pub(crate) side: &'static str,
+    pub(crate) client_id: String,
+    pub(crate) peer_id: String,
+    pub(crate) verification: Option<String>,
+    pub(crate) observed_cost: Option<i32>,
+}
+
+#[derive(Clone, Debug, Serialize)]
 pub(crate) struct NetworkAdapterAffectedResourceView {
+    pub(crate) revision: i64,
+    pub(crate) endpoints: Vec<NetworkAdapterEndpointView>,
+    pub(crate) mapping_count: Option<usize>,
+    pub(crate) protocol: Option<String>,
     pub(crate) kind: String,
     pub(crate) resource_id: Uuid,
     pub(crate) resource_name: String,
@@ -276,8 +289,16 @@ pub(crate) struct NetworkAdapterAffectedResourceView {
 
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct NetworkAdapterPreviewResponse {
+    pub(crate) current_updated_at: String,
     pub(crate) review_hash: String,
     pub(crate) change_kind: String,
+    pub(crate) affected_resources: Vec<NetworkAdapterAffectedResourceView>,
+    pub(crate) target_client_ids: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct NetworkAdapterUsageView {
+    pub(crate) definition: NetworkAdapterDefinitionView,
     pub(crate) affected_resources: Vec<NetworkAdapterAffectedResourceView>,
     pub(crate) target_client_ids: Vec<String>,
 }

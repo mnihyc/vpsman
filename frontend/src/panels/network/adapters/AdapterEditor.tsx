@@ -2,7 +2,9 @@ import { useRef, useState } from "react";
 import { NumberedTextarea } from "../../../components/NumberedTextarea";
 import { useConfirm } from "../../../console/confirm";
 import { useConsole } from "../../../console/ConsoleContext";
-import { useServers } from "../../../console/navigation";
+import { AdapterImpact, impactSummary } from "./AdapterImpact";
+import { DiffView } from "../../remote/files/DiffView";
+import type { SavedChange } from "../../config/useApplyProgress";
 import { errorText } from "../../../errorText";
 import { useDiscard } from "../../../hooks/useDiscard";
 import {
@@ -12,7 +14,6 @@ import {
 import type {
   NetworkAdapterDefinitionRecord,
   NetworkAdapterKind,
-  NetworkAdapterPreviewResponse,
   UpsertNetworkAdapterDefinitionRequest,
 } from "../../../types";
 import { Button, Field, TextInput } from "../../../ui/controls";
@@ -40,19 +41,31 @@ import {
   type CommandField,
 } from "./adapterCommands";
 
+// Normalize object keys from jsonb and the form. Argument order is significant.
+function commandText(value: unknown): string {
+  return JSON.stringify(
+    value,
+    (_, part: unknown) => {
+      if (!part || typeof part !== "object" || Array.isArray(part)) return part;
+      const record = part as Record<string, unknown>;
+      return Object.fromEntries(
+        Object.keys(record)
+          .sort()
+          .map((key) => [key, record[key]]),
+      );
+    },
+    2,
+  );
+}
+
 export type AdapterEdit =
   | { kind: NetworkAdapterKind; mode: "create" }
   | { adapter: NetworkAdapterDefinitionRecord; mode: "commands" | "details" };
 
 /** Shown after commands were changed that some servers use right now. */
-export type AdapterRollout = {
+export type AdapterRollout = SavedChange & {
+  adapterId: string;
   adapterName: string;
-  sync: Array<{
-    client_id: string;
-    error: string | null;
-    job_id: string | null;
-    status: string;
-  }>;
 };
 
 /**
@@ -73,7 +86,6 @@ export function AdapterEditor({
 }) {
   const { dashboard, privilege } = useConsole();
   const confirm = useConfirm();
-  const { byId, name: serverName } = useServers();
   const adapter = edit.mode === "create" ? null : edit.adapter;
   const kind = edit.mode === "create" ? edit.kind : edit.adapter.adapter_kind;
   const [name, setName] = useState(adapter?.name ?? "");
@@ -178,6 +190,15 @@ export function AdapterEditor({
       request,
     );
     if (draftRevision.current !== revision) return;
+    if (
+      preview.current_updated_at &&
+      latest.updated_at !== preview.current_updated_at
+    ) {
+      await dashboard.loadNetworkAdapterDefinitions();
+      throw new Error(
+        "Someone edited the adapter. Review your draft against the latest commands.",
+      );
+    }
     if (preview.change_kind !== "commands") {
       setUnchanged(true);
       return;
@@ -187,19 +208,18 @@ export function AdapterEditor({
     if (draftRevision.current !== revision) return;
     await confirm({
       children: (
-        <AffectedResources
-          isOnline={(id) => byId.get(id)?.status === "online"}
-          preview={preview}
-          serverName={serverName}
-        />
+        <div className="stack">
+          <AdapterImpact resources={preview.affected_resources} />
+          <Disclosure label="Compare commands">
+            <DiffView
+              before={commandText(latest.definition)}
+              after={commandText(request.definition)}
+            />
+          </Disclosure>
+        </div>
       ),
       confirmLabel: "Save commands",
-      detail:
-        kind === "routing_cost"
-          ? "The next check or cost change uses the new commands. Nothing runs right now."
-          : preview.affected_resources.length === 0
-            ? "Nothing uses this adapter yet, so nothing is restarted."
-            : "Each server first cleans up with the old commands and then starts again with the new ones. Traffic stops in between. If a step fails, the new commands stay saved: open the job and repair what is left.",
+      detail: impactSummary(kind, preview.affected_resources),
       run: async () => {
         const material = await privilege.ensure(reason);
         if (!material) throw new Error("Unlock to save the commands.");
@@ -223,8 +243,14 @@ export function AdapterEditor({
         finish(
           "Commands saved",
           response.definition,
-          response.sync.length > 0
-            ? { adapterName: latest.name, sync: response.sync }
+          kind !== "routing_cost" && preview.target_client_ids.length > 0
+            ? {
+                adapterName: latest.name,
+                adapterId: target.id,
+                clientIds: preview.target_client_ids,
+                outcomes: response.sync,
+                savedAt: Date.now(),
+              }
             : null,
         );
       },
@@ -239,7 +265,7 @@ export function AdapterEditor({
     rollout: AdapterRollout | null,
   ) {
     setDirty(false);
-    toast({ title });
+    if (!rollout) toast({ title });
     onSaved?.(saved, rollout);
     onClose();
   }
@@ -313,7 +339,7 @@ export function AdapterEditor({
               Write one argument per line, the full path of the program first.
               No shell is involved, so quotes and spaces are taken as they are.
               {edit.mode === "create" &&
-                " These are examples: replace them with your own."}
+                " Replace these examples with your own commands."}
             </p>
             {COMMAND_FIELDS[kind].map((field) => (
               <CommandEditor
@@ -446,50 +472,5 @@ function CommandEditor({
         </Disclosure>
       )}
     </div>
-  );
-}
-
-const RESOURCE_WORDS: Record<NetworkAdapterKind, string> = {
-  port_forward: "Forwarding rule",
-  routing_cost: "Routing cost of",
-  runtime_tunnel: "Tunnel",
-};
-
-function AffectedResources({
-  isOnline,
-  preview,
-  serverName,
-}: {
-  isOnline: (clientId: string) => boolean;
-  preview: NetworkAdapterPreviewResponse;
-  serverName: (clientId: string) => string;
-}) {
-  if (preview.affected_resources.length === 0) return null;
-  return (
-    <ul aria-label="What uses this adapter" className="netAffected">
-      {preview.affected_resources.map((resource) => (
-        <li key={`${resource.kind}:${resource.resource_id}`}>
-          <strong>
-            {RESOURCE_WORDS[resource.kind]} {resource.resource_name}
-          </strong>
-          <span>
-            {resource.client_ids
-              .map((id) =>
-                resource.kind !== "routing_cost" &&
-                (resource.enabled || resource.cleanup_pending) &&
-                !isOnline(id)
-                  ? `${serverName(id)} (offline, follows later)`
-                  : serverName(id),
-              )
-              .join(", ")}
-          </span>
-          {!resource.enabled && (
-            <span className="muted">
-              {resource.cleanup_pending ? "Off, still being removed" : "Off, stays off"}
-            </span>
-          )}
-        </li>
-      ))}
-    </ul>
   );
 }

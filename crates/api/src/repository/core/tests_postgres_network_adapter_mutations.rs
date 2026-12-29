@@ -159,6 +159,13 @@ async fn postgres_adapter_mutation_metadata_is_nonoperational_and_review_is_fenc
     assert_eq!(changed.definition.name, renamed.name);
     assert_eq!(changed.sync.len(), 1);
     assert_eq!(changed.sync[0].status, "queued");
+    let committed:String=sqlx::query_scalar("SELECT desired_revision::text FROM client_runtime_config_reconcile_work WHERE client_id=$1")
+        .bind(&changed.sync[0].client_id).fetch_one(&db.pool).await.unwrap();
+    assert_eq!(changed.sync[0].desired_revision, Some(committed));
+    let usage = db.repo.network_adapter_usage(old.id).await.unwrap();
+    assert_eq!(usage.target_client_ids, ["client-a"]);
+    assert_eq!(usage.affected_resources[0].endpoints[0].side, "left");
+    assert_eq!(usage.affected_resources[0].endpoints[0].peer_id, "client-b");
     assert_eq!(
         queued(&db).await,
         [(
@@ -483,6 +490,9 @@ async fn postgres_adapter_mutation_forwarding_includes_pending_cleanup_without_d
         .await
         .unwrap();
     assert_eq!(cleanup_review.target_client_ids, ["forward-client"]);
+    let usage = db.repo.network_adapter_usage(old.id).await.unwrap();
+    assert!(usage.affected_resources[0].cleanup_pending);
+    assert_eq!(usage.affected_resources[0].protocol.as_deref(), Some("tcp"));
     assert!(!cleanup_review.affected_resources[0].enabled);
     assert!(cleanup_review.affected_resources[0].cleanup_pending);
     clear_queued(&db).await;

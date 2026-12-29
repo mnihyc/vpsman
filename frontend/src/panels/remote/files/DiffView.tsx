@@ -1,3 +1,4 @@
+import "./diff.css";
 import { useMemo } from "react";
 import { counted } from "../text";
 import { diffLines, type DiffLine } from "./lineDiff";

@@ -4051,10 +4051,27 @@ export type UpsertNetworkAdapterDefinitionRequest = {
   definition: JsonValue;
 };
 
+export type AdapterUsageRecord = {
+  definition: NetworkAdapterDefinitionRecord;
+  affected_resources: NetworkAdapterPreviewResponse["affected_resources"];
+  target_client_ids: string[];
+};
+
 export type NetworkAdapterPreviewResponse = {
+  current_updated_at?: string;
   review_hash: string;
   change_kind: "metadata" | "commands" | "unchanged";
   affected_resources: Array<{
+    revision?: number;
+    endpoints?: Array<{
+      side: "left" | "right";
+      client_id: string;
+      peer_id: string;
+      verification: string | null;
+      observed_cost: number | null;
+    }>;
+    protocol?: string | null;
+    mapping_count?: number | null;
     kind: NetworkAdapterKind;
     resource_id: string;
     resource_name: string;

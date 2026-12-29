@@ -38,6 +38,7 @@ import {
 import {
   applyFailure,
   applyProgress,
+  confirmationJob,
   serverSync,
   syncRank,
   unsentServers,
@@ -612,6 +613,7 @@ test.describe("sync state", () => {
         serverStatus: "online",
       });
     expect(look({}).state).toBe("sending");
+    expect(look({ source_revision: "unknown" }).label).toBe("Not verified");
     expect(look({ source_revision: "2" }).state).toBe("sending");
     expect(look({ reconciled_revision: "3", pending_status: "queued" }).state).toBe("sending");
     expect(look({ reconciled_revision: "3", pending_status: "failed", pending_error: "bad value" }))
@@ -620,6 +622,36 @@ test.describe("sync state", () => {
     expect(look({ source_revision: "4", reconciled_revision: "4" }).state).toBe("outdated");
   });
 
+  test("job links belong to the same server and reconciled revision", () => {
+    const saved = {
+      client_id: "a",
+      desired_revision: "3",
+      job_id: null,
+      status: "queued",
+      error: null,
+    };
+    const newer = applied({ source_revision: "4", reconciled_revision: "4" });
+    const found = applied({ source_revision: "3", reconciled_revision: "3" });
+    expect(confirmationJob(saved, newer)).toBeNull();
+    expect(
+      confirmationJob(saved, { ...found, reconciled_revision: "2" }),
+    ).toBeNull();
+    expect(confirmationJob(saved, { ...found, client_id: "b" })).toBeNull();
+    expect(
+      confirmationJob(saved, { ...found, pending_status: "queued" }),
+    ).toBeNull();
+    expect(
+      confirmationJob(saved, {
+        ...found,
+        pending_status: "failed",
+        pending_job_id: "job-2",
+      }),
+    ).toBe("job-2");
+    expect(confirmationJob(saved, found)).toBe("job-1");
+    expect(confirmationJob({ ...saved, job_id: "direct" }, newer)).toBe(
+      "direct",
+    );
+  });
   test("servers without an answer are reported, not assumed", () => {
     expect(
       unsentServers(

@@ -290,9 +290,17 @@
   list-style: none;
 }
 
+.netAffected .btnRow a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+}
+
 .netAffected > li {
   display: grid;
-  gap: 1px;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+  gap: var(--s1);
   padding: 7px 0;
   border-bottom: 1px solid var(--line);
   font-size: var(--fs-sm);

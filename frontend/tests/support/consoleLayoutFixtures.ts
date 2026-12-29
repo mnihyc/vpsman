@@ -4239,6 +4239,7 @@ export async function installConsoleApiMock(
     }>;
     networkSpeedSecondDispatchFailure?: boolean;
     networkAdapterDefinitionsOverride?: NetworkAdapterDefinitionRecord[];
+    adapterTunnelPlans?: typeof tunnelPlans;
     ospfUpdatePlansOverride?: typeof ospfUpdatePlans;
     operatorRoleOverride?: "admin" | "operator" | "viewer";
     operatorScopesOverride?: string[];
@@ -4794,35 +4795,88 @@ export async function installConsoleApiMock(
             !deletedAgentIds.has(plan.left_client_id) &&
             !deletedAgentIds.has(plan.right_client_id),
         );
-      const adapterAffectedResources = (definition: NetworkAdapterDefinitionRecord): NetworkAdapterPreviewResponse["affected_resources"] => {
+      const adapterAffectedResources = (
+        definition: NetworkAdapterDefinitionRecord,
+      ): NetworkAdapterPreviewResponse["affected_resources"] => {
         if (definition.adapter_kind === "port_forward") {
           return mutablePortForwardRules
-            .filter((rule) => rule.adapter_definition_id === definition.id &&
-              (!rule.deleted_at || (!rule.removal_confirmed_at && !rule.forgotten_at)))
+            .filter(
+              (rule) =>
+                rule.adapter_definition_id === definition.id &&
+                (!rule.deleted_at ||
+                  (!rule.removal_confirmed_at && !rule.forgotten_at)),
+            )
             .map((rule) => ({
               kind: "port_forward",
               resource_id: rule.id,
               resource_name: rule.name,
               client_ids: [rule.client_id],
+              revision: rule.revision,
+              protocol: rule.protocol,
+              mapping_count: rule.mappings.length,
+              endpoints: [],
               enabled: rule.enabled && !rule.deleted_at,
-              cleanup_pending: Boolean(rule.deleted_at && !rule.removal_confirmed_at),
+              cleanup_pending: Boolean(
+                rule.deleted_at && !rule.removal_confirmed_at,
+              ),
             }));
         }
         return visibleTunnelPlans().flatMap((plan) => {
-          const config = asFixtureRecord(definition.adapter_kind === "routing_cost"
-            ? plan.plan.ospf : asFixtureRecord(plan.plan)?.runtime_control);
+          const config = asFixtureRecord(
+            definition.adapter_kind === "routing_cost"
+              ? plan.plan.ospf
+              : asFixtureRecord(plan.plan)?.runtime_control,
+          );
           const clientIds = [
-            config?.left_adapter_template_id === definition.id ? plan.left_client_id : null,
-            config?.right_adapter_template_id === definition.id ? plan.right_client_id : null,
+            config?.left_adapter_template_id === definition.id
+              ? plan.left_client_id
+              : null,
+            config?.right_adapter_template_id === definition.id
+              ? plan.right_client_id
+              : null,
           ].filter((id): id is string => id !== null);
-          return clientIds.length ? [{
-            kind: definition.adapter_kind,
-            resource_id: plan.id,
-            resource_name: plan.name,
-            client_ids: clientIds,
-            enabled: plan.enabled,
-            cleanup_pending: false,
-          }] : [];
+          return clientIds.length
+            ? [
+                {
+                  kind: definition.adapter_kind,
+                  resource_id: plan.id,
+                  resource_name: plan.name,
+                  client_ids: clientIds,
+                  revision: plan.revision,
+                  endpoints: (["left", "right"] as const).flatMap((side) =>
+                    config?.[side + "_adapter_template_id"] === definition.id
+                      ? [
+                          {
+                            side,
+                            client_id:
+                              side === "left"
+                                ? plan.left_client_id
+                                : plan.right_client_id,
+                            peer_id:
+                              side === "left"
+                                ? plan.right_client_id
+                                : plan.left_client_id,
+                            verification:
+                              definition.adapter_kind === "routing_cost"
+                                ? side === "left"
+                                  ? plan.left_ospf_status
+                                  : plan.right_ospf_status
+                                : null,
+                            observed_cost:
+                              definition.adapter_kind === "routing_cost"
+                                ? side === "left"
+                                  ? plan.left_current_ospf_cost
+                                  : plan.right_current_ospf_cost
+                                : null,
+                          },
+                        ]
+                      : [],
+                  ),
+                  enabled: plan.enabled,
+                  cleanup_pending: false,
+                },
+              ]
+            : [];
         });
       };
       const visibleTopologyGraph = () => {
@@ -10276,6 +10330,7 @@ export async function installConsoleApiMock(
           }
           const affected = adapterAffectedResources(definition);
           const preview: NetworkAdapterPreviewResponse = {
+            current_updated_at:definition.updated_at,
             review_hash: (++networkAdapterReviewSequence).toString(16).padStart(64, "0"),
             change_kind: JSON.stringify(body.definition) !== JSON.stringify(definition.definition)
               ? "commands" : body.name !== definition.name || body.description !== definition.description
@@ -10318,6 +10373,27 @@ export async function installConsoleApiMock(
         const networkAdapterMatch = pathname.match(
           /^\/api\/v1\/network-adapter-definitions\/([^/]+)$/,
         );
+        if (networkAdapterMatch && method === "GET") {
+          const definition = mutableNetworkAdapterDefinitions.find(
+            (item) => item.id === decodeURIComponent(networkAdapterMatch[1]),
+          );
+          if (!definition)
+            return jsonResponse({ error: "network_adapter_not_found" }, 404);
+          const affected = adapterAffectedResources(definition);
+          return jsonResponse({
+            definition,
+            affected_resources: affected,
+            target_client_ids: [
+              ...new Set(
+                affected
+                  .filter(
+                    (resource) => resource.enabled || resource.cleanup_pending,
+                  )
+                  .flatMap((resource) => resource.client_ids),
+              ),
+            ].sort(),
+          });
+        }
         if (networkAdapterMatch && method === "PUT") {
           const definitionId = decodeURIComponent(networkAdapterMatch[1]);
           const body = asFixtureRecord(await readJsonBody(input, init)) ?? {};
@@ -10356,12 +10432,7 @@ export async function installConsoleApiMock(
           });
           return jsonResponse({
             definition,
-            sync: definition.adapter_kind === "routing_cost" ? [] : review.preview.target_client_ids.map((clientId) => ({
-              client_id: clientId,
-              error: null,
-              job_id: null,
-              status: "queued",
-            })),
+            sync: definition.adapter_kind === "routing_cost" ? [] : queueRuntimeSync(review.preview.target_client_ids,"network_adapter_definition_updated"),
           });
         }
         if (networkAdapterMatch && method === "DELETE") {
@@ -14136,7 +14207,7 @@ export async function installConsoleApiMock(
               : record,
           )
         : trafficAccounting,
-      tunnelPlansFixture: tunnelPlans,
+      tunnelPlansFixture: options.adapterTunnelPlans??tunnelPlans,
       portSpeedRulesDelayMsFixture: options.portSpeedRulesDelayMs ?? 0,
       vpsRulesApplyDelayMsFixture: options.vpsRulesApplyDelayMs ?? 0,
       vpsRulesEffectiveDelayMsByClientFixture:

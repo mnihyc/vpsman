@@ -223,7 +223,11 @@ export function applyProgress({
   current: RuntimeConfigApplyStateRecord | undefined;
   serverStatus: string | undefined;
 }): SyncLook {
-  if (!revision) {
+  if (
+    !revision ||
+    !/^\d+$/.test(revision) ||
+    (current?.source_revision && !/^\d+$/.test(current.source_revision))
+  ) {
     return {
       attention: true,
       state: "outdated",
@@ -265,4 +269,22 @@ export function applyProgress({
 /** True while a server may still report back. */
 export function isSettling(look: SyncLook): boolean {
   return look.state === "sending";
+}
+
+/** A later configuration's job is unrelated, even on the same host. */
+export function confirmationJob(
+  saved: RuntimeConfigDispatchRecord | undefined,
+  current: RuntimeConfigApplyStateRecord | undefined,
+): string | null {
+  if (saved?.job_id) return saved.job_id;
+  if (
+    !saved?.desired_revision ||
+    !/^\d+$/.test(saved.desired_revision) ||
+    current?.client_id !== saved.client_id ||
+    current.source_revision !== saved.desired_revision ||
+    current.reconciled_revision !== saved.desired_revision
+  )
+    return null;
+  if (current.pending_status) return current.pending_job_id ?? null;
+  return current.applied_at ? (current.applied_job_id ?? null) : null;
 }

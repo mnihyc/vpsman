@@ -404,6 +404,22 @@ pub(crate) async fn list_network_adapter_definitions(
     ))
 }
 
+pub(crate) async fn get_network_adapter_usage(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<Json<crate::model::NetworkAdapterUsageView>, ApiError> {
+    state
+        .require_operator_scope(&headers, SCOPE_NETWORK_READ)
+        .await?;
+    state
+        .repo
+        .network_adapter_usage(id)
+        .await
+        .map(Json)
+        .map_err(network_adapter_error)
+}
+
 pub(crate) async fn create_network_adapter_definition(
     State(state): State<AppState>,
     headers: HeaderMap,

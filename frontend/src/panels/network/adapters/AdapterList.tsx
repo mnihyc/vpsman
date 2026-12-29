@@ -7,18 +7,21 @@ import {
 } from "../../../components/ConsoleDataGrid";
 import { useConfirm } from "../../../console/confirm";
 import { useConsole } from "../../../console/ConsoleContext";
-import {
-  RouteLink,
-  useNavigation,
-  useServers,
-} from "../../../console/navigation";
-import type { NetworkAdapterDefinitionRecord } from "../../../types";
+import { useNavigation } from "../../../console/navigation";
+import { useRecordById } from "../../../hooks/useRecordById";
+import { AdapterImpact, impactSummary } from "./AdapterImpact";
+import type {
+  AdapterUsageRecord,
+  NetworkAdapterDefinitionRecord,
+} from "../../../types";
 import { Button, IconButton, Menu } from "../../../ui/controls";
 import {
   CodeBlock,
   CopyValue,
   Empty,
   Facts,
+  Notice,
+  LoadingRows,
   Time,
   toast,
 } from "../../../ui/display";
@@ -37,7 +40,6 @@ import {
   COMMAND_FIELDS,
   editableCommands,
   hasCommand,
-  rulesUsing,
   tunnelsUsing,
   useCount,
 } from "./adapterCommands";
@@ -181,7 +183,7 @@ export function AdapterList() {
   return (
     <>
       <PageActions>{create}</PageActions>
-      {(error || rollout) && (
+      {(error || (rollout && open?.id !== rollout.adapterId)) && (
         <div className="netNotices">
           <LoadNotice
             error={error}
@@ -189,7 +191,7 @@ export function AdapterList() {
             onRetry={() => void dashboard.loadNetworkAdapterDefinitions()}
             what="The adapters"
           />
-          {rollout && (
+          {rollout && open?.id !== rollout.adapterId && (
             <RolloutNotice
               onDismiss={() => setRollout(null)}
               rollout={rollout}
@@ -206,9 +208,8 @@ export function AdapterList() {
               icon={SquareTerminal}
               title="No adapters yet"
             >
-              An adapter teaches vpsman your own commands. You only need one
-              for tunnels, forwarding rules or routing daemons it does not
-              know.
+              An adapter teaches vpsman your own commands. You only need one for
+              tunnels, forwarding rules or routing daemons it does not know.
             </Empty>
           ) : (
             NOT_LOADED
@@ -218,13 +219,9 @@ export function AdapterList() {
         getRowId={(adapter) => adapter.id}
         itemLabel="adapters"
         loading={!loadedAt && !error}
-        onOpenRow={(adapter) =>
-          go("Network", "adapters", { item: adapter.id })
-        }
+        onOpenRow={(adapter) => go("Network", "adapters", { item: adapter.id })}
         rowActions={actions}
-        rowHref={(adapter) =>
-          href("Network", "adapters", { item: adapter.id })
-        }
+        rowHref={(adapter) => href("Network", "adapters", { item: adapter.id })}
         rows={adapters}
         searchPlaceholder="Filter by adapter, purpose or tunnel"
         storageKey="vpsman.network.adapters"
@@ -269,7 +266,15 @@ export function AdapterList() {
         title={open?.name ?? "Adapter not found"}
       >
         {open ? (
-          <AdapterDetails adapter={open} />
+          <div className="netForm">
+            {rollout?.adapterId === open.id && (
+              <RolloutNotice
+                rollout={rollout}
+                onDismiss={() => setRollout(null)}
+              />
+            )}
+            <AdapterDetails key={open.id + open.updated_at} adapter={open} />
+          </div>
         ) : (
           <Empty title="This adapter no longer exists" />
         )}
@@ -338,65 +343,45 @@ function AdapterDetails({
 }: {
   adapter: NetworkAdapterDefinitionRecord;
 }) {
-  const { dashboard } = useConsole();
-  const { name } = useServers();
-  const tunnels = tunnelsUsing(adapter.id, dashboard.tunnelPlans);
-  const rules = rulesUsing(adapter.id, dashboard.portForwardRules);
-  const unnamedRules = Math.max(
-    0,
-    (adapter.port_forward_rule_count ?? 0) - rules.length,
+  const {
+    value: usage,
+    loading,
+    error,
+    retry,
+  } = useRecordById<AdapterUsageRecord>(
+    "/api/v1/network-adapter-definitions",
+    adapter.id,
   );
-  const commands = editableCommands(adapter);
+  const current = usage?.definition ?? adapter;
+  const commands = editableCommands(current);
   return (
     <div className="netForm">
       <Facts
         items={[
           {
             label: "What it does",
-            value: ADAPTER_PURPOSES[adapter.adapter_kind].text,
+            value: ADAPTER_PURPOSES[current.adapter_kind].text,
           },
-          {
-            label: "Used by",
-            value:
-              !dashboard.topologyLoadedAt.tunnelPlans ? (
-                <Missing />
-              ) : tunnels.length + rules.length + unnamedRules === 0 ? (
-                "Nothing yet"
-              ) : (
-                <span className="netLines">
-                  {tunnels.map((plan) => (
-                    <RouteLink
-                      item={plan.id}
-                      key={plan.id}
-                      subpage="tunnel_plans"
-                      view="Network"
-                    >
-                      {plan.name}
-                    </RouteLink>
-                  ))}
-                  {rules.map((rule) => (
-                    <span key={rule.id}>
-                      <RouteLink
-                        item={rule.id}
-                        subpage="port_forwards"
-                        view="Network"
-                      >
-                        {rule.name}
-                      </RouteLink>
-                      <span className="netAside">{name(rule.client_id)}</span>
-                    </span>
-                  ))}
-                  {unnamedRules > 0 && (
-                    <span>
-                      {plural(unnamedRules, "rule")} still being removed
-                    </span>
-                  )}
-                </span>
-              ),
-          },
-          { label: "Changed", value: formatFullTime(adapter.updated_at) },
+          { label: "Changed", value: formatFullTime(current.updated_at) },
         ]}
       />
+      <section className="stack" data-gap="sm">
+        <h3>If the commands change</h3>
+        {loading && <LoadingRows label="Loading affected resources" rows={2} />}
+        {error && (
+          <Notice tone="warn" action={<Button onClick={retry}>Retry</Button>}>
+            {error}
+          </Notice>
+        )}
+        {usage && (
+          <>
+            <p>
+              {impactSummary(current.adapter_kind, usage.affected_resources)}
+            </p>
+            <AdapterImpact resources={usage.affected_resources} links />
+          </>
+        )}
+      </section>
       {COMMAND_FIELDS[adapter.adapter_kind]
         .filter((field) => hasCommand(commands, field.id))
         .map((field) => (
@@ -416,7 +401,7 @@ function AdapterDetails({
             },
           ]}
         />
-        <CodeBlock>{JSON.stringify(adapter.definition, null, 2)}</CodeBlock>
+        <CodeBlock>{JSON.stringify(current.definition, null, 2)}</CodeBlock>
       </Disclosure>
     </div>
   );

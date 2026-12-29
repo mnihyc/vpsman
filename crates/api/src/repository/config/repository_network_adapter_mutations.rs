@@ -1,10 +1,36 @@
 use super::*;
 use crate::model::{
-    NetworkAdapterAffectedResourceView, NetworkAdapterMutationResponse,
-    NetworkAdapterPreviewResponse, RuntimeConfigDispatchView, UpdateNetworkAdapterMetadataRequest,
+    NetworkAdapterAffectedResourceView, NetworkAdapterEndpointView, NetworkAdapterMutationResponse,
+    NetworkAdapterPreviewResponse, NetworkAdapterUsageView, RuntimeConfigDispatchView,
+    UpdateNetworkAdapterMetadataRequest,
 };
 
 impl Repository {
+    pub(crate) async fn network_adapter_usage(&self, id: Uuid) -> Result<NetworkAdapterUsageView> {
+        let Self::Postgres(pool) = self;
+        let mut tx = pool.begin().await?;
+        let definition = load_adapter(&mut tx, id, false).await?;
+        // Use the same binding discovery as a save, including earlier
+        // forwarding owners which are still responsible for cleanup.
+        let preview = preview_in_tx(
+            &mut tx,
+            &definition,
+            &UpsertNetworkAdapterDefinitionRequest {
+                adapter_kind: definition.adapter_kind.clone(),
+                name: definition.name.clone(),
+                description: definition.description.clone(),
+                definition: definition.definition.clone(),
+            },
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(NetworkAdapterUsageView {
+            definition,
+            affected_resources: preview.affected_resources,
+            target_client_ids: preview.target_client_ids,
+        })
+    }
+
     pub(crate) async fn preview_network_adapter_definition(
         &self,
         id: Uuid,
@@ -123,24 +149,37 @@ pub(super) async fn update_reviewed_adapter(
         operator,
     )
     .await?;
-    tx.commit().await?;
-    // The source trigger owns enqueueing in the same transaction. This is a
-    // queued handoff, never a claim that remote cleanup/apply already completed.
-    let sync = if preview.change_kind == "commands" && saved.adapter_kind != "routing_cost" {
-        preview
+    // The trigger has already published work in this transaction. Capture
+    // its revision before commit so a later save cannot be mistaken for it.
+    let mut sync = Vec::new();
+    if preview.change_kind == "commands"
+        && saved.adapter_kind != "routing_cost"
+        && !preview.target_client_ids.is_empty()
+    {
+        let revisions = crate::repository_runtime_config::runtime_revisions_in_tx(
+            &mut tx,
+            &preview.target_client_ids,
+        )
+        .await?;
+        sync = preview
             .target_client_ids
             .into_iter()
             .map(|client_id| RuntimeConfigDispatchView {
-                desired_revision: None,
                 client_id,
+                desired_revision: None,
                 status: "queued".to_string(),
                 job_id: None,
                 error: None,
             })
-            .collect()
-    } else {
-        Vec::new()
-    };
+            .collect();
+        revisions.attach(&mut sync);
+        for outcome in &mut sync {
+            if outcome.desired_revision.is_none() {
+                outcome.status = "not_queued".into();
+            }
+        }
+    }
+    tx.commit().await?;
     Ok(NetworkAdapterMutationResponse {
         definition: saved,
         sync,
@@ -204,7 +243,7 @@ async fn preview_in_tx(
         };
         let rows = sqlx::query(
             "SELECT id,name,revision,enabled,left_client_id,right_client_id,plan, \
-             left_ospf_job_id,right_ospf_job_id FROM tunnel_plans \
+             left_ospf_job_id,right_ospf_job_id,left_ospf_status,right_ospf_status,left_current_ospf_cost,right_current_ospf_cost FROM tunnel_plans \
              WHERE deleted_at IS NULL AND (plan->$2->>'left_adapter_template_id'=$1 \
              OR plan->$2->>'right_adapter_template_id'=$1) ORDER BY id",
         )
@@ -222,15 +261,47 @@ async fn preview_in_tx(
                     "network_adapter_traffic_limit_required_by_binding"
                 );
             }
-            let mut clients = Vec::new();
-            for (side, column) in [
-                ("left_adapter_template_id", "left_client_id"),
-                ("right_adapter_template_id", "right_client_id"),
+            let mut endpoints = Vec::new();
+            for (side, field_name, host, peer, state, cost) in [
+                (
+                    "left",
+                    "left_adapter_template_id",
+                    "left_client_id",
+                    "right_client_id",
+                    "left_ospf_status",
+                    "left_current_ospf_cost",
+                ),
+                (
+                    "right",
+                    "right_adapter_template_id",
+                    "right_client_id",
+                    "left_client_id",
+                    "right_ospf_status",
+                    "right_current_ospf_cost",
+                ),
             ] {
-                if plan.0[field][side].as_str() == Some(id_text.as_str()) {
-                    clients.push(row.try_get::<String, _>(column)?);
+                if plan.0[field][field_name].as_str() == Some(id_text.as_str()) {
+                    endpoints.push(NetworkAdapterEndpointView {
+                        side,
+                        client_id: row.try_get(host)?,
+                        peer_id: row.try_get(peer)?,
+                        verification: if field == "ospf" {
+                            row.try_get(state)?
+                        } else {
+                            None
+                        },
+                        observed_cost: if field == "ospf" {
+                            row.try_get(cost)?
+                        } else {
+                            None
+                        },
+                    });
                 }
             }
+            let mut clients = endpoints
+                .iter()
+                .map(|endpoint| endpoint.client_id.clone())
+                .collect::<Vec<_>>();
             clients.sort();
             clients.dedup();
             let resource = NetworkAdapterAffectedResourceView {
@@ -238,6 +309,10 @@ async fn preview_in_tx(
                 resource_id: row.try_get("id")?,
                 resource_name: row.try_get("name")?,
                 client_ids: clients,
+                revision: row.try_get("revision")?,
+                endpoints,
+                mapping_count: None,
+                protocol: None,
                 enabled: row.try_get("enabled")?,
                 cleanup_pending: false,
             };
@@ -249,7 +324,7 @@ async fn preview_in_tx(
     } else {
         let rows = sqlx::query(
             "SELECT rule.id,rule.name,rule.client_id,rule.enabled,rule.deleted_at IS NOT NULL AS deleted, \
-             rule.adapter_definition_id, to_jsonb(rule) AS snapshot, \
+             rule.adapter_definition_id,rule.revision,rule.protocol,jsonb_array_length(rule.mappings) AS mapping_count, to_jsonb(rule) AS snapshot, \
              EXISTS(SELECT 1 FROM port_forward_adapter_owners owner WHERE owner.rule_id=rule.id AND owner.adapter_definition_id=$1) AS owned \
              FROM port_forward_rules rule WHERE \
              (rule.adapter_definition_id=$1 AND (rule.deleted_at IS NULL OR (rule.removal_confirmed_at IS NULL AND rule.forgotten_at IS NULL))) \
@@ -265,6 +340,10 @@ async fn preview_in_tx(
                 resource_id: row.try_get("id")?,
                 resource_name: row.try_get("name")?,
                 client_ids: vec![row.try_get("client_id")?],
+                revision: row.try_get("revision")?,
+                endpoints: Vec::new(),
+                mapping_count: Some(row.try_get::<i32, _>("mapping_count")? as usize),
+                protocol: row.try_get("protocol")?,
                 enabled,
                 cleanup_pending: owned && !enabled,
             };
@@ -287,6 +366,7 @@ async fn preview_in_tx(
         "bindings":snapshots,
     }))?);
     Ok(NetworkAdapterPreviewResponse {
+        current_updated_at: current.updated_at.clone(),
         review_hash,
         change_kind: change_kind.to_string(),
         affected_resources: affected,
