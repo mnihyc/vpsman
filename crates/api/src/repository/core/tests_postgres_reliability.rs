@@ -1,3 +1,5 @@
+#[path = "tests_postgres_access_history.rs"]
+mod access_history;
 #[path = "tests_postgres_agent_restart.rs"]
 mod agent_restart;
 #[path = "tests_postgres_alert_pages.rs"]
@@ -5099,7 +5101,10 @@ async fn postgres_single_host_ip_views_never_expose_prefix_lengths() {
 
     let session = db
         .repo
-        .list_gateway_sessions(10)
+        .list_gateway_sessions(&crate::model::SessionListQuery {
+            limit: Some(10),
+            ..Default::default()
+        })
         .await
         .unwrap()
         .into_iter()

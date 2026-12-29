@@ -251,8 +251,16 @@ share-management records.
 
 ## User And Session Management
 
-Admins manage accounts, roles, permissions and sessions under Settings > Team;
-**Sessions** there ends any session but the one in use, one or many at once.
+Admins manage accounts, roles, permissions and sessions under **Settings >
+Team**. **Sessions** lists all open sessions, including idle sessions that
+can still renew. Select one or several to end them. The current browser is
+excluded. Use **Show ended** to search retained history by name, address,
+time or session ID. The operator sheet links to that account’s sessions.
+
+The last sign-in comes from each operator’s most recent retained success.
+An origin is shown for an exact match between the account and session. A
+renewal or a removed audit row may leave no matching sign-in details.
+
 Activity shows who did what, including sign-ins and terminals, and links to the
 job or account an entry is about. Steps on the way to something else, such as
 the parts of a file transfer, are hidden until **Show background steps** is on;
@@ -266,7 +274,13 @@ cannot be reused for a later TOTP mutation. Reopening the same pending
 enrollment returns the same QR/setup key instead of silently replacing it.
 
 Settings > Server keys assigns and revokes the keys of servers and lists retired
-keys and connections. **Connection settings** there edits the current admin's
+keys and connections. The key sheet checks active connections separately
+from retained history. **Connections** supports filters such as `state = active`,
+`build = 301` or `connected >= now-24h`. Versions and build numbers are recorded
+at the start of each new connection. A prior connection with no such record
+shows an unknown version.
+
+**Connection settings** edits the current admin's
 reusable agent-installer endpoints, server public key, and install mode. These
 defaults do not change gateway runtime binds or its private key. Unlocking and
 locking is offered in the sidebar and under Settings > My account; an action

@@ -30,6 +30,8 @@ type Options<T, S> = {
   last?: EvidenceCache<T, S>;
   /** An explicit server detail owns its scope, even outside the list's filter. */
   clientId?: string;
+  /** Team session history is account-based, independent of server selection. */
+  accountHistory?: boolean;
   enabled?: boolean;
   /** A direct detail needs a single record even when no grid is mounted. */
   initialRequest?: ConsoleDataGridRemoteRequest;
@@ -37,6 +39,8 @@ type Options<T, S> = {
   refreshEvery?: (rows: T[]) => number;
   /** Reread the displayed page after a mutation or a live update. */
   revision?: number;
+  /** A sibling live projection has changed or was manually refreshed. */
+  source?: unknown;
   queryText?: (text: string) => string;
 };
 
@@ -71,7 +75,7 @@ export function useEvidenceSearch<T, Summary = never>(
 
   const members = options.clientId
     ? [options.clientId]
-    : scope.active
+    : !options.accountHistory && scope.active
       ? scope.agents.map((agent) => agent.id).sort()
       : undefined;
   const scopeKey = JSON.stringify([
@@ -167,6 +171,7 @@ export function useEvidenceSearch<T, Summary = never>(
     page,
     revision,
     options.revision,
+    options.source,
     options.last,
     documentVisible,
     request?.query,

@@ -44,11 +44,16 @@ export function sessionState(
     };
   }
   if (session.current) {
-    return { detail: "The one you use now.", label: "This browser", tone: "info" };
+    return {
+      detail: "The one you use now.",
+      label: "This browser",
+      tone: "info",
+    };
   }
   return isPast(session.expires_at, now)
     ? {
-        detail: "Not in use at the moment. It renews itself with the next click.",
+        detail:
+          "Not in use at the moment. It renews itself with the next click.",
         label: "Idle",
         tone: null,
       }
@@ -56,7 +61,9 @@ export function sessionState(
 }
 
 /** "Chrome on a computer". Null when the browser did not say. */
-export function deviceLabel(userAgent: string | null | undefined): string | null {
+export function deviceLabel(
+  userAgent: string | null | undefined,
+): string | null {
   const agent = userAgent?.toLowerCase();
   if (!agent) return null;
   const program = PROGRAMS.find(([token]) => agent.includes(token))?.[1];
@@ -83,15 +90,30 @@ export function signInsBySession(
 ): ReadonlyMap<string, OperatorAuthEventRecord> {
   return new Map(
     [...events]
-      .filter((event) => event.session_id !== null && event.result === "success")
+      .filter(
+        (event) => event.session_id !== null && event.result === "success",
+      )
       // The newest event wins, and Map keeps the last entry of a key.
       .sort((left, right) => compareTimes(left.created_at, right.created_at))
       .map((event) => [event.session_id as string, event]),
   );
 }
 
+export function sessionOrigin(
+  session: OperatorSessionRecord,
+  events: ReadonlyMap<string, OperatorAuthEventRecord>,
+) {
+  const logged = events.get(session.id);
+  if (logged && logged.operator_id === session.operator_id) return logged;
+  if (!session.sign_in_ip && !session.sign_in_user_agent) return undefined;
+  return {
+    remote_ip: session.sign_in_ip ?? null,
+    user_agent: session.sign_in_user_agent ?? null,
+  };
+}
+
 export function signInOrigin(
-  event: OperatorAuthEventRecord | undefined,
+  event: Pick<OperatorAuthEventRecord, "user_agent" | "remote_ip"> | undefined,
 ): string | null {
   if (!event) return null;
   return (

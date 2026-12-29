@@ -6,7 +6,7 @@ use axum::{
 
 use crate::{
     error::ApiError,
-    model::{AuditLogView, JobApprovalView, ListQuery},
+    model::{AuditLogView, GatewaySessionView, JobApprovalView, ListQuery, OperatorSessionView},
     repository_job_search::evidence::{
         ApprovalCounts, ApprovalScope, ArtifactAccess, ArtifactEvidence, BackupCoverageRequest,
         BackupEvidence, BackupHistoryPage, EvidencePage, EvidenceRequest, RestoreEvidence,
@@ -165,6 +165,29 @@ pub(crate) async fn search_terminals(
         .terminal_evidence(request, admin, jobs)
         .await
         .map(Json)
+}
+
+pub(crate) async fn search_gateway_sessions(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<EvidenceRequest>,
+) -> Result<Json<EvidencePage<GatewaySessionView>>, ApiError> {
+    state
+        .require_operator_scope(&headers, SCOPE_FLEET_READ)
+        .await?;
+    state.repo.gateway_history(request).await.map(Json)
+}
+
+pub(crate) async fn search_operator_sessions(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<EvidenceRequest>,
+) -> Result<Json<EvidencePage<OperatorSessionView>>, ApiError> {
+    let actor = state.require_operator_role(&headers, "admin").await?;
+    let current = actor
+        .audit_session_id()
+        .ok_or_else(|| ApiError::unauthorized("invalid_operator_session"))?;
+    state.repo.session_history(request, current).await.map(Json)
 }
 
 pub(crate) async fn search_restores(

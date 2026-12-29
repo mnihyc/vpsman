@@ -1703,7 +1703,8 @@ impl Repository {
                 let operator_id = query.operator_id.map(|id| id.to_string());
                 let rows = sqlx::query(
                     r#"
-                    SELECT id, metadata, created_at::text AS created_at
+                    WITH recent AS (
+                    SELECT id, metadata, created_at
                     FROM audit_logs
                     WHERE action IN (
                         'operator_auth.login_success',
@@ -1719,8 +1720,20 @@ impl Repository {
                           ) = $3
                       )
                       AND ($4::text IS NULL OR metadata->>'result' = $4)
-                    ORDER BY created_at DESC
+                    ORDER BY created_at DESC, id DESC
                     LIMIT $1
+                    ), latest AS (
+                        SELECT login.* FROM operators o
+                        CROSS JOIN LATERAL (
+                            SELECT id, metadata, created_at FROM audit_logs
+                            WHERE actor_id=o.id AND action='operator_auth.login_success'
+                              AND metadata->>'operator_id'=o.id::text
+                            ORDER BY created_at DESC,id DESC LIMIT 1
+                        ) login WHERE $5::boolean
+                    )
+                    SELECT events.id, events.metadata, events.created_at::text AS created_at
+                    FROM (SELECT * FROM recent UNION SELECT * FROM latest) events
+                    ORDER BY events.created_at DESC,events.id DESC
                     "#,
                 )
                 .bind(limit)
@@ -1739,6 +1752,7 @@ impl Repository {
                         .map(str::trim)
                         .filter(|value| !value.is_empty()),
                 )
+                .bind(query.include_latest)
                 .fetch_all(pool)
                 .await?;
                 rows.into_iter()
@@ -1750,52 +1764,33 @@ impl Repository {
 
     pub(crate) async fn list_operator_sessions(
         &self,
-        limit: i64,
+        query: &SessionListQuery,
         current_session_id: Uuid,
     ) -> Result<Vec<OperatorSessionView>> {
-        let limit = limit.clamp(1, 200);
-        match self {
-            Self::Postgres(pool) => {
-                let rows = sqlx::query(
-                    r#"
-                    SELECT
-                        s.id,
-                        s.operator_id,
-                        o.username AS operator_username,
-                        o.role AS operator_role,
-                        s.created_at::text AS created_at,
-                        s.expires_at::text AS expires_at,
-                        s.refresh_expires_at::text AS refresh_expires_at,
-                        s.revoked_at::text AS revoked_at
-                    FROM operator_sessions s
-                    JOIN operators o ON o.id = s.operator_id
-                    ORDER BY s.created_at DESC
-                    LIMIT $1
-                    "#,
-                )
-                .bind(limit)
-                .fetch_all(pool)
-                .await?;
-                rows.into_iter()
-                    .map(|row| {
-                        let session_id = row.try_get("id")?;
-                        let revoked_at: Option<String> = row.try_get("revoked_at")?;
-                        Ok(OperatorSessionView {
-                            id: session_id,
-                            operator_id: row.try_get("operator_id")?,
-                            operator_username: row.try_get("operator_username")?,
-                            operator_role: row.try_get("operator_role")?,
-                            current: session_id == current_session_id,
-                            created_at: row.try_get("created_at")?,
-                            expires_at: row.try_get("expires_at")?,
-                            refresh_expires_at: row.try_get("refresh_expires_at")?,
-                            revoked: revoked_at.is_some(),
-                            revoked_at,
-                        })
-                    })
-                    .collect()
-            }
-        }
+        let Self::Postgres(pool) = self;
+        let limit = query.limit.unwrap_or(50).clamp(1, 200);
+        let order = if query.active_only {
+            "s.id"
+        } else {
+            "s.created_at DESC,s.id DESC"
+        };
+        let rows=sqlx::query(&format!(r#"
+            SELECT s.id,s.operator_id,o.username AS operator_username,o.role AS operator_role,
+                s.created_at::text AS created_at,s.expires_at::text AS expires_at,
+                s.refresh_expires_at::text AS refresh_expires_at,s.revoked_at::text AS revoked_at,
+                login.metadata->>'remote_ip' AS sign_in_ip,
+                login.metadata->>'user_agent' AS sign_in_user_agent
+            FROM operator_sessions s JOIN operators o ON o.id=s.operator_id
+            {OPERATOR_SIGN_IN}
+            WHERE (NOT $2 OR (s.revoked_at IS NULL AND s.refresh_expires_at>now() AND o.status='active'))
+              AND ($3::uuid IS NULL OR s.id>$3)
+            ORDER BY {order} LIMIT $1"#))
+            .bind(limit).bind(query.active_only).bind(query.after_id)
+            .fetch_all(pool).await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| operator_session_view(row, current_session_id))
+            .collect::<Result<_, _>>()?)
     }
 
     pub(crate) async fn revoke_operator_sessions(
@@ -1926,6 +1921,8 @@ impl Repository {
                             session_id,
                             OperatorSessionView {
                                 id: session_id,
+                                sign_in_ip: None,
+                                sign_in_user_agent: None,
                                 operator_id: row.try_get("operator_id")?,
                                 operator_username: row.try_get("operator_username")?,
                                 operator_role: row.try_get("operator_role")?,
@@ -2265,6 +2262,37 @@ pub(crate) fn postgres_totp_step(row: &sqlx::postgres::PgRow) -> Result<Option<u
         .map(u64::try_from)
         .transpose()
         .map_err(Into::into)
+}
+
+pub(crate) const OPERATOR_SIGN_IN: &str = r#"
+    LEFT JOIN LATERAL (
+       SELECT metadata FROM audit_logs
+       WHERE action='operator_auth.login_success'
+         AND metadata->>'operator_session_id'=s.id::text AND actor_id=s.operator_id
+       ORDER BY created_at DESC,id DESC LIMIT 1
+    ) login ON true
+"#;
+
+pub(crate) fn operator_session_view(
+    row: sqlx::postgres::PgRow,
+    current_session_id: Uuid,
+) -> Result<OperatorSessionView, sqlx::Error> {
+    let id = row.try_get("id")?;
+    let revoked_at: Option<String> = row.try_get("revoked_at")?;
+    Ok(OperatorSessionView {
+        id,
+        operator_id: row.try_get("operator_id")?,
+        operator_username: row.try_get("operator_username")?,
+        operator_role: row.try_get("operator_role")?,
+        current: id == current_session_id,
+        created_at: row.try_get("created_at")?,
+        expires_at: row.try_get("expires_at")?,
+        refresh_expires_at: row.try_get("refresh_expires_at")?,
+        revoked: revoked_at.is_some(),
+        revoked_at,
+        sign_in_ip: row.try_get("sign_in_ip")?,
+        sign_in_user_agent: row.try_get("sign_in_user_agent")?,
+    })
 }
 
 fn operator_auth_event_from_row(row: &sqlx::postgres::PgRow) -> Result<OperatorAuthEventView> {

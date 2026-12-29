@@ -12,6 +12,7 @@ import {
   Time,
 } from "../../ui/display";
 import { Sheet } from "../../ui/overlays";
+import { timestampMillis } from "../../utils";
 import { ListRow } from "../../ui/page";
 import { canRevoke, KeyState } from "./ServerKeysPage";
 import { accessRevoked, retireReasonLabel } from "./serverKeys";
@@ -34,19 +35,25 @@ export function ServerKeySheet({
     (candidate) => candidate.client_id === clientId,
   );
   const connection = dashboard.gatewaySessions.find(
-    (session) =>
-      session.client_id === clientId && session.status === "active",
+    (session) => session.client_id === clientId && session.status === "active",
   );
-  const retired = dashboard.clientKeyRevocations.filter(
-    (key) => key.client_id === clientId,
-  );
+  const retired = dashboard.clientKeyRevocations
+    .filter((key) => key.client_id === clientId)
+    .sort(
+      (left, right) =>
+        timestampMillis(right.created_at) - timestampMillis(left.created_at),
+    );
   return (
     <Sheet
       footer={
         client && (
           <>
             {canRevoke(client) && (
-              <Button data-align="start" onClick={onRevoke} variant="quiet-danger">
+              <Button
+                data-align="start"
+                onClick={onRevoke}
+                variant="quiet-danger"
+              >
                 Revoke key
               </Button>
             )}
@@ -104,7 +111,11 @@ export function ServerKeySheet({
               },
               {
                 label: "Connection",
-                value: connection ? (
+                value: dashboard.gatewaySessionsError ? (
+                  "Connection unknown"
+                ) : dashboard.accessLoading ? (
+                  "Checking…"
+                ) : connection ? (
                   <>
                     {connection.remote_ip ?? "Connected"}, since{" "}
                     <Time value={connection.started_at} />
@@ -115,6 +126,9 @@ export function ServerKeySheet({
               },
             ]}
           />
+          {dashboard.keyHistoryError && (
+            <Notice tone="warn">Retired keys could not be refreshed.</Notice>
+          )}
           {retired.length > 0 && (
             <section aria-label="Retired keys" className="stack" data-gap="sm">
               <h3>Retired keys</h3>

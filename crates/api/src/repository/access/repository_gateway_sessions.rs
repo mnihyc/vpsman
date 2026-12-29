@@ -298,54 +298,56 @@ impl Repository {
 
     pub(crate) async fn list_gateway_sessions(
         &self,
-        limit: i64,
+        query: &crate::model::SessionListQuery,
     ) -> Result<Vec<GatewaySessionView>> {
-        let limit = limit.clamp(1, 200);
-        match self {
-            Self::Postgres(pool) => {
-                let rows = sqlx::query(
-                    r#"
-                    SELECT
-                        gateway_sessions.id,
-                        gateway_sessions.gateway_id,
-                        gateway_sessions.client_id,
-                        gateway_sessions.noise_public_key_hex,
-                        host(gateway_sessions.remote_ip) AS remote_ip,
-                        c.agent_version,
-                        gateway_sessions.status,
-                        gateway_sessions.started_at::text AS started_at,
-                        gateway_sessions.last_seen_at::text AS last_seen_at,
-                        gateway_sessions.ended_at::text AS ended_at,
-                        gateway_sessions.end_reason
-                    FROM gateway_sessions
-                    JOIN visible_clients c ON c.id = gateway_sessions.client_id
-                    ORDER BY gateway_sessions.last_seen_at DESC, gateway_sessions.id DESC
-                    LIMIT $1
-                    "#,
-                )
-                .bind(limit)
-                .fetch_all(pool)
-                .await?;
-                rows.into_iter()
-                    .map(|row| {
-                        Ok(GatewaySessionView {
-                            id: row.try_get("id")?,
-                            gateway_id: row.try_get("gateway_id")?,
-                            client_id: row.try_get("client_id")?,
-                            noise_public_key_hex: row.try_get("noise_public_key_hex")?,
-                            remote_ip: row.try_get("remote_ip")?,
-                            agent_version: row.try_get("agent_version")?,
-                            status: row.try_get("status")?,
-                            started_at: row.try_get("started_at")?,
-                            last_seen_at: row.try_get("last_seen_at")?,
-                            ended_at: row.try_get("ended_at")?,
-                            end_reason: row.try_get("end_reason")?,
-                        })
-                    })
-                    .collect()
-            }
-        }
+        let Self::Postgres(pool) = self;
+        let limit = query.limit.unwrap_or(100).clamp(1, 200);
+        let order = if query.active_only {
+            "s.id"
+        } else {
+            "s.last_seen_at DESC, s.id DESC"
+        };
+        let rows = sqlx::query(&format!(
+            r#"
+            SELECT s.id,s.gateway_id,s.client_id,s.noise_public_key_hex,
+                host(s.remote_ip) AS remote_ip,s.internal_build_number,
+                COALESCE(s.agent_version,'') AS agent_version,s.status,
+                s.started_at::text AS started_at,s.last_seen_at::text AS last_seen_at,
+                s.ended_at::text AS ended_at,s.end_reason
+            FROM gateway_sessions s
+            JOIN visible_clients c ON c.id=s.client_id
+            WHERE (NOT $2 OR s.status='active') AND ($3::uuid IS NULL OR s.id>$3)
+            ORDER BY {order} LIMIT $1"#
+        ))
+        .bind(limit)
+        .bind(query.active_only)
+        .bind(query.after_id)
+        .fetch_all(pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(gateway_session_view)
+            .collect::<Result<_, _>>()?)
     }
+}
+
+pub(crate) fn gateway_session_view(
+    row: sqlx::postgres::PgRow,
+) -> Result<GatewaySessionView, sqlx::Error> {
+    Ok(GatewaySessionView {
+        id: row.try_get("id")?,
+        gateway_id: row.try_get("gateway_id")?,
+        client_id: row.try_get("client_id")?,
+        noise_public_key_hex: row.try_get("noise_public_key_hex")?,
+        remote_ip: row.try_get("remote_ip")?,
+        agent_version: row.try_get("agent_version")?,
+        internal_build_number: row.try_get("internal_build_number")?,
+        status: row.try_get("status")?,
+        started_at: row.try_get("started_at")?,
+        last_seen_at: row.try_get("last_seen_at")?,
+        ended_at: row.try_get("ended_at")?,
+        end_reason: row.try_get("end_reason")?,
+    })
 }
 
 fn gateway_status_metadata(

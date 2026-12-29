@@ -12,6 +12,7 @@ import {
   isApiUnauthorized,
   LatestReadConsumer,
 } from "../api";
+import { readDefinitions, readIdPages } from "../readDefinitions";
 import { FLEET_DETAIL_LIMIT } from "../constants";
 import { errorText } from "../errorText";
 import type {
@@ -104,10 +105,6 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
   const [operatorAuthEvents, setOperatorAuthEvents] = useState<
     OperatorAuthEventRecord[]
   >([]);
-  const [operatorSessionsTruncated, setOperatorSessionsTruncated] =
-    useState(false);
-  const [operatorAuthEventsTruncated, setOperatorAuthEventsTruncated] =
-    useState(false);
   const [clientKeyRevocations, setClientKeyRevocations] = useState<
     ClientKeyRevocationView[]
   >([]);
@@ -151,6 +148,29 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
   const operatorRef = useRef<OperatorView | null>(operator);
   currentApiToken.current = apiToken;
   operatorRef.current = operator;
+
+  const readRoster = useCallback(
+    <T extends { id: string }>(
+      path: string,
+      source: "gatewaySessions" | "operatorSessions" | "clientKeyRevocations",
+      generation: number | null,
+    ) => {
+      const current = () =>
+        currentApiToken.current === apiToken &&
+        accessProjectionGenerations.current[source] === generation;
+      const idOf = (item: T) => item.id;
+      if (source === "clientKeyRevocations")
+        return readDefinitions(apiToken, path, idOf, current);
+      return readIdPages(
+        apiToken,
+        path + "?active_only=true&limit=" + FLEET_DETAIL_LIMIT,
+        FLEET_DETAIL_LIMIT,
+        idOf,
+        current,
+      );
+    },
+    [apiToken],
+  );
 
   const publishAccessSourceErrors = useCallback(() => {
     setAccessError(
@@ -260,8 +280,7 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
     setOperators([]);
     setOperatorSessions([]);
     setOperatorAuthEvents([]);
-    setOperatorSessionsTruncated(false);
-    setOperatorAuthEventsTruncated(false);
+
     setClientKeyRevocations([]);
     setKeyLifecycleReport(null);
     setGatewaySessions([]);
@@ -369,10 +388,7 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
     try {
       const records = await accessReadConsumers.current.operatorSessions.enqueue(
         () =>
-          apiGet<OperatorSessionRecord[]>(
-            `/api/v1/operator-sessions?limit=${FLEET_DETAIL_LIMIT}`,
-            apiToken,
-          ),
+          readRoster<OperatorSessionRecord>("/api/v1/operator-sessions", "operatorSessions", generation),
       );
       if (
         accessProjectionGenerations.current.operatorSessions !== generation ||
@@ -381,7 +397,7 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
         return;
       }
       setOperatorSessions(records);
-      setOperatorSessionsTruncated(records.length >= FLEET_DETAIL_LIMIT);
+
       accessProjectionFailures.current.operatorSessions = null;
       publishAccessSourceErrors();
     } catch (error) {
@@ -410,7 +426,7 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
         setAccessLoading(false);
       }
     }
-  }, [apiToken, onUnauthorized, publishAccessSourceErrors]);
+  }, [apiToken, onUnauthorized, publishAccessSourceErrors, readRoster]);
 
   const loadKeyLifecycleMutationSources = useCallback(
     async (includeRotatedKeySources: boolean) => {
@@ -444,18 +460,12 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
             ),
             includeRotatedKeySources
               ? accessReadConsumers.current.gatewaySessions.enqueue(() =>
-                  apiGet<GatewaySessionRecord[]>(
-                    `/api/v1/gateway-sessions?limit=${FLEET_DETAIL_LIMIT}`,
-                    apiToken,
-                  ),
+                  readRoster<GatewaySessionRecord>("/api/v1/gateway-sessions", "gatewaySessions", gatewayGeneration),
                 )
               : Promise.resolve<GatewaySessionRecord[] | null>(null),
             includeRotatedKeySources
               ? accessReadConsumers.current.clientKeyRevocations.enqueue(() =>
-                  apiGet<ClientKeyRevocationView[]>(
-                    `/api/v1/client-key-revocations?limit=${FLEET_DETAIL_LIMIT}`,
-                    apiToken,
-                  ),
+                  readRoster<ClientKeyRevocationView>("/api/v1/client-key-revocations", "clientKeyRevocations", revocationGeneration),
                 )
               : Promise.resolve<ClientKeyRevocationView[] | null>(null),
           ]);
@@ -532,7 +542,7 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
         }
       }
     },
-    [apiToken, onUnauthorized, publishAccessSourceErrors],
+    [apiToken, onUnauthorized, publishAccessSourceErrors, readRoster],
   );
 
   const loadCurrentOperatorProfileUntracked = useCallback(async () => {
@@ -731,10 +741,7 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
       ] = await Promise.allSettled([
         requested.has("gatewaySessions")
           ? accessReadConsumers.current.gatewaySessions.enqueue(() =>
-              apiGet<GatewaySessionRecord[]>(
-                `/api/v1/gateway-sessions?limit=${FLEET_DETAIL_LIMIT}`,
-                apiToken,
-              ),
+              readRoster<GatewaySessionRecord>("/api/v1/gateway-sessions", "gatewaySessions", gatewayGeneration),
             )
           : Promise.resolve([]),
         requested.has("operators") && nextOperator.role === "admin"
@@ -744,16 +751,13 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
           : Promise.resolve([]),
         requested.has("operatorSessions") && nextOperator.role === "admin"
           ? accessReadConsumers.current.operatorSessions.enqueue(() =>
-              apiGet<OperatorSessionRecord[]>(
-                `/api/v1/operator-sessions?limit=${FLEET_DETAIL_LIMIT}`,
-                apiToken,
-              ),
+              readRoster<OperatorSessionRecord>("/api/v1/operator-sessions", "operatorSessions", sessionGeneration),
             )
           : Promise.resolve([]),
         requested.has("operatorAuthEvents") && nextOperator.role === "admin"
           ? accessReadConsumers.current.operatorAuthEvents.enqueue(() =>
               apiGet<OperatorAuthEventRecord[]>(
-                `/api/v1/operator-auth-events?limit=${FLEET_DETAIL_LIMIT}`,
+                `/api/v1/operator-auth-events?include_latest=true&limit=${FLEET_DETAIL_LIMIT}`,
                 apiToken,
               ),
             )
@@ -761,10 +765,7 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
         requested.has("clientKeyRevocations") &&
         nextOperator.role === "admin"
           ? accessReadConsumers.current.clientKeyRevocations.enqueue(() =>
-              apiGet<ClientKeyRevocationView[]>(
-                `/api/v1/client-key-revocations?limit=${FLEET_DETAIL_LIMIT}`,
-                apiToken,
-              ),
+              readRoster<ClientKeyRevocationView>("/api/v1/client-key-revocations", "clientKeyRevocations", revocationGeneration),
             )
           : Promise.resolve([]),
         requested.has("keyLifecycleReport") && nextOperator.role === "admin"
@@ -837,9 +838,7 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
       if (sourceIsCurrent.operatorSessions) {
         if (operatorSessionsResult.status === "fulfilled") {
           setOperatorSessions(operatorSessionsResult.value);
-          setOperatorSessionsTruncated(
-            operatorSessionsResult.value.length >= FLEET_DETAIL_LIMIT,
-          );
+
           accessProjectionFailures.current.operatorSessions = null;
         } else {
           accessProjectionFailures.current.operatorSessions =
@@ -892,9 +891,6 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
       if (sourceIsCurrent.operatorAuthEvents) {
         if (operatorAuthEventsResult.status === "fulfilled") {
           setOperatorAuthEvents(operatorAuthEventsResult.value);
-          setOperatorAuthEventsTruncated(
-            operatorAuthEventsResult.value.length >= FLEET_DETAIL_LIMIT,
-          );
           accessProjectionFailures.current.operatorAuthEvents = null;
         } else {
           accessProjectionFailures.current.operatorAuthEvents =
@@ -957,6 +953,7 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
       apiToken,
       onUnauthorized,
       publishAccessSourceErrors,
+      readRoster,
       rememberValidatedOperator,
       trackAccessSourceLoad,
     ],
@@ -1419,7 +1416,7 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
             ...current.filter(
               (record) => record.id !== response.revocation.id,
             ),
-          ].slice(0, FLEET_DETAIL_LIMIT),
+          ],
         );
         publishAccessSourceErrors();
         await loadKeyLifecycleMutationSources(true);
@@ -1516,10 +1513,8 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
     loadCurrentOperatorProfile,
     operator,
     operatorAuthEvents,
-    operatorAuthEventsTruncated,
     operators,
     operatorSessions,
-    operatorSessionsTruncated,
     preferencesSaving,
     revokeClientKey,
     revokeOperatorSessions,

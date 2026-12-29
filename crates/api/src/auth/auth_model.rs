@@ -313,6 +313,12 @@ pub(crate) struct OperatorView {
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct OperatorSessionView {
     pub(crate) id: Uuid,
+    /// Only a retained successful sign-in with this exact session and actor
+    /// can identify the origin. A renewal can have no matching login.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) sign_in_ip: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) sign_in_user_agent: Option<String>,
     pub(crate) operator_id: Uuid,
     pub(crate) operator_username: String,
     pub(crate) operator_role: String,
@@ -517,6 +523,9 @@ pub(crate) struct BulkOperatorSessionRevokeResponse {
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct OperatorAuthEventQuery {
+    /// Add each account's latest retained success to the recent activity.
+    #[serde(default)]
+    pub(crate) include_latest: bool,
     pub(crate) limit: Option<u16>,
     pub(crate) operator_id: Option<Uuid>,
     pub(crate) username: Option<String>,

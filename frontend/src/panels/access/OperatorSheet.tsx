@@ -1,14 +1,13 @@
 import { Ellipsis } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useConfirm } from "../../console/confirm";
-import { RouteButton, RouteLink, useUnsavedGuard } from "../../console/navigation";
-import type { OperatorView } from "../../types";
 import {
-  Button,
-  IconButton,
-  Menu,
-  type MenuItem,
-} from "../../ui/controls";
+  RouteButton,
+  RouteLink,
+  useUnsavedGuard,
+} from "../../console/navigation";
+import type { OperatorView } from "../../types";
+import { Button, IconButton, Menu, type MenuItem } from "../../ui/controls";
 import { Facts, Notice, Status, Time, type Fact } from "../../ui/display";
 import { Sheet } from "../../ui/overlays";
 import { ListRow } from "../../ui/page";
@@ -25,6 +24,7 @@ import { describePermissions, roleLabel, secsToDays } from "./permissions";
 import {
   groupSignIns,
   sessionState,
+  sessionOrigin,
   signInOrigin,
   signInResult,
   signInsBySession,
@@ -42,7 +42,7 @@ export function OperatorSheet({
   onResetPassword,
   operator,
   own,
-  signInsCut,
+  signInsUnavailable,
 }: {
   access: OperatorAccess | undefined;
   actions: ReturnType<typeof useTeamActions>;
@@ -53,7 +53,7 @@ export function OperatorSheet({
   operator: OperatorView;
   own: boolean;
   /** Only the newest sign-ins of the whole team are loaded. */
-  signInsCut: boolean;
+  signInsUnavailable: boolean;
 }) {
   const confirm = useConfirm();
   const deleted = operator.status === "deleted";
@@ -104,7 +104,9 @@ export function OperatorSheet({
   const sessions = access?.sessions ?? [];
   const signIns = groupSignIns(access?.events ?? []);
   const origins = signInsBySession(access?.events ?? []);
-  const lastSignInUnknown = signInsCut ? "Not lately" : "Never";
+  const lastSignInUnknown = signInsUnavailable
+    ? "Unknown"
+    : "No sign-in on record";
   return (
     <Sheet
       actions={
@@ -228,8 +230,8 @@ export function OperatorSheet({
                 return (
                   <ListRow
                     detail={
-                      signInOrigin(origins.get(session.id)) ??
-                      "Renewed since the sign-in"
+                      signInOrigin(sessionOrigin(session, origins)) ??
+                      "Sign-in details unavailable"
                     }
                     key={session.id}
                     meta={<Time value={session.created_at} />}
@@ -249,7 +251,11 @@ export function OperatorSheet({
               })}
             </div>
             {sessions.length > SHOWN && (
-              <RouteLink subpage="operators" tab="sessions" view="Access">
+              <RouteLink
+                subpage="operators"
+                tab={`sessions-${operator.id}`}
+                view="Access"
+              >
                 {`All ${sessions.length} sessions`}
               </RouteLink>
             )}
@@ -282,7 +288,8 @@ export function OperatorSheet({
             </div>
           </section>
         )}
-        <RouteButton variant="link"
+        <RouteButton
+          variant="link"
           subpage="events"
           tab={`person:${operator.id}`}
           view="Audit"
@@ -297,7 +304,10 @@ export function OperatorSheet({
 export function TwoStepState({ operator }: { operator: OperatorView }) {
   if (operator.totp_enabled) return <>On</>;
   return operator.role === "admin" && operator.status === "active" ? (
-    <Status detail="Recommended for everyone who can change the team." tone="warn">
+    <Status
+      detail="Recommended for everyone who can change the team."
+      tone="warn"
+    >
       Off, recommended for admins
     </Status>
   ) : (
@@ -328,7 +338,8 @@ function changeFacts(operator: OperatorView, draft: AccessDraft): Fact[] {
     const next = new Set(draft.chosen);
     const added = draft.chosen.filter((scope) => !old.has(scope));
     const removed = operator.scopes.filter((scope) => !next.has(scope));
-    if (added.length > 0) facts.push({ label: "Added", value: added.join(", ") });
+    if (added.length > 0)
+      facts.push({ label: "Added", value: added.join(", ") });
     if (removed.length > 0) {
       facts.push({ label: "Removed", value: removed.join(", ") });
     }

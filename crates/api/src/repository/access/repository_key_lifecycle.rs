@@ -644,25 +644,27 @@ impl Repository {
 
     pub(crate) async fn list_client_key_revocations(
         &self,
-        limit: i64,
+        query: &crate::model::ListQuery,
     ) -> Result<Vec<ClientKeyRevocationView>> {
+        let order = if query.sort.as_deref() == Some("id") {
+            "id ASC"
+        } else {
+            "created_at DESC, id DESC"
+        };
         match self {
             Self::Postgres(pool) => {
-                let rows = sqlx::query(
+                let rows = sqlx::query(&format!(
                     r#"
-                    SELECT
-                        id,
-                        client_id,
-                        public_key_sha256_hex,
-                        reason,
-                        revoked_by,
-                        EXTRACT(EPOCH FROM created_at)::bigint AS created_unix
+                    SELECT id,client_id,public_key_sha256_hex,reason,revoked_by,
+                           EXTRACT(EPOCH FROM created_at)::bigint AS created_unix
                     FROM client_key_revocations
-                    ORDER BY created_at DESC
+                    WHERE $2::uuid IS NULL OR id > $2
+                    ORDER BY {order}
                     LIMIT $1
-                    "#,
-                )
-                .bind(limit)
+                    "#
+                ))
+                .bind(crate::util::limit_or_default(query.limit))
+                .bind(query.after_id)
                 .fetch_all(pool)
                 .await?;
                 rows.into_iter()

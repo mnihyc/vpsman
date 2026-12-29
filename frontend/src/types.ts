@@ -1185,6 +1185,7 @@ export type ResolveHostnameResponse = {
 };
 
 export type GatewaySessionRecord = {
+  internal_build_number?: number | null;
   id: string;
   gateway_id: string;
   client_id: string;
@@ -1911,6 +1912,8 @@ export type OperatorPreferences = {
 };
 
 export type OperatorSessionRecord = {
+  sign_in_ip?: string | null;
+  sign_in_user_agent?: string | null;
   id: string;
   operator_id: string;
   operator_username: string;

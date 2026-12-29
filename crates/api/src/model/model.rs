@@ -393,6 +393,7 @@ pub(crate) struct ClientKeyRevocationMutationResponse {
 
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct GatewaySessionView {
+    pub(crate) internal_build_number: Option<i64>,
     pub(crate) id: Uuid,
     pub(crate) gateway_id: String,
     pub(crate) client_id: String,
@@ -1254,6 +1255,16 @@ pub(crate) struct HistoryQuery {
     pub(crate) limit: Option<i64>,
 }
 
+/// With active_only, enumerate the open roster in immutable ID order.
+/// Without it the legacy endpoint returns recent sessions newest first.
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct SessionListQuery {
+    pub(crate) limit: Option<i64>,
+    pub(crate) after_id: Option<Uuid>,
+    #[serde(default)]
+    pub(crate) active_only: bool,
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 pub(crate) struct NetworkEvidenceQuery {
     pub(crate) limit: Option<i64>,
@@ -1270,7 +1281,7 @@ pub(crate) struct NetworkEvidenceQuery {
 
 #[derive(Clone, Debug, Default, Deserialize)]
 pub(crate) struct ListQuery {
-    /// Schedules, backup plans, restore drafts and recorded replacements can seek by immutable ID.
+    /// Lists with ascending ID order can seek by immutable ID.
     pub(crate) after_id: Option<Uuid>,
     pub(crate) limit: Option<i64>,
     pub(crate) offset: Option<i64>,

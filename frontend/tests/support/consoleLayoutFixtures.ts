@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import type { ClientKeyRevocationView } from "../../src/typesAccess";
 import { createHash } from "node:crypto";
 import {
   realisticAlertHistory,
@@ -48,6 +49,8 @@ import type {
   NetworkAdapterDefinitionRecord,
   NetworkAdapterPreviewResponse,
   OperatorAuthEventRecord,
+  OperatorSessionRecord,
+  GatewaySessionRecord,
   RestorePlanRecord,
   ScheduleRecord,
   TagMutationResponse,
@@ -4251,6 +4254,9 @@ export async function installConsoleApiMock(
     operatorRoleOverride?: "admin" | "operator" | "viewer";
     operatorScopesOverride?: string[];
     operatorAuthEventsOverride?: OperatorAuthEventRecord[];
+    operatorSessionsOverride?: OperatorSessionRecord[];
+    gatewaySessionsOverride?: GatewaySessionRecord[];
+    clientKeyRevocationsOverride?: ClientKeyRevocationView[];
     privilegeVerificationDelayMs?: number;
     privilegeVerificationFailure?: "denied" | "unavailable";
     migrationLinksOverride?: MigrationLinkRecord[];
@@ -4434,6 +4440,8 @@ export async function installConsoleApiMock(
       networkTrendsFixture,
       operatorPreferencesFixture,
       operatorAuthEventsFixture,
+      operatorSessionsFixture,
+      gatewaySessionsFixture,
       operatorRoleOverrideFixture,
       operatorScopesOverrideFixture,
       privilegeVerificationDelayMsFixture,
@@ -5519,16 +5527,17 @@ export async function installConsoleApiMock(
           record.totp_enabled = true;
         });
       }
-      const operatorSessions = [
+      const sessionTime = (minutes:number)=>new Date(Date.now()+minutes*60000).toISOString();
+      const operatorSessions:OperatorSessionRecord[] = operatorSessionsFixture ?? [
         {
           id: "88888888-aaaa-4bbb-8ccc-000000000001",
           operator_id: "99999999-aaaa-4bbb-8ccc-000000000001",
           operator_role: "admin",
           operator_username: "console-admin",
           current: true,
-          created_at: "2026-01-01T00:00:00Z",
-          expires_at: "2026-01-01T00:15:00Z",
-          refresh_expires_at: "2026-01-15T00:00:00Z",
+          created_at: sessionTime(-2880),
+          expires_at: sessionTime(-2865),
+          refresh_expires_at: sessionTime(17280),
           revoked: false,
           revoked_at: null as string | null,
         },
@@ -5538,9 +5547,9 @@ export async function installConsoleApiMock(
           operator_role: "admin",
           operator_username: "console-admin",
           current: false,
-          created_at: "2026-01-01T01:00:00Z",
-          expires_at: "2026-01-01T01:15:00Z",
-          refresh_expires_at: "2026-01-15T01:00:00Z",
+          created_at: sessionTime(-2820),
+          expires_at: sessionTime(-2805),
+          refresh_expires_at: sessionTime(17340),
           revoked: false,
           revoked_at: null as string | null,
         },
@@ -5552,9 +5561,9 @@ export async function installConsoleApiMock(
           operator_role: "operator",
           operator_username: "noc-operator",
           current: false,
-          created_at: "2026-01-01T02:00:00Z",
-          expires_at: "2026-01-01T02:15:00Z",
-          refresh_expires_at: "2026-01-15T02:00:00Z",
+          created_at: sessionTime(-2760),
+          expires_at: sessionTime(-2745),
+          refresh_expires_at: sessionTime(17400),
           revoked: false,
           revoked_at: null,
         });
@@ -9236,8 +9245,56 @@ export async function installConsoleApiMock(
         if (pathname === "/api/v1/agents") {
           return jsonResponse(dashboardAgents());
         }
-        if (pathname === "/api/v1/gateway-sessions" && method === "GET")
-          return emptyArrayResponse();
+        if (pathname === "/api/v1/gateway-sessions" && method === "GET") {
+          const active =
+            new URL(url, window.location.href).searchParams.get("active_only") ===
+            "true";
+          return jsonResponse(
+            definitionPage(
+              gatewaySessionsFixture.filter(
+                (row) => !active || row.status === "active",
+              ),
+              (row) => row.id,
+            ),
+          );
+        }
+        if (
+          method === "POST" &&
+          (pathname === "/api/v1/gateway-sessions/search" ||
+            pathname === "/api/v1/operator-sessions/search")
+        ) {
+          const {
+            q = "",
+            limit = 50,
+            offset = 0,
+            client_ids,
+          } = (await readJsonBody(input, init)) as {
+            q?: string;
+            limit?: number;
+            offset?: number;
+            client_ids?: string[];
+          };
+          const owner = q.match(/operator = "([^"]+)"/)?.[1];
+          const text = q
+            .replace(/operator = "[^"]+"/, "")
+            .replace(/[()]/g, "")
+            .replace("&&", "")
+            .trim()
+            .toLowerCase();
+          const source = pathname.includes("gateway-sessions")
+            ? gatewaySessionsFixture.filter(
+                (row) => !client_ids || client_ids.includes(row.client_id),
+              )
+            : operatorSessions.filter((row) => !owner || row.operator_id === owner);
+          const matches = source.filter(
+            (row) => !text || Object.values(row).join(" ").toLowerCase().includes(text),
+          );
+          return jsonResponse({
+            fields: [],
+            total: matches.length,
+            rows: matches.slice(offset, offset + limit),
+          });
+        }
         if (pathname === "/api/v1/auth/bootstrap-status" && method === "GET") {
           return jsonResponse({
             bootstrap_required: false,
@@ -9540,8 +9597,21 @@ export async function installConsoleApiMock(
           }
           return jsonResponse(operatorView(record));
         }
-        if (pathname === "/api/v1/operator-sessions" && method === "GET")
-          return jsonResponse(operatorSessions);
+        if (pathname === "/api/v1/operator-sessions" && method === "GET") {
+          const active =
+            new URL(url, window.location.href).searchParams.get("active_only") ===
+            "true";
+          return jsonResponse(
+            definitionPage(
+              operatorSessions.filter(
+                (row) =>
+                  !active ||
+                  (!row.revoked && Date.parse(row.refresh_expires_at) > Date.now()),
+              ),
+              (row) => row.id,
+            ),
+          );
+        }
         if (
           pathname === "/api/v1/operator-sessions/revocations" &&
           method === "POST"
@@ -9613,7 +9683,7 @@ export async function installConsoleApiMock(
                 remote_ip: "127.0.0.1",
                 user_agent: "Playwright",
                 session_id: "88888888-aaaa-4bbb-8ccc-000000000001",
-                created_at: "2026-01-01T00:00:00Z",
+                created_at: sessionTime(-2880),
               },
               {
                 id: "77777777-aaaa-4bbb-8ccc-000000000002",
@@ -9624,7 +9694,7 @@ export async function installConsoleApiMock(
                 remote_ip: "203.0.113.44",
                 user_agent: "Mozilla/5.0 Chrome/124.0",
                 session_id: "88888888-aaaa-4bbb-8ccc-000000000002",
-                created_at: "2026-01-01T01:00:00Z",
+                created_at: sessionTime(-2820),
               },
               {
                 id: "77777777-aaaa-4bbb-8ccc-000000000003",
@@ -9635,7 +9705,7 @@ export async function installConsoleApiMock(
                 remote_ip: "127.0.0.1",
                 user_agent: "Playwright",
                 session_id: null,
-                created_at: "2026-01-01T00:01:00Z",
+                created_at: sessionTime(-2879),
               },
               {
                 id: "77777777-aaaa-4bbb-8ccc-000000000004",
@@ -9646,12 +9716,14 @@ export async function installConsoleApiMock(
                 remote_ip: "127.0.0.1",
                 user_agent: "Playwright",
                 session_id: null,
-                created_at: "2026-01-01T00:02:00Z",
+                created_at: sessionTime(-2878),
               },
             ],
           );
         if (pathname === "/api/v1/client-key-revocations" && method === "GET")
-          return jsonResponse(clientKeyRevocationsFixture);
+          return jsonResponse(
+            definitionPage(clientKeyRevocationsFixture, (row) => row.id),
+          );
         if (pathname === "/api/v1/key-lifecycle/report" && method === "GET")
           return jsonResponse(keyLifecycleReportFixture);
         if (
@@ -11805,7 +11877,7 @@ export async function installConsoleApiMock(
           const offset = Number(params.get("offset") ?? 0);
           const limit = Number(params.get("limit") ?? 100);
           const ordered =
-            params.get("sort") === "id"
+            (params.get("sort") === "id" || params.get("active_only")==="true")
               ? records
                   .filter((row) => !after || id(row) > after)
                   .sort((a, b) => id(a).localeCompare(id(b)))
@@ -14358,7 +14430,7 @@ export async function installConsoleApiMock(
       runtimeConfigPatchGeneratorsFixture: runtimeConfigPatchGenerators,
       jobCommandTypeByOperationTypeFixture: JOB_COMMAND_TYPE_BY_OPERATION_TYPE,
       commandTemplatesFixture: options.commandTemplatesOverride ?? commandTemplates,
-      clientKeyRevocationsFixture: clientKeyRevocations,
+      clientKeyRevocationsFixture: options.clientKeyRevocationsOverride ?? clientKeyRevocations,
       keyLifecycleReportFixture: keyLifecycleReport,
       fleetAlertNotificationChannelsFixture:
         options.fleetAlertNotificationChannelsOverride ??
@@ -14627,6 +14699,8 @@ export async function installConsoleApiMock(
       accessBulkCoverageFixture: options.accessBulkCoverage ?? false,
       operatorPreferencesFixture: operatorPreferences,
       operatorAuthEventsFixture: options.operatorAuthEventsOverride ?? null,
+      operatorSessionsFixture: options.operatorSessionsOverride ?? null,
+      gatewaySessionsFixture: options.gatewaySessionsOverride ?? [],
       operatorRoleOverrideFixture: options.operatorRoleOverride ?? "admin",
       operatorScopesOverrideFixture: options.operatorScopesOverride ?? null,
       privilegeVerificationDelayMsFixture:

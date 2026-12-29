@@ -18,6 +18,8 @@ use serde::{Deserialize, Serialize};
 use sqlx::{postgres::PgRow, Postgres, QueryBuilder, Row};
 use uuid::Uuid;
 
+#[path = "access_evidence.rs"]
+mod access;
 #[path = "restore_evidence.rs"]
 mod restores;
 pub(crate) use restores::RestoreEvidence;
@@ -214,6 +216,81 @@ pub(super) fn fields(scope: Scope) -> Vec<SearchField> {
             .collect();
         return fields;
     }
+    if scope == Scope::OperatorSession {
+        add(
+            "id",
+            "text",
+            "r.id::text",
+            "Session ID",
+            &["session_id"],
+            &[],
+        );
+        add(
+            "name",
+            "text",
+            "r.operator_username",
+            "Operator username",
+            &["username"],
+            &[],
+        );
+        add(
+            "operator",
+            "text",
+            "r.operator_id::text",
+            "Operator ID",
+            &["operator_id"],
+            &[],
+        );
+        add(
+            "role",
+            "text",
+            "r.operator_role",
+            "Current role",
+            &[],
+            &["viewer", "operator", "admin"],
+        );
+        add(
+            "state",
+            "text",
+            "r.state",
+            "Current session state",
+            &["status"],
+            &["ended", "active", "idle", "expired", "this browser"],
+        );
+        add(
+            "origin",
+            "text",
+            "r.sign_in_ip",
+            "Address at sign-in",
+            &["ip"],
+            &[],
+        );
+        add(
+            "browser",
+            "text",
+            "r.sign_in_user_agent",
+            "Client reported at sign-in",
+            &["user_agent"],
+            &[],
+        );
+        add(
+            "renewed",
+            "timestamp",
+            "r.renewed",
+            "Creation or last renewal",
+            &["created_at"],
+            &["now-7d"],
+        );
+        add(
+            "ends",
+            "timestamp",
+            "r.ends",
+            "End if unused",
+            &["refresh_expires_at"],
+            &[],
+        );
+        return fields;
+    }
     add(
         "server",
         "text",
@@ -303,6 +380,73 @@ pub(super) fn fields(scope: Scope) -> Vec<SearchField> {
                 "Time of the latest activity",
                 &["observed_at"],
                 &["now-24h"],
+            );
+        }
+        Scope::Gateway => {
+            add(
+                "id",
+                "text",
+                "r.id::text",
+                "Connection ID",
+                &["session_id"],
+                &[],
+            );
+            add("name", "text", "r.display_name", "Server name", &[], &[]);
+            add(
+                "gateway",
+                "text",
+                "r.gateway_id",
+                "Gateway ID",
+                &["gateway_id"],
+                &[],
+            );
+            add(
+                "agent_version",
+                "text",
+                "r.agent_version",
+                "Version reported on connection",
+                &["version"],
+                &[],
+            );
+            add(
+                "build",
+                "integer",
+                "r.internal_build_number",
+                "Build on connection",
+                &["internal_build_number"],
+                &[],
+            );
+            add(
+                "remote_ip",
+                "text",
+                "r.remote_ip",
+                "Reported IP address",
+                &["ip"],
+                &[],
+            );
+            add(
+                "reason",
+                "text",
+                "r.end_reason",
+                "Why the connection ended",
+                &["end_reason"],
+                &[],
+            );
+            add(
+                "connected",
+                "timestamp",
+                "r.connected",
+                "Connection start",
+                &["started_at"],
+                &["now-7d"],
+            );
+            add(
+                "last_activity",
+                "timestamp",
+                "r.last_activity",
+                "Last activity",
+                &["last_seen_at"],
+                &["now-1h"],
             );
         }
         Scope::Restore => {
@@ -614,6 +758,8 @@ async fn read_page<T>(
         Scope::Terminal => "r.observed_stamp DESC, r.client_id, r.session_id",
         Scope::Artifact => "r.created_at DESC, r.kind, r.id",
         Scope::Backup => "r.made DESC, r.id DESC",
+        Scope::Gateway => "r.last_activity DESC,r.id DESC",
+        Scope::OperatorSession => "r.renewed DESC,r.id DESC",
         Scope::Restore => "r.created_at DESC, r.id DESC, r.client_id",
         Scope::Approval => "r.priority, r.requested_stamp DESC, r.id DESC",
         _ => unreachable!(),

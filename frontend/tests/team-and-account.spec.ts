@@ -29,7 +29,7 @@ type Action = {
   operator_id?: string;
 };
 
-/** The sessions of the mock are from the first days of 2026. */
+/** Anchor relative expiry and sign-in times during a review. */
 async function open(
   page: Page,
   address: string,
@@ -425,8 +425,8 @@ test("a cut-off sign-in history is not taken for the whole truth", async ({
       username: "console-admin",
     })),
   });
-  // "Never" would be a guess: older sign-ins are not loaded.
-  await expect(person(page, "noc-operator")).toContainText("Not lately");
+  // A missing success means no retained sign-in. Older records can expire.
+  await expect(person(page, "noc-operator")).toContainText("No sign-in on record");
   await expect(person(page, "noc-operator")).not.toContainText("Never");
   await main(page).getByRole("link", { name: /^console-admin/ }).click();
   await expect(dialog(page, "console-admin")).toContainText(

@@ -9,13 +9,12 @@ use crate::{
     lifecycle_outcome::{gateway_disconnect_outcome, terminal_reconciliation_outcome},
     model::{
         AgentIdentityMutationResponse, ClientKeyRevocationMutationResponse,
-        ClientKeyRevocationView, CreateClientKeyRevocationRequest, HistoryQuery,
-        KeyLifecycleReportView, UpsertAgentIdentityRequest, WsEvent,
+        ClientKeyRevocationView, CreateClientKeyRevocationRequest, KeyLifecycleReportView,
+        ListQuery, UpsertAgentIdentityRequest, WsEvent,
     },
     privilege::{verify_privilege_intent, DbPrivilegeIntent},
     repository_key_lifecycle::agent_identity_payload_hash,
     state::AppState,
-    util::limit_or_default,
 };
 
 pub(crate) async fn upsert_agent_identity(
@@ -89,13 +88,14 @@ pub(crate) async fn upsert_agent_identity(
 pub(crate) async fn list_client_key_revocations(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<HistoryQuery>,
+    Query(query): Query<ListQuery>,
 ) -> Result<Json<Vec<ClientKeyRevocationView>>, ApiError> {
     let _operator = state.require_operator_scope(&headers, "fleet:read").await?;
+    crate::util::validate_definition_page(&query)?;
     Ok(Json(
         state
             .repo
-            .list_client_key_revocations(limit_or_default(query.limit))
+            .list_client_key_revocations(&query)
             .await
             .map_err(ApiError::internal_mapper(
                 "client_key_revocations_unavailable",

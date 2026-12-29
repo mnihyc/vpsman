@@ -19,12 +19,11 @@ use crate::{
         BulkOperatorMutationResponse, BulkOperatorSessionRevokeItem,
         BulkOperatorSessionRevokeOutcome, BulkOperatorSessionRevokeRequest,
         BulkOperatorSessionRevokeResponse, BulkOperatorStatusRequest, BulkOperatorTotpClearRequest,
-        CreateOperatorRequest, HistoryQuery, LoginRequest, OperatorAuthEventQuery,
-        OperatorAuthEventView, OperatorLifecycleRequest, OperatorLifecycleStatus,
-        OperatorPasswordResetRequest, OperatorPreferences, OperatorSessionRevokeRequest,
-        OperatorSessionView, OperatorView, RefreshRequest, TotpConfirmRequest, TotpDisableRequest,
-        TotpSetupOutcome, TotpSetupRequest, TotpSetupResponse, TotpUpdateOutcome,
-        UpdateOperatorRequest,
+        CreateOperatorRequest, LoginRequest, OperatorAuthEventQuery, OperatorAuthEventView,
+        OperatorLifecycleRequest, OperatorLifecycleStatus, OperatorPasswordResetRequest,
+        OperatorPreferences, OperatorSessionRevokeRequest, OperatorSessionView, OperatorView,
+        RefreshRequest, SessionListQuery, TotpConfirmRequest, TotpDisableRequest, TotpSetupOutcome,
+        TotpSetupRequest, TotpSetupResponse, TotpUpdateOutcome, UpdateOperatorRequest,
     },
     privilege::{verify_privilege_intent, DbPrivilegeIntent},
     repository_auth::{AccessBatchMutationOutcome, OperatorLoginAttempt},
@@ -1452,6 +1451,11 @@ pub(crate) async fn list_operator_auth_events(
             return Err(ApiError::bad_request("invalid_operator_auth_event_result"));
         }
     }
+    if query.include_latest
+        && (query.operator_id.is_some() || query.username.is_some() || query.result.is_some())
+    {
+        return Err(ApiError::bad_request("operator_auth_event_filter_conflict"));
+    }
     Ok(Json(
         state
             .repo
@@ -1467,16 +1471,19 @@ pub(crate) async fn list_operator_auth_events(
 pub(crate) async fn list_operator_sessions(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<HistoryQuery>,
+    Query(query): Query<SessionListQuery>,
 ) -> Result<Json<Vec<OperatorSessionView>>, ApiError> {
     let operator = state.require_operator_role(&headers, "admin").await?;
     let current_session_id = operator
         .audit_session_id()
         .ok_or_else(|| ApiError::unauthorized("invalid_operator_session"))?;
+    if !query.active_only && query.after_id.is_some() {
+        return Err(ApiError::bad_request("list_cursor_invalid"));
+    }
     Ok(Json(
         state
             .repo
-            .list_operator_sessions(query.limit.unwrap_or(50), current_session_id)
+            .list_operator_sessions(&query, current_session_id)
             .await
             .map_err(ApiError::internal_mapper(
                 "operator_sessions_unavailable",

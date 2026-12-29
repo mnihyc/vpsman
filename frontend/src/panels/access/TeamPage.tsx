@@ -59,7 +59,10 @@ export function TeamPage() {
 
   const loading = dashboard.accessLoading;
   const refresh = () => void dashboard.loadTeam();
-  const tab = route.tab === "sessions" ? "sessions" : "people";
+  const sessionOwner = route.tab?.startsWith("sessions-")
+    ? route.tab.slice("sessions-".length)
+    : null;
+  const tab = route.tab === "sessions" || sessionOwner ? "sessions" : "people";
   const tabs = (
     <Segmented
       label="Show"
@@ -118,6 +121,7 @@ export function TeamPage() {
         />
       ) : (
         <SessionsTable
+          ownerId={sessionOwner}
           loading={loading}
           onEnd={actions.endSessions}
           finished={actions.finished}
@@ -133,17 +137,19 @@ export function TeamPage() {
             .filter(
               (action) => action.label !== "Open" && !action.hidden?.([open]),
             )
-            .map((action): MenuItem => ({
-              label: action.label,
-              onSelect: () => action.onSelect([open]),
-              separatorBefore: action.separatorBefore,
-              tone: action.tone,
-            }))}
+            .map(
+              (action): MenuItem => ({
+                label: action.label,
+                onSelect: () => action.onSelect([open]),
+                separatorBefore: action.separatorBefore,
+                tone: action.tone,
+              }),
+            )}
           onClose={item.close}
           onResetPassword={() => setResetting(open)}
           operator={open}
           own={open.id === dashboard.operator?.id}
-          signInsCut={dashboard.operatorAuthEventsTruncated}
+          signInsUnavailable={!!dashboard.operatorSignInsError}
         />
       )}
       {item.id && !open && operators.length > 0 && (
@@ -255,13 +261,17 @@ function PeopleTable({
   const [showDeleted, setShowDeleted] = useState(false);
   const [selection, setSelection] = useSelectionAfter(finished);
   const ownId = dashboard.operator?.id;
-  const signInsCut = dashboard.operatorAuthEventsTruncated;
-  const sessionsCut = dashboard.operatorSessionsTruncated;
+  const signInsUnavailable = !!dashboard.operatorSignInsError;
+  const sessionsUnavailable = !!dashboard.operatorSessionsError;
   const all = dashboard.operators;
-  const deleted = all.filter((operator) => operator.status === "deleted").length;
+  const deleted = all.filter(
+    (operator) => operator.status === "deleted",
+  ).length;
   const rows = useMemo(
     () =>
-      showDeleted ? all : all.filter((operator) => operator.status !== "deleted"),
+      showDeleted
+        ? all
+        : all.filter((operator) => operator.status !== "deleted"),
     [all, showDeleted],
   );
 
@@ -306,10 +316,9 @@ function PeopleTable({
       {
         align: "end",
         cell: (operator) => {
-          const count = access.get(operator.id)?.sessions.length ?? 0;
-          if (count > 0) return `${count}${sessionsCut ? "+" : ""}`;
-          // Only the newest sessions of the whole team are loaded.
-          return <span className="muted">{sessionsCut ? "–" : "0"}</span>;
+          if (sessionsUnavailable)
+            return <span className="muted">Unknown</span>;
+          return access.get(operator.id)?.sessions.length ?? 0;
         },
         header: "Sessions",
         headerTitle: "Browsers where this person is signed in",
@@ -322,7 +331,9 @@ function PeopleTable({
           const last = access.get(operator.id)?.lastSignIn;
           if (last) return <Time value={last.created_at} />;
           return (
-            <span className="muted">{signInsCut ? "Not lately" : "Never"}</span>
+            <span className="muted">
+              {signInsUnavailable ? "Unknown" : "No sign-in on record"}
+            </span>
           );
         },
         header: "Last sign-in",
@@ -345,7 +356,7 @@ function PeopleTable({
         width: "grow",
       },
     ],
-    [access, ownId, sessionsCut, signInsCut],
+    [access, ownId, sessionsUnavailable, signInsUnavailable],
   );
 
   return (

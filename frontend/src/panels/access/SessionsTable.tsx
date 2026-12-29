@@ -4,22 +4,19 @@ import {
   type ConsoleDataGridAction,
   type ConsoleDataGridColumn,
 } from "../../components/ConsoleDataGrid";
-import { NotLoaded } from "../../components/LoadProblem";
+import { useEvidenceSearch } from "../../hooks/useEvidenceSearch";
+import { useNavigation } from "../../console/navigation";
+import { LoadProblem, NotLoaded } from "../../components/LoadProblem";
 import { useConsole } from "../../console/ConsoleContext";
 import type { OperatorSessionRecord } from "../../types";
 import { Button, Checkbox } from "../../ui/controls";
-import {
-  CopyValue,
-  Empty,
-  Facts,
-  Status,
-  Time,
-} from "../../ui/display";
+import { CopyValue, Empty, Facts, Status, Time } from "../../ui/display";
 import { PageSummary } from "../../ui/page";
 import {
   compareTimes,
   isSessionUsable,
   sessionState,
+  sessionOrigin,
   signInOrigin,
   signInsBySession,
 } from "./sessions";
@@ -30,11 +27,13 @@ export function SessionsTable({
   loading,
   onEnd,
   finished,
+  ownerId,
   tabs,
 }: {
   loading: boolean;
   onEnd: (sessions: OperatorSessionRecord[]) => void;
   finished: FinishedAction | null;
+  ownerId: string | null;
   tabs: ReactNode;
 }) {
   const { dashboard } = useConsole();
@@ -45,13 +44,27 @@ export function SessionsTable({
     () => signInsBySession(dashboard.operatorAuthEvents),
     [dashboard.operatorAuthEvents],
   );
-  const rows = useMemo(
-    () =>
-      [...all]
-        .filter((session) => showEnded || isSessionUsable(session))
-        .sort((left, right) => compareTimes(right.created_at, left.created_at)),
-    [all, showEnded],
+  const { setTab } = useNavigation();
+  const operator = dashboard.operators.find((row) => row.id === ownerId);
+  const history = useEvidenceSearch<OperatorSessionRecord>(
+    "/api/v1/operator-sessions/search",
+    "Search retained sessions by name, address or ID. Try state = ended or renewed >= now-7d.",
+    ownerId ? "operator = " + JSON.stringify(ownerId) : null,
+    { enabled: showEnded, accountHistory: true, source: all },
   );
+  const open = useMemo(
+    () =>
+      all
+        .filter(
+          (session) =>
+            (!ownerId || session.operator_id === ownerId) &&
+            isSessionUsable(session),
+        )
+        .sort((left, right) => compareTimes(right.created_at, left.created_at)),
+    [all, ownerId],
+  );
+  const rows = showEnded ? history.rows : open;
+  const remote = showEnded ? history.remote : undefined;
   const canEnd = (session: OperatorSessionRecord) =>
     !session.current && isSessionUsable(session);
   const end: ConsoleDataGridAction<OperatorSessionRecord> = {
@@ -86,7 +99,8 @@ export function SessionsTable({
       {
         cell: (session) => <Time value={session.created_at} />,
         header: "Last renewed",
-        headerTitle: "A session renews itself about once a day while it is used",
+        headerTitle:
+          "A session renews itself about once a day while it is used",
         id: "renewed",
         sortValue: (session) => session.created_at,
         width: "fit",
@@ -100,13 +114,16 @@ export function SessionsTable({
       },
       {
         cell: (session) =>
-          signInOrigin(origins.get(session.id)) ?? (
-            <span className="muted">Renewed since the sign-in</span>
+          signInOrigin(sessionOrigin(session, origins)) ?? (
+            <span className="muted">Sign-in details unavailable</span>
           ),
         header: "Signed in from",
         id: "origin",
-        searchValue: (session) => signInOrigin(origins.get(session.id)) ?? "",
+        searchValue: (session) =>
+          signInOrigin(sessionOrigin(session, origins)) ?? "",
         width: "grow",
+        sortValue: (session) =>
+          sessionOrigin(session, origins)?.remote_ip ?? "",
       },
     ],
     [origins],
@@ -115,21 +132,34 @@ export function SessionsTable({
   return (
     <>
       <PageSummary>
-        {rows.length > 0 &&
-          `${rows.filter((session) => isSessionUsable(session)).length}${dashboard.operatorSessionsTruncated ? "+" : ""} open`}
+        {!loading && !dashboard.operatorSessionsError && `${open.length} open`}
       </PageSummary>
+      {remote && (
+        <LoadProblem
+          available={history.available}
+          error={remote.queryError ? null : remote.error}
+          what="session history"
+          onRetry={history.refresh}
+        />
+      )}
       <ConsoleDataGrid
+        pageResetKey={JSON.stringify([ownerId, showEnded])}
+        defaultSorting={[{ id: "renewed", desc: true }]}
         actions={[end]}
         columns={columns}
         detailSize="md"
         detailTitle={(session) => session.operator_username}
         empty={
-          dashboard.accessError ? (
+          (
+            showEnded ? history.remote.error : dashboard.operatorSessionsError
+          ) ? (
             <NotLoaded />
           ) : (
-            <Empty title="No open sessions">
+            <Empty
+              title={showEnded ? "No sessions on record" : "No open sessions"}
+            >
               {showEnded
-                ? "Nobody has signed in yet."
+                ? "No sign-ins have been retained for this selection."
                 : "Ended sessions can be shown with the filter above."}
             </Empty>
           )
@@ -137,28 +167,38 @@ export function SessionsTable({
         fill
         getRowId={(session) => session.id}
         itemLabel="sessions"
-        loading={loading}
+        loading={
+          showEnded ? !history.available && !history.remote.error : loading
+        }
         onSelectedIdsChange={setSelection}
         renderExpandedRow={(session) => (
           <SessionDetails
             onEnd={canEnd(session) ? () => onEnd([session]) : null}
-            origin={origins.get(session.id)}
+            origin={sessionOrigin(session, origins)}
             session={session}
           />
         )}
         rowActions={[{ ...end, label: "End session" }]}
         rows={rows}
-        rowsTruncated={dashboard.operatorSessionsTruncated}
+        remote={remote}
         selectedIds={selection}
         storageKey="vpsman.audit.operatorSessions"
         title="Sessions"
         toolbarActions={
           <>
             {tabs}
+            {ownerId && (
+              <Button onClick={() => setTab("sessions")} size="sm">
+                {operator?.username ?? ownerId} · Show everyone
+              </Button>
+            )}
             <Checkbox
               checked={showEnded}
               label="Show ended"
-              onChange={setShowEnded}
+              onChange={(value) => {
+                setSelection([]);
+                setShowEnded(value);
+              }}
             />
           </>
         }
@@ -195,7 +235,7 @@ function SessionDetails({
             label: "Signed in from",
             value:
               signInOrigin(origin) ??
-              "Not known. It is recorded at the sign-in, and this session has renewed itself since.",
+              "No sign-in details retained for this session. A renewal can have a different session ID.",
           },
           origin?.user_agent
             ? { label: "Browser reports", value: origin.user_agent }

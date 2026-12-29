@@ -98,8 +98,8 @@ use crate::{
     },
     routes_job_search::{
         approval_counts, backup_coverage, job_search_fields, job_search_values, linked_job_events,
-        search_approvals, search_artifacts, search_backups, search_jobs, search_restores,
-        search_terminals,
+        search_approvals, search_artifacts, search_backups, search_gateway_sessions, search_jobs,
+        search_operator_sessions, search_restores, search_terminals,
     },
     routes_jobs::{
         approve_job_approval, cancel_job, create_job, create_job_approval,
@@ -236,6 +236,10 @@ pub(crate) fn build_router(state: AppState) -> Router {
             get(list_operator_auth_events),
         )
         .route("/api/v1/operator-sessions", get(list_operator_sessions))
+        .route(
+            "/api/v1/operator-sessions/search",
+            post(search_operator_sessions),
+        )
         .route(
             "/api/v1/operator-sessions/revocations",
             post(bulk_revoke_operator_sessions),
@@ -396,6 +400,10 @@ pub(crate) fn build_router(state: AppState) -> Router {
         )
         .route("/api/v1/agents/{client_id}/delete", post(delete_agent))
         .route("/api/v1/gateway-sessions", get(list_gateway_sessions))
+        .route(
+            "/api/v1/gateway-sessions/search",
+            post(search_gateway_sessions),
+        )
         .route("/api/v1/telemetry/rollups", get(list_telemetry_rollups))
         .route("/api/v1/telemetry/samples", get(list_telemetry_samples))
         .route(

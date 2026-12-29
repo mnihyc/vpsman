@@ -5,7 +5,14 @@ import { useConfirm } from "../../console/confirm";
 import { useConsole } from "../../console/ConsoleContext";
 import type { OperatorView } from "../../types";
 import { Button, IconButton } from "../../ui/controls";
-import { Facts, LoadingRows, Notice, Status, Time, toast } from "../../ui/display";
+import {
+  Facts,
+  LoadingRows,
+  Notice,
+  Status,
+  Time,
+  toast,
+} from "../../ui/display";
 import { ListRow, PageActions, PageSummary, Section } from "../../ui/page";
 import { clearPrivilegeVault, hasPrivilegeVault } from "../../vault";
 import {
@@ -16,7 +23,13 @@ import {
   ROLES,
   unnamedPermissions,
 } from "./permissions";
-import { accessByOperator, sessionState, signInOrigin, signInsBySession } from "./sessions";
+import {
+  accessByOperator,
+  sessionOrigin,
+  sessionState,
+  signInOrigin,
+  signInsBySession,
+} from "./sessions";
 import { TwoStepOffDialog, TwoStepSetupDialog } from "./TwoStepDialogs";
 import { useTeamActions } from "./useTeamActions";
 
@@ -172,7 +185,8 @@ function SessionsSection({ operator }: { operator: OperatorView }) {
   return (
     <Section
       actions={
-        others.length > 1 && (
+        others.length > 1 &&
+        !dashboard.operatorSessionsError && (
           <Button onClick={() => actions.endSessions(others)}>
             End all others
           </Button>
@@ -195,9 +209,19 @@ function SessionsSection({ operator }: { operator: OperatorView }) {
           {actions.problem.lines.join(" ")}
         </Notice>
       )}
-      {sessions.length === 0 && permissions.admin && dashboard.accessLoading && (
-        <LoadingRows label="Loading your sessions" rows={2} />
-      )}
+      {sessions.length === 0 &&
+        permissions.admin &&
+        dashboard.accessLoading && (
+          <LoadingRows label="Loading your sessions" rows={2} />
+        )}
+      {permissions.admin &&
+        !dashboard.accessLoading &&
+        !dashboard.operatorSessionsError &&
+        !sessions.some((session) => session.current) && (
+          <p className="muted">
+            This browser is signed in. Refresh to see the current session.
+          </p>
+        )}
       {sessions.length > 0 && (
         <div className="listRows">
           {sessions.map((session) => {
@@ -205,8 +229,8 @@ function SessionsSection({ operator }: { operator: OperatorView }) {
             return (
               <ListRow
                 detail={
-                  signInOrigin(origins.get(session.id)) ??
-                  "Renewed since the sign-in"
+                  signInOrigin(sessionOrigin(session, origins)) ??
+                  "Sign-in details unavailable"
                 }
                 key={session.id}
                 meta={<Time value={session.created_at} />}

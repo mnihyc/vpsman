@@ -702,10 +702,13 @@ impl Repository {
                     sqlx::query(
                         r#"
                         INSERT INTO gateway_sessions (
-                            id, gateway_id, client_id, noise_public_key_hex, remote_ip, status
+                            id, gateway_id, client_id, noise_public_key_hex, remote_ip, status,
+                            agent_version, internal_build_number
                         )
-                        VALUES ($1, $2, $3, $4, $5::inet, 'active')
+                        VALUES ($1, $2, $3, $4, $5::inet, 'active', $6, $7)
                         ON CONFLICT (id) DO UPDATE SET
+                            agent_version = EXCLUDED.agent_version,
+                            internal_build_number = EXCLUDED.internal_build_number,
                             gateway_id = EXCLUDED.gateway_id,
                             client_id = EXCLUDED.client_id,
                             noise_public_key_hex = EXCLUDED.noise_public_key_hex,
@@ -721,6 +724,8 @@ impl Repository {
                     .bind(&event.hello.client_id)
                     .bind(&event.noise_public_key_hex)
                     .bind(event.remote_ip.as_deref())
+                    .bind(&event.hello.agent_version)
+                    .bind(event.hello.internal_build_number as i64)
                     .execute(&mut *tx)
                     .await?;
                 }

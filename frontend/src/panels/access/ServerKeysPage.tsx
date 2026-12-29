@@ -11,8 +11,12 @@ import {
 } from "../../components/ConsoleDataGrid";
 import { LoadProblem, NotLoaded } from "../../components/LoadProblem";
 import { useConsole } from "../../console/ConsoleContext";
-import { ServerLink, useNavigation, useServers } from "../../console/navigation";
-import { FLEET_DETAIL_LIMIT } from "../../constants";
+import {
+  ServerLink,
+  useNavigation,
+  useServers,
+} from "../../console/navigation";
+import { useEvidenceSearch } from "../../hooks/useEvidenceSearch";
 import type { GatewaySessionRecord } from "../../types";
 import type {
   ClientKeyRevocationView,
@@ -25,7 +29,11 @@ import { AssignKeyFlow } from "./AssignKeyFlow";
 import { ConnectionSettingsSheet } from "./ConnectionSettingsSheet";
 import { RevokeKeyDialog } from "./RevokeKeyDialog";
 import { ServerKeySheet } from "./ServerKeySheet";
-import { accessRevoked, connectionEndLabel, retireReasonLabel } from "./serverKeys";
+import {
+  accessRevoked,
+  connectionEndLabel,
+  retireReasonLabel,
+} from "./serverKeys";
 import { useRouteItem } from "./useRouteItem";
 
 const TABS = [
@@ -114,7 +122,10 @@ export function ServerKeysPage() {
         />
       )}
       {revoking && (
-        <RevokeKeyDialog clientId={revoking} onClose={() => setRevoking(null)} />
+        <RevokeKeyDialog
+          clientId={revoking}
+          onClose={() => setRevoking(null)}
+        />
       )}
       <ConnectionSettingsSheet
         onClose={() => setSettingsOpen(false)}
@@ -270,7 +281,9 @@ function KeysTable({
 }
 
 export function canRevoke(client: KeyLifecycleClientView): boolean {
-  return !accessRevoked(client) && client.current_public_key_sha256_hex !== null;
+  return (
+    !accessRevoked(client) && client.current_public_key_sha256_hex !== null
+  );
 }
 
 function keyStateLabel(client: KeyLifecycleClientView): string {
@@ -308,17 +321,34 @@ function ConnectionsTable({
   loading: boolean;
   tabs: ReactNode;
 }) {
-  const { dashboard } = useConsole();
+  const { dashboard, scope } = useConsole();
   const { name } = useServers();
-  const sessions = dashboard.gatewaySessions;
-  const active = sessions.filter((session) => session.status === "active");
+  const {
+    rows: sessions,
+    available,
+    remote,
+    refresh,
+  } = useEvidenceSearch<GatewaySessionRecord>(
+    "/api/v1/gateway-sessions/search",
+    "Search retained connections by server, gateway, address, ID or agent build. Try state = active or connected >= now-24h.",
+    null,
+    { source: dashboard.gatewaySessions },
+  );
+  const active = useMemo(() => {
+    const ids = scope.active
+      ? new Set(scope.agents.map((server) => server.id))
+      : null;
+    return dashboard.gatewaySessions.filter(
+      (session) => !ids || ids.has(session.client_id),
+    );
+  }, [scope.active, scope.agents, dashboard.gatewaySessions]);
 
   const columns = useMemo<ConsoleDataGridColumn<GatewaySessionRecord>[]>(
     () => [
       {
         cell: (session) => <ServerLink id={session.client_id} />,
         header: "Server",
-        id: "server",
+        id: "name",
         searchValue: (session) =>
           `${name(session.client_id)} ${session.client_id}`,
         sortValue: (session) => name(session.client_id),
@@ -329,8 +359,8 @@ function ConnectionsTable({
         header: "State",
         id: "state",
         mobileState: true,
-        searchValue: (session) => connectionStateLabel(session.status),
-        sortValue: (session) => connectionStateLabel(session.status),
+        searchValue: (session) => connectionStateLabel(session),
+        sortValue: (session) => connectionStateLabel(session),
         width: "fit",
       },
       {
@@ -348,7 +378,8 @@ function ConnectionsTable({
         width: "fit",
       },
       {
-        cell: (session) => session.remote_ip ?? <span className="muted">–</span>,
+        cell: (session) =>
+          session.remote_ip ?? <span className="muted">–</span>,
         header: "From",
         id: "remote_ip",
         searchValue: (session) => session.remote_ip ?? "",
@@ -356,7 +387,7 @@ function ConnectionsTable({
       },
       {
         cell: (session) =>
-          session.agent_version || <span className="muted">–</span>,
+          connectionVersion(session) || <span className="muted">–</span>,
         header: "Agent",
         id: "agent_version",
         searchValue: (session) => session.agent_version,
@@ -376,8 +407,16 @@ function ConnectionsTable({
   return (
     <>
       <PageSummary>
-        {sessions.length > 0 && `${active.length} connected`}
+        {!loading &&
+          !dashboard.gatewaySessionsError &&
+          `${active.length} connected`}
       </PageSummary>
+      <LoadProblem
+        available={available}
+        what="connection history"
+        error={remote.queryError ? null : remote.error}
+        onRetry={refresh}
+      />
       <ConsoleDataGrid
         columns={columns}
         defaultSorting={[
@@ -387,7 +426,7 @@ function ConnectionsTable({
         detailSize="md"
         detailTitle={(session) => name(session.client_id)}
         empty={
-          dashboard.accessError ? (
+          remote.error ? (
             <NotLoaded />
           ) : (
             <Empty title="No connections yet">
@@ -398,7 +437,7 @@ function ConnectionsTable({
         fill
         getRowId={(session) => session.id}
         itemLabel="connections"
-        loading={loading}
+        loading={!available && !remote.error}
         renderExpandedRow={(session) => (
           <Facts
             items={[
@@ -425,7 +464,10 @@ function ConnectionsTable({
               },
               { label: "From", value: session.remote_ip ?? "Not reported" },
               { label: "Gateway", value: session.gateway_id },
-              { label: "Agent", value: session.agent_version || "Not reported" },
+              {
+                label: "Agent",
+                value: connectionVersion(session) || "Not reported",
+              },
               session.noise_public_key_hex !== null && {
                 label: "Public key",
                 value: (
@@ -443,7 +485,7 @@ function ConnectionsTable({
           />
         )}
         rows={sessions}
-        rowsTruncated={sessions.length >= FLEET_DETAIL_LIMIT}
+        remote={remote}
         selectable={false}
         storageKey="vpsman.access.gatewaySessions"
         title="Connections"
@@ -453,16 +495,31 @@ function ConnectionsTable({
   );
 }
 
-function connectionStateLabel(status: string): string {
+function connectionVersion(session: GatewaySessionRecord) {
+  return [
+    session.agent_version,
+    session.internal_build_number
+      ? "build " + session.internal_build_number
+      : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function connectionStateLabel({
+  status,
+  end_reason,
+}: GatewaySessionRecord): string {
   if (status === "active") return "Connected";
-  if (status === "expired") return "Timed out";
+  if (end_reason === "replaced_by_new_session") return "Replaced";
+  if (status === "expired") return "Expired";
   return "Ended";
 }
 
 function ConnectionState({ session }: { session: GatewaySessionRecord }) {
   return (
     <Status tone={session.status === "active" ? "ok" : "off"}>
-      {connectionStateLabel(session.status)}
+      {connectionStateLabel(session)}
     </Status>
   );
 }
@@ -561,7 +618,6 @@ function RetiredKeysTable({
       itemLabel="retired keys"
       loading={loading}
       rows={keys}
-      rowsTruncated={keys.length >= FLEET_DETAIL_LIMIT}
       selectable={false}
       storageKey="vpsman.access.revocations"
       title="Retired keys"

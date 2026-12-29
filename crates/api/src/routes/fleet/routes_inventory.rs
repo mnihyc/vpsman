@@ -20,10 +20,10 @@ use crate::{
         BulkResolveManyRequest, BulkResolveManyResponse, BulkResolveRequest, BulkResolveResponse,
         BulkTagMutationRequest, CreateTagRequest, DeleteAgentRequest, DeleteAgentResponse,
         DeleteRuntimeConfigPatchGeneratorRequest, DeleteTagRequest, FleetSummary,
-        GatewaySessionView, HistoryQuery, RenderRuntimeConfigPatchGeneratorRequest,
-        RuntimeConfigApplyStateView, RuntimeConfigPatchGeneratorRenderView,
-        RuntimeConfigPatchGeneratorView, SuspendAgentRequest, TagMutationResponse, TagOrderState,
-        TagView, TelemetryNetworkRateQuery, TelemetryNetworkRateView, TelemetryRollupQuery,
+        GatewaySessionView, RenderRuntimeConfigPatchGeneratorRequest, RuntimeConfigApplyStateView,
+        RuntimeConfigPatchGeneratorRenderView, RuntimeConfigPatchGeneratorView, SessionListQuery,
+        SuspendAgentRequest, TagMutationResponse, TagOrderState, TagView,
+        TelemetryNetworkRateQuery, TelemetryNetworkRateView, TelemetryRollupQuery,
         TelemetryRollupView, TelemetrySampleQuery, TelemetrySampleView, TelemetryTunnelQuery,
         TelemetryTunnelView, UnsuspendAgentRequest, UpdateAgentAliasRequest, UpdateTagOrderRequest,
         UpsertRuntimeConfigPatchGeneratorRequest, WsEvent,
@@ -1268,15 +1268,18 @@ fn agent_suspension_rejection_error(code: &str) -> ApiError {
 pub(crate) async fn list_gateway_sessions(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<HistoryQuery>,
+    Query(query): Query<SessionListQuery>,
 ) -> Result<Json<Vec<GatewaySessionView>>, ApiError> {
     let _operator = state
         .require_operator_scope(&headers, SCOPE_FLEET_READ)
         .await?;
+    if !query.active_only && query.after_id.is_some() {
+        return Err(ApiError::bad_request("list_cursor_invalid"));
+    }
     Ok(Json(
         state
             .repo
-            .list_gateway_sessions(limit_or_default(query.limit))
+            .list_gateway_sessions(&query)
             .await
             .map_err(ApiError::internal_mapper(
                 "gateway_sessions_unavailable",
