@@ -1,4 +1,12 @@
-import { Bell, House, ListChecks, Menu as MenuIcon, Pin, PinOff, Server } from "lucide-react";
+import {
+  Bell,
+  House,
+  ListChecks,
+  Menu as MenuIcon,
+  Pin,
+  PinOff,
+  Server,
+} from "lucide-react";
 import {
   useEffect,
   useRef,
@@ -11,6 +19,7 @@ import { Button, IconButton, Tabs, followInApp } from "../ui/controls";
 import { Notice } from "../ui/display";
 import { Sheet } from "../ui/overlays";
 import { PageHeaderProvider, usePageHeaderState } from "../ui/page";
+import { ConsoleMessages } from "./Messages";
 import { CommandPalette } from "./CommandPalette";
 import { useConsole } from "./ConsoleContext";
 import { useNavigation } from "./navigation";
@@ -34,9 +43,27 @@ import {
 
 const PHONE_TABS = [
   { icon: House, id: "home", label: "Home", subpage: "overview", view: "Home" },
-  { icon: Server, id: "servers", label: "Servers", subpage: "instances", view: "Fleet" },
-  { icon: Bell, id: "alerts", label: "Alerts", subpage: "alerts", view: "Fleet" },
-  { icon: ListChecks, id: "jobs", label: "Jobs", subpage: "history", view: "Jobs" },
+  {
+    icon: Server,
+    id: "servers",
+    label: "Servers",
+    subpage: "instances",
+    view: "Fleet",
+  },
+  {
+    icon: Bell,
+    id: "alerts",
+    label: "Alerts",
+    subpage: "alerts",
+    view: "Fleet",
+  },
+  {
+    icon: ListChecks,
+    id: "jobs",
+    label: "Jobs",
+    subpage: "history",
+    view: "Jobs",
+  },
 ] as const;
 
 /** Sidebar, page header and problem notices around every signed-in page. */
@@ -58,7 +85,10 @@ export function Shell({
   const page = pageForRoute(route);
   const title = header.heading?.title ?? pageName(page);
 
-  useScrollMemory(mainRef, routeHash(route));
+  const address = routeHash(route);
+  useScrollMemory(mainRef, address);
+  // Back and palette links can change pages while the phone menu is open.
+  useEffect(() => setMenuOpen(false), [address]);
   useShortcuts(mainRef, () => setPaletteOpen(true));
 
   useEffect(() => {
@@ -70,62 +100,64 @@ export function Shell({
   }, [header.heading, route, title]);
 
   return (
-    <PageHeaderProvider value={header.slots}>
-      <div className="app" data-sidebar={sidebar}>
-        <a
-          className="skipLink"
-          href="#console-main-content"
-          onClick={(event) => {
-            event.preventDefault();
-            mainRef.current?.focus();
-          }}
-        >
-          Skip to content
-        </a>
-        <Sidebar
-          counts={counts}
-          live={live}
-          onOpenPalette={() => setPaletteOpen(true)}
-          rail={sidebar === "rail"}
-        />
-        <main
-          className="main"
-          id="console-main-content"
-          ref={mainRef}
-          tabIndex={-1}
-        >
-          <PageHead header={header} page={page} title={title} />
-          <Notices live={live} />
-          <div className="pageBody">{children}</div>
-        </main>
-        <PhoneBar
-          counts={counts}
-          menuOpen={menuOpen}
-          onOpenMenu={() => setMenuOpen(true)}
-        />
-        <Sheet
-          className="mobileMenu"
-          onClose={() => setMenuOpen(false)}
-          open={menuOpen}
-          title={<span className="srOnly">Menu</span>}
-        >
+    <ConsoleMessages>
+      <PageHeaderProvider value={header.slots}>
+        <div className="app" data-sidebar={sidebar}>
+          <a
+            className="skipLink"
+            href="#console-main-content"
+            onClick={(event) => {
+              event.preventDefault();
+              mainRef.current?.focus();
+            }}
+          >
+            Skip to content
+          </a>
           <Sidebar
             counts={counts}
             live={live}
-            onNavigate={() => setMenuOpen(false)}
-            onOpenPalette={() => {
-              setMenuOpen(false);
-              setPaletteOpen(true);
-            }}
-            rail={false}
+            onOpenPalette={() => setPaletteOpen(true)}
+            rail={sidebar === "rail"}
           />
-        </Sheet>
-      </div>
-      <CommandPalette
-        onClose={() => setPaletteOpen(false)}
-        open={paletteOpen}
-      />
-    </PageHeaderProvider>
+          <main
+            className="main"
+            id="console-main-content"
+            ref={mainRef}
+            tabIndex={-1}
+          >
+            <PageHead header={header} page={page} title={title} />
+            <Notices live={live} />
+            <div className="pageBody">{children}</div>
+          </main>
+          <PhoneBar
+            counts={counts}
+            menuOpen={menuOpen}
+            onOpenMenu={() => setMenuOpen(true)}
+          />
+          <Sheet
+            className="mobileMenu"
+            onClose={() => setMenuOpen(false)}
+            open={menuOpen}
+            title={<span className="srOnly">Menu</span>}
+          >
+            <Sidebar
+              counts={counts}
+              live={live}
+              onNavigate={() => setMenuOpen(false)}
+              onOpenPalette={() => {
+                setMenuOpen(false);
+                setPaletteOpen(true);
+              }}
+              rail={false}
+            />
+          </Sheet>
+        </div>
+        <CommandPalette
+          onClose={() => setPaletteOpen(false)}
+          open={paletteOpen}
+        />
+      </PageHeaderProvider>
+    </ConsoleMessages>
   );
 }
 
@@ -149,7 +181,10 @@ function PageHead({
   const parent =
     header.heading?.parent ??
     (aboutOneObject
-      ? { href: routeHash(routeForPage(section.pages[0])), label: section.label }
+      ? {
+          href: routeHash(routeForPage(section.pages[0])),
+          label: section.label,
+        }
       : undefined);
   return (
     <header className="pageHead">
@@ -163,7 +198,11 @@ function PageHead({
               </a>
             )}
             <span>
-              {header.heading ? title : aboutOneObject ? page.label : section.label}
+              {header.heading
+                ? title
+                : aboutOneObject
+                  ? page.label
+                  : section.label}
             </span>
           </h1>
           <div className="pageSummary" ref={header.setSummary} />
@@ -227,10 +266,7 @@ function Notices({ live }: { live: LiveState }) {
       <div className="pageNotice">
         <Notice
           action={
-            <Button
-              onClick={() => void dashboard.retryAuthRefresh()}
-              size="sm"
-            >
+            <Button onClick={() => void dashboard.retryAuthRefresh()} size="sm">
               Try again
             </Button>
           }
@@ -296,10 +332,7 @@ function useShortcuts(
   openRef.current = openPalette;
   useEffect(() => {
     const handle = (event: KeyboardEvent) => {
-      if (
-        (event.metaKey || event.ctrlKey) &&
-        event.key.toLowerCase() === "k"
-      ) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
         openRef.current();
         return;
@@ -307,7 +340,9 @@ function useShortcuts(
       const target = event.target as HTMLElement | null;
       const typing =
         target?.isContentEditable ||
-        target?.closest("input, textarea, select, .xterm, .cm-editor, [role=dialog]");
+        target?.closest(
+          "input, textarea, select, .xterm, .cm-editor, [role=dialog]",
+        );
       if (event.key === "/" && !typing && !event.ctrlKey && !event.metaKey) {
         const search = mainRef.current?.querySelector<HTMLElement>(
           ".gridSearch [role=combobox], [data-page-search] input",

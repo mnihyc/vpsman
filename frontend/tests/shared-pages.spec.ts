@@ -147,7 +147,7 @@ test("the link of a page can be fetched again as long as it works", async ({
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await openSharedPages(page);
   const copy = page.getByRole("button", {
-    name: "Copy the link of Customer status",
+    name: "Copy link for Customer status",
   });
   await copy.click();
   await expect(page.getByText("Link of Customer status copied")).toBeVisible();
@@ -501,7 +501,7 @@ test("an account that may only look is told so on every action", async ({
     page.getByRole("button", { name: "New shared page" }).first(),
   ).toHaveAttribute("aria-disabled", "true");
   const copy = page.getByRole("button", {
-    name: "Copy the link of Customer status",
+    name: "Copy link for Customer status",
   });
   await expect(copy).toHaveAttribute("aria-disabled", "true");
   await copy.hover();

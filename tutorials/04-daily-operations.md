@@ -4,6 +4,22 @@ This tutorial covers the workflows operators use most often: commands,
 terminal sessions, file transfers, process supervision, schedules, and job
 output.
 
+## Shortcuts and recovery
+
+Press **Ctrl K** or **Command K** and type a tool followed by a server name.
+For example, `services edge`, `storage edge` and `processes edge` open the
+corresponding tool on the chosen host. Press **/** to focus a list's search
+box when you are outside a text field or terminal.
+
+On a phone, open **Columns** in a list and choose **Table** to compare values
+across servers. Swipe across the table to see the other columns. **Cards**
+returns to one record per block. The browser remembers the choice per list.
+
+**Recent messages** in the sidebar keeps the last 50 notices from this tab
+until you clear them, sign out or reload. Filter or copy messages, or retry a
+failed read while its page is open. An old message cannot repeat a command.
+Jobs and Activity keep the durable records.
+
 ## Run Commands
 
 Privileged command execution first resolves the selector into a fixed VPS

@@ -31,6 +31,7 @@ import {
   type ConsolePage,
   type ConsoleSection,
 } from "./routes";
+import { MessagesButton } from "./Messages";
 import { ScopeControl } from "./ScopeControl";
 
 export type LiveState = "connected" | "connecting" | "offline";
@@ -146,6 +147,7 @@ export function Sidebar({
             </span>
           </RailTip>
         )}
+        <MessagesButton onNavigate={onNavigate} rail={rail} />
         <UnlockRow onNavigate={onNavigate} rail={rail} />
         <AccountRow onNavigate={onNavigate} />
       </div>
@@ -370,9 +372,7 @@ function AccountRow({ onNavigate }: { onNavigate?: () => void }) {
           className="sideFootButton"
           type="button"
         >
-          <span aria-hidden className="avatar">
-            {name.slice(0, 1).toUpperCase()}
-          </span>
+          <span aria-hidden className="avatar" data-initial={name.slice(0, 1).toUpperCase()} />
           <span>
             <span>{name}</span>
           </span>

@@ -24,10 +24,10 @@ export function ChartCard({
   return (
     <section aria-label={title} className="chartCard">
       <header className="chartCardHead">
-        <h3>
+        <h2>
           {title}
           {info && <HelpTip label={title}>{info}</HelpTip>}
-        </h3>
+        </h2>
         {meta && <span className="chartCardMeta">{meta}</span>}
         <span className="chartReading num" ref={setReading} />
         {actions}

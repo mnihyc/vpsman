@@ -436,8 +436,10 @@ button.gridHeaderButton:hover {
   padding: 5px 0;
 }
 
-.columnChooser li > .btn {
-  opacity: 0;
+@media (hover: hover) {
+  .columnChooser li > .btn {
+    opacity: 0;
+  }
 }
 
 .columnChooser li:hover > .btn,
@@ -494,11 +496,13 @@ button.gridHeaderButton:hover {
 /* Phones get one card per row, with the name on top. */
 .gridCards {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   border-top: 1px solid var(--line);
 }
 
 .gridCard {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   padding: 12px var(--gutter);
   border-bottom: 1px solid var(--line);
@@ -587,6 +591,37 @@ button.gridHeaderButton:hover {
 
   .gridToolbar {
     padding-block: var(--s2);
+  }
+
+  /* Keep the display controls beside search. Whole filter names wrap
+     below them rather than disappearing beyond the edge of the screen. */
+  .gridToolbar > [data-grow] {
+    flex-basis: calc(100% - var(--ctl) - var(--s2));
+    order: -2;
+  }
+  .gridToolbar > .btn[data-icon-only] {
+    order: -1;
+  }
+  .gridToolbar > .segmented {
+    height: auto;
+    flex-wrap: wrap;
+  }
+  .gridToolbar > .segmented > button {
+    min-height: calc(var(--ctl) - 4px);
+  }
+  .gridCount:empty { display: none; }
+  .gridHeaderCell { height: var(--ctl); }
+  .gridTable .gridPrimary > .gridCellContent {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .gridTable .gridRowMenu > .btn { opacity: 1; }
+  .columnChooser li > .btn { opacity: 1; }
+  .gridSelection {
+    width: 100%;
+    max-height: 36dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
 
   .gridToolbar > .toolbarSpacer {

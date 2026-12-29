@@ -29,6 +29,13 @@
   white-space: nowrap;
 }
 
+@media (max-width: 720px) {
+  .netPair {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
 .netInline {
   display: inline-flex;
   flex-wrap: wrap;
@@ -98,6 +105,7 @@
 
 .netHistory {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--s4);
   min-width: 0;
 }
@@ -238,7 +246,7 @@
   break-inside: avoid;
 }
 
-.netSettings h3 {
+.netSettings h2 {
   margin-bottom: var(--s2);
   font-size: var(--fs-md);
 }
@@ -292,15 +300,18 @@
 
 /* Tunnel editor -------------------------------------------------------------- */
 
-.netEditor {
-  display: flex;
-  flex-direction: column;
-  min-height: 100%;
-}
-
+/* Let the editor scroll between the header and the actions. A short
+   viewport can have two lines of buttons below the form. */
 .netEditor > .section {
   flex: 1;
   width: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  scroll-padding-block: var(--s4);
+}
+
+.netEditor .fieldLabel > .helpTip {
+  margin-inline: 0;
 }
 
 .netEditorStart,
@@ -460,6 +471,8 @@
 
   .netFold > summary {
     flex-wrap: wrap;
+    row-gap: 2px;
+    padding-block: var(--s2);
   }
 
   .netFold > summary > strong {

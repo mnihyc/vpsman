@@ -6,7 +6,11 @@ import {
   ChartLine,
   Clock,
   Files,
+  HardDrive,
+  History,
   ListChecks,
+  Settings2,
+  SlidersHorizontal,
   LockKeyhole,
   LockKeyholeOpen,
   LogOut,
@@ -35,6 +39,7 @@ import { isBackgroundStep } from "../panels/jobs/jobQuery";
 import { serverCount } from "../runTargets";
 import { setAppearance, useResolvedTheme } from "../ui/appearance";
 import { formatMoment } from "../utils";
+import { useOpenMessages } from "./Messages";
 import { useConsole } from "./ConsoleContext";
 import { useNavigation, useServers } from "./navigation";
 import { readRecent } from "./recent";
@@ -63,7 +68,13 @@ const SERVER_VERBS: ReadonlyArray<{
   { icon: SquareTerminal, label: "Terminal", tab: "terminal", words: ["terminal", "ssh", "shell"] },
   { icon: Files, label: "Files", tab: "files", words: ["files"] },
   { icon: ChartLine, label: "Metrics", tab: "metrics", words: ["metrics", "charts"] },
-  { icon: Activity, label: "Processes and services", tab: "processes", words: ["processes", "services"] },
+  { icon: Activity, label: "Processes", tab: "processes", words: ["processes", "supervisor"] },
+  { icon: Settings2, label: "Services", tab: "services", words: ["services", "systemd"] },
+  { icon: HardDrive, label: "Storage", tab: "storage", words: ["storage","mounts","disks"] },
+  { icon: SlidersHorizontal, label: "Configuration", tab: "config", words: ["config","settings"] },
+  { icon: History, label: "Backups", tab: "backups", words: ["backups","restore"] },
+  { icon: ListChecks, label: "Activity", tab: "activity", words: ["activity","audit"] },
+  { icon: Waypoints, label: "Network", tab: "network", words: ["network","interfaces"] },
 ];
 const RUN_WORDS = ["run", "command", "exec"];
 
@@ -223,6 +234,7 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
 
 function usePaletteItems(): PaletteItem[] {
   const app = useConsole();
+  const openMessages = useOpenMessages();
   const navigation = useNavigation();
   const servers = useServers();
   const theme = useResolvedTheme();
@@ -252,20 +264,28 @@ function usePaletteItems(): PaletteItem[] {
       run: () => void,
       keywords = "",
     ) => items.push({ group: "Actions", icon, id: `do:${id}`, keywords, label, run });
-    act("run", Play, "Run a command", () => app.openRun(), "execute shell script job");
+    // A keyboard shortcut can be used before the account read returns.
+    // These actions open editors. The editors check write access themselves.
+    const loadingAccount = !dashboard.operator;
+    if (loadingAccount || app.permissions.runJobs)
+      act("run", Play, "Run a command", () => app.openRun(), "execute shell script job");
+    if (openMessages)
+      act("messages", History, "Recent messages", openMessages, "notification errors problems retry history");
     if (app.permissions.admin) {
       act("add", Plus, "Add server", app.addServer, "register install agent vps new");
     }
-    act("schedule", CalendarClock, "New schedule", () =>
+    if (loadingAccount || app.permissions.manageSchedules) act("schedule", CalendarClock, "New schedule", () =>
       go("Automation", "schedules", { tab: "new" }), "create cron automation");
     act("tunnel", Waypoints, "New tunnel", () =>
       go("Network", "tunnel_plans", { tab: "new" }), "create wireguard gre connect");
     act("forward", Waypoints, "New port forward", () =>
       go("Network", "port_forwards", { tab: "new" }), "create nat");
-    act("plan", CalendarClock, "New backup plan", () =>
+    if (loadingAccount || app.permissions.manageBackupPlans) act("plan", CalendarClock, "New backup plan", () =>
       go("Backups", "policies", { tab: "new" }), "create backup policy");
-    act("rule", Plus, "New alert rule", () =>
+    if (loadingAccount || app.permissions.manageAlerts) act("rule", Plus, "New alert rule", () =>
       go("Observability", "alerts", { tab: "new" }), "create alert policy");
+    act("artifacts", Files, "Job artifacts", () => go("Jobs", "history", { tab: "artifacts" }), "saved files backups agent builds");
+    act("sessions", SquareTerminal, "Terminal sessions", () => go("Audit", "events", { tab: "sessions" }), "sign-ins history replay");
     act(
       "theme",
       theme === "dark" ? Sun : Moon,
@@ -319,7 +339,7 @@ function usePaletteItems(): PaletteItem[] {
           run: () => openServer(agent.id, verb.tab),
         });
       }
-      items.push({
+      if (app.permissions.runJobs) items.push({
         group: "Run a command",
         icon: Play,
         id: `run:${agent.id}`,
@@ -396,6 +416,7 @@ function usePaletteItems(): PaletteItem[] {
     dashboard.tags,
     dashboard.tunnelPlans,
     navigation,
+    openMessages,
     servers,
     theme,
   ]);

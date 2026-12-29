@@ -91,7 +91,11 @@ a {
   text-decoration: none;
 }
 
-a:hover {
+a:hover,
+:where(p, dd, .fieldHint, .notice, .muted) > a:not(.btn),
+.cfgRowText a:not(.btn),
+.cfgRow a:not(.btn),
+a.setLimit {
   text-decoration: underline;
   text-underline-offset: 2px;
 }

@@ -35,7 +35,7 @@ export function TunnelSettings({ row }: { row: TunnelRow }) {
         <div className="netSettings">
           {groups.map((group) => (
             <div key={group.id}>
-              <h3>{group.title}</h3>
+              <h2>{group.title}</h2>
               <Facts
                 items={group.lines.map((line) => ({
                   label: line.label,
@@ -46,7 +46,7 @@ export function TunnelSettings({ row }: { row: TunnelRow }) {
           ))}
           {drivers.length > 0 && (
             <div>
-              <h3>Support on the servers</h3>
+              <h2>Support on the servers</h2>
               <Facts items={drivers} />
             </div>
           )}

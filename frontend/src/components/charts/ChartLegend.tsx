@@ -42,8 +42,8 @@ export function ChartLegend({
             aria-disabled={locked || undefined}
             aria-label={
               locked
-                ? `${entry.label} is the only visible series`
-                : `${entry.hidden ? "Show" : "Hide"} ${entry.label} series`
+                ? `${entry.label} ${entry.reading}, only visible series`
+                : `${entry.hidden ? "Show" : "Hide"} ${entry.label} ${entry.reading}`
             }
             aria-pressed={!entry.hidden}
             className="chartLegendItem"
@@ -63,8 +63,7 @@ export function ChartLegend({
             type="button"
           >
             <i style={{ background: entry.color }} />
-            <span>{entry.label}</span>
-            <b className="num">{entry.reading}</b>
+            <span>{entry.label}</span> <b className="num">{entry.reading}</b>
           </button>
         );
       })}

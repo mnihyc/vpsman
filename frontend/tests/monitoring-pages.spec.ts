@@ -414,7 +414,7 @@ async function metric(page: Page, label: string) {
 function rangeButton(page: Page, name: string): Locator {
   return page
     .getByRole("group", { name: "Time range" })
-    .getByRole("button", { exact: true, name });
+    .getByRole("button", { name });
 }
 
 async function range(page: Page, name: string) {

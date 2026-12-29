@@ -55,7 +55,7 @@ export function FieldGroup({
   const id = useId();
   return (
     <div aria-labelledby={id} className="cfgGroup" role="group">
-      <h3 id={id}>{title}</h3>
+      <h2 id={id}>{title}</h2>
       {children}
     </div>
   );

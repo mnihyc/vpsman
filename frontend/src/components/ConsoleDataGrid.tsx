@@ -32,7 +32,7 @@ import { Button, IconButton, Menu, type MenuItem } from "../ui/controls";
 import { Empty, LoadingRows } from "../ui/display";
 import { Sheet } from "../ui/overlays";
 import { GridFooter } from "./dataGrid/GridFooter";
-import { GridHeader } from "./dataGrid/GridHeader";
+import { ColumnOrdering, GridHeader } from "./dataGrid/GridHeader";
 import {
   GridBoard,
   GridPhoneRows,
@@ -56,7 +56,11 @@ import {
   writeGridPreferences,
   type GridGroup,
 } from "./dataGrid/gridState";
-import { ColumnMenu, GridToolbar, SelectionActions } from "./dataGrid/GridToolbar";
+import {
+  ColumnMenu,
+  GridToolbar,
+  SelectionActions,
+} from "./dataGrid/GridToolbar";
 import type {
   ConsoleDataGridAction,
   ConsoleDataGridColumn,
@@ -198,6 +202,8 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
 
   /* What the person arranged ------------------------------------------------ */
   const [preferences] = useState(() => readGridPreferences(preferenceKey));
+  const [phoneTable, setPhoneTable] = useState(preferences.phoneTable === true);
+  const phoneCards = phone && !phoneTable;
   const [columnSizing, setColumnSizing] = useState<ColumnSizingState>(
     preferences.columnSizing ?? {},
   );
@@ -246,7 +252,8 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
     [columns, isRemote, remote?.queryError, rows, search],
   );
   const suggestions = useCallback(
-    () => buildParseableSearchValueSuggestions(rows, searchValues, searchFields),
+    () =>
+      buildParseableSearchValueSuggestions(rows, searchValues, searchFields),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [columns, rows],
   );
@@ -346,7 +353,9 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
   // Remote pages come and go; keep the selected records, not every page seen.
   const selectedRecords = useRef(new Map<string, T>());
   const selectedRows = useMemo(() => {
-    const known = isRemote ? new Map(selectedRecords.current) : new Map<string, T>();
+    const known = isRemote
+      ? new Map(selectedRecords.current)
+      : new Map<string, T>();
     for (const row of rows) known.set(getRowId(row), row);
     const list = selectedIds.flatMap((id) => {
       const row = known.get(id);
@@ -398,17 +407,34 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
   }, [isRemote, pageSize, table, tableRows.length]);
   useEffect(() => {
     writeGridPreferences(preferenceKey, {
+      phoneTable,
       columnOrder: order,
       columnSizing,
       columnVisibility,
       pageSize,
       sorting: ownSorting,
     });
-  }, [columnSizing, columnVisibility, order, ownSorting, pageSize, preferenceKey]);
+  }, [
+    columnSizing,
+    columnVisibility,
+    order,
+    ownSorting,
+    pageSize,
+    phoneTable,
+    preferenceKey,
+  ]);
 
   /* Tell the page what changed --------------------------------------------------- */
-  const latest = useRef({ onExpandedRowChange, onSearchStateChange, onSelectionChange });
-  latest.current = { onExpandedRowChange, onSearchStateChange, onSelectionChange };
+  const latest = useRef({
+    onExpandedRowChange,
+    onSearchStateChange,
+    onSelectionChange,
+  });
+  latest.current = {
+    onExpandedRowChange,
+    onSearchStateChange,
+    onSelectionChange,
+  };
   const requestRef = useRef(remote?.onRequest);
   requestRef.current = remote?.onRequest;
   useEffect(() => {
@@ -490,7 +516,10 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
       extend && from >= 0
         ? pageRows.slice(Math.min(from, to), Math.max(from, to) + 1)
         : [row];
-    select(range.map((entry) => entry.id), selected);
+    select(
+      range.map((entry) => entry.id),
+      selected,
+    );
     lastSelectedRef.current = row.id;
   }
 
@@ -564,11 +593,14 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
   const template = [
     ...(selectable ? ["44px"] : []),
     ...headers.map(({ column }) =>
-      columnTrack(
-        columnById.get(column.id),
-        column.id === primaryId,
-        hasOwn(columnSizing, column.id) ? column.getSize() : null,
-      ),
+      // Keep the name in sight while swiping across the other columns.
+      phone && column.id === primaryId
+        ? "min(40vw, 22ch)"
+        : columnTrack(
+            columnById.get(column.id),
+            column.id === primaryId,
+            hasOwn(columnSizing, column.id) ? column.getSize() : null,
+          ),
     ),
     ...(hasMenu ? ["48px"] : []),
   ].join(" ");
@@ -596,13 +628,17 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
       role="group"
     >
       {props.renderMatchingActions?.(found.items, selectedRows)}
-      {(searchable || toolbarActions || selecting) && (
+      {(searchable ||
+        toolbarActions ||
+        selecting ||
+        (phone && view === "table" && columns.length >= COLUMN_MENU_FROM)) && (
         <GridToolbar
           columnMenu={
             view === "table" &&
-            !phone &&
             columns.length >= COLUMN_MENU_FROM && (
               <ColumnMenu
+                phoneTable={phoneTable}
+                onPhoneTable={phone ? setPhoneTable : undefined}
                 choices={order.flatMap((id) => {
                   const column = table.getColumn(id);
                   const definition = columnById.get(id);
@@ -618,6 +654,7 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
                     : [];
                 })}
                 customized={
+                  (phone && phoneTable) ||
                   Object.keys(columnSizing).length > 0 ||
                   Object.keys(columnVisibility).length > 0 ||
                   order.some((id, index) => id !== defaultOrder[index])
@@ -627,6 +664,7 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
                   setColumnOrder(arrayMove(order, from, from + step));
                 }}
                 onReset={() => {
+                  if (phone) setPhoneTable(false);
                   setColumnOrder([]);
                   setColumnSizing({});
                   setColumnVisibility({});
@@ -657,8 +695,10 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
                 suggestions={isRemote ? undefined : suggestions}
                 tooltipMessage={
                   remote
-                  ? (searchProblem(found.error) ?? remote.error ?? remote.help)
-                  : null
+                    ? (searchProblem(found.error) ??
+                      remote.error ??
+                      remote.help)
+                    : null
                 }
                 value={search}
                 verification={
@@ -668,7 +708,9 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
                       ? "checking"
                       : "neutral"
                 }
-                verificationMessage={searchProblem(found.error) ?? remote?.error}
+                verificationMessage={
+                  searchProblem(found.error) ?? remote?.error
+                }
               />
             )
           }
@@ -722,54 +764,60 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
       {showsRows && view === "cards" && renderCard && (
         <GridBoard model={model} renderCard={renderCard} />
       )}
-      {showsRows && view === "table" && phone && <GridPhoneRows model={model} />}
-      {showsRows && view === "table" && !phone && (
-        <div
-          className="gridTable"
-          onMouseOver={revealCutText}
-          role="grid"
-          style={
-            {
-              "--grid-columns": template,
-              "--grid-pinned": selectable ? "44px" : "0px",
-            } as CSSProperties
+      {showsRows && view === "table" && phoneCards && (
+        <GridPhoneRows model={model} />
+      )}
+      {showsRows && view === "table" && !phoneCards && (
+        <ColumnOrdering
+          onMoveColumn={(id, overId) =>
+            setColumnOrder(
+              arrayMove(order, order.indexOf(id), order.indexOf(overId)),
+            )
           }
         >
-          <GridHeader
-            columnOf={model.columnOf}
-            controlId={controlId}
-            headers={headers}
-            onMoveColumn={(id, overId) =>
-              setColumnOrder(
-                arrayMove(order, order.indexOf(id), order.indexOf(overId)),
-              )
+          <div
+            aria-label={title}
+            className="gridTable"
+            onMouseOver={revealCutText}
+            role="grid"
+            style={
+              {
+                "--grid-columns": template,
+                "--grid-pinned": selectable ? "44px" : "0px",
+              } as CSSProperties
             }
-            onSeedSize={(id, size) =>
-              setColumnSizing((current) =>
-                hasOwn(current, id) ? current : { ...current, [id]: size },
-              )
-            }
-            onSelectPage={(selected) =>
-              select(
-                pageRows.map((row) => row.id),
-                selected,
-              )
-            }
-            primaryId={primaryId}
-            selectState={
-              !selectable
-                ? undefined
-                : pageSelected === 0
-                  ? "none"
-                  : pageSelected === pageRows.length
-                    ? "all"
-                    : "some"
-            }
-            title={title}
-            trailing={hasMenu}
-          />
-          <GridTableRows model={model} />
-        </div>
+          >
+            <GridHeader
+              columnOf={model.columnOf}
+              controlId={controlId}
+              headers={headers}
+              onSeedSize={(id, size) =>
+                setColumnSizing((current) =>
+                  hasOwn(current, id) ? current : { ...current, [id]: size },
+                )
+              }
+              onSelectPage={(selected) =>
+                select(
+                  pageRows.map((row) => row.id),
+                  selected,
+                )
+              }
+              primaryId={primaryId}
+              selectState={
+                !selectable
+                  ? undefined
+                  : pageSelected === 0
+                    ? "none"
+                    : pageSelected === pageRows.length
+                      ? "all"
+                      : "some"
+              }
+              title={title}
+              trailing={hasMenu}
+            />
+            <GridTableRows model={model} />
+          </div>
+        </ColumnOrdering>
       )}
       {(remote
         ? pageIndex > 0 || remote.hasNextPage || total > pageSize

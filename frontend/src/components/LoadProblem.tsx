@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { useLoadIssue } from "../console/Messages";
 import { errorText } from "../errorText";
 import { Button } from "../ui/controls";
 import { Empty, Notice } from "../ui/display";
@@ -31,10 +32,24 @@ export function LoadProblem({
   what?: string;
 }) {
   const [trying, setTrying] = useState(false);
+  const [failedRetry, setFailedRetry] = useState<string | null>(null);
+  useEffect(() => setFailedRetry(null), [error]);
+  const title =
+    what === undefined
+      ? "Not everything could be loaded"
+      : available
+        ? `Could not refresh the ${what}. The last known ones are shown`
+        : `Cannot load the ${what}`;
+  const reason = error ? (failedRetry ?? errorText(error)) : null;
+  useLoadIssue(title, reason, tryAgain);
   async function tryAgain() {
+    if (trying || busy) return;
     setTrying(true);
+    setFailedRetry(null);
     try {
       await onRetry();
+    } catch (failure) {
+      setFailedRetry(errorText(failure));
     } finally {
       setTrying(false);
     }
@@ -53,16 +68,10 @@ export function LoadProblem({
                 Try again
               </Button>
             }
-            title={
-              what === undefined
-                ? "Not everything could be loaded"
-                : available
-                  ? `Could not refresh the ${what}. The last known ones are shown`
-                  : `Cannot load the ${what}`
-            }
+            title={title}
             tone={available ? "warn" : "bad"}
           >
-            {!available && missing} {errorText(error)}
+            {!available && missing} {reason}
           </Notice>
         </div>
       )}

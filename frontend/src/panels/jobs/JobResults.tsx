@@ -169,11 +169,11 @@ export function JobResults({
       >
         {sectionsOf(shown).map(({ count, groups: inside, look }) => (
           <section aria-label={look.label} key={look.label}>
-            <h3>
+            <h2>
               <Dot pulse={look.active} tone={look.tone} />
               {look.label}
               <span>{count}</span>
-            </h3>
+            </h2>
             {inside.map((group) => (
               <ResultRows
                 group={group}

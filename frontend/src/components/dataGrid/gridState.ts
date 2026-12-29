@@ -12,6 +12,7 @@ export const PAGE_SIZES = [25, 50, 100, 250, 500, 1000];
 
 /** What a person arranged. Search text is left out: it must not return later. */
 export type GridPreferences = {
+  phoneTable?: boolean;
   columnOrder?: string[];
   columnSizing?: ColumnSizingState;
   columnVisibility?: VisibilityState;

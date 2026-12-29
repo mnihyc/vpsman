@@ -190,8 +190,9 @@
   scrollbar-width: none;
 }
 
+/* Allow a full 24px target inside the two-pixel segmented-control inset. */
 .segmented[data-size="sm"] {
-  height: var(--ctl-sm);
+  height: max(28px, var(--ctl-sm));
 }
 
 .segmented > button,
@@ -222,7 +223,7 @@
 }
 
 .segmentedCount {
-  color: var(--ink-3);
+  color: var(--ink-2);
   font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
 }
@@ -349,6 +350,11 @@
   gap: 5px;
   min-width: 0;
   align-content: start;
+}
+
+.fieldLabel > label {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .fieldLabel {
@@ -848,6 +854,7 @@ input[type="radio"] {
 
 /* The target is larger than the icon without moving the text around it. */
 .helpTip {
+  flex: none;
   display: inline-grid;
   place-items: center;
   width: 24px;

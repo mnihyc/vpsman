@@ -280,6 +280,8 @@
   font-size: var(--fs-xs);
 }
 
+.avatar::before { content: attr(data-initial); }
+
 .avatar {
   display: grid;
   flex: none !important;
@@ -357,6 +359,11 @@
 
 .main:focus {
   outline: none;
+}
+
+/* Keyboard navigation must scroll a focused control above the sticky save bar. */
+.main:has(.saveBar, .runBar) {
+  scroll-padding-bottom: calc(var(--ctl) + var(--s6));
 }
 
 .pageHead {
@@ -896,4 +903,38 @@ button.listRow:hover strong {
   .main {
     scroll-padding-top: 110px;
   }
+}
+
+/* Messages from this tab --------------------------------------------------- */
+.sideFootAction[data-warning] {
+  color: var(--warn-ink);
+}
+
+.messageList {
+  display: grid;
+  gap: var(--s3);
+  overflow-wrap: anywhere;
+}
+
+.messageList > .btnRow {
+  justify-content: space-between;
+}
+
+.messageList li {
+  display: grid;
+  gap: var(--s1);
+  padding-block: var(--s3);
+  border-top: 1px solid var(--line);
+}
+
+.messageList li > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--ink-3);
+  font-size: var(--fs-sm);
+}
+
+.messageList p {
+  color: var(--ink-2);
 }

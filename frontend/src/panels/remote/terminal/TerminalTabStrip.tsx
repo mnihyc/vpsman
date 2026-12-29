@@ -1,4 +1,11 @@
-import { ChevronDown, History, Maximize2, Minimize2, Plus, X } from "lucide-react";
+import {
+  ChevronDown,
+  History,
+  Maximize2,
+  Minimize2,
+  Plus,
+  X,
+} from "lucide-react";
 import { useRef, type KeyboardEvent } from "react";
 import { Button, ButtonGroup, IconButton } from "../../../ui/controls";
 import { Dot } from "../../../ui/display";
@@ -67,54 +74,63 @@ export function TerminalTabStrip({
 
   return (
     <div className="remTerminalStrip">
-      <div
-        aria-label="Terminals"
-        className="remTerminalTabs"
-        ref={strip}
-        role="tablist"
-      >
-        {tabs.map((tab, index) => {
-          const selected = tab.key === active && !past;
-          const look = tabLook(tab);
-          return (
-            <div
-              className="remTerminalTab"
-              data-selected={selected || undefined}
+      {tabs.length > 0 && (
+        <div className="remTerminalTabs" ref={strip}>
+          <div aria-label="Terminals" role="tablist">
+            {tabs.map((tab, index) => {
+              const selected = tab.key === active && !past;
+              const look = tabLook(tab);
+              return (
+                <div
+                  className="remTerminalTab"
+                  style={{ gridColumn: 2 * index + 1 }}
+                  data-selected={selected || undefined}
+                  key={tab.key}
+                  role="presentation"
+                >
+                  <button
+                    aria-controls={TERMINAL_PANEL_ID}
+                    aria-keyshortcuts="Delete"
+                    aria-selected={selected}
+                    data-tab={tab.key}
+                    onAuxClick={(event) => {
+                      if (event.button === 1) onClose(tab);
+                    }}
+                    onClick={() => onSelect(tab.key, true)}
+                    onKeyDown={(event) => handleKey(event, tab, index)}
+                    role="tab"
+                    tabIndex={
+                      selected || (index === 0 && (past || active === null))
+                        ? 0
+                        : -1
+                    }
+                    title={tab.title}
+                    type="button"
+                  >
+                    <Dot pulse={look.active} tone={look.tone} />
+                    <span>{tab.title}</span>
+                    <span className="srOnly">, {look.label}</span>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+          {/* Visually pair each close action with its tab while keeping
+            independent actions outside the tab list. */}
+          {tabs.map((tab, index) => (
+            <IconButton
               key={tab.key}
-              role="presentation"
-            >
-              <button
-                aria-controls={TERMINAL_PANEL_ID}
-                aria-selected={selected}
-                data-tab={tab.key}
-                onAuxClick={(event) => {
-                  if (event.button === 1) onClose(tab);
-                }}
-                onClick={() => onSelect(tab.key, true)}
-                onKeyDown={(event) => handleKey(event, tab, index)}
-                role="tab"
-                tabIndex={
-                  selected || (index === 0 && (past || active === null)) ? 0 : -1
-                }
-                title={tab.title}
-                type="button"
-              >
-                <Dot pulse={look.active} tone={look.tone} />
-                <span>{tab.title}</span>
-                <span className="srOnly">, {look.label}</span>
-              </button>
-              <IconButton
-                icon={X}
-                label={`Close ${tab.title}`}
-                onClick={() => onClose(tab)}
-                size="sm"
-                // The tab itself closes with Delete.
-                tabIndex={-1}
-              />
-            </div>
-          );
-        })}
-      </div>
+              style={{ gridColumn: 2 * index + 2 }}
+              icon={X}
+              label={`Close ${tab.title}`}
+              onClick={() => onClose(tab)}
+              size="sm"
+              // The tab itself closes with Delete.
+              tabIndex={-1}
+            />
+          ))}
+        </div>
+      )}
       <ButtonGroup label="New terminal">
         <Button
           disabledReason={blocked}

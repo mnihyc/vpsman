@@ -1,4 +1,4 @@
-import type { MouseEvent, TouchEvent } from "react";
+import type { MouseEvent, ReactNode, TouchEvent } from "react";
 import {
   DndContext,
   PointerSensor,
@@ -17,12 +17,38 @@ import { ArrowDown, ArrowUp } from "lucide-react";
 import { flushSync } from "react-dom";
 import type { ConsoleDataGridColumn } from "./types";
 
+/** The drag provider adds a live region. Keep that beside the grid so
+ * assistive technology can navigate the header as an ordinary row. */
+export function ColumnOrdering({
+  children,
+  onMoveColumn,
+}: {
+  children: ReactNode;
+  onMoveColumn: (id: string, overId: string) => void;
+}) {
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+  );
+  return (
+    <DndContext
+      collisionDetection={closestCenter}
+      onDragEnd={({ active, over }) => {
+        if (over && active.id !== over.id) {
+          onMoveColumn(String(active.id), String(over.id));
+        }
+      }}
+      sensors={sensors}
+    >
+      {children}
+    </DndContext>
+  );
+}
+
 /** The sticky header row: click to sort, drag to reorder, drag an edge to resize. */
 export function GridHeader<T>({
   columnOf,
   controlId,
   headers,
-  onMoveColumn,
   onSeedSize,
   onSelectPage,
   primaryId,
@@ -33,7 +59,6 @@ export function GridHeader<T>({
   columnOf: (id: string) => ConsoleDataGridColumn<T> | undefined;
   controlId: string;
   headers: Header<T, unknown>[];
-  onMoveColumn: (id: string, overId: string) => void;
   /** Records the on-screen width before the first resize of a column. */
   onSeedSize: (id: string, size: number) => void;
   onSelectPage: (selected: boolean) => void;
@@ -44,56 +69,43 @@ export function GridHeader<T>({
   /** Leaves room for the row menu. */
   trailing: boolean;
 }) {
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-  );
   return (
     <div className="gridHeaderGroup" role="rowgroup">
-      <DndContext
-        collisionDetection={closestCenter}
-        onDragEnd={({ active, over }) => {
-          if (over && active.id !== over.id) {
-            onMoveColumn(String(active.id), String(over.id));
-          }
-        }}
-        sensors={sensors}
+      <SortableContext
+        items={headers.map((header) => header.column.id)}
+        strategy={horizontalListSortingStrategy}
       >
-        <SortableContext
-          items={headers.map((header) => header.column.id)}
-          strategy={horizontalListSortingStrategy}
-        >
-          <div className="gridRow gridHeaderRow" role="row">
-            {selectState && (
-              <div className="gridHeaderCell gridPinned" role="columnheader">
-                <input
-                  aria-label={`Select all ${title}`}
-                  checked={selectState === "all"}
-                  id={`${controlId}-select-all`}
-                  onChange={(event) => onSelectPage(event.target.checked)}
-                  ref={(input) => {
-                    if (input) input.indeterminate = selectState === "some";
-                  }}
-                  type="checkbox"
-                />
-              </div>
-            )}
-            {headers.map((header) => (
-              <HeaderCell
-                column={columnOf(header.column.id)}
-                header={header}
-                key={header.id}
-                onSeedSize={(size) => onSeedSize(header.column.id, size)}
-                primary={header.column.id === primaryId}
+        <div className="gridRow gridHeaderRow" role="row">
+          {selectState && (
+            <div className="gridHeaderCell gridPinned" role="columnheader">
+              <input
+                aria-label={`Select all ${title}`}
+                checked={selectState === "all"}
+                id={`${controlId}-select-all`}
+                onChange={(event) => onSelectPage(event.target.checked)}
+                ref={(input) => {
+                  if (input) input.indeterminate = selectState === "some";
+                }}
+                type="checkbox"
               />
-            ))}
-            {trailing && (
-              <div className="gridHeaderCell" role="columnheader">
-                <span className="srOnly">Actions</span>
-              </div>
-            )}
-          </div>
-        </SortableContext>
-      </DndContext>
+            </div>
+          )}
+          {headers.map((header) => (
+            <HeaderCell
+              column={columnOf(header.column.id)}
+              header={header}
+              key={header.id}
+              onSeedSize={(size) => onSeedSize(header.column.id, size)}
+              primary={header.column.id === primaryId}
+            />
+          ))}
+          {trailing && (
+            <div className="gridHeaderCell" role="columnheader">
+              <span className="srOnly">Actions</span>
+            </div>
+          )}
+        </div>
+      </SortableContext>
     </div>
   );
 }

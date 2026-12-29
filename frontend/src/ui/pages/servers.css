@@ -96,8 +96,8 @@
 }
 
 /*
- * On a phone the list starts early: no fleet speed, and the filters share one
- * row with the button beside them, which is as wide as a control is high.
+ * On a phone the display controls share the search line. Give the
+ * filters their own row so all server states stay discoverable.
  */
 @media (max-width: 720px) {
   .srvSummary > .srvTwoWays {
@@ -105,7 +105,19 @@
   }
 
   .srvChips {
-    flex: 1 0 calc(100% - var(--ctl) - var(--s2));
+    flex: 1 1 100%;
+  }
+  .srvChips .segmented {
+    flex: 1;
+    flex-wrap: wrap;
+    height: auto;
+  }
+  .srvChips .segmented > button {
+    min-height: calc(var(--ctl) - 4px);
+    padding-inline: var(--s2);
+  }
+  .gridToolbar:has(.srvChips) > [data-grow] {
+    flex-basis: calc(100% - 2 * (var(--ctl) + var(--s2)));
   }
 }
 

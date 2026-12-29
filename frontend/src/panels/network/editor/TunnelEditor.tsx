@@ -106,7 +106,7 @@ export function TunnelEditor({
         </div>
       )}
       <form
-        className="netEditor"
+        className="netEditor pageFill"
         noValidate
         onSubmit={(event) => {
           event.preventDefault();

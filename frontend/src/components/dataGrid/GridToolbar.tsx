@@ -5,6 +5,7 @@ import {
   IconButton,
   Menu,
   Popover,
+  Segmented,
   type MenuItem,
 } from "../../ui/controls";
 import type { ConsoleDataGridAction } from "./types";
@@ -68,7 +69,12 @@ export function SelectionActions<T>({
   return (
     <div aria-label="Selection" className="gridSelection" role="toolbar">
       <span className="gridSelectionCount">
-        <IconButton icon={X} label="Clear the selection" onClick={onClear} size="sm" />
+        <IconButton
+          icon={X}
+          label="Clear the selection"
+          onClick={onClear}
+          size="sm"
+        />
         <strong aria-live="polite">{rows.length} selected</strong>
         {matching !== null && rows.length < matching && (
           <Button onClick={onSelectAll} variant="link">
@@ -112,6 +118,8 @@ export type ColumnChoice = {
 
 export function ColumnMenu({
   choices,
+  phoneTable,
+  onPhoneTable,
   customized,
   onMove,
   onReset,
@@ -119,6 +127,8 @@ export function ColumnMenu({
   title,
 }: {
   choices: ColumnChoice[];
+  phoneTable: boolean;
+  onPhoneTable?: (show: boolean) => void;
   customized: boolean;
   onMove: (id: string, step: -1 | 1) => void;
   onReset: () => void;
@@ -129,11 +139,20 @@ export function ColumnMenu({
     <Popover
       align="end"
       label={`${title}: columns`}
-      trigger={
-        <IconButton icon={Columns3} label="Columns" variant="default" />
-      }
+      trigger={<IconButton icon={Columns3} label="Columns" variant="default" />}
     >
       <div className="columnChooser">
+        {onPhoneTable && (
+          <Segmented
+            label="Phone layout"
+            value={phoneTable ? "table" : "cards"}
+            onChange={(value) => onPhoneTable(value === "table")}
+            options={[
+              { value: "cards", label: "Cards" },
+              { value: "table", label: "Table" },
+            ]}
+          />
+        )}
         <strong>Columns</strong>
         <ul>
           {choices.map((choice, index) => (

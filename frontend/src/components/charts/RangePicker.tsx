@@ -53,7 +53,11 @@ export function RangePicker({
           // "8h" is quick to see and unclear to hear, so it is named in full.
           <Tooltip content={option.name} key={option.value}>
             <button
-              aria-label={option.name}
+              aria-label={
+                option.name === option.label
+                  ? option.name
+                  : `${option.label}, ${option.name}`
+              }
               aria-pressed={option.value === value.window}
               onClick={() => onChange({ window: option.value })}
               type="button"

@@ -2,7 +2,12 @@ import * as ContextMenu from "@radix-ui/react-context-menu";
 import type { Row } from "@tanstack/react-table";
 import { type Cell } from "@tanstack/react-table";
 import { ChevronRight, Ellipsis } from "lucide-react";
-import { Fragment, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import {
+  Fragment,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { IconButton, Menu, type MenuItem } from "../../ui/controls";
 import { gridControlId, type GridGroup } from "./gridState";
 import type { ConsoleDataGridColumn, GridCardState } from "./types";
@@ -36,8 +41,10 @@ export type GridRowModel<T> = {
 function GroupedRows<T>({
   model,
   render,
+  table = false,
 }: {
   model: GridRowModel<T>;
+  table?: boolean;
   render: (row: Row<T>) => ReactNode;
 }) {
   let previous: string | null = null;
@@ -49,7 +56,9 @@ function GroupedRows<T>({
         previous = group?.id ?? null;
         return (
           <Fragment key={row.id}>
-            {starts && <GroupHeading group={group} model={model} />}
+            {starts && (
+              <GroupHeading group={group} model={model} table={table} />
+            )}
             {!(group && model.collapsed.has(group.id)) && render(row)}
           </Fragment>
         );
@@ -61,15 +70,17 @@ function GroupedRows<T>({
 function GroupHeading<T>({
   group,
   model,
+  table,
 }: {
+  table: boolean;
   group: GridGroup<T>;
   model: GridRowModel<T>;
 }) {
   const open = !model.collapsed.has(group.id);
   const selected = model.selectedInGroup(group);
   return (
-    <div className="gridGroupRow" role="row">
-      <div className="gridGroupCell" role="gridcell">
+    <div className="gridGroupRow" role={table ? "row" : "listitem"}>
+      <div className="gridGroupCell" role={table ? "gridcell" : undefined}>
         {model.selectable && (
           <label className="gridGroupSelect">
             <input
@@ -109,13 +120,12 @@ export function GridTableRows<T>({ model }: { model: GridRowModel<T> }) {
   return (
     <div className="gridBody" role="rowgroup">
       <GroupedRows
+        table
         model={model}
         render={(row) => (
           <RowContextMenu items={model.hasMenu ? model.menuItems(row) : []}>
             <div
-              aria-selected={
-                model.selectable ? row.getIsSelected() : undefined
-              }
+              aria-selected={model.selectable ? row.getIsSelected() : undefined}
               className={row.getIsSelected() ? "gridRow selected" : "gridRow"}
               data-actionable={model.actionable || undefined}
               data-open={row.id === model.openId || undefined}
@@ -127,9 +137,11 @@ export function GridTableRows<T>({ model }: { model: GridRowModel<T> }) {
               tabIndex={
                 !model.actionable && !model.selectable
                   ? undefined
-                  : (focusable
-                        ? row.id === model.focusedId
-                        : row === model.rows[0])
+                  : (
+                        focusable
+                          ? row.id === model.focusedId
+                          : row === model.rows[0]
+                      )
                     ? 0
                     : -1
               }
@@ -309,7 +321,8 @@ function CellContent<T>({
   // Called, not rendered as a component of its own: a page may hand over new
   // columns at any refresh, and its buttons have to live through that.
   const content = model.columnOf(cell.column.id)?.cell(row.original);
-  if (cell.column.id !== model.primaryId || !model.rowHref) return <>{content}</>;
+  if (cell.column.id !== model.primaryId || !model.rowHref)
+    return <>{content}</>;
   return (
     <a
       className="gridRowLink"

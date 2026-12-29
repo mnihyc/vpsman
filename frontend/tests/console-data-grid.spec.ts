@@ -287,3 +287,27 @@ test("on a phone every row is a card that can be read and tapped", async ({
   await first.getByRole("button", { name: /^Actions for/ }).click();
   await expect(page.getByRole("menu")).toBeVisible();
 });
+
+test("phone operators can choose columns and compare rows in a scrollable table", async ({isMobile,page})=>{
+  test.skip(!isMobile,"phone layout preference");
+  const grid=await openServers(page);
+  const columns = grid.getByRole("button",{name:"Columns",exact:true});
+  await columns.click();
+  const chooser=page.getByRole("dialog",{name:"Servers: columns"});
+  await chooser.getByRole("button",{name:"Table",exact:true}).click();
+  await chooser.getByRole("checkbox",{name:"Location"}).uncheck();
+  await page.keyboard.press("Escape");
+  const table=grid.getByRole("grid",{name:"Servers"});
+  await expect(table).toBeVisible();
+  await expect(table.getByRole("columnheader",{name:"Location"})).toHaveCount(0);
+  await table.getByRole("columnheader",{name:"Server",exact:true}).click();
+  await table.evaluate(e=>{e.scrollLeft=e.scrollWidth;});
+  await expect(rows(grid).first().locator(".gridPrimary")).toBeInViewport();
+  expect(await pageProblems(page)).toEqual([]);
+  await page.reload();
+  await expect(table).toBeVisible();
+  await columns.click();
+  await chooser.getByRole("button",{name:"Reset to default"}).click();
+  await page.keyboard.press("Escape");
+  await expect(rows(grid).first().locator("dt").first()).toBeVisible();
+});

@@ -499,7 +499,7 @@
   padding: 0 var(--s3) var(--s4);
 }
 
-.jobResultsList h3 {
+.jobResultsList h2 {
   display: flex;
   align-items: center;
   gap: 7px;
@@ -508,7 +508,7 @@
   font-size: var(--fs-sm);
 }
 
-.jobResultsList h3 > span:last-child {
+.jobResultsList h2 > span:last-child {
   color: var(--ink-3);
   font-weight: var(--fw);
   font-variant-numeric: tabular-nums;

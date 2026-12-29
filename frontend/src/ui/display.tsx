@@ -201,7 +201,13 @@ export function Skeleton({ width = "100%" }: { width?: number | string }) {
 }
 
 /** Placeholder rows shown only on a first load, never on refresh. */
-export function LoadingRows({ label, rows = 6 }: { label: string; rows?: number }) {
+export function LoadingRows({
+  label,
+  rows = 6,
+}: {
+  label: string;
+  rows?: number;
+}) {
   return (
     <div aria-label={label} className="loadingRows" role="status">
       {Array.from({ length: rows }, (_, index) => (
@@ -323,13 +329,18 @@ export function Meter({
   tone?: Tone | "accent";
   value: number | null;
 }) {
-  const clamped = value === null ? 0 : Math.max(0, Math.min(100, value));
+  if (value === null || !Number.isFinite(value)) {
+    return (
+      <span aria-label={label + " not reported"} className="meter" role="img" />
+    );
+  }
+  const clamped = Math.max(0, Math.min(100, value));
   return (
     <span
       aria-label={label}
       aria-valuemax={100}
       aria-valuemin={0}
-      aria-valuenow={value === null ? undefined : Math.round(clamped)}
+      aria-valuenow={Math.round(clamped)}
       className="meter"
       data-tone={tone}
       role="meter"
@@ -439,7 +450,6 @@ export function CopyValue({
   return (
     <Tooltip content={copied ? "Copied" : `Copy ${label}`}>
       <button
-        aria-label={`Copy ${label}`}
         className={code ? "copyValue code" : "copyValue"}
         onClick={(event) => {
           event.stopPropagation();
@@ -447,6 +457,7 @@ export function CopyValue({
         }}
         type="button"
       >
+        <span className="srOnly">Copy {label} </span>
         <span>{children ?? value}</span>
         {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
       </button>
@@ -494,7 +505,8 @@ export function useCopy(): [boolean, (value: string) => Promise<void>] {
       await navigator.clipboard.writeText(value);
     } catch {
       toast({
-        detail: "Your browser blocked clipboard access. Select the text and copy it.",
+        detail:
+          "Your browser blocked clipboard access. Select the text and copy it.",
         title: "Could not copy",
         tone: "bad",
       });
@@ -522,6 +534,19 @@ export type ToastInput = {
 
 type ToastEntry = ToastInput & { id: number };
 
+// The signed-in shell listens only for the lifetime of that account.
+const observers = new Set<(input: ToastInput) => void>();
+export function observeToasts(listener: (input: ToastInput) => void) {
+  observers.add(listener);
+  return () => {
+    observers.delete(listener);
+    if (!observers.size) {
+      toasts = [];
+      toastListeners.forEach((notify) => notify());
+    }
+  };
+}
+
 let toasts: ToastEntry[] = [];
 let toastId = 0;
 const toastListeners = new Set<() => void>();
@@ -532,6 +557,7 @@ const toastListeners = new Set<() => void>();
  */
 export function toast(input: ToastInput): void {
   toastId += 1;
+  observers.forEach((observe) => observe(input));
   toasts = [...toasts.slice(-3), { ...input, id: toastId }];
   toastListeners.forEach((notify) => notify());
 }
@@ -569,20 +595,23 @@ function ToastCard({ entry }: { entry: ToastEntry }) {
   const tone = entry.tone ?? "ok";
   const Icon = NOTICE_ICON[tone];
   const [held, setHeld] = useState(false);
+  const [focused, setFocused] = useState(false);
   useEffect(() => {
-    if (held) return undefined;
+    if (held || focused) return undefined;
     const timer = window.setTimeout(
       () => dismissToast(entry.id),
       tone === "bad" ? 12_000 : entry.action ? 9_000 : 5_000,
     );
     return () => window.clearTimeout(timer);
-  }, [entry.action, entry.id, held, tone]);
+  }, [entry.action, entry.id, held, focused, tone]);
   return (
     <div
       className="toast"
       data-tone={tone}
       onMouseEnter={() => setHeld(true)}
       onMouseLeave={() => setHeld(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
       role={tone === "bad" ? "alert" : undefined}
     >
       <Icon aria-hidden />

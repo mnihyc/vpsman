@@ -46,7 +46,7 @@ export function ScopeControl({ rail }: { rail: boolean }) {
             type="button"
           >
             <Layers aria-hidden />
-            <span>{label}</span>
+            <span>{label}</span>{" "}
             {known && <small className="num">{count}</small>}
           </button>
         }

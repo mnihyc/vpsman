@@ -364,12 +364,18 @@
   }
 }
 
-.chartCardHead > h3 {
+.chartCardHead > h2 {
   display: flex;
   align-items: center;
+  min-height: 28px;
+  overflow-wrap: anywhere;
   gap: 4px;
   min-width: 0;
   font-size: var(--fs-md);
+}
+
+.chartCardHead > h2 .helpTip {
+  margin: 0;
 }
 
 .chartCardMeta {
@@ -388,7 +394,6 @@
 }
 
 .chartReading > .chartLegend {
-  margin-right: -7px;
   font-weight: var(--fw);
 }
 
@@ -403,7 +408,11 @@
 
 /* The bucket width is also in every tooltip, so it is the first to go. */
 @container chartCard (max-width: 460px) {
-  .chartCardMeta {
+  .chartCardHead > h2 .helpTip {
+  margin: 0;
+}
+
+.chartCardMeta {
     display: none;
   }
 }
@@ -431,6 +440,14 @@
   gap: var(--s1);
   min-width: 0;
   max-width: 100%;
+}
+
+.rangePicker > .btn {
+  flex: none;
+}
+
+@media (max-width: 380px) {
+  .rangePicker .segmented > button { padding-inline: 7px; }
 }
 
 .rangePopover {

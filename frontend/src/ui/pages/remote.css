@@ -220,7 +220,9 @@
 }
 
 .remTerminalTabs {
-  display: flex;
+  display: grid;
+  grid-auto-columns: max-content;
+  justify-content: start;
   align-self: stretch;
   min-width: 0;
   margin-left: -10px;
@@ -228,16 +230,24 @@
   scrollbar-width: none;
 }
 
-.remTerminalTabs:empty {
-  display: none;
+.remTerminalTabs > [role="tablist"] {
+  display: contents;
+}
+
+.remTerminalTab,
+.remTerminalTabs > button {
+  grid-row: 1;
+}
+
+.remTerminalTabs > button {
+  align-self: center;
+  margin-right: var(--s1);
 }
 
 .remTerminalTab {
   position: relative;
   display: flex;
-  flex: none;
   align-items: center;
-  padding-right: 4px;
 }
 
 .remTerminalTab > [role="tab"] {
@@ -435,6 +445,15 @@
 
   .remTerminalFacts {
     display: none;
+  }
+
+  .remTerminalStatus {
+    gap: var(--s1) var(--s2);
+    flex-wrap: wrap;
+  }
+
+  .remTerminalStatus .helpTip {
+    margin: 0;
   }
 
   .remTerminalFind {

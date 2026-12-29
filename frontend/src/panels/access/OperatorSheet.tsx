@@ -1,7 +1,7 @@
 import { Ellipsis } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useConfirm } from "../../console/confirm";
-import { RouteLink, useUnsavedGuard } from "../../console/navigation";
+import { RouteButton, RouteLink, useUnsavedGuard } from "../../console/navigation";
 import type { OperatorView } from "../../types";
 import {
   Button,
@@ -282,13 +282,13 @@ export function OperatorSheet({
             </div>
           </section>
         )}
-        <RouteLink
+        <RouteButton variant="link"
           subpage="events"
           tab={`person:${operator.id}`}
           view="Audit"
         >
           {`Everything ${operator.username} did`}
-        </RouteLink>
+        </RouteButton>
       </div>
     </Sheet>
   );

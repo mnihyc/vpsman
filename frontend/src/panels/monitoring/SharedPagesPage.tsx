@@ -330,7 +330,7 @@ function useShareColumns(
         cell: (share) => (
           <span onClick={(event) => event.stopPropagation()}>
             <Button
-              aria-label={`Copy the link of ${share.name}`}
+              aria-label={`Copy link for ${share.name}`}
               busy={busyId === share.id}
               disabledReason={reason}
               onClick={() => latest.current(share)}

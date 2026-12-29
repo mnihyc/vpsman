@@ -224,6 +224,19 @@ test.describe("shell", () => {
     await expect(page).toHaveURL(/#\/server\/[^/]+\/terminal$/);
   });
 
+  test("service and storage shortcuts go to the requested tool on that server", async ({page})=>{
+    await page.goto("/");
+    await waitForConsoleShell(page);
+    for(const tool of ["services","storage","config","network","processes"]){
+      await page.keyboard.press("ControlOrMeta+k");
+      const palette = page.getByRole("dialog",{name:"Search and commands"});
+      await palette.getByRole("combobox").fill(tool+" sfo");
+      await expect(palette.getByRole("option", { selected: true })).toContainText("edge-sfo-01");
+      await page.keyboard.press("Enter");
+      await expect(page).toHaveURL(new RegExp("#/server/agent-sfo-01/"+tool+"$"));
+    }
+  });
+
   test("the palette reaches pages, actions and places seen before", async ({
     page,
   }) => {

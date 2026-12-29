@@ -144,7 +144,7 @@ async function reads(page: Page): Promise<string[]> {
 function rangeButton(page: Page, name: string): Locator {
   return page
     .getByRole("group", { name: "Time range" })
-    .getByRole("button", { exact: true, name });
+    .getByRole("button", { name });
 }
 
 async function choose(page: Page, name: string) {
