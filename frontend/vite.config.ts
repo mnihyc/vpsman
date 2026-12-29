@@ -1,4 +1,4 @@
-import { isReleaseTag } from "./src/releaseTag";
+import { isReleaseTag } from "./src/releaseTag.ts";
 import { defineConfig } from "vite";
 import fs from "node:fs";
 import path from "node:path";
