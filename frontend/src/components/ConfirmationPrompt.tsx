@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useId,
   useRef,
   useState,
@@ -107,7 +108,9 @@ export function ConfirmationPrompt({
     setLatched(false);
   }
 
-  useEffect(() => {
+  // A failure and the ability to dismiss or retry must appear together.
+  // An Escape immediately after the message used to see a stale busy flag.
+  useLayoutEffect(() => {
     if (pending) {
       sawPendingRef.current = true;
     } else if (sawPendingRef.current) {
@@ -115,7 +118,7 @@ export function ConfirmationPrompt({
     }
   }, [pending]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open || error) release();
   }, [error, open]);
 

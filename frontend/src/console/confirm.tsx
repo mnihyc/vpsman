@@ -90,7 +90,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
           error={error}
           items={request.items}
           onCancel={cancel}
-          onConfirm={() => void run(request)}
+          onConfirm={() => run(request)}
           open={open}
           pending={pending}
           size={request.size}
