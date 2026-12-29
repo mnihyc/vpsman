@@ -335,6 +335,20 @@ export function ownerSummary(user: string, group: string): string {
   return group.trim() ? `${user.trim()}:${group.trim()}` : user.trim();
 }
 
+/** Accept the API's user:group shorthand only with no separate group. */
+export function ownerProblem(user: string, group: string): string | null {
+  const name = user.trim();
+  const names = name ? name.split(":") : [];
+  if (names.length > 2 || (names.length > 1 && group.trim()))
+    return "Enter the group either after the colon or in Group.";
+  if (group.trim()) names.push(group);
+  const invalid = names.some((value) => !value.trim() ||
+    /[/:\p{Cc}]/u.test(value.trim()) || new TextEncoder().encode(value.trim()).length > 128);
+  return invalid
+    ? "Use a name or number of up to 128 bytes for each user and group, without slashes or control characters."
+    : null;
+}
+
 /** The octal field as a number, or why it is not one. */
 export function readMode(
   value: string,

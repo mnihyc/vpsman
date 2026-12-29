@@ -122,6 +122,7 @@ async fn resumable_upload_temp_is_private_and_identity_bound() {
         FILE_TRANSFER_CHUNK_BYTES as u32,
         0,
         FileExistingPolicy::Replace,
+        None,
         &resume_token_hash,
         CommandCancelToken::default(),
     )
@@ -173,4 +174,134 @@ async fn resumable_upload_temp_is_private_and_identity_bound() {
 
 fn test_root(name: &str) -> PathBuf {
     std::env::temp_dir().join(format!("vpsman-file-push-{name}-{}", Uuid::new_v4()))
+}
+
+#[tokio::test]
+async fn resumable_upload_checks_ownership_before_writing_and_before_publishing() {
+    let root = test_root("transfer-ownership");
+    fs::create_dir_all(&root).unwrap();
+    let destination = root.join("config");
+    let path = destination.to_str().unwrap();
+    let token = payload_hash(b"resume-token");
+    let data = b"replacement";
+    let size = data.len() as u64;
+    let sha = payload_hash(data);
+    let absent = FileTransferOwnership {
+        owner: Some(format!("missing-{}", Uuid::new_v4())),
+        group: None,
+        policy: FileOwnershipPolicy::Fail,
+    };
+    fs::write(&destination, b"kept").unwrap();
+    let session = Uuid::new_v4();
+    let rejected = execute_file_transfer_start(
+        Uuid::new_v4(),
+        session,
+        path,
+        0o640,
+        size,
+        &sha,
+        FILE_TRANSFER_CHUNK_BYTES as u32,
+        0,
+        FileExistingPolicy::Replace,
+        Some(&absent),
+        &token,
+        CommandCancelToken::default(),
+    )
+    .await
+    .unwrap_err();
+    assert!(rejected.to_string().contains("missing owner/group"));
+    let paths = transfer_session_paths(path, session).unwrap();
+    assert!(!paths.temp.exists() && !paths.metadata.exists());
+    assert_eq!(fs::read(&destination).unwrap(), b"kept");
+
+    let allowed = FileTransferOwnership {
+        policy: FileOwnershipPolicy::Ignore,
+        ..absent
+    };
+    let current = FileTransferOwnership {
+        owner: Some(current_effective_uid().to_string()),
+        group: None,
+        policy: FileOwnershipPolicy::Fail,
+    };
+    for (request, status) in [(&allowed, "skipped"), (&current, "applied")] {
+        fs::write(&destination, b"kept").unwrap();
+        let session = Uuid::new_v4();
+        execute_file_transfer_start(
+            Uuid::new_v4(),
+            session,
+            path,
+            0o640,
+            size,
+            &sha,
+            FILE_TRANSFER_CHUNK_BYTES as u32,
+            0,
+            FileExistingPolicy::Replace,
+            Some(request),
+            &token,
+            CommandCancelToken::default(),
+        )
+        .await
+        .unwrap();
+        let chunk = FilePushChunk {
+            offset: 0,
+            size_bytes: data.len() as u32,
+            sha256_hex: sha.clone(),
+            data_base64: BASE64_STANDARD.encode(data),
+        };
+        execute_file_transfer_chunk(
+            Uuid::new_v4(),
+            session,
+            0,
+            &chunk,
+            &token,
+            CommandCancelToken::default(),
+        )
+        .await
+        .unwrap();
+        // Neither another start nor a bare commit may discard the promised owner.
+        assert!(execute_file_transfer_start(
+            Uuid::new_v4(),
+            session,
+            path,
+            0o640,
+            size,
+            &sha,
+            FILE_TRANSFER_CHUNK_BYTES as u32,
+            0,
+            FileExistingPolicy::Replace,
+            None,
+            &token,
+            CommandCancelToken::default()
+        )
+        .await
+        .is_err());
+        assert!(execute_file_transfer_commit(
+            Uuid::new_v4(),
+            session,
+            None,
+            &token,
+            CommandCancelToken::default()
+        )
+        .await
+        .is_err());
+        assert_eq!(fs::read(&destination).unwrap(), b"kept");
+        let output = execute_file_transfer_commit(
+            Uuid::new_v4(),
+            session,
+            Some(request),
+            &token,
+            CommandCancelToken::default(),
+        )
+        .await
+        .unwrap();
+        let result: serde_json::Value = serde_json::from_slice(&output[0].data).unwrap();
+        assert_eq!(result["extra"]["ownership_status"], status);
+        assert_eq!(fs::read(&destination).unwrap(), data);
+        assert_eq!(
+            fs::metadata(&destination).unwrap().uid(),
+            current_effective_uid()
+        );
+        assert_eq!(fs::metadata(&destination).unwrap().mode() & 0o777, 0o640);
+    }
+    fs::remove_dir_all(&root).unwrap();
 }

@@ -10,6 +10,7 @@ import {
   createFile,
   NEW_FILE_MODE,
   NEW_FOLDER_MODE,
+  ownerProblem,
   uploadFile,
 } from "../files/fileActions";
 import {
@@ -122,6 +123,10 @@ export function manyFilesProblems(form: ManyFilesForm): ManyFilesProblems {
     problems.path = wrongPath;
   } else if (isRoot(form) && !form.rootAllowed) {
     problems.path = "This is the whole file system. Say that you mean it.";
+  }
+  if (form.action === "send" || form.action === "chown") {
+    const invalid = ownerProblem(form.owner, form.group);
+    if (invalid) problems.owner = invalid;
   }
   switch (form.action) {
     case "send":

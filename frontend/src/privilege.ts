@@ -1,4 +1,4 @@
-import type { JobOperation, JobRolloutPolicy } from "./types";
+import type { FileTransferOwnership, JobOperation, JobRolloutPolicy } from "./types";
 import { clampJobMaxTimeoutSecs } from "./jobMaxTimeout";
 import { FILE_BROWSER_ARCHIVE_LIMIT_BYTES } from "./fileBrowser";
 import {
@@ -677,6 +677,7 @@ function canonicalJobOperation(operation: JobOperation): JsonValue {
         ["chunk_size_bytes", operation.chunk_size_bytes],
         ["rate_limit_kbps", operation.rate_limit_kbps],
         ["existing_policy", skipDefault(operation.existing_policy, "skip")],
+        ["ownership", canonicalTransferOwnership(operation.ownership)],
         ["resume_token_hash", operation.resume_token_hash],
       ]);
     case "file_transfer_chunk":
@@ -688,6 +689,12 @@ function canonicalJobOperation(operation: JobOperation): JsonValue {
         ["resume_token_hash", operation.resume_token_hash],
       ]);
     case "file_transfer_commit":
+      return ordered([
+        ["type", operation.type],
+        ["session_id", operation.session_id],
+        ["ownership", canonicalTransferOwnership(operation.ownership)],
+        ["resume_token_hash", operation.resume_token_hash],
+      ]);
     case "file_transfer_abort":
       return ordered([
         ["type", operation.type],
@@ -1028,6 +1035,14 @@ function skipDefault<T extends JsonValue>(
 ): T | undefined {
   const actual = value ?? defaultValue;
   return actual === defaultValue ? undefined : actual;
+}
+
+function canonicalTransferOwnership(value?: FileTransferOwnership): JsonValue | undefined {
+  return value && ordered([
+    ["owner", optional(value.owner)],
+    ["group", optional(value.group)],
+    ["policy", skipDefault(value.policy, "fail")],
+  ]);
 }
 
 function canonicalFilePushChunk(chunk: {

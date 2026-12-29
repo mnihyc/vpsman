@@ -10,8 +10,8 @@ use vpsman_common::{
 
 use crate::{
     commands_file_transfer::{
-        execute_file_transfer_upload, generate_resume_token, FileTransferMultiTargetPolicy,
-        FileTransferUploadPlan, FileTransferUploadSource,
+        execute_file_transfer_upload, generate_resume_token, upload_ownership,
+        FileTransferMultiTargetPolicy, FileTransferUploadPlan, FileTransferUploadSource,
     },
     commands_file_transfer_download::{
         execute_file_transfer_download, FileTransferDownloadMultiTargetPolicy,
@@ -32,6 +32,9 @@ pub(crate) fn parse_vty_file_transfer_upload(tokens: &[&str]) -> Result<FileTran
     let mut chunk_size_bytes = FILE_TRANSFER_CHUNK_BYTES as u32;
     let mut rate_limit_kbps = 0_u32;
     let mut existing_policy = FileExistingPolicy::Replace;
+    let mut owner = None;
+    let mut group = None;
+    let mut ownership_policy = "fail";
     let mut poll_interval_ms = 250_u64;
     let mut max_polls = 0_u32;
     let mut multi_target_policy = FileTransferMultiTargetPolicy::SameOffset;
@@ -178,6 +181,30 @@ pub(crate) fn parse_vty_file_transfer_upload(tokens: &[&str]) -> Result<FileTran
                 )? as u32;
                 index += 1;
             }
+            "--owner" | "--group" | "--ownership-policy" => {
+                let key = tokens[index];
+                let value = *tokens
+                    .get(index + 1)
+                    .with_context(|| format!("{key} requires a value"))?;
+                match key {
+                    "--owner" => owner = Some(value.to_owned()),
+                    "--group" => group = Some(value.to_owned()),
+                    _ => ownership_policy = value,
+                }
+                index += 2;
+            }
+            value if value.starts_with("--owner=") => {
+                owner = Some(value.trim_start_matches("--owner=").to_owned());
+                index += 1;
+            }
+            value if value.starts_with("--group=") => {
+                group = Some(value.trim_start_matches("--group=").to_owned());
+                index += 1;
+            }
+            value if value.starts_with("--ownership-policy=") => {
+                ownership_policy = value.trim_start_matches("--ownership-policy=");
+                index += 1;
+            }
             "--existing-policy" => {
                 existing_policy = parse_existing_policy(tokens.get(index + 1).copied())?;
                 index += 2;
@@ -279,6 +306,7 @@ pub(crate) fn parse_vty_file_transfer_upload(tokens: &[&str]) -> Result<FileTran
         chunk_size_bytes,
         rate_limit_kbps,
         existing_policy,
+        ownership: upload_ownership(owner, group, ownership_policy)?,
         poll_interval_ms,
         max_polls,
         multi_target_policy,

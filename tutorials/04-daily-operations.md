@@ -402,6 +402,13 @@ finished download again from the control plane. When you select several,
 each file name includes the server and session. Files above 128 MiB
 require a browser that can stream to disk.
 
+For a multipart upload with a user or group, use an agent that supports
+ownership on transfers. In the CLI and VTY, pass `--owner`, `--group` or
+both. The agent checks the account at the start and again before publishing
+the file. A missing account leaves the destination intact by default. Choose
+**Upload without them** or `--ownership-policy ignore` if you want the file
+even when the account is missing. The transfer reports that exception.
+
 To continue in another tab, first open a running or stopped transfer in
 parts. Under **Continue in another tab**, choose **Save recovery file** and
 **Copy resume token**. Keep the token separately. The file contains the

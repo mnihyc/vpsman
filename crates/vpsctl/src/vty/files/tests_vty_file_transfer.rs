@@ -15,6 +15,11 @@ fn parses_vty_resumable_file_upload() {
         "1000",
         "--existing-policy",
         "skip",
+        "--owner=www-data",
+        "--group",
+        "200",
+        "--ownership-policy",
+        "ignore",
         "--multi-target-policy",
         "independent-offsets",
         "--session-id",
@@ -35,6 +40,10 @@ fn parses_vty_resumable_file_upload() {
     assert_eq!(request.chunk_size_bytes, 4096);
     assert_eq!(request.rate_limit_kbps, 1000);
     assert_eq!(request.existing_policy, FileExistingPolicy::Skip);
+    let owner = request.ownership.unwrap();
+    assert_eq!(owner.owner.as_deref(), Some("www-data"));
+    assert_eq!(owner.group.as_deref(), Some("200"));
+    assert_eq!(owner.policy, vpsman_common::FileOwnershipPolicy::Ignore);
     assert_eq!(
         request.multi_target_policy,
         FileTransferMultiTargetPolicy::IndependentOffsets

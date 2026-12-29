@@ -3075,6 +3075,8 @@ pub enum JobCommand {
         rate_limit_kbps: u32,
         #[serde(default, skip_serializing_if = "FileExistingPolicy::is_default")]
         existing_policy: FileExistingPolicy,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ownership: Option<FileTransferOwnership>,
         resume_token_hash: String,
     },
     FileTransferChunk {
@@ -3085,6 +3087,8 @@ pub enum JobCommand {
     },
     FileTransferCommit {
         session_id: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ownership: Option<FileTransferOwnership>,
         resume_token_hash: String,
     },
     FileTransferAbort {
@@ -3815,6 +3819,19 @@ pub enum FileOwnershipPolicy {
     #[default]
     Fail,
     Ignore,
+}
+
+/// Bind an optional owner change to both signed steps. Agents which predate
+/// ownership on resumable transfers reject the extension before any write.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileTransferOwnership {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    #[serde(default, skip_serializing_if = "FileOwnershipPolicy::is_default")]
+    pub policy: FileOwnershipPolicy,
 }
 
 impl FileOwnershipPolicy {

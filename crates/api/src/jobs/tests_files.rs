@@ -349,6 +349,22 @@ fn chunked_file_push_job_command_uses_operation_payload_and_type() {
 }
 
 #[test]
+fn resumable_file_transfer_rejects_malformed_ownership() {
+    for name in [None, Some(""), Some("not/an/account"), Some("a:b:c")] {
+        let job = JobCommand::FileTransferCommit {
+            session_id: uuid::Uuid::new_v4(),
+            resume_token_hash: payload_hash(b"resume-token"),
+            ownership: Some(vpsman_common::FileTransferOwnership {
+                owner: name.map(str::to_string),
+                group: None,
+                policy: FileOwnershipPolicy::Fail,
+            }),
+        };
+        assert!(validate_job_command(&job).is_err());
+    }
+}
+
+#[test]
 fn validates_resumable_file_transfer_job_documents() {
     let session_id = uuid::Uuid::new_v4();
     let token_hash = payload_hash(b"resume-token");
@@ -370,6 +386,11 @@ fn validates_resumable_file_transfer_job_documents() {
             chunk_size_bytes: 64 * 1024,
             rate_limit_kbps: 0,
             existing_policy: FileExistingPolicy::Replace,
+            ownership: Some(vpsman_common::FileTransferOwnership {
+                owner: Some("operator".to_string()),
+                group: None,
+                policy: FileOwnershipPolicy::Fail,
+            }),
             resume_token_hash: token_hash.clone(),
         },
         JobCommand::FileTransferChunk {
@@ -380,6 +401,11 @@ fn validates_resumable_file_transfer_job_documents() {
         },
         JobCommand::FileTransferCommit {
             session_id,
+            ownership: Some(vpsman_common::FileTransferOwnership {
+                owner: Some("operator".to_string()),
+                group: None,
+                policy: FileOwnershipPolicy::Fail,
+            }),
             resume_token_hash: token_hash.clone(),
         },
         JobCommand::FileTransferAbort {
@@ -415,6 +441,7 @@ fn rejects_invalid_resumable_file_transfer_job_documents() {
             chunk_size_bytes: 64 * 1024,
             rate_limit_kbps: 0,
             existing_policy: FileExistingPolicy::Replace,
+            ownership: None,
             resume_token_hash: token_hash.clone(),
         },
         JobCommand::FileTransferStart {
@@ -426,6 +453,7 @@ fn rejects_invalid_resumable_file_transfer_job_documents() {
             chunk_size_bytes: 64 * 1024,
             rate_limit_kbps: 0,
             existing_policy: FileExistingPolicy::Replace,
+            ownership: None,
             resume_token_hash: token_hash.clone(),
         },
         JobCommand::FileTransferStart {
@@ -437,6 +465,7 @@ fn rejects_invalid_resumable_file_transfer_job_documents() {
             chunk_size_bytes: 0,
             rate_limit_kbps: 0,
             existing_policy: FileExistingPolicy::Replace,
+            ownership: None,
             resume_token_hash: token_hash.clone(),
         },
         JobCommand::FileTransferStart {
@@ -448,6 +477,7 @@ fn rejects_invalid_resumable_file_transfer_job_documents() {
             chunk_size_bytes: 64 * 1024,
             rate_limit_kbps: 1_000_001,
             existing_policy: FileExistingPolicy::Replace,
+            ownership: None,
             resume_token_hash: token_hash.clone(),
         },
         JobCommand::FileTransferChunk {
@@ -458,6 +488,7 @@ fn rejects_invalid_resumable_file_transfer_job_documents() {
         },
         JobCommand::FileTransferCommit {
             session_id,
+            ownership: None,
             resume_token_hash: "not-hex".to_string(),
         },
     ] {

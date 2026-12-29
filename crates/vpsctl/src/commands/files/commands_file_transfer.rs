@@ -14,9 +14,9 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 use vpsman_common::{
-    payload_hash, validate_file_transfer_session, FileExistingPolicy, FilePushChunk, JobCommand,
-    JobStatus, FILE_TRANSFER_CHUNK_BYTES, MAX_FILE_TRANSFER_RESUME_TOKEN_BYTES,
-    MAX_RESUMABLE_FILE_PUSH_BYTES,
+    payload_hash, validate_file_transfer_session, FileExistingPolicy, FileOwnershipPolicy,
+    FilePushChunk, FileTransferOwnership, JobCommand, JobStatus, FILE_TRANSFER_CHUNK_BYTES,
+    MAX_FILE_TRANSFER_RESUME_TOKEN_BYTES, MAX_RESUMABLE_FILE_PUSH_BYTES,
 };
 
 use crate::{
@@ -26,6 +26,37 @@ use crate::{
     jobs::resolve_target_ids,
     privilege::{build_privilege_for_job_command, load_super_password, load_super_salt_hex},
 };
+
+pub(crate) fn upload_ownership(
+    owner: Option<String>,
+    group: Option<String>,
+    policy: &str,
+) -> Result<Option<FileTransferOwnership>> {
+    let policy = match policy {
+        "fail" => FileOwnershipPolicy::Fail,
+        "ignore" => FileOwnershipPolicy::Ignore,
+        _ => anyhow::bail!("--ownership-policy must be fail or ignore"),
+    };
+    if owner.is_none() && group.is_none() {
+        anyhow::ensure!(
+            policy == FileOwnershipPolicy::Fail,
+            "--ownership-policy needs --owner or --group"
+        );
+        return Ok(None);
+    }
+    anyhow::ensure!(
+        !owner
+            .iter()
+            .chain(group.iter())
+            .any(|name| name.trim().is_empty()),
+        "enter an owner or group name or numeric ID"
+    );
+    Ok(Some(FileTransferOwnership {
+        owner,
+        group,
+        policy,
+    }))
+}
 
 #[derive(Debug)]
 pub(crate) struct FileTransferUploadPlan {
@@ -42,6 +73,7 @@ pub(crate) struct FileTransferUploadPlan {
     pub(crate) chunk_size_bytes: u32,
     pub(crate) rate_limit_kbps: u32,
     pub(crate) existing_policy: FileExistingPolicy,
+    pub(crate) ownership: Option<FileTransferOwnership>,
     pub(crate) poll_interval_ms: u64,
     pub(crate) max_polls: u32,
     pub(crate) multi_target_policy: FileTransferMultiTargetPolicy,
@@ -238,6 +270,7 @@ pub(crate) fn execute_file_transfer_upload(
             "chunk_size_bytes": plan.chunk_size_bytes,
             "rate_limit_kbps": plan.rate_limit_kbps,
             "existing_policy": file_existing_policy_label(plan.existing_policy),
+            "ownership": &plan.ownership,
             "multi_target_policy": plan.multi_target_policy.as_str(),
             "targets": &target_ids,
             "resume_token_generated": generated_resume_token,
@@ -267,6 +300,7 @@ pub(crate) fn execute_file_transfer_upload(
             chunk_size_bytes: plan.chunk_size_bytes,
             rate_limit_kbps: plan.rate_limit_kbps,
             existing_policy: plan.existing_policy,
+            ownership: plan.ownership.clone(),
             resume_token_hash: resume_token_hash.clone(),
         },
     )?;
@@ -422,6 +456,7 @@ pub(crate) fn execute_file_transfer_upload(
         }
     }
 
+    let mut skipped_ownership = Vec::new();
     let (complete_job_id, complete_target_count, committed_offsets) =
         if active_target_ids.is_empty() {
             (start.job_id, start.target_count, target_offsets.clone())
@@ -441,6 +476,7 @@ pub(crate) fn execute_file_transfer_upload(
                 "file_transfer_commit",
                 &JobCommand::FileTransferCommit {
                     session_id,
+                    ownership: plan.ownership.clone(),
                     resume_token_hash,
                 },
             )?;
@@ -454,6 +490,17 @@ pub(crate) fn execute_file_transfer_upload(
                 plan.poll_interval_ms,
                 plan.max_polls,
             )?;
+            for status in &commit_statuses {
+                if status
+                    .payload
+                    .extra
+                    .get("ownership_status")
+                    .and_then(|value| value.as_str())
+                    == Some("skipped")
+                {
+                    skipped_ownership.push(status.client_id.clone());
+                }
+            }
             target_offsets.extend(target_offsets_from_statuses(&commit_statuses, size_bytes)?);
             (commit.job_id, commit.target_count, target_offsets.clone())
         };
@@ -462,6 +509,7 @@ pub(crate) fn execute_file_transfer_upload(
         &mut events,
         serde_json::json!({
             "event": "file_transfer_upload_complete",
+            "ownership_skipped": skipped_ownership,
             "job_id": complete_job_id,
             "session_id": session_id,
             "path": &plan.path,

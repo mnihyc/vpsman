@@ -3,8 +3,8 @@ use vpsman_common::{
     validate_file_mode, validate_file_transfer_chunk_request,
     validate_file_transfer_download_chunk_request, validate_file_transfer_download_session,
     validate_file_transfer_session, validate_file_transfer_session_token, FileOwnershipPolicy,
-    FilePushChunk, FileTransferValidationError, JobCommand, MAX_DIRECT_FILE_DOWNLOAD_BYTES,
-    MAX_INLINE_FILE_PUSH_BYTES,
+    FilePushChunk, FileTransferOwnership, FileTransferValidationError, JobCommand,
+    MAX_DIRECT_FILE_DOWNLOAD_BYTES, MAX_INLINE_FILE_PUSH_BYTES,
 };
 
 use crate::ApiError;
@@ -148,6 +148,7 @@ pub(crate) fn validate_file_command(command: &JobCommand) -> Option<Result<(), A
             chunk_size_bytes,
             rate_limit_kbps,
             existing_policy: _,
+            ownership,
             resume_token_hash,
         } => validate_resumable_file_transfer_start(
             *session_id,
@@ -158,7 +159,8 @@ pub(crate) fn validate_file_command(command: &JobCommand) -> Option<Result<(), A
             *chunk_size_bytes,
             *rate_limit_kbps,
             resume_token_hash,
-        ),
+        )
+        .and_then(|_| validate_transfer_ownership(ownership.as_ref())),
         JobCommand::FileTransferChunk {
             session_id,
             offset,
@@ -167,9 +169,11 @@ pub(crate) fn validate_file_command(command: &JobCommand) -> Option<Result<(), A
         } => validate_resumable_file_transfer_chunk(*session_id, *offset, chunk, resume_token_hash),
         JobCommand::FileTransferCommit {
             session_id,
+            ownership,
             resume_token_hash,
-        }
-        | JobCommand::FileTransferAbort {
+        } => validate_resumable_file_transfer_token(*session_id, resume_token_hash)
+            .and_then(|_| validate_transfer_ownership(ownership.as_ref())),
+        JobCommand::FileTransferAbort {
             session_id,
             resume_token_hash,
         } => validate_resumable_file_transfer_token(*session_id, resume_token_hash),
@@ -340,6 +344,22 @@ fn validate_file_copy(path: &str, new_path: &str) -> Result<(), ApiError> {
 fn validate_file_chmod(path: &str, mode: u32) -> Result<(), ApiError> {
     validate_mutable_file_path(path)?;
     validate_file_mode(mode).map_err(file_transfer_error)
+}
+
+fn validate_transfer_ownership(ownership: Option<&FileTransferOwnership>) -> Result<(), ApiError> {
+    let Some(ownership) = ownership else {
+        return Ok(());
+    };
+    if ownership.owner.is_none() && ownership.group.is_none() {
+        return Err(ApiError::bad_request("invalid_owner_group"));
+    }
+    validate_ownership_request(
+        ownership.owner.as_deref(),
+        ownership.group.as_deref(),
+        None,
+        None,
+        ownership.policy,
+    )
 }
 
 fn validate_ownership_request(

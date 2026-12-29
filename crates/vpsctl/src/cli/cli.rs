@@ -368,6 +368,14 @@ pub(crate) enum Command {
         rate_limit_kbps: u32,
         #[arg(long, default_value = "replace")]
         existing_policy: String,
+        /// Set the user by name or numeric ID before publishing the file.
+        #[arg(long)]
+        owner: Option<String>,
+        #[arg(long)]
+        group: Option<String>,
+        /// Allow a missing account only with "ignore".
+        #[arg(long, default_value = "fail", value_parser = ["fail", "ignore"])]
+        ownership_policy: String,
         #[arg(long, default_value_t = 250)]
         poll_interval_ms: u64,
         #[arg(long, default_value_t = 0)]

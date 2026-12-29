@@ -234,6 +234,7 @@ const FILE_PUSH_USAGE: &str = concat!(
 const FILE_TRANSFER_UPLOAD_USAGE: &str = concat!(
     "usage: file-transfer-upload (--source <local-file>|--source-artifact-id <uuid>) ",
     "--path <remote-abs> <target ...> [--mode <0644>] [--session-id <uuid>] ",
+    "[--owner <name-or-id>] [--group <name-or-id>] [--ownership-policy fail|ignore] ",
     "[--resume-token <token>] [--chunk-size-bytes <1-65536>] ",
     "[--rate-limit-kbps <0-1000000>] ",
     "[--multi-target-policy same-offset|independent-offsets] ",

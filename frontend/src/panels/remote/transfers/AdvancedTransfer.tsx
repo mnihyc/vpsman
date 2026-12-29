@@ -29,7 +29,9 @@ import { Notice } from "../../../ui/display";
 import { Disclosure } from "../../../ui/page";
 import { Sheet } from "../../../ui/overlays";
 import { useRemoteBackground } from "../background";
-import { formatMode, ownerSummary } from "../files/fileActions";
+import type { FileOwnershipPolicy } from "../../../types";
+import { UploadOwnershipFields } from "./UploadOwnershipFields";
+import { formatMode, ownerProblem, ownerSummary } from "../files/fileActions";
 import { normalizePath, pathName } from "../files/paths";
 import type { TransferRow } from "./transferRows";
 import { PART_TIMEOUT_SECS } from "./transferRun";
@@ -98,6 +100,13 @@ function TransferForm({
   const [replace, setReplace] = useState(
     originalUpload?.options.existingPolicy === "replace",
   );
+  const [owner, setOwner] = useState(originalUpload?.options.owner ?? "");
+  const [group, setGroup] = useState(originalUpload?.options.group ?? "");
+  const [ownershipPolicy, setOwnershipPolicy] = useState<FileOwnershipPolicy>(
+    originalUpload?.options.ownershipPolicy ?? "fail",
+  );
+  const ownershipLabel = ownerSummary(owner, group);
+  const invalidOwner = upload ? ownerProblem(owner, group) : null;
   const [shared, setShared] = useState(originalUpload?.sharedOffset ?? false);
   const [filename, setFilename] = useState(originalDownload?.fileName ?? "");
   const [follow, setFollow] = useState(
@@ -168,6 +177,7 @@ function TransferForm({
         );
       if (!upload && plan.now.length !== 1)
         throw new Error("Choose one online download source.");
+      if (invalidOwner) throw new Error(invalidOwner);
       const expectedSha256 = settings?.sha256 ?? row?.record?.sha256_hex;
       if (upload && file && expectedSha256)
         await uploadSourceHash(file, expectedSha256);
@@ -198,10 +208,9 @@ function TransferForm({
             options: {
               mode: permissions,
               existingPolicy: replace ? "replace" : "skip",
-              group: originalUpload?.options.group ?? "",
-              owner: originalUpload?.options.owner ?? "",
-              ownershipPolicy:
-                originalUpload?.options.ownershipPolicy ?? "fail",
+              group,
+              owner,
+              ownershipPolicy,
               rateLimitKbps,
             },
           },
@@ -328,12 +337,8 @@ function TransferForm({
               </Button>
             }
           >
-            {originalUpload &&
-            ownerSummary(
-              originalUpload.options.owner,
-              originalUpload.options.group,
-            )
-              ? `Set the owner to ${ownerSummary(originalUpload.options.owner, originalUpload.options.group)} after upload. `
+            {originalUpload && ownershipLabel
+              ? `Owner ${ownershipLabel}. ${ownershipPolicy === "fail" ? "Skip the upload if the account is missing." : "Upload even if the account is missing."} `
               : ""}
             Check the destination and enter your saved token.
           </Notice>
@@ -460,6 +465,25 @@ function TransferForm({
               checked={replace}
               onChange={setReplace}
             />
+            {!settings && (
+              <Disclosure
+                label="Owner and group"
+                summary={ownershipLabel || "Agent user"}
+                needed={invalidOwner}
+              >
+                <div className="remForm">
+                  <UploadOwnershipFields
+                    owner={owner}
+                    group={group}
+                    ownershipPolicy={ownershipPolicy}
+                    setOwner={setOwner}
+                    setGroup={setGroup}
+                    setOwnershipPolicy={setOwnershipPolicy}
+                    error={invalidOwner}
+                  />
+                </div>
+              </Disclosure>
+            )}
             {plan.now.length > 1 && (
               <Checkbox
                 label="Require the same offset on all servers"

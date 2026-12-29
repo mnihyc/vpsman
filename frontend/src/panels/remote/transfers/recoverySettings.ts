@@ -9,7 +9,7 @@ import {
 } from "../../../resumableFileTransfer";
 import { serverIdProblem } from "../../access/serverKeys";
 import { normalizePath } from "../files/paths";
-import type { UploadOptions } from "../files/fileActions";
+import { ownerProblem, type UploadOptions } from "../files/fileActions";
 import type { TransferRequest } from "./transferRun";
 
 /** Portable transfer settings. The file, token, signing material, handles
@@ -184,7 +184,8 @@ export async function readRecoverySettings(
   );
   if (
     (existingPolicy !== "skip" && existingPolicy !== "replace") ||
-    (ownershipPolicy !== "fail" && ownershipPolicy !== "ignore")
+    (ownershipPolicy !== "fail" && ownershipPolicy !== "ignore") ||
+    ownerProblem(text(owner), text(group))
   )
     invalid();
   return {

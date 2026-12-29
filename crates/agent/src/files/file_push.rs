@@ -13,7 +13,7 @@ use vpsman_common::{
     decode_chunked_file_payload, decode_file_transfer_chunk, decode_inline_file_payload,
     payload_hash, validate_absolute_file_path, validate_file_mode, validate_file_transfer_session,
     validate_file_transfer_session_token, CommandOutput, FileExistingPolicy, FileOwnershipPolicy,
-    FilePushChunk, OutputStream, FILE_TRANSFER_CHUNK_BYTES,
+    FilePushChunk, FileTransferOwnership, OutputStream, FILE_TRANSFER_CHUNK_BYTES,
 };
 
 use crate::{
@@ -37,6 +37,8 @@ struct FileTransferSessionMetadata {
     rate_limit_kbps: u32,
     #[serde(default)]
     existing_policy: FileExistingPolicy,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ownership: Option<FileTransferOwnership>,
     resume_token_hash: String,
     temp_identity: safe_fs::NodeIdentity,
 }
@@ -119,6 +121,7 @@ pub(crate) async fn execute_file_transfer_start(
     chunk_size_bytes: u32,
     rate_limit_kbps: u32,
     existing_policy: FileExistingPolicy,
+    ownership: Option<&FileTransferOwnership>,
     resume_token_hash: &str,
     cancel_token: CommandCancelToken,
 ) -> Result<Vec<CommandOutput>> {
@@ -134,6 +137,9 @@ pub(crate) async fn execute_file_transfer_start(
         resume_token_hash,
     )
     .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+    // Fail before accepting any bytes if the requested account is missing.
+    // Recheck at commit since an upload may span a long outage.
+    resolve_transfer_ownership(ownership)?;
     let paths = transfer_session_paths(path, session_id)?;
     if let Ok(metadata) = read_transfer_metadata(&paths.metadata).await {
         ensure_metadata_matches(
@@ -145,6 +151,7 @@ pub(crate) async fn execute_file_transfer_start(
             chunk_size_bytes,
             rate_limit_kbps,
             existing_policy,
+            ownership,
             resume_token_hash,
         )?;
         let next_offset =
@@ -202,6 +209,7 @@ pub(crate) async fn execute_file_transfer_start(
         chunk_size_bytes,
         rate_limit_kbps,
         existing_policy,
+        ownership: ownership.cloned(),
         resume_token_hash: resume_token_hash.to_ascii_lowercase(),
         temp_identity,
     };
@@ -277,6 +285,7 @@ pub(crate) async fn execute_file_transfer_chunk(
 pub(crate) async fn execute_file_transfer_commit(
     job_id: uuid::Uuid,
     session_id: Uuid,
+    ownership: Option<&FileTransferOwnership>,
     resume_token_hash: &str,
     cancel_token: CommandCancelToken,
 ) -> Result<Vec<CommandOutput>> {
@@ -285,6 +294,10 @@ pub(crate) async fn execute_file_transfer_commit(
         .map_err(|error| anyhow::anyhow!(error.to_string()))?;
     let metadata = read_metadata_by_session(session_id).await?;
     ensure_resume_token(&metadata, resume_token_hash)?;
+    anyhow::ensure!(
+        metadata.ownership.as_ref() == ownership,
+        "file transfer ownership differs from start request"
+    );
     let paths = transfer_session_paths(&metadata.path, session_id)?;
     let current_offset =
         current_transfer_offset(&paths.temp, metadata.size_bytes, &metadata.temp_identity).await?;
@@ -302,9 +315,13 @@ pub(crate) async fn execute_file_transfer_commit(
         anyhow::bail!("file transfer final hash mismatch");
     }
     cancel_token.check("file_transfer_commit")?;
-    chmod_transfer_temp(&paths.temp, &metadata.temp_identity, metadata.mode).await?;
+    let ownership_plan = resolve_transfer_ownership(ownership)?;
+    let (ownership_status, ownership_reason) = ownership_plan
+        .as_ref()
+        .map(|plan| ownership_status_label(&plan.status))
+        .unwrap_or(("unchanged", None));
     cancel_token.check("file_transfer_commit")?;
-    commit_transfer_temp(&paths, &metadata).await?;
+    commit_transfer_temp(&paths, &metadata, ownership_plan).await?;
     let _ = tokio::fs::remove_file(&paths.metadata).await;
     transfer_status(
         job_id,
@@ -316,6 +333,8 @@ pub(crate) async fn execute_file_transfer_commit(
         serde_json::json!({
             "sha256_hex": actual_hash,
             "mode": metadata.mode,
+            "ownership_status": ownership_status,
+            "ownership_reason": ownership_reason,
             "atomic": true,
             "existing_policy": file_existing_policy_label(metadata.existing_policy),
         }),
@@ -589,6 +608,26 @@ impl OwnershipPlan {
     }
 }
 
+fn resolve_transfer_ownership(
+    request: Option<&FileTransferOwnership>,
+) -> Result<Option<OwnershipPlan>> {
+    let Some(request) = request else {
+        return Ok(None);
+    };
+    anyhow::ensure!(
+        request.owner.is_some() || request.group.is_some(),
+        "missing transfer owner or group"
+    );
+    resolve_ownership(
+        request.owner.as_deref(),
+        request.group.as_deref(),
+        None,
+        None,
+        request.policy,
+    )
+    .map(Some)
+}
+
 fn resolve_ownership(
     owner: Option<&str>,
     group: Option<&str>,
@@ -776,35 +815,12 @@ async fn create_transfer_temp_file(path: &Path) -> Result<safe_fs::NodeIdentity>
     .context("file transfer temp create worker failed")?
 }
 
-async fn chmod_transfer_temp(
-    path: &Path,
-    expected_identity: &safe_fs::NodeIdentity,
-    mode: u32,
-) -> Result<()> {
-    let path = path.to_path_buf();
-    let expected_identity = expected_identity.clone();
-    tokio::task::spawn_blocking(move || {
-        let parent = safe_fs::resolve_parent(&path)?;
-        let file = parent.open_child_readwrite_nofollow()?;
-        safe_fs::ensure_identity(
-            &file,
-            &expected_identity,
-            "file transfer temporary file changed",
-        )?;
-        safe_fs::fchmod_file(&file, mode)
-            .with_context(|| format!("failed to set file mode on {}", path.display()))?;
-        file.sync_all()
-            .with_context(|| format!("failed to sync transfer temp file {}", path.display()))?;
-        Ok(())
-    })
-    .await
-    .context("file transfer chmod worker failed")?
-}
-
 async fn commit_transfer_temp(
     paths: &TransferSessionPaths,
     metadata: &FileTransferSessionMetadata,
+    ownership: Option<OwnershipPlan>,
 ) -> Result<()> {
+    let mode = metadata.mode;
     let temp = paths.temp.clone();
     let destination = paths.destination.clone();
     let expected_identity = metadata.temp_identity.clone();
@@ -818,6 +834,13 @@ async fn commit_transfer_temp(
             &expected_identity,
             "file transfer temporary file changed",
         )?;
+        // All changes are on the checked descriptor, before publishing. A
+        // failed chown must leave an existing destination intact.
+        if let Some(plan) = ownership.as_ref() {
+            apply_ownership_plan_to_file(&temp_file, plan)?;
+        }
+        safe_fs::fchmod_file(&temp_file, mode)
+            .with_context(|| format!("failed to set file mode on {}", temp.display()))?;
         temp_file
             .sync_all()
             .with_context(|| format!("failed to sync transfer temp file {}", temp.display()))?;
@@ -944,6 +967,7 @@ fn ensure_metadata_matches(
     chunk_size_bytes: u32,
     rate_limit_kbps: u32,
     existing_policy: FileExistingPolicy,
+    ownership: Option<&FileTransferOwnership>,
     resume_token_hash: &str,
 ) -> Result<()> {
     if metadata.path != path
@@ -953,6 +977,7 @@ fn ensure_metadata_matches(
         || metadata.chunk_size_bytes != chunk_size_bytes
         || metadata.rate_limit_kbps != rate_limit_kbps
         || metadata.existing_policy != existing_policy
+        || metadata.ownership.as_ref() != ownership
         || metadata.resume_token_hash != resume_token_hash.to_ascii_lowercase()
     {
         anyhow::bail!("file transfer session metadata does not match start request");

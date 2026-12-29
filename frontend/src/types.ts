@@ -3089,6 +3089,7 @@ export type JobOperation =
   | {
       type: "file_transfer_start";
       session_id: string;
+      ownership?: FileTransferOwnership;
       path: string;
       mode: number;
       size_bytes: number;
@@ -3113,6 +3114,7 @@ export type JobOperation =
   | {
       type: "file_transfer_commit";
       session_id: string;
+      ownership?: FileTransferOwnership;
       resume_token_hash: string;
     }
   | {
@@ -3367,6 +3369,12 @@ export type JobOperation =
 export type FileActionPolicy = "fail" | "ensure" | "ignore";
 export type FileExistingPolicy = "skip" | "replace";
 export type FileOwnershipPolicy = "fail" | "ignore";
+
+export type FileTransferOwnership = {
+  owner?: string;
+  group?: string;
+  policy?: FileOwnershipPolicy;
+};
 
 type AssertNever<T extends never> = T;
 type _FrontendOperationTypesMissingFromGenerated = AssertNever<

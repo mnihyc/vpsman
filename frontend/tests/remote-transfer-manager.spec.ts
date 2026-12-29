@@ -149,7 +149,9 @@ class FakeServer {
         const upload = this.uploads.get(operation.session_id)!;
         this.files.set(upload.path, new Uint8Array(Buffer.concat(upload.parts)));
         this.uploads.delete(operation.session_id);
-        return [transfer("file_transfer_commit", operation.session_id, upload.size, upload.size)];
+        return [transfer("file_transfer_commit", operation.session_id, upload.size, upload.size, {
+          ownership_status: operation.ownership?.owner === "absent" ? "skipped" : "applied",
+        })];
       }
       case "file_transfer_abort":
         this.uploads.delete(operation.session_id);
@@ -356,27 +358,33 @@ test("an upload that is given up is deleted on the server too", async () => {
   expect(manager.getSnapshot()).toEqual([]);
 });
 
-test("the owner of a large upload is set as a second step", async () => {
+test("multipart uploads commit the reviewed owner and respect missing accounts", async () => {
   const { server, until, upload } = setup();
-  const owned = await until(
-    upload(new File([content(PART + 1)], "a"), "/srv/a", { owner: "www-data" }, "parts"),
-    "done",
-  );
+  const file = new File([content(PART + 1)], "a");
+  const owned = await until(upload(file, "/srv/a", { owner: "www-data" }, "parts"), "done");
   expect(owned.note).toBeNull();
-  expect(server.requests[server.requests.length - 1].operation).toMatchObject({
-    owner: "www-data",
-    path: "/srv/a",
-    recursive: false,
-    type: "file_chown",
+  const ownership = { owner: "www-data", policy: "fail" };
+  expect(server.requests[0].operation).toMatchObject({
+    type: "file_transfer_start", path: "/srv/a", ownership,
   });
+  expect(server.requests[server.requests.length - 1].operation).toMatchObject({
+    type: "file_transfer_commit", ownership,
+  });
+  expect(server.types()).not.toContain("file_chown");
 
+  const before = server.requests.length;
   server.failWith = (request) =>
-    request.command === "file_chown" ? "command failed: missing owner/group" : null;
-  const partly = await until(
-    upload(new File([content(PART + 1)], "b"), "/srv/b", { owner: "nobody2" }, "parts"),
-    "done",
-  );
-  expect(partly.note).toContain("uploaded, but its owner could not be set");
+    request.command === "file_transfer_start" ? "command failed: missing owner/group" : null;
+  await until(upload(file, "/srv/b", { owner: "absent" }, "parts"), "failed");
+  expect(server.types().slice(before)).toEqual(["file_transfer_start"]);
+  expect(server.files.has("/srv/b")).toBe(false);
+
+  server.failWith = () => null;
+  const kept = await until(upload(file, "/srv/b", { owner: "absent", ownershipPolicy: "ignore" }, "parts"), "done");
+  expect(kept.note).toContain("Uploaded without changing ownership");
+  expect(server.requests[server.requests.length - 1].operation).toMatchObject({
+    type: "file_transfer_commit", ownership: { owner: "absent", policy: "ignore" },
+  });
 });
 
 test("a large download keeps what has arrived across a stop", async () => {

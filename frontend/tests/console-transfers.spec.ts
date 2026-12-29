@@ -595,6 +595,7 @@ test("stopped upload exports no secrets and resumes after reload at the accepted
   await upload.getByLabel("To the folder").fill("/srv/app");
   await upload.getByText("Permissions, owner and speed").click();
   await upload.getByLabel("Permissions", { exact: true }).fill("0600");
+  await upload.getByLabel("User", { exact: false }).fill("operator");
   await upload.getByLabel(/Speed limit/).fill("80");
   let release = () => {};
   const held = new Promise<void>((resolve) => {
@@ -628,7 +629,7 @@ test("stopped upload exports no secrets and resumes after reload at the accepted
     sha256: sha256(content),
     sessionId: start.session_id,
     rateLimitKbps: 80000,
-    options: { mode: 0o600 },
+    options: { mode: 0o600, owner: "operator" },
   });
   await page.getByRole("button", { name: "Copy resume token" }).click();
   await expect(page.getByText(/Token copied/)).toBeVisible();
@@ -650,6 +651,7 @@ test("stopped upload exports no secrets and resumes after reload at the accepted
     start.session_id,
   );
   await expect(resume.getByLabel("Server ID")).toHaveValue(EDGE);
+  await expect(resume).toContainText("Owner operator.");
   await expect(resume.getByLabel("File mode")).toHaveValue("0600");
   await expect(resume.getByLabel("Resume token")).toHaveValue("");
   await resume.getByLabel("Resume token").fill(token);
@@ -664,6 +666,9 @@ test("stopped upload exports no secrets and resumes after reload at the accepted
   expect(await pageProblems(page)).toEqual([]);
   await resume.getByRole("button", { name: "Upload", exact: true }).click();
   await expect(row).toContainText("Uploaded");
+  expect(sent(servers, "file_transfer_commit")[0]).toMatchObject({
+    ownership: { owner: "operator", policy: "fail" },
+  });
   expect(
     sent(servers, "file_transfer_chunk").map((step) => step.offset),
   ).toEqual([0, PART, 2 * PART]);

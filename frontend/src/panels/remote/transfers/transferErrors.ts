@@ -30,6 +30,12 @@ export function describeTransferError(error: unknown): {
   }
   if (error instanceof PlainError) return { detail: null, text: error.message };
   const message = error instanceof Error ? error.message : String(error);
+  if (/unsupported_command_version|agent_rejected_unsupported/i.test(message)) {
+    return { detail: message, text: "The agent does not support these transfer settings. Update the agent and retry." };
+  }
+  if (/ownership differs|session metadata does not match start/i.test(message)) {
+    return { detail: message, text: "Use the original transfer settings, including the owner and existing-file policy." };
+  }
   if (/metadata (does not|did not) match|identity|source changed/i.test(message)) {
     return {
       detail: message,

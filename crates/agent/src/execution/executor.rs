@@ -295,6 +295,7 @@ pub(crate) async fn execute_job_command_with_config_cancel_and_output_sink(
             chunk_size_bytes,
             rate_limit_kbps,
             existing_policy,
+            ownership,
             resume_token_hash,
         } => time::timeout(
             Duration::from_secs(max_timeout_secs.max(1)),
@@ -308,6 +309,7 @@ pub(crate) async fn execute_job_command_with_config_cancel_and_output_sink(
                 *chunk_size_bytes,
                 *rate_limit_kbps,
                 *existing_policy,
+                ownership.as_ref(),
                 resume_token_hash,
                 cancel_token,
             ),
@@ -334,10 +336,17 @@ pub(crate) async fn execute_job_command_with_config_cancel_and_output_sink(
         .context("file transfer chunk timed out")?,
         JobCommand::FileTransferCommit {
             session_id,
+            ownership,
             resume_token_hash,
         } => time::timeout(
             Duration::from_secs(max_timeout_secs.max(1)),
-            execute_file_transfer_commit(job_id, *session_id, resume_token_hash, cancel_token),
+            execute_file_transfer_commit(
+                job_id,
+                *session_id,
+                ownership.as_ref(),
+                resume_token_hash,
+                cancel_token,
+            ),
         )
         .await
         .context("file transfer commit timed out")?,

@@ -41357,6 +41357,7 @@ async fn insert_file_transfer_job_target(
 ) {
     let operation = JobCommand::FileTransferCommit {
         session_id,
+        ownership: None,
         resume_token_hash: format!("token-{job_id}"),
     };
     sqlx::query(

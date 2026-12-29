@@ -20,7 +20,6 @@ import type {
   JobTargetRecord,
 } from "../../../types";
 import {
-  changeOwner,
   downloadFile,
   downloadFolder,
   formatMode,
@@ -153,6 +152,9 @@ async function runUpload(
   const { api, onProgress, resumeToken, sessionId, signal } = context;
   const failed = new Map<string, string>();
   let skipped: string[] = [];
+  let unowned: string[] = [];
+  const owner = options.owner.trim();
+  const group = options.group.trim();
   const steps = watchSteps(context);
   await runBrowserResumableUpload({
     ...steps.callbacks,
@@ -162,6 +164,9 @@ async function runUpload(
     confirmed: true,
     createJob: api.createJob,
     existingPolicy: options.existingPolicy,
+    ownership: owner || group
+      ? { owner: owner || undefined, group: group || undefined, policy: options.ownershipPolicy }
+      : undefined,
     sharedOffset: request.sharedOffset,
     file,
     loadJob: api.loadJob,
@@ -170,6 +175,7 @@ async function runUpload(
     modeText: formatMode(options.mode),
     onProgress: (progress) => {
       skipped = progress.skippedClientIds;
+      unowned = progress.skippedOwnershipIds ?? [];
       if (skipped.length < clientIds.length) onProgress(progress);
     },
     onServersFailed:
@@ -191,40 +197,20 @@ async function runUpload(
   );
   const outcome = {
     failedOn: [...failed].map(([server, text]) => ({ clientId: server, text })),
-    note: keptText(skipped.length, clientIds.length),
+    note: [
+      keptText(skipped.length, clientIds.length),
+      unowned.length
+        ? `Uploaded without changing ownership. The user or group was missing on ${unowned.join(", ")}.`
+        : null,
+    ].filter(Boolean).join(" ") || null,
   };
   if (written.length === 0) return { ...outcome, state: "skipped" };
-  const ownerProblem = await setOwner(context, request, written);
-  return { ...outcome, note: ownerProblem ?? outcome.note, state: "done" };
+  return { ...outcome, state: "done" };
 }
 
 function keptText(skipped: number, servers: number): string | null {
   if (skipped === 0 || servers === 1) return null;
   return `${skipped} of ${servers} servers had such a file, which was left as it was.`;
-}
-
-/** A parted upload cannot set the owner, so it follows as a second step. */
-async function setOwner(
-  context: TransferContext,
-  { options, path }: UploadRequest,
-  clientIds: readonly string[],
-): Promise<string | null> {
-  if (!options.owner.trim() && !options.group.trim()) return null;
-  const operation = changeOwner({
-    group: options.group,
-    owner: options.owner,
-    path,
-    recursive: false,
-  });
-  let problem: string | null = null;
-  for (const clientId of clientIds) {
-    try {
-      await runSingle(context, clientId, operation);
-    } catch (error) {
-      problem ??= `The file is uploaded, but its owner could not be set${clientIds.length > 1 ? " everywhere" : ""}. ${describeTransferError(error).text}`;
-    }
-  }
-  return problem;
 }
 
 async function runDownload(

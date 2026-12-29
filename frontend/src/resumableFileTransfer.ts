@@ -21,7 +21,7 @@ import { JOB_TERMINAL_STATUSES } from "./generated/protocolContracts";
 import { LONG_PATIENCE_MS, sendPatiently } from "./patientRequest";
 import { buildPrivilegeForJobOperation, type PrivilegeMaterial } from "./privilege";
 import { selectorExpressionForClientIds } from "./searchExpression";
-import type { CreateJobRequest, CreateJobResponse, FileExistingPolicy, JobHistoryRecord, JobOutputRecord, JobOperation } from "./types";
+import type { CreateJobRequest, CreateJobResponse, FileExistingPolicy, FileTransferOwnership, JobHistoryRecord, JobOutputRecord, JobOperation } from "./types";
 
 const TRANSFER_EVIDENCE_OUTAGE_LIMIT_MS = 30_000;
 /**
@@ -53,6 +53,8 @@ export type ResumableUploadProgress = {
   jobId: string | null;
   /** Servers that kept the file they already had. */
   skippedClientIds: string[];
+  /** Committed without the missing account when explicitly allowed. */
+  skippedOwnershipIds?: string[];
   nextOffset: number;
   targetOffsets: Record<string, number>;
   sizeBytes: number;
@@ -69,6 +71,7 @@ export type ResumableUploadRequest = {
   loadOutputs: (jobId: string) => Promise<JobOutputRecord[]>;
   modeText: string;
   existingPolicy?: FileExistingPolicy;
+  ownership?: FileTransferOwnership;
   /** Require matching positions on every active server before sending more. */
   sharedOffset?: boolean;
   expectedSha256?: string | null;
@@ -215,6 +218,7 @@ export async function runBrowserResumableUpload(request: ResumableUploadRequest)
     chunk_size_bytes: chunkSizeBytes,
     rate_limit_kbps: rateLimitKbps,
     existing_policy: existingPolicy,
+    ...(request.ownership && { ownership: request.ownership }),
     resume_token_hash: resumeTokenHash,
   });
   const startStatuses = await waitForServers(
@@ -317,6 +321,7 @@ export async function runBrowserResumableUpload(request: ResumableUploadRequest)
   const commit = await submitStep("file_transfer_commit", {
     type: "file_transfer_commit",
     session_id: sessionId,
+    ...(request.ownership && { ownership: request.ownership }),
     resume_token_hash: resumeTokenHash,
   }, activeClientIds);
   const commitStatuses = await waitForServers(
@@ -337,6 +342,9 @@ export async function runBrowserResumableUpload(request: ResumableUploadRequest)
     event: "committed",
     jobId: commit.job_id,
     skippedClientIds,
+    skippedOwnershipIds: commitStatuses
+      .filter(({ payload }) => payload.extra?.ownership_status === "skipped")
+      .map(({ clientId }) => clientId),
     nextOffset: sizeBytes,
     resumeToken,
     sessionId,

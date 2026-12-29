@@ -1089,6 +1089,11 @@ fn contract_golden_vectors() -> io::Result<Vec<ContractGoldenVector>> {
                 chunk_size_bytes: 64 * 1024,
                 rate_limit_kbps: 0,
                 existing_policy: FileExistingPolicy::Skip,
+                ownership: Some(vpsman_common::FileTransferOwnership {
+                    owner: Some("www-data".to_owned()),
+                    group: None,
+                    policy: FileOwnershipPolicy::Ignore,
+                }),
                 resume_token_hash: "22".repeat(32),
             },
         ),
@@ -1105,6 +1110,11 @@ fn contract_golden_vectors() -> io::Result<Vec<ContractGoldenVector>> {
             "file_transfer_commit",
             JobCommand::FileTransferCommit {
                 session_id,
+                ownership: Some(vpsman_common::FileTransferOwnership {
+                    owner: Some("www-data".to_owned()),
+                    group: None,
+                    policy: FileOwnershipPolicy::Ignore,
+                }),
                 resume_token_hash: "22".repeat(32),
             },
         ),

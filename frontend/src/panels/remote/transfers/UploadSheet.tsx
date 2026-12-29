@@ -5,13 +5,7 @@ import { useConsole } from "../../../console/ConsoleContext";
 import { useServers } from "../../../console/navigation";
 import { useByteCountFormatter } from "../../../panelDisplay";
 import type { FileOwnershipPolicy } from "../../../types";
-import {
-  Button,
-  Field,
-  IconButton,
-  Select,
-  TextInput,
-} from "../../../ui/controls";
+import { Button, Field, IconButton, TextInput } from "../../../ui/controls";
 import { Notice } from "../../../ui/display";
 import { Sheet } from "../../../ui/overlays";
 import { Disclosure } from "../../../ui/page";
@@ -21,16 +15,15 @@ import {
   formatMode,
   NEW_FILE_MODE,
   ownerSummary,
+  ownerProblem,
   readMode,
 } from "../files/fileActions";
-import {
-  ExistingFilesChoice,
-  type ExistingChoice,
-} from "../files/FileDialogs";
+import { ExistingFilesChoice, type ExistingChoice } from "../files/FileDialogs";
 import { readFilesMemory } from "../files/filesMemory";
 import { joinPath, nameProblem, pathOr, pathProblem } from "../files/paths";
 import { ServerSwitcher } from "../ServerChooser";
 import { counted } from "../text";
+import { UploadOwnershipFields } from "./UploadOwnershipFields";
 import { SavedFilesMenu } from "./SavedFiles";
 import { readSpeedLimit, speedLimitText, uploadPlan } from "./transferChoice";
 
@@ -99,6 +92,7 @@ function UploadForm({
   const problems = {
     folder: pathProblem(folder),
     mode: readable.problem,
+    owner: ownerProblem(owner, group),
     name: only ? nameProblem(onlyName) : null,
     speed: speedProblem,
   };
@@ -206,7 +200,9 @@ function UploadForm({
       onClose={onClose}
       open
       title={
-        start.clientId ? `Upload to ${serverName(start.clientId)}` : "Upload files"
+        start.clientId
+          ? `Upload to ${serverName(start.clientId)}`
+          : "Upload files"
       }
     >
       <form
@@ -293,7 +289,7 @@ function UploadForm({
         <ExistingFilesChoice onChange={setExisting} value={existing} />
         <Disclosure
           label="Permissions, owner and speed"
-          needed={tried && (problems.mode || problems.speed)}
+          needed={tried && (problems.mode || problems.speed || problems.owner)}
           summary={[
             mode,
             ownerSummary(owner, group),
@@ -311,40 +307,15 @@ function UploadForm({
                 value={mode}
               />
             </Field>
-            <Field
-              hint="A name or a number. Empty: the user the agent runs as."
-              label="User"
-              optional
-            >
-              <TextInput
-                autoComplete="off"
-                code
-                onChange={(event) => setOwner(event.target.value)}
-                value={owner}
-              />
-            </Field>
-            <Field label="Group" optional>
-              <TextInput
-                autoComplete="off"
-                code
-                onChange={(event) => setGroup(event.target.value)}
-                value={group}
-              />
-            </Field>
-            {(owner.trim() || group.trim()) && (
-              <Field label="If the server does not know them">
-                <Select
-                  onChange={(event) =>
-                    setOwnershipPolicy(event.target.value as FileOwnershipPolicy)
-                  }
-                  options={[
-                    { label: "Do not upload", value: "fail" },
-                    { label: "Upload without them", value: "ignore" },
-                  ]}
-                  value={ownershipPolicy}
-                />
-              </Field>
-            )}
+            <UploadOwnershipFields
+              owner={owner}
+              group={group}
+              ownershipPolicy={ownershipPolicy}
+              setOwner={setOwner}
+              setGroup={setGroup}
+              setOwnershipPolicy={setOwnershipPolicy}
+              error={tried ? problems.owner : null}
+            />
             <Field
               error={tried ? problems.speed : null}
               label="Speed limit"
