@@ -378,3 +378,126 @@ async fn postgres_backup_history_restores_and_replacements_keep_their_own_ids_ac
     assert!(rest[0].id > q.after_id.unwrap());
     db.cleanup().await;
 }
+
+#[tokio::test]
+async fn postgres_backup_history_retries_a_migration_without_another_link_or_job() {
+    use crate::{
+        model::CreateMigrationLinkRequest, repository_migrations::MigrationWrite,
+        routes_jobs::existing_job_response_for_id, routes_migrations::migration_fingerprint,
+    };
+    let Some(db) = PgReliabilityTestDb::maybe_new().await else {
+        return;
+    };
+    let (operator, _) = postgres_operator_session(&db.repo, "restore-retry").await;
+    for id in ["source", "destination"] {
+        insert_client(&db.pool, id, None).await;
+    }
+    let backup = Uuid::new_v4();
+    let plan_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO backup_requests(id,client_id,paths,status,payload_hash,command_scope)
+        VALUES ($1,'source',ARRAY['/etc/issue'],'requested_metadata_only','scope','backup')",
+    )
+    .bind(backup)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO restore_plans(id,source_backup_request_id,source_client_id,target_client_id,paths,status,payload_hash,command_scope)
+        VALUES ($1,$2,'source','destination',ARRAY['/etc/issue'],'planned_metadata_only','scope','restore')")
+        .bind(plan_id).bind(backup).execute(&db.pool).await.unwrap();
+    let plan = db.repo.find_restore_plan(plan_id).await.unwrap().unwrap();
+    let request = CreateMigrationLinkRequest {
+        restore_plan_id: plan.id,
+        confirmed: true,
+        note: Some("New machine".into()),
+        privilege_assertion: None,
+    };
+    let job_id = Uuid::new_v4();
+    let mut job = postgres_approval_job_request(job_id, "destination");
+    job.command = "restore".into();
+    job.argv.clear();
+    job.operation = Some(vpsman_common::JobCommand::Restore {
+        source_backup_request_id: backup,
+        archive_transfer_session_id: Uuid::new_v4(),
+        paths: plan.paths.clone(),
+        include_config: false,
+        destination_root: None,
+        archive_path: Some("/tmp/copy.tar".into()),
+        archive_size_bytes: Some(4096),
+        archive_sha256_hex: Some("ab".repeat(32)),
+        dry_run: false,
+        post_restore_argv: vec![],
+    });
+    let job_hash = "operation";
+    let regular = crate::routes_jobs::request_fingerprint_for_job(
+        &job,
+        job_hash,
+        &job.target_client_ids,
+        None,
+    )
+    .unwrap();
+    let fingerprint = migration_fingerprint(plan.id, &regular);
+    let submit = || {
+        db.repo.record_migration_run_restore_job(
+            &request,
+            &plan,
+            &operator,
+            job_id,
+            &job,
+            job_hash,
+            &fingerprint,
+            &job.target_client_ids,
+        )
+    };
+    // The operator retries before the original request is acknowledged.
+    let (a, b) = tokio::join!(submit(), submit());
+    let (first, retry) = match (a.unwrap(), b.unwrap()) {
+        (MigrationWrite::Created(first), MigrationWrite::Existing(retry))
+        | (MigrationWrite::Existing(retry), MigrationWrite::Created(first)) => (first, retry),
+        other => panic!("expected exactly one dispatch, got {other:?}"),
+    };
+    assert_eq!(first.id, retry.id);
+    let dispatches:i64 = sqlx::query_scalar("SELECT count(*) FROM audit_logs WHERE action='job.dispatch_requested' AND metadata->>'job_id'=$1")
+        .bind(job_id.to_string()).fetch_one(&db.pool).await.unwrap();
+    assert_eq!(dispatches, 1);
+    let state = postgres_app_state(&db);
+    let existing = existing_job_response_for_id(&state, &operator, job_id, &fingerprint, false)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(existing.job_id, job_id);
+    assert_eq!(existing.target_count, 1);
+    // A regular restore or the same restore attached to a different draft
+    // must not claim this dispatch.
+    for other in [migration_fingerprint(Uuid::new_v4(), &regular), regular] {
+        assert_eq!(
+            existing_job_response_for_id(&state, &operator, job_id, &other, false)
+                .await
+                .unwrap_err()
+                .status,
+            StatusCode::CONFLICT
+        );
+    }
+    let changed = CreateMigrationLinkRequest {
+        note: None,
+        ..request
+    };
+    assert_eq!(
+        db.repo
+            .record_migration_run_restore_job(
+                &changed,
+                &plan,
+                &operator,
+                job_id,
+                &job,
+                job_hash,
+                &fingerprint,
+                &job.target_client_ids
+            )
+            .await
+            .unwrap_err()
+            .to_string(),
+        "migration_link_conflicts_with_request"
+    );
+    db.cleanup().await;
+}

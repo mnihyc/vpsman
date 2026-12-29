@@ -1371,7 +1371,7 @@ fn job_rollout_policy_hash(
         .transpose()
 }
 
-async fn existing_job_response_for_id(
+pub(crate) async fn existing_job_response_for_id(
     state: &AppState,
     operator: &AuthContext,
     job_id: Uuid,

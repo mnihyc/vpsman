@@ -16,6 +16,12 @@ use crate::{
     util::{limit_or_default, offset_or_default, search_pattern, sort_descending},
 };
 
+#[derive(Debug)]
+pub(crate) enum MigrationWrite {
+    Created(MigrationLinkView),
+    Existing(MigrationLinkView),
+}
+
 fn migration_link_order_by(sort: Option<&str>, descending: bool) -> &'static str {
     match (sort.unwrap_or("created_at"), descending) {
         ("id", false) => "id ASC",
@@ -221,7 +227,7 @@ impl Repository {
         command_hash: &str,
         request_fingerprint: &str,
         resolved_targets: &[String],
-    ) -> Result<MigrationLinkView> {
+    ) -> Result<MigrationWrite> {
         let requested_link = migration_link_view_from_request(
             link_request,
             restore_plan,
@@ -274,9 +280,6 @@ impl Repository {
                 .bind(job_id)
                 .fetch_one(&mut *tx)
                 .await?;
-                if job_id_exists {
-                    bail!("job_id_reused_with_different_request");
-                }
                 let existing_row = sqlx::query(
                     r#"
                     SELECT
@@ -300,6 +303,21 @@ impl Repository {
                 .bind(restore_plan.id)
                 .fetch_optional(&mut *tx)
                 .await?;
+                // Locking the draft serializes a retry with its first submission.
+                // A job that already exists must never create a new link. The
+                // route verifies the actor and the draft-bound job fingerprint
+                // before returning its current status.
+                if job_id_exists {
+                    let Some(row) = existing_row else {
+                        bail!("job_id_reused_with_different_request");
+                    };
+                    let existing = migration_link_from_row(row)?;
+                    if !migration_link_matches_request(&existing, link_request, restore_plan) {
+                        bail!("migration_link_conflicts_with_request");
+                    }
+                    tx.commit().await?;
+                    return Ok(MigrationWrite::Existing(existing));
+                }
                 let (persisted_link, inserted_link) = if let Some(row) = existing_row {
                     let existing = migration_link_from_row(row)?;
                     if !migration_link_matches_request(&existing, link_request, restore_plan) {
@@ -379,7 +397,7 @@ impl Repository {
                         (existing, false)
                     }
                 };
-                sqlx::query(
+                let inserted_job = sqlx::query(
                     r#"
                     INSERT INTO jobs (
                         id, actor_id, command_type, privileged, status,
@@ -387,6 +405,7 @@ impl Repository {
                         request_fingerprint, max_timeout_secs
                     )
                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULL, $9, $10)
+                    ON CONFLICT (id) DO NOTHING
                     "#,
                 )
                 .bind(job_id)
@@ -401,6 +420,11 @@ impl Repository {
                 .bind(max_timeout_secs as i64)
                 .execute(&mut *tx)
                 .await?;
+                if inserted_job.rows_affected() != 1 {
+                    // Another operation claimed this ID while the link was being
+                    // inserted. Roll the link back with the rest of the transaction.
+                    bail!("job_id_reused_with_different_request");
+                }
                 for client_id in target_write_order {
                     sqlx::query(
                         r#"
@@ -478,7 +502,7 @@ impl Repository {
                 )
                 .await?;
                 tx.commit().await?;
-                Ok(persisted_link)
+                Ok(MigrationWrite::Created(persisted_link))
             }
         }
     }

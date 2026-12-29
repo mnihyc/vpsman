@@ -203,7 +203,7 @@ backup_request_json="$(VPSMAN_SUPER_PASSWORD="$super_password" \
     --include-config \
     --super-salt-hex "$super_salt_hex" \
     --confirmed)"
-backup_request_id="$(jq -r '.id' <<<"$backup_request_json")"
+manual_request_id="$(jq -r '.id' <<<"$backup_request_json")"
 jq -e --arg client "$client_id" --arg path "$selected_file" '
   .client_id == $client and .status == "requested_metadata_only" and .include_config == true and .paths == [$path] and .artifact_id == null
 ' <<<"$backup_request_json" >/dev/null
@@ -248,7 +248,24 @@ jq -e --arg client "$client_id" '
 
 tar -tf "$artifact_file" | grep -Fx "vpsman-backup/files/0000.bin" >/dev/null
 
-backups_json="$(api_auth_get "/api/v1/backups?limit=20")"
+# Execution owns its archive. A metadata-only request for the same paths
+# stays available for an explicit handoff. Completion can precede archival.
+deadline=$((SECONDS + 30))
+while :; do
+  backups_json="$(api_auth_get "/api/v1/backups?limit=20")"
+  backup_request_id="$(jq -r --arg job "$job_id" --arg client "$client_id" '
+    .[] | select(.source_job_id == $job and .client_id == $client and .artifact_id != null) | .id
+  ' <<<"$backups_json")"
+  if [[ -n "$backup_request_id" ]]; then break; fi
+  if (( SECONDS >= deadline )); then
+    smoke_dump_logs "The completed backup has no linked archive" "$api_log"
+    exit 1
+  fi
+  sleep 0.25
+done
+jq -e --arg id "$manual_request_id" '
+  .[] | select(.id == $id and .source_job_id == null and .artifact_id == null)
+' <<<"$backups_json" >/dev/null
 artifacts_json="$(api_auth_get "/api/v1/backup-artifacts?limit=20")"
 audits_json="$(api_auth_get "/api/v1/audit?limit=50")"
 artifact_id="$(jq -r --arg id "$backup_request_id" '.[] | select(.id == $id) | .artifact_id' <<<"$backups_json")"
@@ -268,7 +285,7 @@ jq -e '[.[].action] | index("backup.requested_metadata_only") and index("backup.
   <<<"$audits_json" >/dev/null
 
 restore_archive="$artifact_file"
-restore_archive_remote="/tmp/vpsman-restore-${backup_request_id}.tar"
+restore_archive_remote="$SMOKE_TMPDIR/vpsman-restore-${backup_request_id}.tar"
 restore_upload_json="$(VPSMAN_SUPER_PASSWORD="$super_password" \
   target/debug/vpsctl --api-url "$api_url" file-transfer-upload \
     --source "$restore_archive" \
@@ -285,7 +302,7 @@ if [[ -z "$restore_archive_transfer_session_id" || "$restore_archive_transfer_se
   exit 1
 fi
 
-migration_archive_remote="/tmp/vpsman-migration-${backup_request_id}.tar"
+migration_archive_remote="$SMOKE_TMPDIR/vpsman-migration-${backup_request_id}.tar"
 migration_upload_json="$(VPSMAN_SUPER_PASSWORD="$super_password" \
   target/debug/vpsctl --api-url "$api_url" file-transfer-upload \
     --source "$restore_archive" \

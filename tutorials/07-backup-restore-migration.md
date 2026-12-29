@@ -162,8 +162,9 @@ cargo run -p vpsctl -- backup-run \
   --confirmed
 ```
 
-`backup-run` auto-creates a per-target backup request when no open request
-already matches the client and payload hash. If the agent emits a valid
+`backup-run` records one request per job and target. Repeating the same
+paths in a new job creates a distinct recovery point. A separate metadata-only
+`backup-request` stays available for an explicit upload or handoff. If the agent emits a valid
 plain backup artifact and the backup object store is configured, the API
 links the artifact automatically after the output row, target state, and parent
 job terminal state are durable. Auto-linking is best-effort; if object storage

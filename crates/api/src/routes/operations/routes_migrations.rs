@@ -17,9 +17,10 @@ use crate::{
     privilege::{
         verify_privilege_intent, DbPrivilegeIntent, JobPrivilegeIntent, JobPrivilegeIntentInput,
     },
+    repository_migrations::MigrationWrite,
     routes_jobs::{
         create_job_target_counts_from_statuses, effective_job_max_timeout_secs,
-        request_fingerprint_for_job, target_capabilities_from_agents,
+        existing_job_response_for_id, request_fingerprint_for_job, target_capabilities_from_agents,
         validate_restore_archive_binding,
     },
     security::{operator_has_scope, SCOPE_BACKUPS_READ},
@@ -110,7 +111,7 @@ pub(crate) async fn create_migration_run(
     ensure_migration_run_job_matches_plan(&request, &restore_plan)?;
     verify_migration_link_privilege(&state, &request.link, &restore_plan).await?;
     let plan = preflight_migration_restore_job(&state, &mut request).await?;
-    let migration_link = state
+    let recorded = state
         .repo
         .record_migration_run_restore_job(
             &request.link,
@@ -142,10 +143,30 @@ pub(crate) async fn create_migration_run(
                 )
             }
         })?;
-    crate::job_dispatcher::wake_job_dispatcher();
-    let restore_job = migration_restore_job_response(&state, &plan);
+    let (status, migration_link, restore_job) = match recorded {
+        MigrationWrite::Created(link) => {
+            crate::job_dispatcher::wake_job_dispatcher();
+            (
+                StatusCode::CREATED,
+                link,
+                migration_restore_job_response(&state, &plan),
+            )
+        }
+        MigrationWrite::Existing(link) => {
+            let job = existing_job_response_for_id(
+                &state,
+                &operator,
+                plan.job_id,
+                &plan.request_fingerprint,
+                false,
+            )
+            .await?
+            .ok_or_else(|| ApiError::conflict("migration_restore_job_not_found"))?;
+            (StatusCode::OK, link, job)
+        }
+    };
     Ok((
-        StatusCode::CREATED,
+        status,
         Json(CreateMigrationRunResponse {
             migration_link,
             restore_job,
@@ -241,8 +262,10 @@ async fn preflight_migration_restore_job(
         )
     })?;
     let command_hash = payload_hash(&command_payload);
-    let request_fingerprint =
-        request_fingerprint_for_job(&request.job, &command_hash, &targets, None)?;
+    let job_fingerprint = request_fingerprint_for_job(&request.job, &command_hash, &targets, None)?;
+    // Two drafts may describe identical copies. An ordinary restore or
+    // another draft cannot be used as evidence for this migration.
+    let request_fingerprint = migration_fingerprint(request.link.restore_plan_id, &job_fingerprint);
     let privilege_intent = JobPrivilegeIntent::new(JobPrivilegeIntentInput {
         selector_expression: &request.job.selector_expression,
         command_type: request.job.command_type_label(),
@@ -289,6 +312,10 @@ async fn preflight_migration_restore_job(
         resolved_targets: targets,
         max_timeout_secs: effective_max_timeout_secs,
     })
+}
+
+pub(crate) fn migration_fingerprint(restore_plan_id: Uuid, job_fingerprint: &str) -> String {
+    payload_hash(format!("migration:{restore_plan_id}:{job_fingerprint}").as_bytes())
 }
 
 fn migration_restore_job_response(
