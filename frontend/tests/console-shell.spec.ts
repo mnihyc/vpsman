@@ -101,8 +101,15 @@ test.describe("with a finger", () => {
     await page.goto("/#/settings/control-plane");
     await waitForConsoleShell(page);
     const text = page.locator(".tooltip");
-    await page.getByRole("button", { name: /^About / }).first().tap();
+    const help = page.getByRole("button", { name: /^About / }).first();
+    await help.tap();
     await expect(text).toBeVisible();
+    const tip = page.getByRole("main").getByRole("tooltip");
+    await expect(tip).toBeInViewport();
+    await expect(help).toHaveAttribute(
+      "aria-describedby",
+      (await tip.getAttribute("id"))!,
+    );
     await page.getByRole("heading", { level: 1 }).tap();
     await expect(text).toHaveCount(0);
 

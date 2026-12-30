@@ -63,12 +63,23 @@ export function Tooltip({
   onPress?: boolean;
   side?: "bottom" | "left" | "right" | "top";
 }) {
-  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [portal, setPortal] = useState<Element | null>(null);
   if (!content) return children;
+  // Keep the description in the same landmark as the control. A dialog
+  // can be transformed, so its fixed-position tips still use the body.
+  function setOpen(open: boolean) {
+    setPortal(
+      open
+        ? (trigger.current?.closest("main, aside.sidebar") ?? document.body)
+        : null,
+    );
+  }
   return (
-    <TooltipPrimitive.Root onOpenChange={setOpen} open={open}>
+    <TooltipPrimitive.Root onOpenChange={setOpen} open={portal !== null}>
       <TooltipPrimitive.Trigger
         asChild
+        ref={trigger}
         onClick={(event) => {
           if (!onPress) return;
           event.preventDefault();
@@ -80,7 +91,7 @@ export function Tooltip({
       >
         {children}
       </TooltipPrimitive.Trigger>
-      <TooltipPrimitive.Portal>
+      <TooltipPrimitive.Portal container={portal}>
         <TooltipPrimitive.Content
           className="tooltip"
           collisionPadding={10}
