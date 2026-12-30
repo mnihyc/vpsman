@@ -525,12 +525,22 @@ function useVisibleChoice(
     };
     reveal();
     list.addEventListener("focusin", onFocus);
-    const observer = new ResizeObserver(reveal);
+    // Showing the menu changes the width being observed. Finish the
+    // observer pass before changing that width or scrolling the strip.
+    let frame: number | undefined;
+    const observer = new ResizeObserver(() => {
+      if (frame !== undefined) return;
+      frame = requestAnimationFrame(() => {
+        frame = undefined;
+        reveal();
+      });
+    });
     observer.observe(list);
     for (const child of list.children) observer.observe(child);
     return () => {
       list.removeEventListener("focusin", onFocus);
       observer.disconnect();
+      if (frame !== undefined) cancelAnimationFrame(frame);
     };
   }, [strip, value, length, onOverflow]);
 }

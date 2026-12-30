@@ -244,6 +244,9 @@ test("overflowing tabs stay reachable by name and the extra menu retires when th
     more.boundingBox(),
   ]);
   expect(tab!.x + tab!.width).toBeLessThanOrEqual(button!.x + 1);
+  // The underline marks the bottom of the touch target. The adjacent menu
+  // must not add a dead strip below the tabs when it appears.
+  expect(tab!.height).toBeGreaterThanOrEqual(button!.height);
   await more.click();
   await menu.getByRole("menuitem", { name: "In stages" }).click();
   await expect(page).toHaveURL(/#\/jobs\/staged$/);
@@ -251,6 +254,11 @@ test("overflowing tabs stay reachable by name and the extra menu retires when th
   await expect(selected).toBeInViewport({ ratio: 0.99 });
   await page.setViewportSize({ width: 1420, height: 840 });
   await expect(more).toHaveCount(0);
+  await expect(selected).toBeInViewport({ ratio: 0.99 });
+  await selected.focus();
+  await page.setViewportSize({ width: 320, height: 700 });
+  await expect(more).toBeVisible();
+  await expect(selected).toBeFocused();
   await expect(selected).toBeInViewport({ ratio: 0.99 });
   expect(await pageProblems(page)).toEqual([]);
 });

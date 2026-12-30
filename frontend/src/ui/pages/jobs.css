@@ -118,7 +118,7 @@
 }
 
 .outputBar .tabStrip > button {
-  height: 38px;
+  height: max(38px, var(--ctl));
 }
 
 .outputViewer > .notice {

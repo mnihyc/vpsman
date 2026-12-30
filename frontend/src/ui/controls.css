@@ -305,7 +305,7 @@
   flex: none;
   align-items: center;
   gap: 6px;
-  height: 36px;
+  height: max(36px, var(--ctl));
   padding: 0 10px;
   border: 0;
   border-radius: var(--r-sm) var(--r-sm) 0 0;
