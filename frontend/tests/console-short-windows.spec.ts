@@ -2,12 +2,14 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { installConsoleApiMock } from "./support/consoleLayoutFixtures";
 import {
   fillUnlockDialog,
+  unlockPrivilegeFromTop,
   waitForConsoleShell,
   waitForPageReady,
 } from "./support/consoleNavigation";
 import { installRemoteServers } from "./support/remoteServerMock";
 import { openAt } from "./support/runHelpers";
 import { manyServers } from "./support/serverFixtures";
+import { selectServers } from "./support/serverHelpers";
 
 // Intersection with the viewport alone misses sticky controls in front of a field.
 async function reachable(target: Locator) {
@@ -238,4 +240,33 @@ test("the selected list keeps its search, actions and focused rows reachable aft
       await reachable(main.locator(".gridBody :focus"));
     }
   }
+});
+
+test("Set up stages opens on the delivery order with the first server in reach", async ({
+  page,
+  isMobile,
+}) => {
+  await shortWindow(page, isMobile);
+  await openAt(page, "#/servers");
+  await unlockPrivilegeFromTop(page);
+  await selectServers(page, ["agent-sfo-01", "agent-fra-02"]);
+  await page
+    .getByRole("toolbar", { name: "Selection" })
+    .getByRole("button", { name: "Update agents…" })
+    .click();
+  await page.getByRole("button", { name: "Set up stages" }).click();
+  const stages = page.getByRole("button", { name: "In stages", exact: true });
+  const first = page.getByLabel("First server", { exact: true });
+  await expect(first.locator("option")).toHaveCount(2);
+  await reachable(stages);
+  await reachable(first);
+  await reachable(page.getByLabel("Then at a time", { exact: true }));
+  await reachable(page.getByLabel("Wait in between", { exact: true }));
+  await expect(stages).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(first).toBeFocused();
+  await reachable(first);
+  await first.selectOption("agent-sfo-01");
+  await page.keyboard.press("Tab");
+  await reachable(page.getByRole("checkbox", { name: /Wait for me after/ }));
 });

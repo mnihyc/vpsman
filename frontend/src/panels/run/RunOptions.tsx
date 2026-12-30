@@ -1,4 +1,3 @@
-import { useRef } from "react";
 import { durationText } from "../../jobLabels";
 import { automaticJobTimeout } from "../../jobMaxTimeout";
 import { usePanelDisplaySettings } from "../../panelDisplay";
@@ -103,6 +102,7 @@ function StageFields({
         }
       >
         <Select
+          className="runFirstServer"
           onChange={(event) =>
             onChange({
               ...stages,
@@ -200,7 +200,7 @@ export function DeliveryOrder({
 >) {
   return (
     <>
-      <div className="field">
+      <div className="field runOrder">
         <span className="fieldLabel">Order</span>
         <Segmented
           label="Order"

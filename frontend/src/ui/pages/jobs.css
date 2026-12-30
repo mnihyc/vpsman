@@ -459,6 +459,33 @@
   }
 }
 
+/* On phones only the tabs, their border and the focus gap stay above Run. */
+@media (max-width: 860px) {
+  .main:has(.runPage) {
+    scroll-padding-top: calc(max(36px, var(--ctl)) + 1px + var(--s2));
+  }
+}
+
+/* Run uses a single column up to 960px. A wide, short window can still
+   fit Order beside First server, leaving the batch controls in reach. */
+@media (min-width: 560px) and (max-width: 960px) and (max-height: 480px) {
+  .runOptions:has(.runFirstServer) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--s2);
+  }
+
+  .runOptions:has(.runFirstServer) > :not(.runOrder, :has(.runFirstServer)) {
+    grid-column: 1 / -1;
+  }
+
+  .runOptions:has(.runFirstServer) > .check > span {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: var(--s2);
+  }
+}
+
 /* Leave the first command line visible between the tabs and action bar
    on a rotated phone. The field grows with the command. */
 @media (max-height: 480px) {

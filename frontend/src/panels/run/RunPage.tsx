@@ -149,6 +149,7 @@ export function RunPage() {
   useLayoutEffect(close, [close, leaveOutOffline, state]);
 
   const applied = useRef<string | null>(null);
+  const focusOrder = useRef(false);
   useEffect(() => {
     if (!runPreset || applied.current === runPreset.requestId) return;
     const result = withPreset(
@@ -161,7 +162,10 @@ export function RunPage() {
     if (!result) return;
     applied.current = runPreset.requestId;
     setPresetProblem(result.problem);
-    if (result.state) setState(result.state);
+    if (result.state) {
+      focusOrder.current = !!runPreset.focusOrder && result.state.staged;
+      setState(result.state);
+    }
     setShowProblems(false);
     clearRunPreset();
   }, [
@@ -173,6 +177,27 @@ export function RunPage() {
     setState,
     state,
   ]);
+
+  // The shortcut asks for the order, below the update source and targets on
+  // a phone. Focus the selected option without opening a native picker. Do
+  // this only for that visit, never on a later edit or history restoration.
+  useLayoutEffect(() => {
+    if (!focusOrder.current) return;
+    focusOrder.current = false;
+    const form = pageRef.current;
+    const order = form?.querySelector<HTMLElement>(".runOrder");
+    const first = form?.querySelector(".runFirstServer");
+    const footer = form?.querySelector(".runBar");
+    if (!order || !first || !footer) return;
+    order
+      .querySelector<HTMLElement>('[aria-pressed="true"]')
+      ?.focus({ preventScroll: true });
+    if (
+      first.getBoundingClientRect().bottom > footer.getBoundingClientRect().top
+    ) {
+      order.scrollIntoView({ block: "start" });
+    }
+  }, [state]);
 
   function change(part: Partial<RunState>) {
     setState((current) => ({ ...current, ...part }));

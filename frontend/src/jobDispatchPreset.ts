@@ -23,6 +23,8 @@ export type JobDispatchPreset = {
   /** Starts with "In stages" switched on. */
   stages?: boolean;
   stageOptions?: Stages;
+  /** One-time navigation from the explicit "Set up stages" shortcut. */
+  focusOrder?: boolean;
   fixedClientIds?: readonly string[];
 };
 

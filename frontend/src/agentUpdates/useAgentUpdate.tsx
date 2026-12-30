@@ -51,7 +51,7 @@ export function useAgentUpdate() {
   function edit(stages = false) {
     if (!selected.current) return;
     close();
-    openRun({ ...selected.current, stages });
+    openRun({ ...selected.current, stages, focusOrder: stages });
   }
 
   const skipped =
