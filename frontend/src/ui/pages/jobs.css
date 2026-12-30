@@ -478,6 +478,34 @@
 
 /* The list of jobs ------------------------------------------------------------------- */
 
+.jobIdentity {
+  display: grid;
+  min-width: 0;
+  line-height: var(--lh-tight);
+}
+
+.jobIdentity > small {
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw);
+}
+
+.gridCell .jobIdentity > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Keep the server and creation columns aligned across neighboring cards.
+   The names of two endpoints can wrap within their half of the card. */
+.gridCardFields:has(.jobIdentity) > div {
+  flex-basis: 0;
+  align-content: start;
+}
+
+.gridCardFields .jobIdentity > small {
+  text-wrap: balance;
+}
+
 .jobCommand {
   font-weight: var(--fw-medium);
 }

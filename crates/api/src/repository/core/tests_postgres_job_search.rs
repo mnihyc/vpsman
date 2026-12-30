@@ -57,6 +57,50 @@ async fn history_fixture(db: &PgReliabilityTestDb) -> Vec<Uuid> {
 }
 
 #[tokio::test]
+async fn postgres_job_search_names_small_jobs_and_bounds_large_previews() {
+    let Some(db) = PgReliabilityTestDb::maybe_new().await else {
+        return;
+    };
+    let jobs = history_fixture(&db).await;
+    let single = jobs[0];
+    let many = jobs[1];
+    sqlx::query("DELETE FROM job_targets WHERE job_id = $1 AND client_id = 'another-vps'")
+        .bind(single)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO job_targets(job_id,client_id,status) SELECT $1,'extra-' || n,'completed' FROM generate_series(1,1000) n")
+        .bind(many)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE jobs SET target_count = (SELECT count(*) FROM job_targets t WHERE t.job_id = jobs.id) WHERE id IN ($1, $2)")
+        .bind(single)
+        .bind(many)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+
+    // Filtering still examines every target, including a deleted server
+    // beyond the preview. The presentation must preserve the real total.
+    let matches = search(&db, "target = gone-vps").await;
+    assert_eq!(matches.len(), jobs.len());
+    let row = |id| matches.iter().find(|job| job.id == id).unwrap();
+    assert_eq!(row(single).preview_target_client_ids, ["gone-vps"]);
+    assert_eq!(
+        row(jobs[2]).preview_target_client_ids,
+        ["another-vps", "gone-vps"]
+    );
+    assert_eq!(row(many).target_count, 1002);
+    assert_eq!(
+        row(many).preview_target_client_ids,
+        ["another-vps", "extra-1"]
+    );
+    assert_eq!(db.repo.list_job_targets(many).await.unwrap().len(), 1002);
+    db.cleanup().await;
+}
+
+#[tokio::test]
 async fn postgres_job_search_exact_selection_is_case_sensitive_and_part_of_pagination() {
     let Some(db) = PgReliabilityTestDb::maybe_new().await else {
         return;
@@ -549,7 +593,13 @@ async fn postgres_job_search_browser_fixture() {
         .unwrap();
     let app = crate::routes::build_router(postgres_app_state(&db));
     let task = tokio::spawn(async move {
-        axum::serve(listener, app).await.unwrap();
+        // The sign-in flow needs the peer address, just as on the API server.
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        .unwrap();
     });
     let file = std::fs::OpenOptions::new()
         .create(true)

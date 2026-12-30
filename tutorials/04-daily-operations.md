@@ -15,6 +15,17 @@ On a phone, open **Columns** in a list and choose **Table** to compare values
 across servers. Swipe across the table to see the other columns. **Cards**
 returns to one record per block. The browser remembers the choice per list.
 
+To combine two groups in **All servers**, search for the first group, check a
+row and choose **Select all**. Change the search to the next group. If 12 more
+servers match, **Add 12 matches** adds just those servers, even if the groups overlap. The
+toolbar counts earlier choices outside this search. Deselect those choices
+there to keep only the checked matches. **Copy IDs** gives the exact set.
+
+On **Jobs**, use the short ID, server names and creation time to distinguish
+similar runs. The count covers the whole job. Open it for all server results.
+**Show commands** stays optional. If you select jobs on multiple pages, you
+can copy all their IDs even after narrowing the search.
+
 **Recent messages** in the sidebar keeps the last 50 notices from this tab
 until you clear them, sign out or reload. Filter or copy messages, or retry a
 failed read while its page is open. An old message cannot repeat a command.

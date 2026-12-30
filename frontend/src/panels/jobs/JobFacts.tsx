@@ -21,8 +21,12 @@ export function JobFacts({ job }: { job: JobHistoryRecord }) {
       <Facts
         items={[
           { label: "Kind", value: jobTypeLabel(job.command_type) },
-          { label: "Started by", value: <StartedBy job={job} /> },
-          { label: "Started", value: formatFullTime(job.created_at) },
+          { label: "Source", value: <StartedBy job={job} /> },
+          {
+            label: "Authorization",
+            value: job.privileged ? "Privileged" : "Standard",
+          },
+          { label: "Created", value: formatFullTime(job.created_at) },
           {
             label: "Ended",
             value: job.completed_at

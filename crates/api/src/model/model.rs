@@ -561,6 +561,10 @@ pub(crate) struct JobHistoryView {
     pub(crate) privileged: bool,
     pub(crate) status: String,
     pub(crate) target_count: i32,
+    /// A search result can name the first hosts without fetching every
+    /// target. Only the complete target list may be used for a repeat.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) preview_target_client_ids: Vec<String>,
     pub(crate) payload_hash: String,
     pub(crate) max_timeout_secs: u64,
     pub(crate) created_at: String,

@@ -1711,6 +1711,7 @@ pub(crate) fn history_row(row: &PgRow) -> Result<JobHistoryView> {
         privileged: row.try_get("privileged")?,
         status: row.try_get("status")?,
         target_count: row.try_get("target_count")?,
+        preview_target_client_ids: Vec::new(),
         payload_hash: row.try_get("payload_hash")?,
         max_timeout_secs: row.try_get::<i64, _>("max_timeout_secs")?.max(1) as u64,
         created_at: row.try_get("created_at")?,

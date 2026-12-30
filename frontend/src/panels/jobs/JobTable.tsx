@@ -133,8 +133,9 @@ export function JobTable({
     [activeHere, clientId, resultError, results, stages],
   );
   const columns = useMemo(
-    () => jobColumns({ explained: clientId !== null, stateOf, titles }),
-    [clientId, stateOf, titles],
+    () =>
+      jobColumns({ explained: clientId !== null, jobs: rows, stateOf, titles }),
+    [clientId, rows, stateOf, titles],
   );
   const [refused, setRefused] = useState<string | null>(null);
   const { actions, repeat, rowActions } = useJobActions({

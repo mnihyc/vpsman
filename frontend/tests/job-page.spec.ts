@@ -27,8 +27,10 @@ test("a job keeps its address through Back, Forward and reload", async ({
   page,
 }) => {
   await openAt(page, "#/jobs", stories());
-  await page.getByRole("link", { exact: true, name: "List processes" }).click();
   const address = new RegExp(`#/job/${JOB_IDS.read}$`);
+  const operation = page.getByRole("link", { name: /^List processes\b/ });
+  await expect(operation).toHaveAttribute("href", address);
+  await operation.click();
   const heading = page.getByRole("heading", { level: 1 });
   await expect(page).toHaveURL(address);
   await expect(heading).toContainText("List processes");

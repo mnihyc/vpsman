@@ -2001,6 +2001,8 @@ export type JobHistoryRecord = {
   privileged: boolean;
   status: JobStatus;
   target_count: number;
+  /** Search labels only. Fetch the complete target set to repeat a job. */
+  preview_target_client_ids?: string[];
   payload_hash: string;
   max_timeout_secs: number;
   created_at: string;

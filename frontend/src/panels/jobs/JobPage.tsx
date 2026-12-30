@@ -334,7 +334,7 @@ function JobSummary({
       </Status>
       {counts.total > 1 && <span>{outcomeText(counts, offline)}</span>}
       <span>
-        Started <Time value={job.created_at} /> by <StartedBy inSentence job={job} />
+        Created <Time value={job.created_at} /> by <StartedBy inSentence job={job} />
         {took && <>, took {took}</>}
       </span>
     </span>

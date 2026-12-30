@@ -76,6 +76,21 @@ also fails, **Check status** reads again without resubmitting a decision.
 
 ## Searching Job history
 
+The job list shows a short ID, the authorization class for privileged jobs
+and the creation time. **Created** is when the control plane recorded the
+job. A server may start it later. **Took** includes that wait. Open the
+submitted request for the full ID, authorization and exact timestamp.
+
+Search rows can include `preview_target_client_ids` in server ID order. The
+preview covers a single host or both ends of a pair and stops at two for
+larger jobs. Names follow current inventory. A removed host keeps its ID.
+Use `target_count` for the total. Open the job to inspect every target.
+Search, repeat, approvals and dispatch always use the full applicable set.
+
+Select rows on several pages to copy the exact job IDs together. The
+toolbar counts selected jobs outside the current page. Narrowing a search
+to zero results preserves the selection until you clear it.
+
 Use **Jobs > In stages** to find every retained rollout. The expression
 `rollout = paused` finds jobs waiting for a decision, even outside the most
 recent page. Other values are `running`, `completed`, `aborted` and `none`.

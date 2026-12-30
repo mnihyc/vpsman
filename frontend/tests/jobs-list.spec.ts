@@ -171,6 +171,52 @@ test("live results change rows in place and never read them one by one", async (
   await expect(row(page, /History probe 55/)).toBeVisible();
 });
 
+test("distinguish repeated jobs by ID, authorization, targets and creation time without reading commands", async ({
+  page,
+}) => {
+  const first: JobHistoryRecord = {
+    ...probeJob(1),
+    command_type: "shell_argv",
+    privileged: true,
+    preview_target_client_ids: ["agent-sfo-01"],
+  };
+  const second: JobHistoryRecord = {
+    ...first,
+    id: probeJob(2).id,
+    privileged: false,
+    preview_target_client_ids: ["gone-vps"],
+  };
+  const fleet: JobHistoryRecord = {
+    ...second,
+    id: "33333333-aaaa-4bbb-8aaa-aaaaaaaaaaaa",
+    target_count: 1002,
+    preview_target_client_ids: ["agent-fra-02", "gone-vps"],
+  };
+  await openAt(page, "#/jobs", { jobsOverride: [first, second, fleet] });
+  const item = (job: JobHistoryRecord) =>
+    list(page).locator(`[data-row-id="${job.id}"]`);
+  await expect(item(first)).toContainText("edge-sfo-01");
+  await expect(item(first)).toContainText("Privileged");
+  await expect(item(second)).not.toContainText("Privileged");
+  await expect(item(second)).toContainText("gone-vps");
+  await expect(item(first).getByTitle(first.id)).toHaveText("10000000…0001");
+  await expect(item(second).getByTitle(second.id)).toHaveText("10000000…0002");
+  await expect(item(first).locator("time")).toHaveAttribute(
+    "datetime",
+    first.created_at,
+  );
+  await expect(item(fleet)).toContainText("1,002 servers");
+  await expect(item(fleet)).toContainText("core-fra-02");
+  await expect(item(fleet)).toContainText("gone-vps…");
+  expect(
+    await requestCount(
+      page,
+      "GET",
+      /^\/api\/v1\/jobs\/[^/]+\/(?:targets|request)$/,
+    ),
+  ).toBe(0);
+});
+
 test("commands are read when they are wanted, once, and never become tooltips", async ({
   isMobile,
   page,

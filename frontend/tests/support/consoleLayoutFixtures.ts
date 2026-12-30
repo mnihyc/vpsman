@@ -11016,7 +11016,15 @@ export async function installConsoleApiMock(
           const remaining = after ? filtered.filter((job) => compare(keys(job),after)>0) : filtered;
           const rows=remaining.slice(0,request.limit ?? 12);
           return jsonResponse({
-            rows,total:filtered.length,as_of:new Date().toISOString(),
+            rows: rows.map((job) => ({
+              preview_target_client_ids: jobTargetsFor(job.id)
+                .map((target) => target.client_id)
+                .sort()
+                .slice(0, 2),
+              ...job,
+            })),
+            total: filtered.length,
+            as_of: new Date().toISOString(),
             rollouts: mutableJobRollouts
               .filter((entry) => rows.some((row) => row.id === entry.job_id))
               .map(({ job_id, status, current_batch, total_batches, canary_client_ids }) => ({

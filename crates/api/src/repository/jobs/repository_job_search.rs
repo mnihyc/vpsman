@@ -206,6 +206,10 @@ impl JobSearch {
             sql.push(")");
         }
         sql.push(") AS search_keys, rollout.job_id IS NOT NULL AS has_rollout, rollout.status AS rollout_status, rollout.current_batch, rollout.total_batches, cardinality(rollout.canary_client_ids) AS canary_count");
+        // Cover single hosts and both ends of a tunnel. Larger jobs use
+        // the same bounded preview, ordered by the job_targets primary key.
+        // Keep this in the page projection, outside the count and filters.
+        sql.push(", ARRAY(SELECT preview.client_id FROM job_targets preview WHERE preview.job_id = j.id ORDER BY preview.client_id LIMIT 2) AS preview_target_client_ids");
         self.push_source(&mut sql);
         if let Some(cursor) = &self.cursor {
             let uniform_nonnull = self
@@ -381,7 +385,11 @@ impl Repository {
         }
         let rows = records
             .iter()
-            .map(history_row)
+            .map(|record| {
+                let mut job = history_row(record)?;
+                job.preview_target_client_ids = record.try_get("preview_target_client_ids")?;
+                Ok(job)
+            })
             .collect::<Result<Vec<_>>>()?;
         Ok(JobSearchPage {
             rows,
