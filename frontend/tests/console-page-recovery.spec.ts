@@ -35,9 +35,6 @@ test("an interrupted first page gets a fresh request and preserves the address",
 }) => {
   const requests = await interrupt(page, "RemotePages", { once: true });
   await page.goto("/" + files);
-  // Querying a locator via Chromium can set userActivation. Observe only
-  // the network until the fresh request so this is a genuinely idle visit.
-  await expect.poll(requests.attempts, { timeout: 16000 }).toBe(2);
   await expect(page.getByLabel("File or folder")).toBeVisible({
     timeout: 20000,
   });

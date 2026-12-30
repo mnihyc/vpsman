@@ -26,6 +26,17 @@ export function lazyPage(load: () => Promise<{ default: ComponentType }>) {
     if (!firstPage) return retryTransientModuleLoad(load);
     firstPage = false;
     const address = location.href;
+    // The shell can already accept input while the first view loads.
+    // A browser activation flag can predate this visit or come from page
+    // inspection. Watch this visit's controls, including non-keyboard input.
+    const guard = new AbortController();
+    const keepDocument = () => guard.abort();
+    for (const event of ["pointerdown", "click", "keydown", "input", "submit"]) {
+      window.addEventListener(event, keepDocument, {
+        capture: true,
+        signal: guard.signal,
+      });
+    }
     try {
       const page = await retryTransientModuleLoad(load);
       try {
@@ -38,7 +49,7 @@ export function lazyPage(load: () => Promise<{ default: ComponentType }>) {
       if (
         needsFreshDocument(error) &&
         location.href === address &&
-        navigator.userActivation?.hasBeenActive === false
+        !guard.signal.aborted
       ) {
         try {
           if (!sessionStorage.getItem(retryKey)) {
@@ -50,6 +61,8 @@ export function lazyPage(load: () => Promise<{ default: ComponentType }>) {
         }
       }
       throw error;
+    } finally {
+      guard.abort();
     }
   });
 }
