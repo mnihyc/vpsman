@@ -70,8 +70,10 @@ test("a failed alert read can be checked again without sending the rule change",
   const question = await disable(page);
   await expect(question).toContainText("The full alert list is unavailable.");
   await expect(button(question, "Turn off rule")).toBeEnabled();
-  await button(question, "Check again").click();
+  await button(question, "Check again").focus();
+  await page.keyboard.press("Enter");
   await expect(question).toContainText("Closes 1 alert that is open now.");
+  await expect(question.getByRole("status")).toBeFocused();
   expect(await sent(page, "fleetAlertPolicies")).toEqual([]);
   await button(question, "Turn off rule").click();
   await expect(question).toBeHidden();

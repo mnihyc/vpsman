@@ -274,6 +274,11 @@
 
 /* Rule editor ---------------------------------------------------------------- */
 
+.alertImpactRetry {
+  display: block;
+  margin-top: var(--s2);
+}
+
 .alertChecksField {
   display: grid;
   gap: var(--s2);

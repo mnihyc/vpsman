@@ -1,3 +1,4 @@
+import { ChevronDown, ChevronUp } from "lucide-react";
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { ServerLink, useServers } from "../../../console/navigation";
 import { Button } from "../../../ui/controls";
@@ -43,6 +44,7 @@ export function ServerNames({ clientIds }: { clientIds: readonly string[] }) {
           <Button
             ref={toggle}
             aria-expanded={all}
+            iconRight={all ? ChevronUp : ChevronDown}
             onClick={() => setAll(!all)}
             size="sm"
             variant="link"

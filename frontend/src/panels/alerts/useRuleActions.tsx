@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { useConsole } from "../../console/ConsoleContext";
 import { useServers } from "../../console/navigation";
 import type { FleetAlertPolicyRecord } from "../../types";
@@ -75,6 +76,7 @@ export function Consequences({
   const { dashboard } = useConsole();
   const { byId } = useServers();
   const { alerts, complete, pending, retry } = useAlertCoverage();
+  const status = useRef<HTMLSpanElement>(null);
   const impacts = changes.map((change) =>
     ruleImpact({
       ...change,
@@ -88,39 +90,52 @@ export function Consequences({
     (total, impact) => total + impact.ends.length,
     0,
   );
-  if (complete && count === 0)
-    return <span role="status">No open alerts will close.</span>;
   return (
-    <span role="status">
-      {complete ? (
-        <>
-          Closes {alertCount(count)} that {count === 1 ? "is" : "are"} open
-          now.{" "}
-        </>
-      ) : (
-        <>
-          {pending
-            ? "Checking open alerts…"
-            : "The full alert list is unavailable."}{" "}
-          {count > 0
-            ? `Closes at least ${alertCount(count)} and may trigger automation. `
-            : `${what} can close open alerts and trigger automation. `}
-          {!pending && (
-            <>
-              <Button onClick={retry} variant="link">
-                Check again
-              </Button>{" "}
-            </>
-          )}
-        </>
+    <>
+      <span ref={status} role="status" tabIndex={-1}>
+        {!complete ? (
+          <>
+            {pending
+              ? "Checking open alerts…"
+              : "The full alert list is unavailable."}{" "}
+            {count > 0
+              ? `Closes at least ${alertCount(count)} and may trigger automation. `
+              : `${what} can close open alerts and trigger automation. `}
+          </>
+        ) : count === 0 ? (
+          "No open alerts will close."
+        ) : (
+          <>
+            Closes {alertCount(count)} that {count === 1 ? "is" : "are"} open
+            now.{" "}
+          </>
+        )}
+        {(!complete || count > 0) && (
+          <>
+            <ReactionWords
+              schedules={unique(impacts.flatMap((impact) => impact.schedules))}
+              webhooks={unique(impacts.flatMap((impact) => impact.webhooks))}
+              what={what}
+            />
+            {canRestart && "If the problem is still there, a new alert starts."}
+          </>
+        )}
+      </span>
+      {!complete && !pending && (
+        <span className="alertImpactRetry">
+          <Button
+            onClick={() => {
+              // The button disappears after a good read. Keep focus on the answer.
+              status.current?.focus({ preventScroll: true });
+              retry();
+            }}
+            size="sm"
+          >
+            Check again
+          </Button>
+        </span>
       )}
-      <ReactionWords
-        schedules={unique(impacts.flatMap((impact) => impact.schedules))}
-        webhooks={unique(impacts.flatMap((impact) => impact.webhooks))}
-        what={what}
-      />
-      {canRestart && "If the problem is still there, a new alert starts."}
-    </span>
+    </>
   );
 }
 
