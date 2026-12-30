@@ -237,6 +237,28 @@ test("cards lead nowhere when no history is shared", async ({ page }) => {
   await expect(page.getByText("This page shows no history")).toBeVisible();
 });
 
+test("the history link leaves readings available independently and covers the card", async ({
+  isMobile,
+  page,
+}) => {
+  await openPage(page);
+  const link = historyLink(page);
+  await expect(link).toHaveText("Shared edge");
+  await expect(card(page)).toContainText("Ping");
+  // A tap on a value opens the same history as the keyboard link.
+  const value = card(page).getByText("Ping", { exact: true });
+  await value.scrollIntoViewIfNeeded();
+  const point = await value.evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  });
+  if (isMobile) await page.touchscreen.tap(point.x, point.y);
+  else await page.mouse.click(point.x, point.y);
+  await expect(serverPage(page)).toBeVisible();
+  await page.goBack();
+  await expect(link).toBeFocused();
+});
+
 test("list and server keep their state through Back and Forward", async ({
   page,
 }) => {
@@ -270,7 +292,7 @@ test("list and server keep their state through Back and Forward", async ({
     "aria-pressed",
     "true",
   );
-  await expect(card(page)).toBeFocused();
+  await expect(historyLink(page)).toBeFocused();
   await page.goForward();
   await expect(target).not.toBeChecked();
 
@@ -407,7 +429,7 @@ test("a server is described by everything that is shared", async ({ page }) => {
     await expect(card(page)).toContainText(text);
   }
   await expect(card(page)).not.toContainText("0 B");
-  await card(page).press("Enter");
+  await historyLink(page).press("Enter");
   const server = serverPage(page);
   for (const text of [
     "Debian GNU/Linux 13",
@@ -560,8 +582,16 @@ async function openPage(
 }
 
 function card(page: Page, state = "Online"): Locator {
-  return page.getByRole("link", {
-    name: `Shared edge, ${state}. Show history`,
+  return page.getByRole("article", {
+    name: `Shared edge, ${state}`,
+    exact: true,
+  });
+}
+
+function historyLink(page: Page): Locator {
+  return card(page).getByRole("link", {
+    name: "Shared edge, Online. Show history",
+    exact: true,
   });
 }
 

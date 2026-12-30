@@ -1,7 +1,13 @@
+import { ChevronRight } from "lucide-react";
 import { useEffect, useMemo, useRef } from "react";
 import { CountryFlag } from "../components/CountryFlag";
-import { followInApp } from "../ui/controls";
-import { Button, SearchInput, Segmented, Select } from "../ui/controls";
+import {
+  Button,
+  followInApp,
+  SearchInput,
+  Segmented,
+  Select,
+} from "../ui/controls";
 import { Empty, Stat, Stats } from "../ui/display";
 import { useByteCountFormatter, useByteRateFormatter } from "../panelDisplay";
 import {
@@ -238,29 +244,13 @@ export function SharedServerList({
         >
           {drawn.map((server) => (
             <li key={server.key}>
-              <CardLink
+              <ServerCard
+                detailed={view.detailed}
                 href={hrefFor(server.key)}
                 onOpen={onOpen}
+                sees={sees}
                 server={server}
-              >
-                <SharedServerCard
-                  curves={view.detailed}
-                  detailed={view.detailed}
-                  heading={
-                    <>
-                      <CountryFlag
-                        country={server.country}
-                        decorative
-                        fallback="none"
-                      />
-                      {server.name}
-                    </>
-                  }
-                  sees={sees}
-                  server={server}
-                  status={<SharedStatus server={server} />}
-                />
-              </CardLink>
+              />
             </li>
           ))}
         </ul>
@@ -301,34 +291,54 @@ export function SharedServerList({
   );
 }
 
-/** The whole card leads to the history, when there is one to see. */
-function CardLink({
-  children,
+/** Only the name links to history so the readings remain independent
+ * text and meters. Its pointer target covers the whole card. */
+function ServerCard({
+  detailed,
   href,
   onOpen,
+  sees,
   server,
 }: {
-  children: React.ReactNode;
+  detailed: boolean;
   href: string;
   onOpen?: (serverKey: string) => void;
+  sees: SharedSees;
   server: SharedServer;
 }) {
   const label = [server.name, server.state.label, ...server.problems].join(
     ", ",
   );
-  return onOpen ? (
-    <a
-      aria-label={`${label}. Show history`}
-      className="shareCard"
-      data-server={server.key}
-      href={href}
-      onClick={(event) => followInApp(event, () => onOpen(server.key))}
-    >
-      {children}
-    </a>
-  ) : (
+  return (
     <article aria-label={label} className="shareCard">
-      {children}
+      <SharedServerCard
+        curves={detailed}
+        detailed={detailed}
+        heading={
+          <>
+            <CountryFlag country={server.country} decorative fallback="none" />
+            {onOpen ? (
+              <a
+                aria-label={`${label}. Show history`}
+                className="shareHistory"
+                data-server={server.key}
+                href={href}
+                onClick={(event) =>
+                  followInApp(event, () => onOpen(server.key))
+                }
+              >
+                {server.name}
+                <ChevronRight aria-hidden />
+              </a>
+            ) : (
+              server.name
+            )}
+          </>
+        }
+        sees={sees}
+        server={server}
+        status={<SharedStatus server={server} />}
+      />
     </article>
   );
 }

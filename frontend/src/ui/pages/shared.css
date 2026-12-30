@@ -95,15 +95,45 @@ body:has(> #root > .share) {
   color: var(--ink);
 }
 
-/* No buttons beside the name here, so it needs no room for them. */
 .shareCard .vitalsHead {
   min-height: 0;
 }
 
-a.shareCard:hover {
+.shareCards .shareCard {
+  position: relative;
+  isolation: isolate;
+}
+
+.shareCard:has(.shareHistory) .vitalsName {
+  padding-right: var(--s5);
+}
+
+.shareHistory > svg {
+  position: absolute;
+  top: var(--s4);
+  right: var(--s4);
+  width: 18px;
+  height: 18px;
+  color: var(--ink-3);
+}
+
+.shareHistory::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  /* The meter fills form stacking contexts of their own. */
+  z-index: 1;
+  border-radius: var(--r-lg);
+}
+
+.shareCard:has(.shareHistory:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.shareCard:has(.shareHistory:hover) {
   border-color: var(--line-strong);
   background: var(--hover);
-  text-decoration: none;
 }
 
 .shareStatus {
