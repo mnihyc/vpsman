@@ -556,3 +556,33 @@ test("a downloaded build is pinned to the original server and file for activatio
   await expect(form).not.toContainText("core-fra-02");
   expect(await submittedJobs(page)).toEqual([]);
 });
+
+test("the build filter keeps its suggestions in the page for keyboard and touch", async ({
+  page,
+}) => {
+  await openAt(page, "#/automation/agent-updates");
+  const main = page.getByRole("main");
+  const input = main.getByPlaceholder("Filter by server or build");
+  await input.fill("edge-sfo-01");
+  const suggestions = main.getByRole("listbox", {
+    name: "Search servers suggestions",
+  });
+  await expect(suggestions).toBeVisible();
+  await expect(suggestions).toHaveAttribute(
+    "id",
+    (await input.getAttribute("aria-controls"))!,
+  );
+  await input.press("ArrowDown");
+  await expect(suggestions.getByRole("option").nth(1)).toHaveAttribute(
+    "id",
+    (await input.getAttribute("aria-activedescendant"))!,
+  );
+  await input.press("ArrowUp");
+  const option = suggestions.getByRole("option").first();
+  await expect(option).toBeInViewport({ ratio: 0.99 });
+  await option.click();
+  await expect(suggestions).toBeHidden();
+  await expect(
+    main.getByRole("button", { name: "Update agents (1 match)" }),
+  ).toBeVisible();
+});

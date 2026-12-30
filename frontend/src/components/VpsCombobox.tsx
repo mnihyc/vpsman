@@ -11,6 +11,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { agentStatusPresentation } from "../agentDisplayState";
+import { controlPortal } from "../ui/controlPortal";
 import { clientIdSuffix } from "../utils";
 
 export type VpsComboboxOption = {
@@ -345,7 +346,7 @@ export function VpsCombobox({
                 </span>
               )}
             </div>,
-            document.body,
+            controlPortal(containerRef.current),
           )
         : null}
     </div>

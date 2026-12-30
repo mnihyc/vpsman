@@ -1,6 +1,7 @@
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
+import { controlPortal } from "./controlPortal";
 import {
   Check,
   ChevronDown,
@@ -66,14 +67,8 @@ export function Tooltip({
   const trigger = useRef<HTMLButtonElement>(null);
   const [portal, setPortal] = useState<Element | null>(null);
   if (!content) return children;
-  // Keep the description in the same landmark as the control. A dialog
-  // can be transformed, so its fixed-position tips still use the body.
   function setOpen(open: boolean) {
-    setPortal(
-      open
-        ? (trigger.current?.closest("main, aside.sidebar") ?? document.body)
-        : null,
-    );
+    setPortal(open ? controlPortal(trigger.current) : null);
   }
   return (
     <TooltipPrimitive.Root onOpenChange={setOpen} open={portal !== null}>

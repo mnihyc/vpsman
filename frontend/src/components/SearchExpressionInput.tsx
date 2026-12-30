@@ -16,6 +16,7 @@ import {
   type SyntheticEvent,
 } from "react";
 import { createPortal } from "react-dom";
+import { controlPortal } from "../ui/controlPortal";
 import { NumberedTextarea } from "./NumberedTextarea";
 import type { AgentView, VpsRuleValueRecord } from "../types";
 import { usePanelDisplaySettings } from "../panelDisplay";
@@ -662,7 +663,7 @@ export function SearchExpressionInput({
       </div>
       {!suggestionsInline &&
         autocompleteStyle &&
-        createPortal(suggestionList, document.body)}
+        createPortal(suggestionList, controlPortal(containerRef.current))}
       {showVisibleMeta ? (
         <span
           className={
