@@ -107,10 +107,15 @@ test.describe("on a wide screen", () => {
     await expect(filters).toHaveCount(0);
 
     await search(page).fill("country:SG");
-    await selection.getByRole("button", { name: "Select all 12" }).click();
+    await expect(rows(grid)).toHaveCount(12);
+    const overlap = await rows(grid)
+      .getByRole("checkbox", { checked: true })
+      .count();
+    await selection
+      .getByRole("button", { name: `Add ${12 - overlap} matches` })
+      .click();
     await search(page).fill("");
-    // The four from before stay selected; two of them can be in Singapore.
-    await expect(selection).toContainText(/1[2-6] selected/);
+    await expect(selection).toContainText(`${16 - overlap} selected`);
 
     await rows(grid).first().focus();
     await page.keyboard.press("Escape");
@@ -267,6 +272,42 @@ test.describe("on a wide screen", () => {
       (await cell.textContent())!.trim(),
     );
   });
+});
+
+test("combine equal-sized searches and keep only the chosen matches", async ({
+  page,
+}) => {
+  const grid = await openServers(page);
+  const toolbar = grid.getByRole("toolbar", { name: "Selection" });
+  const checked = () => rows(grid).getByRole("checkbox", { checked: true });
+
+  await search(page).fill("country:SG");
+  await expect(rows(grid)).toHaveCount(12);
+  await rows(grid).first().getByRole("checkbox").check();
+  await toolbar.getByRole("button", { name: "Select all 12" }).click();
+  await search(page).fill("country:JP");
+  await expect(checked()).toHaveCount(0);
+  await expect(toolbar).toContainText("12 outside this search");
+  await toolbar.getByRole("button", { name: "Add 12 matches" }).click();
+  await expect(toolbar).toContainText("24 selected");
+  await expect(checked()).toHaveCount(12);
+  await expect(
+    toolbar.getByRole("button", { name: /^Add .*match/ }),
+  ).toHaveCount(0);
+  await toolbar
+    .getByRole("button", { name: "Deselect 12 outside this search" })
+    .click();
+  await expect(toolbar).toContainText("12 selected");
+  await expect(checked()).toHaveCount(12);
+  await search(page).fill("country:SG");
+  await expect(checked()).toHaveCount(0);
+  await search(page).fill("no-such-server");
+  await expect(toolbar).toContainText("12 outside this search");
+  await expect(
+    toolbar.getByRole("button", { name: /^Add .*match/ }),
+  ).toHaveCount(0);
+  await search(page).clear();
+  await expect(checked()).toHaveCount(12);
 });
 
 test("on a phone every row is a card that can be read and tapped", async ({

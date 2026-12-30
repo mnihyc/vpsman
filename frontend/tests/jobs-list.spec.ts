@@ -90,6 +90,45 @@ test("a tab, the search box and the switch are one question", async ({
   ).toHaveCount(0);
 });
 
+test("copy selected job IDs across pages even after the search returns no matches", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async (text: string) => {
+          Object.assign(window, { copiedJobs: text });
+        },
+      },
+    });
+  });
+  await openAt(page, "#/jobs", { jobsOverride: probeJobs() });
+  const grid = list(page);
+  const selected = grid.getByRole("toolbar", { name: "Selection" });
+  const pick = (n: number) =>
+    grid
+      .locator(`[data-row-id="${probeJob(n).id}"]`)
+      .getByRole("checkbox")
+      .check();
+  await pick(1);
+  await grid.getByRole("button", { name: "Next page" }).click();
+  await pick(55);
+  await expect(selected).toContainText("1 outside this page");
+  await grid
+    .getByRole("combobox", { name: "Search jobs" })
+    .fill("status = failed");
+  await expect(selected).toContainText("2 outside this page");
+  await expect(grid.getByText("No matching jobs")).toBeVisible();
+  await selected.getByRole("button", { name: "Copy job IDs" }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => (window as Window & { copiedJobs?: string }).copiedJobs,
+      ),
+    )
+    .toBe([probeJob(1).id, probeJob(55).id].join("\n"));
+});
+
 test("live results change rows in place and never read them one by one", async ({
   isMobile,
   page,

@@ -53,6 +53,7 @@ export function SelectionActions<T>({
   onClear,
   onInvoke,
   onSelectAll,
+  outside,
   rows,
 }: {
   actions: ConsoleDataGridAction<T>[];
@@ -62,8 +63,11 @@ export function SelectionActions<T>({
   onClear: () => void;
   onInvoke: (action: ConsoleDataGridAction<T>, rows: T[]) => void;
   onSelectAll: () => void;
+  outside?: { count: number; label: string; onDeselect: () => void };
   rows: T[];
 }) {
+  const inside = rows.length - (outside?.count ?? 0);
+  const remaining = matching === null ? 0 : matching - inside;
   const inline =
     actions.length > INLINE_ACTIONS + 1 ? INLINE_ACTIONS : actions.length;
   return (
@@ -76,12 +80,24 @@ export function SelectionActions<T>({
           size="sm"
         />
         <strong aria-live="polite">{rows.length} selected</strong>
-        {matching !== null && rows.length < matching && (
-          <Button onClick={onSelectAll} variant="link">
-            Select all {matching}
-          </Button>
-        )}
       </span>
+      {outside && inside === 0 && (
+        <span className="muted">
+          {outside.count} {outside.label}
+        </span>
+      )}
+      {remaining > 0 && (
+        <Button onClick={onSelectAll} variant="link">
+          {outside
+            ? `Add ${remaining} ${remaining === 1 ? "match" : "matches"}`
+            : `Select all ${matching}`}
+        </Button>
+      )}
+      {outside && inside > 0 && (
+        <Button onClick={outside.onDeselect} variant="link">
+          Deselect {outside.count} {outside.label}
+        </Button>
+      )}
       {actions.slice(0, inline).map((action) => {
         const disabled = action.disabled?.(rows) ?? false;
         const description = action.description?.(rows);

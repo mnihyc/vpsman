@@ -555,6 +555,23 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
 
   const selecting = selectable && selectedRows.length > 0;
   const pageSelected = pageRows.filter((row) => selectedSet.has(row.id)).length;
+  // Checked rows survive a search. The number selected says nothing about
+  // the overlap, even when two searches return exactly the same count.
+  // For a remote query the only known membership is the loaded page.
+  const outside = useMemo(() => {
+    if (!selecting || !remoteIdle || found.error) return [];
+    if (!isRemote && found.items.length === rows.length) return [];
+    const matches = new Set(found.items.map(getRowId));
+    return selectedRows.map(getRowId).filter((id) => !matches.has(id));
+  }, [
+    found,
+    getRowId,
+    isRemote,
+    remoteIdle,
+    rows.length,
+    selectedRows,
+    selecting,
+  ]);
   const model: GridRowModel<T> = {
     actionable,
     activate,
@@ -726,11 +743,22 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
                       )
                     : []),
                 ].filter((action) => !action.hidden?.(selectedRows))}
-                matching={isRemote ? null : found.items.length}
+                matching={isRemote || found.error ? null : found.items.length}
                 menuItems={menuItems}
                 onClear={() => select(selectedIds, false)}
                 onInvoke={invoke}
                 onSelectAll={() => select(found.items.map(getRowId), true)}
+                outside={
+                  outside.length
+                    ? {
+                        count: outside.length,
+                        label: isRemote
+                          ? "outside this page"
+                          : "outside this search",
+                        onDeselect: () => select(outside, false),
+                      }
+                    : undefined
+                }
                 rows={selectedRows}
               />
             )
