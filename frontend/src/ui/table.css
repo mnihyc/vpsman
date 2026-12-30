@@ -593,6 +593,10 @@ button.gridHeaderButton:hover {
 }
 
 @media (max-width: 720px) {
+  :root {
+    --grid-selection-limit: 36dvh;
+  }
+
   .gridToolbar {
     padding-block: var(--s2);
   }
@@ -623,9 +627,15 @@ button.gridHeaderButton:hover {
   .columnChooser li > .btn { opacity: 1; }
   .gridSelection {
     width: 100%;
-    max-height: 36dvh;
+    column-gap: 6px;
+    max-height: var(--grid-selection-limit);
     overflow-y: auto;
     overscroll-behavior: contain;
+  }
+
+  /* Let the common actions share a line while retaining touch height. */
+  .gridSelection > .btn[data-variant="default"] {
+    padding-inline: 6px;
   }
 
   .gridToolbar > .toolbarSpacer {
@@ -636,6 +646,32 @@ button.gridHeaderButton:hover {
     position: sticky;
     top: 0;
     z-index: 4;
+  }
+
+  /* Give the search and selection bar the sticky slot until selection ends.
+     The page tabs would cover the search field at the same top position. */
+  .main:has(.pageBody .gridToolbar[data-selecting="true"])
+    .pageHead > :is(.tabs, .pageObjectTabs) {
+    position: static;
+  }
+
+  /* Keep a focused row below the actions, search, gap, padding and outline.
+     Focusing the bar itself should leave the current rows in place. */
+  .main:has(.pageBody .gridToolbar[data-selecting="true"]) {
+    scroll-padding-top: calc(
+      var(--grid-selection-limit) + var(--ctl) + 3 * var(--s2) + var(--s1)
+    );
+  }
+
+  .main:has(.pageBody .gridToolbar[data-selecting="true"]:focus-within) {
+    scroll-padding-top: 0;
+  }
+}
+
+/* Two complete rows of actions leave room for a focused card in landscape. */
+@media (max-width: 720px) and (max-height: 480px) {
+  :root {
+    --grid-selection-limit: calc(2 * var(--ctl) + var(--s2));
   }
 }
 

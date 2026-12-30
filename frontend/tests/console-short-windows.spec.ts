@@ -7,6 +7,7 @@ import {
 } from "./support/consoleNavigation";
 import { installRemoteServers } from "./support/remoteServerMock";
 import { openAt } from "./support/runHelpers";
+import { manyServers } from "./support/serverFixtures";
 
 // Intersection with the viewport alone misses sticky controls in front of a field.
 async function reachable(target: Locator) {
@@ -196,4 +197,45 @@ test("tabbing into a scheduled command reveals more than the first line", async 
   const command = editor.getByLabel("Command", { exact: true });
   await expect(command).toBeFocused();
   await reachable(command);
+});
+
+test("the selected list keeps its search, actions and focused rows reachable after scrolling", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await openAt(page, "#/servers", {
+    agentListOverride: manyServers(25) as never,
+  });
+  const main = page.getByRole("main");
+  const rows = main.locator(".gridBody [data-row-id]");
+  await rows.first().getByRole("checkbox").check();
+  await rows.nth(1).getByRole("checkbox").check();
+  const search = main.getByRole("combobox", { name: "Search servers" });
+  const update = main
+    .getByRole("toolbar", { name: "Selection" })
+    .getByRole("button", { name: "Update agents…" });
+  for (const [width, height] of [
+    [320, 568],
+    [390, 844],
+    [568, 320],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await main.evaluate(
+      (element) => (element.scrollTop = element.scrollHeight),
+    );
+    await reachable(update);
+    await reachable(search);
+    const position = await main.evaluate((element) => element.scrollTop);
+    expect(position).toBeGreaterThan(0);
+    await search.focus();
+    await expect(search).toBeFocused();
+    await reachable(search);
+    expect(await main.evaluate((element) => element.scrollTop)).toBe(position);
+    // Walk back through multiple cards, including links, actions and checkboxes.
+    await rows.last().getByRole("checkbox").focus();
+    for (let i = 0; i < 12; i++) {
+      await page.keyboard.press("Shift+Tab");
+      await reachable(main.locator(".gridBody :focus"));
+    }
+  }
 });
