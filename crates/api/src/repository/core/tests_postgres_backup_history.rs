@@ -665,8 +665,17 @@ async fn postgres_backup_history_freezes_protection_and_repairs_only_exact_manua
     let client = "protected-archives";
     insert_client(&db.pool, client, None).await;
     let operator = postgres_network_operator(&db.repo).await;
-    let mut files = Vec::new();
-    for suffix in ["original", "other", "different-content", "changed-receipt"] {
+    let mut files = BTreeMap::new();
+    for suffix in [
+        "original",
+        "other-reason",
+        "different-content",
+        "lost-reference",
+        "later-cleanup",
+        "pending-deletion",
+        "different-size",
+        "not-active",
+    ] {
         let request_id = Uuid::new_v4();
         sqlx::query(
             "INSERT INTO backup_requests(id,client_id,status,payload_hash,command_scope)
@@ -689,7 +698,8 @@ async fn postgres_backup_history_freezes_protection_and_repairs_only_exact_manua
             size_bytes: 4096,
             confirmed: true,
         };
-        files.push(
+        files.insert(
+            suffix,
             db.repo
                 .record_backup_artifact_metadata(
                     &request,
@@ -709,6 +719,7 @@ async fn postgres_backup_history_freezes_protection_and_repairs_only_exact_manua
         .preview_artifact_cleanup("artifact.status = active", &kinds, false)
         .await
         .unwrap();
+    let total = files.len() as i64;
     assert_eq!(
         (
             review.matched_count,
@@ -716,12 +727,13 @@ async fn postgres_backup_history_freezes_protection_and_repairs_only_exact_manua
             review.retained_count,
             review.deletable_bytes
         ),
-        (4, 4, 0, 0)
+        (total, total, 0, 0)
     );
-    // Unlink only the last file. The same names, hashes and byte counts no
+    // Unlink only one file. The same names, hashes and byte counts no
     // longer describe the same set of deletions.
+    let unlinked = &files["lost-reference"];
     sqlx::query("UPDATE backup_requests SET artifact_id=NULL,status='requested_metadata_only' WHERE artifact_id=$1")
-        .bind(files[3].id).execute(&db.pool).await.unwrap();
+        .bind(unlinked.id).execute(&db.pool).await.unwrap();
     let changed = db
         .repo
         .create_artifact_cleanup_job(&review.expression, &kinds, &review.preview_hash, &operator)
@@ -746,23 +758,45 @@ async fn postgres_backup_history_freezes_protection_and_repairs_only_exact_manua
         "SELECT count(*) FILTER(WHERE outcome='skipped' AND outcome_reason='backup_reference_protected'),
             count(*) FILTER(WHERE outcome='pending' AND object_key=$2)
          FROM server_job_artifact_cleanup_targets WHERE server_job_id=$1"
-    ).bind(job.id).bind(&files[3].object_key).fetch_one(&db.pool).await.unwrap();
-    assert_eq!(outcomes, (3, 1));
+    ).bind(job.id).bind(&unlinked.object_key).fetch_one(&db.pool).await.unwrap();
+    assert_eq!(outcomes, (total - 1, 1));
 
-    // Reproduce records made by the legacy tombstoning transaction. Reject a
-    // different reason, a replaced file and a lost reference.
-    sqlx::query("WITH hidden AS (
-        UPDATE server_artifacts SET status='tombstoned',tombstoned_at=now()
-        WHERE domain='backup_artifact' RETURNING id,object_key)
-        UPDATE server_job_artifact_cleanup_targets t SET outcome='tombstoned',processed_at=now(),
-            outcome_reason=CASE WHEN h.object_key=$1 THEN 'unrelated' ELSE 'backup_reference_protected' END
-        FROM hidden h WHERE t.artifact_id=h.id")
-        .bind(&files[1].object_key).execute(&db.pool).await.unwrap();
+    // Both timestamps in the legacy transaction came from the same clock.
+    // A later cleanup must take precedence even when the file is unchanged.
+    sqlx::query(
+        "WITH hidden AS (
+            UPDATE server_artifacts SET status='tombstoned',tombstoned_at=now()
+            WHERE domain='backup_artifact' RETURNING id,object_key)
+         UPDATE server_job_artifact_cleanup_targets t SET outcome='tombstoned',
+            outcome_reason=CASE WHEN h.object_key=$1 THEN 'unrelated' ELSE 'backup_reference_protected' END,
+            processed_at=CASE WHEN h.object_key=$2 THEN now()-interval '1 second' ELSE now() END,
+            size_bytes=CASE WHEN h.object_key=$3 THEN t.size_bytes-1 ELSE t.size_bytes END,
+            status_at_review=CASE WHEN h.object_key=$4 THEN 'delete_failed' ELSE t.status_at_review END
+         FROM hidden h WHERE t.artifact_id=h.id",
+    )
+    .bind(&files["other-reason"].object_key)
+    .bind(&files["later-cleanup"].object_key)
+    .bind(&files["different-size"].object_key)
+    .bind(&files["not-active"].object_key)
+    .execute(&db.pool)
+    .await
+    .unwrap();
     sqlx::query("UPDATE backup_artifacts SET sha256_hex=repeat('ab',32) WHERE id=$1")
-        .bind(files[2].id)
+        .bind(files["different-content"].id)
         .execute(&db.pool)
         .await
         .unwrap();
+    sqlx::query(
+        "INSERT INTO server_artifact_deletion_intents
+            (artifact_id,object_key,sha256_hex,size_bytes,source_kind,source_id,source_revision,source_identity)
+         SELECT id,object_key,sha256_hex,size_bytes,'manual_cleanup',$1,1,'{}'
+         FROM server_artifacts WHERE object_key=$2",
+    )
+    .bind(job.id)
+    .bind(&files["pending-deletion"].object_key)
+    .execute(&db.pool)
+    .await
+    .unwrap();
     let repair = include_str!("../../../../../migrations/0036_protected_archive_cleanup.sql");
     assert_eq!(
         sqlx::query(repair)
@@ -780,14 +814,14 @@ async fn postgres_backup_history_freezes_protection_and_repairs_only_exact_manua
             .rows_affected(),
         0
     );
-    for (i, file) in files.iter().enumerate() {
+    for (case, file) in &files {
         let after = db
             .repo
             .find_backup_artifact(file.id)
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(after.content_available, i == 0);
+        assert_eq!(after.content_available, *case == "original", "{case}");
     }
     db.cleanup().await;
 }
