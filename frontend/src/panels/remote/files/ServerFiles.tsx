@@ -301,7 +301,7 @@ export function ServerFiles({ clientId }: { clientId: string }) {
     />
   );
   return (
-    <PageFill>
+    <PageFill scrollPage>
       <div className="remFiles">
         {!access.reachable && (
           <ToolNotice title={access.blocked} tone="warn">

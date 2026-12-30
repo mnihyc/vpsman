@@ -294,6 +294,11 @@
   min-height: 100%;
 }
 
+/* Keep several lines of a patch visible above Review as the caret moves. */
+.main:has(.cfgFlow textarea:focus) {
+  scroll-padding-bottom: calc(var(--bar-clearance) + min(4lh, 25svh));
+}
+
 .cfgFlowColumns {
   display: grid;
   flex: 1;
@@ -524,10 +529,6 @@
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
   }
 
-  .cfgFacts > .cfgRow {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
   .cfgRowSide {
     grid-column: 1 / -1;
     min-height: 0;
@@ -546,13 +547,28 @@
   .cfgRowName {
     min-height: 0;
   }
+}
 
-  .cfgChoice {
-    grid-template-columns: minmax(0, 1fr);
+/* Keep the action beside its label in a narrow form. Only the value
+   being edited and its error need a line of their own. */
+@container (max-width: 640px) {
+  .cfgFacts > .cfgRow {
+    grid-template-columns: minmax(0, 1fr) 104px;
+    gap: var(--s2) var(--s3);
   }
 
-  .cfgChoice > .select {
-    width: 104px;
+  .cfgFacts .cfgRowName {
+    min-height: var(--ctl);
+  }
+
+  .cfgFacts .cfgRowValue,
+  .cfgChoice {
+    display: contents;
+  }
+
+  .cfgChoice > :not(:first-child),
+  .cfgFacts .fieldError {
+    grid-column: 1 / -1;
   }
 }
 
@@ -576,7 +592,20 @@
   }
 }
 
+@media (max-width: 860px) {
+  /* The change form has no sticky page tabs on a phone. */
+  .main:has(.cfgFlow) {
+    scroll-padding-top: var(--s2);
+  }
+}
+
 @media (max-width: 720px) {
+  .cfgFlowWhat,
+  .cfgFlowWhere {
+    gap: var(--s3);
+    padding-block: var(--s3);
+  }
+
   /* All five kinds in sight, three above two, instead of a strip that scrolls. */
   .cfgFlowWhat > .segmented {
     display: grid;

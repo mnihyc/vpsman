@@ -158,7 +158,7 @@ export function JobPage({ jobId }: { jobId: string }) {
       <p>Its stage has not started yet.</p>
     );
   return (
-    <PageFill className="jobPage">
+    <PageFill className="jobPage" scrollPage>
       <PageSummary>
         <JobSummary
           job={job}

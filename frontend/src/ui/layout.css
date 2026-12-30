@@ -361,15 +361,15 @@
   outline: none;
 }
 
-/* Keyboard navigation must scroll a focused control above the sticky save bar. */
-.main:has(.saveBar, .runBar) {
-  --bar-clearance: calc(var(--ctl) + var(--s6));
+/* Leave space for the action, both paddings, the border and the focus outline. */
+.main:has(.saveBar, .runBar, .cfgBar) {
+  --bar-clearance: calc(var(--ctl) + 2 * var(--s3) + 1px + var(--s1));
   scroll-padding-bottom: var(--bar-clearance);
 }
 
 /* The bar is already in view. Reserving space for it a second time
    scrolls the focused button, moving the edited field out of sight. */
-.main :is(.saveBar, .runBar) :is(button, input, select, a, [tabindex]) {
+.main :is(.saveBar, .runBar, .cfgBar) :is(button, input, select, a, [tabindex]) {
   scroll-margin-bottom: calc(-1 * var(--bar-clearance));
 }
 
@@ -483,6 +483,18 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+}
+
+/* Some tools need room for a working area as well as a toolbar. Keep
+   the outer page scrollable even when a table inside has its own scroll. */
+.app > .main:has(> .pageBody > .pageFill[data-scroll-page]) {
+  overflow-y: auto;
+}
+
+.main > .pageBody:has(> .pageFill[data-scroll-page]),
+.pageFill[data-scroll-page] {
+  min-height: min-content;
+  overflow: visible;
 }
 
 /* A section is separated by space and one hairline, never by another box. */
@@ -917,6 +929,31 @@ button.listRow:hover strong {
 
   .main {
     scroll-padding-top: 110px;
+  }
+}
+
+/* A wide, short phone can keep the actions beside the server name.
+   The summary wraps in the remaining width. */
+@media (min-width: 560px) and (max-width: 860px) and (max-height: 480px) {
+  .main:has(> .pageBody > .pageFill[data-scroll-page]) .pageHeadTop {
+    padding-block: var(--s2);
+  }
+
+  .main:has(> .pageBody > .pageFill[data-scroll-page]) .pageTitle {
+    flex-basis: min(50%, 16rem);
+  }
+}
+
+/* Let tools use the full height once the operator scrolls to the work.
+   Otherwise sticky object tabs can cover the terminal's own controls. */
+@media (max-height: 480px) {
+  .main:has(> .pageBody > .pageFill[data-scroll-page]) {
+    scroll-padding-top: var(--s2);
+  }
+
+  .main:has(> .pageBody > .pageFill[data-scroll-page])
+    :is(.pageHead, .pageHead > .tabs, .pageObjectTabs) {
+    position: static;
   }
 }
 

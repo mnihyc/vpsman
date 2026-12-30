@@ -331,7 +331,7 @@ export function NetworkMap() {
   return (
     <>
       {header}
-      <PageFill className="netMapWorkspace">
+      <PageFill className="netMapWorkspace" scrollPage>
         <div className="toolbar netMapBar" data-compact={compact || undefined}>
           <span data-grow="">
             <SearchInput

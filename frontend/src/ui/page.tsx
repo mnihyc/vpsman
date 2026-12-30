@@ -70,18 +70,23 @@ export function PageTabs({ children }: { children: ReactNode }) {
 }
 
 /**
- * Gives the page exactly the space under the header, for tools that scroll
- * inside themselves: a terminal, a file editor, a map.
+ * Gives a tool the space under the header. With scrollPage, a tool with
+ * a minimum usable height can push the header out of view on short screens.
  */
 export function PageFill({
   children,
   className,
+  scrollPage,
 }: {
   children: ReactNode;
   className?: string;
+  scrollPage?: boolean;
 }) {
   return (
-    <div className={className ? `pageFill ${className}` : "pageFill"}>
+    <div
+      className={className ? `pageFill ${className}` : "pageFill"}
+      data-scroll-page={scrollPage || undefined}
+    >
       {children}
     </div>
   );

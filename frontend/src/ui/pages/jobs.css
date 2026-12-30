@@ -18,6 +18,14 @@
   min-height: 28px;
 }
 
+.jobOutcomeLine > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--ctl-sm);
+  padding-inline: var(--s1);
+  white-space: nowrap;
+}
+
 .jobOutcomeText {
   flex: 1;
   min-width: 0;
@@ -504,7 +512,13 @@
   display: grid;
   flex: 1;
   grid-template-columns: minmax(300px, 420px) minmax(0, 1fr);
-  min-height: 0;
+}
+
+/* Make room for search and several results even with a paused stage
+   or a failure notice above them. Long output scrolls inside this area. */
+.jobPage > :is(.jobPanes, .jobResult) {
+  min-height: calc(5 * var(--row));
+  contain: size;
 }
 
 .jobPanesList {
@@ -514,6 +528,7 @@
   min-height: 0;
   border-right: 1px solid var(--line);
   overflow-y: auto;
+  scroll-padding-top: calc(var(--ctl) + 2 * var(--s2));
 }
 
 .jobPanesList > .disclosure {
@@ -674,6 +689,7 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  overflow-y: auto;
 }
 
 .jobResult > header {
@@ -714,6 +730,7 @@
 
 .jobResult > .outputViewer {
   flex: 1;
+  min-height: calc(5lh + var(--ctl));
 }
 
 .jobResult .outputBar {

@@ -109,7 +109,13 @@ test("a failure is explained where the job was started", async ({
     [FRA, "stderr"],
     [SFO, "stderr"],
   ]);
-  await expect(outcome.getByRole("link", { name: "Open job" })).toBeVisible();
+  const link = outcome.getByRole("link", { name: "Open job" });
+  await expect(link).toBeVisible();
+  // The link is a separate action next to Dismiss, even while text wraps.
+  const dismiss = outcome.getByRole("button", { name: "Dismiss" });
+  expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(
+    (await dismiss.boundingBox())!.height,
+  );
 });
 
 test("results that cannot be read are asked for again", async ({

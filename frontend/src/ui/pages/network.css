@@ -1060,20 +1060,9 @@
   gap: var(--s2);
 }
 
-/* Short windows can scroll the toolbar out of the way. Leave space for
-   two server cards, a connection and the touch controls. */
-.main:has(> .pageBody > .netMapWorkspace) {
-  overflow-y: auto;
-}
-
-.pageBody:has(> .netMapWorkspace), .netMapWorkspace {
-  min-height: min-content;
-  overflow: visible;
-}
-
 .netMapWorkspace .netMapBody {
-  /* The list and SVG scroll or pan inside this area. Their intrinsic
-     heights must not push the map controls below navigation. */
+  /* Room for two server cards, a connection and the touch controls.
+     The list and SVG scroll or pan inside this area. */
   contain: size;
   min-height: 220px;
 }

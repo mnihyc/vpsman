@@ -221,6 +221,24 @@
   position: fixed;
   inset: 0;
   z-index: calc(var(--z-overlay) - 1);
+  overflow-y: auto;
+}
+
+/* Keep the session controls reachable below an alert or a tall header. */
+.remTerminal:not([data-full-window]),
+.remFiles {
+  min-height: min-content;
+}
+
+/* Allow room for a prompt and several lines of context. Exclude the
+   previous terminal's dimensions when measuring its new space. */
+.remTerminal .remTerminalScreenArea:has(.remTerminalPlace) {
+  contain: size;
+  min-height: calc(5lh + 2 * var(--screen-padding));
+}
+
+.remTerminal .remTerminalScreenArea:not(:has(.remTerminalPlace)) {
+  min-height: min-content;
 }
 
 .remTerminalStrip {
@@ -305,13 +323,14 @@
 }
 
 .remTerminalScreenArea {
+  --screen-padding: var(--s2);
   position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  padding: var(--s2) 0 var(--s2) var(--s3);
+  padding: var(--screen-padding) 0 var(--screen-padding) var(--s3);
   background: var(--term-bg);
 }
 
@@ -483,7 +502,6 @@
   flex: 1;
   flex-direction: column;
   min-width: 0;
-  min-height: 0;
 }
 
 .remFiles > .remNotice {
@@ -557,7 +575,10 @@
   display: grid;
   flex: 1;
   grid-template-columns: 236px minmax(0, 1fr);
-  min-height: 0;
+  /* The editor and directory tree scroll independently. Reserve space
+     for the toolbar, a selection and several lines of the file. */
+  contain: size;
+  min-height: calc(6 * var(--row));
 }
 
 .remTree {
@@ -1105,6 +1126,44 @@
   .remEditorBar {
     flex-wrap: wrap;
     padding-block: var(--s1);
+  }
+}
+
+/* On phones and short windows the file list scrolls with the page. */
+@media (max-width: 720px), (max-height: 480px) {
+  .remFilesBody:has(.remFilesList) {
+    contain: none;
+    min-height: min-content;
+  }
+}
+
+/* A landscape phone has room for a session, New, history and Full window
+   on one line. The session tabs and long paths can scroll horizontally. */
+@media (min-width: 560px) and (max-width: 720px) {
+  .remTerminalStrip,
+  .remPathBar {
+    flex-wrap: nowrap;
+    padding-block: var(--s1);
+  }
+
+  .remTerminalTabs,
+  .remPathBar > .remCrumbs {
+    flex: 1;
+  }
+
+  .remTerminalStrip .remSpace {
+    flex: 0;
+  }
+}
+
+@media (max-height: 480px) {
+  .remTerminalScreenArea {
+    --screen-padding: var(--s1);
+  }
+
+  .remFiles > .empty,
+  .remTerminalScreenArea > .empty {
+    padding-block: var(--s2);
   }
 }
 

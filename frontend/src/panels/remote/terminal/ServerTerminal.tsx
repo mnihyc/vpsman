@@ -329,7 +329,7 @@ function Workspace({ clientId }: { clientId: string }) {
   ];
 
   return (
-    <PageFill>
+    <PageFill scrollPage>
       <div
         className="remTerminal"
         data-full-window={fullWindow || undefined}

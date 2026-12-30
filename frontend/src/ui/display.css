@@ -710,6 +710,12 @@ button.stat:hover > strong {
   overscroll-behavior: contain;
 }
 
+/* Browsers scroll to the caret. Leave the following lines of a script
+   or message visible as well, even in a short dialog. */
+.overlayBody:has(textarea:focus) {
+  scroll-padding-bottom: min(4lh, 25svh);
+}
+
 .sheet > .overlayBody {
   padding-top: var(--s4);
 }

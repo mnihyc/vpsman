@@ -387,17 +387,27 @@
 
 /* On short phones make room for the first list control below the chart.
    Keep the same tick labels, metric choice and time presets. */
-@media (max-width: 720px) and (max-height: 640px) {
+@media (max-width: 720px) and (max-height: 720px) {
+  /* Tighten two-row controls. A single row keeps the usual gutter. */
+  .monBar:has(.monDirection),
+  .monBar:not(:has(.monMetric)) {
+    padding-block: var(--s2);
+  }
+
   .monBar > .monMetric:not(:has(+ .monDirection)) {
     flex-basis: 0;
   }
 
-  .monBar {
-    padding-block: var(--s2);
-  }
-
   .monChart .chart[data-size="md"] {
-    --chart-h: max(150px, 29svh);
+    --chart-h: clamp(150px, min(56.25vw, 29svh), 220px);
+  }
+}
+
+/* A chart with its own legend needs room for at least one more line of
+   touch controls. Keep the same minimum for the five tick labels. */
+@media (max-width: 720px) {
+  .monChart:has(.chartLegendItem) .chart[data-size="md"] {
+    --chart-h: clamp(150px, min(56.25vw, 33svh) - var(--ctl-sm), 220px);
   }
 }
 

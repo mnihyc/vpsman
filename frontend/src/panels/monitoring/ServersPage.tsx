@@ -94,7 +94,7 @@ export function ServersPage() {
   const narrow = useMediaQuery("(max-width: 1100px)");
   // On short phones put metric and range together to keep ordering and
   // grouping within reach below the plot. A direction needs a row of its own.
-  const shortPhone = useMediaQuery("(max-width: 720px) and (max-height: 640px)");
+  const shortPhone = useMediaQuery("(max-width: 720px) and (max-height: 720px)");
   const timeZone = getPreferredTimeZone();
   const metric = metricById(state.metric) ?? METRICS[0];
 

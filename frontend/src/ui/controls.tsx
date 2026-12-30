@@ -485,6 +485,19 @@ function useVisibleChoice(
   useLayoutEffect(() => {
     const list = strip.current;
     if (!list) return;
+    const show = (item: HTMLElement | null) => {
+      if (!item || list.scrollWidth <= list.clientWidth) return;
+      const frame = list.getBoundingClientRect();
+      const rect = item.getBoundingClientRect();
+      if (rect.left < frame.left || rect.right > frame.right) {
+        list.scrollLeft += (rect.left + rect.right - frame.left - frame.right) / 2;
+      }
+    };
+
+    // Native focus scrolling can stop as soon as a sliver of a link is
+    // visible. Leave a pointer target in place until the click completes.
+    const focused = () => list.querySelector<HTMLElement>(":scope > :focus-visible");
+    const onFocus = () => show(focused());
     const reveal = () => {
       // Include the menu's own space in the fit test, so it disappears
       // again as soon as the choices alone would fit.
@@ -492,22 +505,22 @@ function useVisibleChoice(
         const menu = list.nextElementSibling;
         onOverflow(list.scrollWidth > list.clientWidth + (menu?.clientWidth ?? 0));
       }
-      const active = list.querySelector<HTMLElement>(
-        "[aria-current=page], [aria-selected=true], [aria-pressed=true]",
+      show(
+        focused() ??
+          list.querySelector<HTMLElement>(
+            "[aria-current=page], [aria-selected=true], [aria-pressed=true]",
+          ),
       );
-      if (!active || list.scrollWidth <= list.clientWidth) return;
-      const frame = list.getBoundingClientRect();
-      const item = active.getBoundingClientRect();
-      if (item.left < frame.left || item.right > frame.right) {
-        list.scrollLeft +=
-          (item.left + item.right - frame.left - frame.right) / 2;
-      }
     };
     reveal();
+    list.addEventListener("focusin", onFocus);
     const observer = new ResizeObserver(reveal);
     observer.observe(list);
     for (const child of list.children) observer.observe(child);
-    return () => observer.disconnect();
+    return () => {
+      list.removeEventListener("focusin", onFocus);
+      observer.disconnect();
+    };
   }, [strip, value, length, onOverflow]);
 }
 
