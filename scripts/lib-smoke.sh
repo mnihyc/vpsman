@@ -368,7 +368,8 @@ smoke_wait_http() {
 smoke_start_postgres() {
   local label="$1"
   local port="$2"
-  local container_name="${label}-$(date +%s%N)"
+  local container_name
+  container_name="${label}-$(date +%s%N)"
   docker run --rm -d \
     --name "$container_name" \
     -e POSTGRES_DB=vpsman \

@@ -1,3 +1,5 @@
+# shellcheck shell=bash
+# Sourced by smoke-postgres-live-job-output.sh after it sets up both agents.
 start_api "first"
 
 auth_json="$(curl -fsS \

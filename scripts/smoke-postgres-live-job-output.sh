@@ -720,7 +720,7 @@ assert_live_streaming_job_output() {
 }
 
 assert_large_output_artifact() {
-  local outputs_json artifact_json seq object_key object_path expected_hash downloaded_hash object_hash size_bytes
+  local outputs_json artifact_json object_key object_path expected_hash downloaded_hash object_hash size_bytes
   outputs_json="$(api_get "/api/v1/jobs/$large_output_job_id/outputs")"
   artifact_json="$(jq -c --arg client "$client_id" '
     .items[] | select(.client_id == $client and .stream == "stdout" and .storage == "object_store")
@@ -731,7 +731,6 @@ assert_large_output_artifact() {
     jq . <<<"$outputs_json" >&2 || true
     exit 1
   fi
-  seq="$(jq -r '.seq' <<<"$artifact_json")"
   object_key="$(jq -r '.artifact_object_key' <<<"$artifact_json")"
   expected_hash="$(jq -r '.artifact_sha256_hex' <<<"$artifact_json")"
   size_bytes="$(jq -r '.artifact_size_bytes' <<<"$artifact_json")"

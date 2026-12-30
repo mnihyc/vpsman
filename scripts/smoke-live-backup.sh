@@ -295,7 +295,7 @@ source_json="$(target/debug/vpsctl --api-url "$api_url" file-transfer-source-upl
   --source "$discard_file" --name discard.txt --confirmed)"
 source_key="$(jq -er '.object_key' <<<"$source_json")"
 test -f "$object_store_dir/$source_key"
-review_args=(--domains file_transfer,backup_artifact --expression 'artifact.status = "active"')
+review_args=(--domains 'file_transfer,backup_artifact' --expression 'artifact.status = "active"')
 review="$(target/debug/vpsctl --api-url "$api_url" artifact-cleanup-preview "${review_args[@]}" --include-all)"
 jq -e --arg key "$object_key" --argjson bytes "$(wc -c <"$discard_file")" '
   .matched_count == 2 and .retained_count == 1 and .reference_protected_count == 1 and
