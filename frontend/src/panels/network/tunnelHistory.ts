@@ -185,6 +185,7 @@ export type FailingRun = {
 export function failingSince(
   results: readonly NetworkObservationRecord[],
   clientId: string,
+  observationId?: string | null,
 ): FailingRun | null {
   const pings = results
     .filter(
@@ -195,6 +196,9 @@ export function failingSince(
     )
     .sort(newestFirst);
   if (pings.length === 0 || pings[0].healthy) return null;
+  // The graph and history refresh independently. An earlier or later
+  // failure cannot establish the duration of the one on the graph.
+  if (observationId && pings[0].id !== observationId) return null;
   const good = pings.findIndex((ping) => ping.healthy);
   const first = pings[(good < 0 ? pings.length : good) - 1];
   return {
@@ -210,7 +214,7 @@ export function newestFirst(
 ): number {
   return (
     timestampMillis(right.observed_at) - timestampMillis(left.observed_at) ||
-    left.id.localeCompare(right.id)
+    right.id.localeCompare(left.id)
   );
 }
 

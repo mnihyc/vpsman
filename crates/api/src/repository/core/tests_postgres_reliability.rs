@@ -7985,6 +7985,57 @@ async fn postgres_topology_graph_latest_loss_uses_current_reachability_samples()
         .await
         .unwrap();
     assert_eq!(graph.edges[0].latest_packet_loss_ratio, None);
+    // The returned rows are newest first. Comparing just whole seconds
+    // would select the oldest row in this burst. An exact tie uses the
+    // same UUID order as the history endpoint.
+    for (id, fraction, healthy, latency) in [
+        (3, 0.1, false, 91.0),
+        (1, 0.9, false, 98.0),
+        (2, 0.9, true, 12.4),
+    ] {
+        sqlx::query(
+            r#"
+            INSERT INTO network_observations (
+                id, job_id, client_id, kind, source, plan_id, topology_identity_hash,
+                plan_name, interface_name, peer_client_id, endpoint_side, address_family,
+                target, stale_after_secs, healthy, latency_avg_ms, observed_at
+            ) VALUES (
+                $1, $2, $3, 'tunnel_reachability', 'manual', $4, $5,
+                $6, $7, $8, 'right', 'ipv4', $9, 180, $10, $11, to_timestamp($12)
+            )
+            "#,
+        )
+        .bind(Uuid::from_u128(id))
+        .bind(job_id)
+        .bind(right)
+        .bind(plan.id)
+        .bind(&identity)
+        .bind(&plan.name)
+        .bind(&plan.plan.interface_name)
+        .bind(left)
+        .bind(&input.ipv4_tunnel.as_ref().unwrap().left)
+        .bind(healthy)
+        .bind(latency)
+        .bind((end - 5) as f64 + fraction)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    }
+    let graph = db
+        .repo
+        .topology_graph(24, end - 60, end, &[plan.id])
+        .await
+        .unwrap();
+    let edge = &graph.edges[0];
+    assert_eq!(edge.right_reachability_state, "reachable");
+    assert_eq!(
+        edge.right_reachability_observation_id,
+        Some(Uuid::from_u128(2))
+    );
+    assert_eq!(edge.right_reachability_latency_avg_ms, Some(12.4));
+    assert_eq!(edge.left_reachability_latency_avg_ms, None);
+    assert_eq!(edge.latest_latency_avg_ms, Some(12.4));
+    assert_eq!(edge.latency_series_ms, [91.0, 98.0, 12.4]);
     db.cleanup().await;
 }
 
@@ -10629,6 +10680,7 @@ async fn postgres_topology_evidence_is_bounded_per_plan_beyond_global_caps() {
         .unwrap();
     assert_eq!(quiet_edge.sample_count, 1);
     assert_eq!(quiet_edge.left_reachability_state, "stale");
+    assert_eq!(quiet_edge.left_reachability_latency_avg_ms, None);
     assert_eq!(quiet_edge.right_reachability_state, "unknown");
     assert_eq!(quiet_edge.reachability_state, "recorded");
     assert_eq!(quiet_edge.latency_series_ms, vec![42.0]);

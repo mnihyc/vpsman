@@ -51,7 +51,7 @@ export function useTunnelProblem(
   const failing = ends.flatMap((end): FailingEnd[] => {
     const run =
       end.reach.label === "Ping fails"
-        ? failingSince(history.recent, end.clientId)
+        ? failingSince(history.recent, end.clientId, end.reach.observationId)
         : null;
     return run ? [{ end, run }] : [];
   });

@@ -43,6 +43,8 @@ export type TunnelEnd = {
   raw: string | null;
   reach: {
     at: string | null;
+    observationId: string | null;
+    latencyMs: number | null;
     /** The server has no ping program. */
     cannotPing: boolean;
     label: string;
@@ -278,11 +280,25 @@ function reachability(
 ): TunnelEnd["reach"] {
   const state = enabled ? edge?.[`${side}_reachability_state`] : undefined;
   const at = edge?.[`${side}_reachability_observed_at`] ?? null;
+  const observationId = edge?.[`${side}_reachability_observation_id`] ?? null;
+  const latencyMs =
+    state === "reachable"
+      ? (edge?.[`${side}_reachability_latency_avg_ms`] ?? null)
+      : null;
   const reach = (
     label: string,
     tone: Tone,
     extra: { cannotPing?: boolean; reason?: string | null } = {},
-  ) => ({ at, cannotPing: false, label, reason: null, tone, ...extra });
+  ) => ({
+    at,
+    observationId,
+    latencyMs,
+    cannotPing: false,
+    label,
+    reason: null,
+    tone,
+    ...extra,
+  });
   switch (state) {
     case "reachable":
       return reach("Reaches the other end", "ok");

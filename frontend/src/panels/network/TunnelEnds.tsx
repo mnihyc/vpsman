@@ -3,14 +3,10 @@ import { useConsole } from "../../console/ConsoleContext";
 import { JobLink, ServerLink } from "../../console/navigation";
 import { useByteCountFormatter } from "../../panelDisplay";
 import type { TunnelEnd } from "../../tunnelEnds";
-import type {
-  NetworkObservationRecord,
-  TelemetryTunnelRecord,
-} from "../../types";
+import type { TelemetryTunnelRecord } from "../../types";
 import { CopyValue, Facts, Status, Time } from "../../ui/display";
 import { Disclosure, Panel } from "../../ui/page";
 import { milliseconds, tunnelManager } from "./networkText";
-import { newestFirst } from "./tunnelHistory";
 import type { InTheWay } from "./TunnelProblem";
 import type { TunnelRow } from "./useTunnelRows";
 
@@ -18,20 +14,14 @@ import type { TunnelRow } from "./useTunnelRows";
 export function TunnelEnds({
   explained,
   inTheWay,
-  recent,
   row,
 }: {
   /** The notice above the cards says already what an end waits for. */
   explained: boolean;
   inTheWay: InTheWay;
-  /** Results of the last day, for the newest ping of each end. */
-  recent: readonly NetworkObservationRecord[];
   row: TunnelRow;
 }) {
   const { dashboard } = useConsole();
-  const pings = [...recent]
-    .filter((result) => result.kind === "tunnel_reachability")
-    .sort(newestFirst);
   return (
     <div className="netEnds">
       {row.ends.map((end, index) => (
@@ -39,10 +29,12 @@ export function TunnelEnds({
           end={end}
           explained={explained}
           key={end.side}
-          ping={pings.find((ping) => ping.client_id === end.clientId)}
           report={dashboard.telemetryTunnels.find(
             (tunnel) =>
               tunnel.client_id === end.clientId &&
+              (tunnel.plan_id === null || tunnel.plan_id === row.plan.id) &&
+              (tunnel.endpoint_side === null ||
+                tunnel.endpoint_side === end.side) &&
               tunnel.interface === row.plan.plan.interface_name,
           )}
           row={row}
@@ -56,14 +48,12 @@ export function TunnelEnds({
 function EndPanel({
   end,
   explained,
-  ping,
   report,
   row: { plan },
   waitsFor,
 }: {
   end: TunnelEnd;
   explained: boolean;
-  ping: NetworkObservationRecord | undefined;
   report: TelemetryTunnelRecord | undefined;
   row: TunnelRow;
   /** The job that has to finish before this end gets its settings. */
@@ -103,11 +93,12 @@ function EndPanel({
             label: "Ping",
             value: (
               <span className="netInline">
-                <Status tone={end.reach.tone}>
-                  {end.reach.tone === "ok" && ping?.latency_avg_ms != null
-                    ? milliseconds(ping.latency_avg_ms)
-                    : end.reach.label}
-                </Status>
+                <Status tone={end.reach.tone}>{end.reach.label}</Status>
+                {end.reach.latencyMs !== null && (
+                  <span className="num">
+                    {milliseconds(end.reach.latencyMs)}
+                  </span>
+                )}
                 <span className="muted">
                   {end.reach.reason && `${end.reach.reason}, `}
                   {end.reach.at && <Time value={end.reach.at} />}

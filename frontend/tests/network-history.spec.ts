@@ -265,11 +265,26 @@ test("a failure lasts since the first ping that failed in a row", () => {
     since: at(20),
   });
   expect(failingSince(pings, "right")).toBeNull();
+  expect(failingSince(pings, "left", "result-30")?.since).toBe(at(20));
+  expect(failingSince(pings, "left", "result-20")).toBeNull();
+  expect(failingSince(pings, "left", "missing")).toBeNull();
   expect(failingSince(pings.slice(0, 1), "left")).toEqual({
     atLeast: true,
     lastGood: null,
     since: at(30),
   });
+});
+
+test("a tied ping time uses the same observation order as the control plane", () => {
+  const first = result(40, { id: "a" });
+  const second = result(40, { id: "b", healthy: false });
+  for (const order of [
+    [first, second],
+    [second, first],
+  ]) {
+    expect(failingSince(order, "left", "b")?.since).toBe(at(40));
+    expect(failingSince(order, "left", "a")).toBeNull();
+  }
 });
 
 test("a tunnel keeps its history when renamed, not when its ends change", () => {

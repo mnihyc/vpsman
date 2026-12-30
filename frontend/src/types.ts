@@ -2611,6 +2611,10 @@ export type TopologyGraphEdge = {
   right_reachability_reason: string | null;
   left_reachability_source: "automatic" | "manual" | string | null;
   right_reachability_source: "automatic" | "manual" | string | null;
+  left_reachability_observation_id?: string | null;
+  right_reachability_observation_id?: string | null;
+  left_reachability_latency_avg_ms?: number | null;
+  right_reachability_latency_avg_ms?: number | null;
   left_reachability_observed_at: string | null;
   right_reachability_observed_at: string | null;
   left_observed_at: string | null;

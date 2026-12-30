@@ -719,6 +719,12 @@ is disconnected. A saved enabled plan can therefore remain visible while an
 endpoint sync is failed, or be runtime-healthy while reachability is unverified.
 Inspect the endpoint sync job output for creation/cleanup errors.
 
+Read **Ping** for each end separately. A reachable end shows the average
+latency from the same probe when available. The console keeps the status
+visible while history loads. When the current check has failed or expired,
+an older successful latency belongs in the history. The start of a failure
+is shown only when the recent measurements match the current observation.
+
 When application evidence is more authoritative than a probe, choose **Mark by
 hand** on the tunnel's page and say with a note that it works or does not.
 This audited, revision-bound annotation changes display state only. It never

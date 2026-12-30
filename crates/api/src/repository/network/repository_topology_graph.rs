@@ -23,6 +23,7 @@ use crate::{
     repository_network_observations::{
         summarize_network_observation_trends, topology_identity_hash_for_plan,
     },
+    util::parse_timestamp_utc,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -254,6 +255,10 @@ impl Repository {
                 right_reachability_reason: right_reachability.reason,
                 left_reachability_source: left_reachability.source,
                 right_reachability_source: right_reachability.source,
+                left_reachability_observation_id: left_reachability.observation_id,
+                right_reachability_observation_id: right_reachability.observation_id,
+                left_reachability_latency_avg_ms: left_reachability.latency_avg_ms,
+                right_reachability_latency_avg_ms: right_reachability.latency_avg_ms,
                 left_reachability_observed_at: left_reachability.observed_at.clone(),
                 right_reachability_observed_at: right_reachability.observed_at.clone(),
                 left_observed_at: left_runtime.observed_at.clone(),
@@ -418,6 +423,8 @@ struct EndpointReachabilitySummary {
     reason: Option<String>,
     source: Option<String>,
     observed_at: Option<String>,
+    observation_id: Option<Uuid>,
+    latency_avg_ms: Option<f64>,
 }
 
 fn seed_topology_nodes(agents: Vec<AgentView>) -> HashMap<String, TopologyGraphNodeView> {
@@ -538,7 +545,7 @@ fn summarize_edge_observations(
                 && observation.latency_avg_ms.is_some()
         })
         .collect::<Vec<_>>();
-    latency_rows.sort_by(|left, right| left.observed_at.cmp(&right.observed_at));
+    latency_rows.sort_by_cached_key(|row| observation_order(row));
     let latency_series_ms = latency_rows
         .into_iter()
         .rev()
@@ -808,6 +815,12 @@ fn summarize_endpoint_runtime(
     }
 }
 
+// Use the same timestamp and ID order as the stored history. A manual
+// probe can finish in the same second as a probe taken by the agent.
+fn observation_order(row: &NetworkObservationView) -> (Option<DateTime<Utc>>, Uuid) {
+    (parse_timestamp_utc(&row.observed_at), row.id)
+}
+
 fn summarize_endpoint_reachability(
     plan: &TunnelPlanView,
     side: TunnelEndpointSide,
@@ -821,6 +834,8 @@ fn summarize_endpoint_reachability(
             reason: Some("plan_disabled".to_string()),
             source: None,
             observed_at: None,
+            observation_id: None,
+            latency_avg_ms: None,
         };
     }
     let (client_id, side_name) = match side {
@@ -836,16 +851,19 @@ fn summarize_endpoint_reachability(
                 && observation.client_id == *client_id
                 && observation.endpoint_side.as_deref() == Some(side_name)
         })
-        .max_by_key(|observation| timestamp_seconds(&observation.observed_at).unwrap_or(i64::MIN));
+        .max_by_key(|observation| observation_order(observation));
     let Some(observation) = latest else {
         return EndpointReachabilitySummary {
             state: "unknown".to_string(),
             reason: Some("no_reachability_observation".to_string()),
             source: None,
             observed_at: None,
+            observation_id: None,
+            latency_avg_ms: None,
         };
     };
-    let observed_unix = timestamp_seconds(&observation.observed_at).unwrap_or(i64::MIN);
+    let observed_unix = parse_timestamp_utc(&observation.observed_at)
+        .map_or(i64::MIN, |timestamp| timestamp.timestamp());
     let stale_after_secs = observation
         .stale_after_secs
         .unwrap_or(180)
@@ -859,6 +877,8 @@ fn summarize_endpoint_reachability(
             )),
             source: Some(observation.source.clone()),
             observed_at: Some(observation.observed_at.clone()),
+            observation_id: Some(observation.id),
+            latency_avg_ms: None,
         };
     }
     EndpointReachabilitySummary {
@@ -871,6 +891,10 @@ fn summarize_endpoint_reachability(
         reason: observation.reason.clone(),
         source: Some(observation.source.clone()),
         observed_at: Some(observation.observed_at.clone()),
+        observation_id: Some(observation.id),
+        latency_avg_ms: observation
+            .latency_avg_ms
+            .filter(|_| observation.healthy == Some(true)),
     }
 }
 
@@ -904,7 +928,7 @@ fn latest_measurement_value(
                 && observation.kind == kind
                 && value(observation).is_some()
         })
-        .max_by_key(|observation| timestamp_seconds(&observation.observed_at).unwrap_or(i64::MIN))
+        .max_by_key(|observation| observation_order(observation))
         .and_then(value)
 }
 
@@ -921,7 +945,7 @@ fn latest_endpoint_record<'a>(
                 && record.client_id == client_id
                 && record.endpoint_side.as_deref() == Some(side)
         })
-        .max_by_key(|record| timestamp_seconds(&record.observed_at).unwrap_or(i64::MIN))
+        .max_by_key(|record| parse_timestamp_utc(&record.observed_at))
 }
 
 fn latest_endpoint_observed_at(
@@ -979,17 +1003,8 @@ fn latest_observed_at<'a>(values: impl IntoIterator<Item = Option<&'a str>>) -> 
     values
         .into_iter()
         .flatten()
-        .max_by_key(|value| timestamp_seconds(value).unwrap_or(i64::MIN))
+        .max_by_key(|value| parse_timestamp_utc(value))
         .map(str::to_string)
-}
-
-fn timestamp_seconds(value: &str) -> Option<i64> {
-    value.parse::<i64>().ok().or_else(|| {
-        DateTime::parse_from_rfc3339(value)
-            .or_else(|_| DateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S%.f%#z"))
-            .ok()
-            .map(|value| value.with_timezone(&Utc).timestamp())
-    })
 }
 
 fn summarize_endpoint_availability(

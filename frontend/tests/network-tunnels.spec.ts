@@ -151,6 +151,31 @@ test("a deleted tunnel leaves the list at once, by the revision that was shown",
   expect(await sent(page, "tunnelPlanDeletes")).toEqual(revisions(GRE));
 });
 
+test("each end keeps its own ping state and sample while history loads", async ({
+  page,
+}) => {
+  await openConsole(page, "#/settings");
+  const release = await holdRequests(page, {
+    method: "GET",
+    path: /\/network\/observations$/,
+  });
+  const ends = page.locator(".netEnds");
+  const left = ends.locator(".panel").filter({ hasText: "edge-sfo-01" });
+  const right = ends.locator(".panel").filter({ hasText: "core-fra-02" });
+  try {
+    await goTo(page, `#/network/tunnel/${GRE.id}`);
+    await expect(left).toContainText("Reaches the other end");
+    await expect(left).toContainText("12.4 ms");
+    await expect(right).toContainText("Ping fails");
+    await expect(right).not.toContainText("12.4 ms");
+  } finally {
+    await release();
+  }
+  await expect(page.getByRole("figure").first()).toBeVisible();
+  await expect(left).toContainText("Reaches the other end");
+  await expect(left).toContainText("12.4 ms");
+});
+
 test("a mark by hand needs a note, says who made it, and changes only the display", async ({
   page,
 }) => {

@@ -204,7 +204,6 @@ function TunnelView({ row }: { row: TunnelRow }) {
             <TunnelEnds
               explained={problem !== null}
               inTheWay={inTheWay}
-              recent={history.recent}
               row={row}
             />
           </Section>
