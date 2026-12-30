@@ -792,6 +792,7 @@ fi
 smoke_fleet_log "bulk job $job_id completed with all $provider_alpha_count targets"
 
 long_job_id=""
+long_job_dispatch=null
 if ((long_running_secs > 0)); then
   long_timeout=$((long_running_secs + 120))
   smoke_fleet_log "dispatching long-running fleet job (${long_running_secs}s command; $agent_count targets)"
@@ -869,7 +870,21 @@ if ((long_running_secs > 0)); then
     .current.gateway_events.status == "live" and
     any(.series[]; .metric == "dispatch.queue_depth")
   ' >/dev/null
-  smoke_fleet_log "long-running job $long_job_id completed with all $agent_count targets"
+  # Completion alone can hide a target waiting a full lease before the
+  # first send. Report attempts and elapsed time alongside the result. A
+  # deliberate backlog can require recovery, so keep retries observable.
+  long_job_dispatch="$(docker exec -i "$pg_container" psql -X -U vpsman -d vpsman -At \
+    -v ON_ERROR_STOP=1 -v job_id="$long_job_id" <<'SQL'
+SELECT json_build_object(
+  'attempts', sum(dispatch_attempts),
+  'retried_targets', count(*) FILTER (WHERE dispatch_attempts > 1),
+  'max_elapsed_seconds', round(max(extract(epoch FROM completed_at - started_at)), 2),
+  'database_deadlocks', (SELECT deadlocks FROM pg_stat_database WHERE datname=current_database())
+)
+FROM job_targets WHERE job_id=:'job_id'::uuid;
+SQL
+)"
+  smoke_fleet_log "long-running job $long_job_id completed with all $agent_count targets $long_job_dispatch"
 fi
 
 smoke_fleet_log "validating gateway sessions and audit trail"
@@ -988,6 +1003,7 @@ jq -n \
   --argjson telemetry_rollups "$telemetry_rollup_count" \
   --arg job_id "$job_id" \
   --arg long_job_id "$long_job_id" \
+  --argjson long_job_dispatch "$long_job_dispatch" \
   '{
     docker_24_agent_fleet_smoke: "ok",
     api_url: $api_url,
@@ -996,6 +1012,7 @@ jq -n \
     telemetry_rollups: $telemetry_rollups,
     bulk_job_id: $job_id,
     long_running_job_id: ($long_job_id | if length > 0 then . else null end),
+    long_running_dispatch: $long_job_dispatch,
     screenshot_dir: $screenshot_dir,
     checks: ([
       "docker_postgres_api_gateway",

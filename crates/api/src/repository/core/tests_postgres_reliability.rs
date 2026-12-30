@@ -45104,6 +45104,119 @@ async fn postgres_dispatch_claim_does_not_lock_the_joined_client_row() {
 }
 
 #[tokio::test]
+async fn postgres_dispatch_proof_can_overlap_liveness_and_rechecks_each_claim() {
+    let Some(db) = PgReliabilityTestDb::maybe_new().await else {
+        return;
+    };
+    let client = "dispatch-liveness";
+    let job = Uuid::new_v4();
+    insert_client(&db.pool, client, Some(Uuid::new_v4())).await;
+    insert_job_target(&db.pool, job, client, "queued", false, None).await;
+    let claim = db
+        .repo
+        .claim_due_job_targets(1, 60, 0)
+        .await
+        .unwrap()
+        .pop()
+        .unwrap();
+
+    // Telemetry owns a non-key update until the sample and client heartbeat
+    // commit together. The final send decision must not wait on that write.
+    let mut heartbeat = db.pool.begin().await.unwrap();
+    sqlx::query("UPDATE clients SET last_seen_at = now() WHERE id = $1")
+        .bind(client)
+        .execute(&mut *heartbeat)
+        .await
+        .unwrap();
+    let proof = tokio::time::timeout(
+        Duration::from_secs(2),
+        db.repo.claimed_job_target_dispatchable(&claim),
+    )
+    .await;
+    heartbeat.commit().await.unwrap();
+    assert!(proof.expect("dispatch blocked by liveness").unwrap());
+
+    // A replacement process must never receive the old claim.
+    sqlx::query("UPDATE clients SET process_incarnation_id = $1 WHERE id = $2")
+        .bind(Uuid::new_v4())
+        .bind(client)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    assert!(!db
+        .repo
+        .claimed_job_target_dispatchable(&claim)
+        .await
+        .unwrap());
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn postgres_dispatch_proof_rechecks_suspension_after_deadlock_without_reclaiming() {
+    let Some(db) = PgReliabilityTestDb::maybe_new().await else {
+        return;
+    };
+    let client = "dispatch-suspended";
+    let job = Uuid::new_v4();
+    insert_client(&db.pool, client, Some(Uuid::new_v4())).await;
+    insert_job_target(&db.pool, job, client, "queued", false, None).await;
+    let claim = db
+        .repo
+        .claim_due_job_targets(1, 60, 0)
+        .await
+        .unwrap()
+        .pop()
+        .unwrap();
+    sqlx::query("UPDATE clients SET status='suspended', suspended_at=now(), suspended_reason='pause', suspended_from_status='disconnected' WHERE id=$1")
+        .bind(client)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    // Fail after the synthetic result is appended. PostgreSQL rolls back
+    // the result with the target change. Only the sequence survives.
+    sqlx::raw_sql(
+        r#"
+        CREATE SEQUENCE proof_attempt;
+        CREATE FUNCTION abort_first_proof() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF nextval('proof_attempt') = 1 THEN
+                RAISE EXCEPTION 'rollback' USING ERRCODE = '40P01';
+            END IF;
+            RETURN NEW;
+        END
+        $$;
+        CREATE TRIGGER abort_first_proof BEFORE UPDATE OF status ON job_targets
+        FOR EACH ROW WHEN (NEW.status = 'skipped') EXECUTE FUNCTION abort_first_proof();
+        "#,
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    assert!(!db
+        .repo
+        .claimed_job_target_dispatchable(&claim)
+        .await
+        .unwrap());
+    let (proofs, attempts, outputs, status): (i64, i32, i64, String) = sqlx::query_as(
+        r#"
+        SELECT (SELECT last_value FROM proof_attempt), dispatch_attempts,
+            (SELECT count(*) FROM job_outputs WHERE job_id = $1), status
+        FROM job_targets WHERE job_id = $1 AND client_id = $2
+        "#,
+    )
+    .bind(job)
+    .bind(client)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(proofs, 2);
+    assert_eq!(attempts, claim.dispatch_attempt);
+    assert_eq!(outputs, 1);
+    assert_eq!(status, "skipped");
+    db.cleanup().await;
+}
+
+#[tokio::test]
 async fn postgres_same_job_target_finishers_do_not_fk_lock_upgrade_deadlock() {
     let Some(db) = PgReliabilityTestDb::maybe_new().await else {
         return;

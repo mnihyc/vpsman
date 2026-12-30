@@ -29,7 +29,8 @@ Target statuses are:
 - `running`: agent ACK was received and final output is still outstanding.
 - `completed`: final output completed with exit code `0`. A self-restarting
   agent update also requires a matching post-restart heartbeat.
-- `skipped`: backend capability policy intentionally did not dispatch this target.
+- `skipped` means the control plane deliberately withheld execution, for
+  example because the host is suspended or lacks a required capability.
 - `rejected`: gateway or agent rejected the target before command execution.
 - `failed`: final output completed with non-zero exit code or dispatch preparation failed.
 - `agent_lost`: backend has positive evidence that the executing agent process
@@ -199,6 +200,11 @@ and terminal session ID. The list supports `limit` and `offset`.
   Concurrent liveness updates can proceed. If PostgreSQL aborts creation
   because of a deadlock, the API retries the transaction once with the same
   job ID and rechecks the targets. An uncertain commit is never retried.
+- The final check before sending verifies the claimed attempt, current
+  client and agent process, and any transfer owner. Ordinary heartbeat
+  writes can proceed during that check. A confirmed PostgreSQL deadlock
+  rollback permits one fresh database check under the same claim. This
+  retry does not issue another gateway command or extend the deadline.
 - UIs use `target_count`, `target_counts.total`, and canonical target records for progress; there is no separate dispatch-admission count.
 - Claiming any queued target promotes the parent job from `queued` to `running`
   before agent ACK, so a dispatching target is never represented by a still

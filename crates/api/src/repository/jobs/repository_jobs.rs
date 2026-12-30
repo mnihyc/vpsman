@@ -68,6 +68,15 @@ use crate::util::{
 };
 use crate::{unix_now, TargetDispatchOutcome};
 
+/// PostgreSQL aborts a deadlock victim. Other errors, including a lost
+/// connection at commit, are outside this retry policy.
+fn deadlock_rollback(error: &anyhow::Error) -> bool {
+    matches!(
+        error.downcast_ref::<sqlx::Error>(),
+        Some(sqlx::Error::Database(db)) if db.code().as_deref() == Some("40P01")
+    )
+}
+
 #[derive(Debug)]
 pub(crate) struct PrecompletedJobTarget {
     pub(crate) client_id: String,
@@ -3097,12 +3106,7 @@ impl Repository {
             // PostgreSQL explicitly aborts the deadlock victim. Retry once
             // against fresh target state, keeping the reviewed job identity.
             // Never replay an ambiguous commit or resubmit the API request.
-            if !retried
-                && attempt.as_ref().is_err_and(|error| {
-                    matches!(error.downcast_ref::<sqlx::Error>(),
-                    Some(sqlx::Error::Database(db)) if db.code().as_deref() == Some("40P01"))
-                })
-            {
+            if !retried && attempt.as_ref().is_err_and(deadlock_rollback) {
                 warn!(%job_id, "retrying job recording after PostgreSQL deadlock rollback");
                 retried = true;
                 continue;
@@ -3691,6 +3695,22 @@ impl Repository {
         &self,
         claimed: &ClaimedJobTarget,
     ) -> Result<bool> {
+        let proof = self.check_dispatch_claim(claimed).await;
+        if proof.as_ref().is_err_and(deadlock_rollback) {
+            // Repeat only the aborted database check. The gateway has not
+            // accepted a command here. A fresh check must still see the
+            // original claim, agent process and transfer owner.
+            warn!(
+                job_id = %claimed.job_id,
+                client_id = %claimed.client_id,
+                "rechecking dispatch claim after PostgreSQL deadlock rollback"
+            );
+            return self.check_dispatch_claim(claimed).await;
+        }
+        proof
+    }
+
+    async fn check_dispatch_claim(&self, claimed: &ClaimedJobTarget) -> Result<bool> {
         const SUSPENSION_REASON: &str = "target_suspended";
         const SUSPENSION_MESSAGE: &str =
             "target_suspended: target skipped because VPS is suspended";
@@ -3702,6 +3722,10 @@ impl Repository {
                     std::slice::from_ref(&claimed.client_id),
                 )
                 .await?;
+                // Lifecycle changes take the advisory lock above. A key
+                // share keeps the client identity stable without waiting on
+                // ordinary heartbeat writes or foreign-key checks. Keep
+                // exclusive ownership of the exact delivery attempt.
                 let row = sqlx::query(
                     r#"
                     SELECT client.status AS client_status,
@@ -3721,7 +3745,8 @@ impl Repository {
                      AND resource_owner.session_id=job.resource_id
                      AND resource_owner.job_id=target.job_id
                     WHERE target.job_id=$1 AND target.client_id=$2
-                    FOR UPDATE OF client, target
+                    FOR KEY SHARE OF client
+                    FOR UPDATE OF target
                     "#,
                 )
                 .bind(claimed.job_id)
