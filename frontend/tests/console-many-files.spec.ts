@@ -463,8 +463,28 @@ test("groups 24 servers by what happened, and repeats it only where it failed", 
   const failed = page.getByRole("listitem").filter({ hasText: "Failed" });
   await expect(failed).toContainText("edge-us-22");
   await expect(failed).toContainText("edge-us-23");
-  await page.getByRole("button", { name: "and 14 more" }).last().click();
-  await expect(page.getByRole("link", { name: "edge-us-21" }).last()).toBeVisible();
+  const collected = page.getByRole("listitem").filter({ hasText: "Collected" });
+  const show = collected.getByRole("button", { name: "and 14 more" });
+  await show.focus();
+  await page.keyboard.press("Enter");
+  await expect(
+    collected.getByRole("link", { name: "edge-us-08" }),
+  ).toBeFocused();
+  const lastHost = collected.getByRole("link", { name: "edge-us-21" });
+  await lastHost.scrollIntoViewIfNeeded();
+  await expect(lastHost).toBeInViewport({ ratio: 0.99 });
+  const links = collected.getByRole("link");
+  await expect(links).toHaveCount(22);
+  expect(
+    await links.evaluateAll((items) =>
+      items.every((link) => link.getClientRects().length === 1),
+    ),
+  ).toBe(true);
+  await collected.getByRole("button", { name: "Show fewer" }).click();
+  await expect(lastHost).toHaveCount(0);
+  await expect(show).toBeInViewport({ ratio: 0.99 });
+  // The phone's page title scrolls away while exploring a long result.
+  await page.getByRole("heading", { level: 1 }).scrollIntoViewIfNeeded();
   expect(await pageProblems(page)).toEqual([]);
 
   await page

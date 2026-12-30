@@ -1070,6 +1070,7 @@
 .remOutcomes > li {
   display: grid;
   grid-template-columns: minmax(130px, max-content) minmax(0, 1fr);
+  align-items: baseline;
   gap: var(--s1) var(--s4);
   padding: var(--s3) 0;
   border-bottom: 1px solid var(--line);
@@ -1098,6 +1099,14 @@
 .remVersions code,
 .remNames {
   overflow-wrap: anywhere;
+}
+
+/* Keep short names together and on separate hit areas. Only a name
+   wider than the whole column should wrap within one link. */
+.remNames :is(a, .muted) {
+  display: inline-block;
+  max-width: 100%;
+  line-height: max(24px, 1.5em);
 }
 
 @media (max-width: 900px) {
@@ -1169,6 +1178,10 @@
 
 /* Search, New and Upload stay on one line; their names stay readable aloud. */
 @media (max-width: 480px) {
+  .remOutcomes > li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .remIconOnPhone > .btnLabel {
     position: absolute;
     width: 1px;

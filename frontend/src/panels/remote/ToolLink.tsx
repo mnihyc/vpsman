@@ -1,5 +1,6 @@
 import type { ComponentProps } from "react";
 import { useNavigation } from "../../console/navigation";
+import { pageForRoute } from "../../console/routes";
 import { replaceHistoryEntry } from "../../historyEntryState";
 import { followInApp, LinkButton } from "../../ui/controls";
 import { pageUrl } from "./pageParam";
@@ -18,7 +19,7 @@ export type ToolId =
  */
 export function useOpenTools() {
   const { go, href, openServer, route, serverHref } = useNavigation();
-  const onServerPage = route.subpage === "instance_detail";
+  const onServerPage = pageForRoute(route).id === "server";
   return (clientId: string) => {
     const hash = (tool: ToolId) =>
       onServerPage

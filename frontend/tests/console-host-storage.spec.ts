@@ -203,3 +203,30 @@ test("the reported snapshot includes the mount policy and a path with spaces sta
   );
   expect(await sentJobs(page, "shell_argv")).toHaveLength(0);
 });
+
+test("opening a mount from a server tab keeps the same server and folder in Files", async ({
+  page,
+}) => {
+  await installConsoleApiMock(page, { storedAuthSession: true });
+  await openAddress(page, `/#/server/${EDGE}/storage`);
+  await page
+    .locator("[data-row-id]")
+    .filter({ hasText: "/srv/archive" })
+    .first()
+    .click();
+  const link = dialog(page, "/srv/archive").getByRole("link", {
+    name: "Open the files here",
+  });
+  const address = `/?path=%2Fsrv%2Farchive#/server/${EDGE}/files`;
+  await expect(link).toHaveAttribute("href", address);
+  await link.click();
+  await expect(page).toHaveURL(address);
+  await expect(
+    page.locator(".pageObjectTabs").getByRole("link", show("Files")),
+  ).toHaveAttribute("aria-current", "page");
+  await page.goBack();
+  await expect(page).toHaveURL(`/#/server/${EDGE}/storage`);
+  await expect(
+    page.locator("[data-row-id]").filter({ hasText: "/srv/archive" }).first(),
+  ).toBeVisible();
+});
