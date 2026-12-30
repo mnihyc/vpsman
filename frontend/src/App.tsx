@@ -22,6 +22,7 @@ import {
   useConsoleRouter,
 } from "./console/navigation";
 import { PageBoundary } from "./console/PageBoundary";
+import { lazyPage } from "./console/pageImport";
 import { permissionsOf } from "./console/permissions";
 import {
   pageById,
@@ -40,7 +41,6 @@ import type {
   JobDispatchPreset,
   JobDispatchPresetInput,
 } from "./jobDispatchPreset";
-import { retryableLazy } from "./lazyImport";
 import { PanelDisplayProvider } from "./panelDisplay";
 import { AuthPanel } from "./panels/AuthPanel";
 import { RemoteBackgroundProvider } from "./panels/remote/background";
@@ -56,27 +56,27 @@ import {
 
 type PageModule = LazyExoticComponent<ComponentType>;
 
-const AccessPages = retryableLazy(() => import("./console/pages/AccessPages"));
-const ActivityPages = retryableLazy(
+const AccessPages = lazyPage(() => import("./console/pages/AccessPages"));
+const ActivityPages = lazyPage(
   () => import("./console/pages/ActivityPages"),
 );
-const JobsPages = retryableLazy(() => import("./console/pages/JobsPages"));
-const RemotePages = retryableLazy(() => import("./console/pages/RemotePages"));
-const SystemPages = retryableLazy(() => import("./console/pages/SystemPages"));
+const JobsPages = lazyPage(() => import("./console/pages/JobsPages"));
+const RemotePages = lazyPage(() => import("./console/pages/RemotePages"));
+const SystemPages = lazyPage(() => import("./console/pages/SystemPages"));
 
 const SECTION_MODULES: Record<string, PageModule> = {
   activity: ActivityPages,
-  alerts: retryableLazy(() => import("./console/pages/AlertsPages")),
-  automation: retryableLazy(() => import("./console/pages/AutomationPages")),
-  backups: retryableLazy(() => import("./console/pages/BackupsPages")),
-  config: retryableLazy(() => import("./console/pages/ConfigPages")),
-  home: retryableLazy(() => import("./console/pages/HomePage")),
+  alerts: lazyPage(() => import("./console/pages/AlertsPages")),
+  automation: lazyPage(() => import("./console/pages/AutomationPages")),
+  backups: lazyPage(() => import("./console/pages/BackupsPages")),
+  config: lazyPage(() => import("./console/pages/ConfigPages")),
+  home: lazyPage(() => import("./console/pages/HomePage")),
   jobs: JobsPages,
-  monitoring: retryableLazy(() => import("./console/pages/MonitoringPages")),
-  network: retryableLazy(() => import("./console/pages/NetworkPages")),
+  monitoring: lazyPage(() => import("./console/pages/MonitoringPages")),
+  network: lazyPage(() => import("./console/pages/NetworkPages")),
   remote: RemotePages,
   run: JobsPages,
-  servers: retryableLazy(() => import("./console/pages/ServersPages")),
+  servers: lazyPage(() => import("./console/pages/ServersPages")),
   settings: SystemPages,
 };
 

@@ -1,5 +1,7 @@
 import { Suspense, type ReactNode } from "react";
 import { retryableLazy } from "../lazyImport";
+import { Sheet } from "../ui/overlays";
+import { PageBoundary } from "./PageBoundary";
 
 const AddServerSheet = retryableLazy(() =>
   import("../panels/access/AddServerSheet").then((module) => ({
@@ -23,11 +25,20 @@ export function CommandHost({
   return (
     <>
       {children}
-      <Suspense fallback={null}>
-        {addServerOpen && (
-          <AddServerSheet onClose={onCloseAddServer} open={addServerOpen} />
-        )}
-      </Suspense>
+      {addServerOpen && (
+        <PageBoundary
+          resetKey="add-server"
+          wrapError={(failure) => (
+            <Sheet onClose={onCloseAddServer} open title="Add server">
+              {failure}
+            </Sheet>
+          )}
+        >
+          <Suspense fallback={null}>
+            <AddServerSheet onClose={onCloseAddServer} open />
+          </Suspense>
+        </PageBoundary>
+      )}
     </>
   );
 }
