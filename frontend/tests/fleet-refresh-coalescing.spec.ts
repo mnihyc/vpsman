@@ -927,3 +927,125 @@ test("a WS burst during one live request schedules exactly one trailing refresh"
   await page.waitForTimeout(100);
   expect(liveSnapshotCount(await trackedRequests(page))).toBe(2);
 });
+
+for (const first of ["page", "snapshot"] as const) {
+  test(`Home remembers a tab switch before its display loads, with the ${first} arriving first`, async ({
+    page,
+  }) => {
+    let navigations = 0;
+    page.on("request", (request) => {
+      if (request.isNavigationRequest() && request.frame() === page.mainFrame())
+        navigations++;
+    });
+    await page.clock.install();
+    await installVisibilityControl(page, false);
+    await installConsoleApiMock(page, {
+      holdInitialHomeSnapshot: true,
+      storedAuthSession: true,
+    });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let waiting = false;
+    await page.route(
+      (url) => /\/HomePage(?:-[^/]+)?[.](?:tsx|js)$/.test(url.pathname),
+      async (route) => {
+        waiting = true;
+        await held;
+        await route.continue();
+      },
+    );
+    const reads = async (path: string) =>
+      pathCount(await trackedRequests(page), "/api/v1/" + path);
+    const deliver = () =>
+      page.evaluate(() =>
+        (
+          window as typeof window & { __vpsmanReleaseHomeSnapshot: () => void }
+        ).__vpsmanReleaseHomeSnapshot(),
+      );
+    try {
+      await page.goto("/");
+      await waitForConsoleShell(page);
+      await expect.poll(() => waiting).toBe(true);
+      await expect.poll(() => reads("home/snapshot")).toBe(1);
+      await setDocumentHidden(page, true);
+      // The browser may suspend the download while another tab is in use.
+      // Stay away longer than the page timeout without spending a retry.
+      await page.clock.runFor(20_000);
+      expect(navigations).toBe(1);
+      await setDocumentHidden(page, false);
+      if (first === "snapshot") {
+        await deliver();
+        await expect.poll(() => reads("fleet/snapshot")).toBe(1);
+      }
+      expect(await reads("monitoring/cards")).toBe(0);
+    } finally {
+      release();
+    }
+    if (first === "page") {
+      await expect(
+        page.getByRole("status", { name: "Loading your servers" }),
+      ).toBeVisible();
+      expect(await reads("monitoring/cards")).toBe(0);
+      await deliver();
+    }
+    await expect(page.locator(".home")).toBeVisible();
+    await expect.poll(() => reads("monitoring/cards")).toBe(1);
+    await expect.poll(() => reads("fleet/snapshot")).toBe(1);
+    expect(await reads("home/snapshot")).toBe(1);
+    expect(await reads("dashboard/overview")).toBe(0);
+    expect(navigations).toBe(1);
+  });
+}
+
+test("a stalled page keeps one foreground deadline across two tab switches", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await installVisibilityControl(page, false);
+  await installConsoleApiMock(page, { storedAuthSession: true });
+  await page.goto("/");
+  await expect(page.locator(".home")).toBeVisible();
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1_000);
+
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let waiting = false;
+  await page.route(
+    (url) => /\/BackupsPages(?:-[^/]+)?[.](?:tsx|js)$/.test(url.pathname),
+    async (route) => {
+      waiting = true;
+      await held;
+      await route.continue();
+    },
+  );
+  try {
+    await page.evaluate(() => {
+      location.hash = "#/backups";
+    });
+    await expect.poll(() => waiting).toBe(true);
+    const error = page
+      .getByRole("alert")
+      .filter({ hasText: "This page could not be loaded" });
+    // Spend ten of the fifteen seconds looking at the page. Neither absence
+    // should count toward that time or give a stalled page a new deadline.
+    for (let pause = 0; pause < 2; pause++) {
+      await page.clock.runFor(5_000);
+      await setDocumentHidden(page, true);
+      await page.clock.runFor(20_000);
+      await expect(error).toHaveCount(0);
+      await setDocumentHidden(page, false);
+    }
+    await page.clock.runFor(4_000);
+    await expect(error).toHaveCount(0);
+    await page.clock.runFor(1_000);
+    await expect(
+      error.getByRole("button", { name: "Reload the console" }),
+    ).toBeVisible();
+  } finally {
+    release();
+  }
+});

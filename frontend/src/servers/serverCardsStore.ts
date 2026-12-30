@@ -29,8 +29,8 @@ type CardsViewer = {
    * there, undefined for every page that does not bring any.
    */
   seed: SnapshotSource<MonitoringCardView[]> | null | undefined;
-  /** Home's request is on its way. */
-  seedPending: boolean;
+  /** The tab was hidden after Home asked for these cards. */
+  refreshSeed: boolean;
 };
 
 function refreshMs() {
@@ -86,10 +86,15 @@ export function watchServerCards(
     document.addEventListener("visibilitychange", handleVisibility);
   }
   viewers.add(viewer);
-  if (viewer.seed && viewer.seed !== adoptedSeed) adopt(viewer.seed);
-  else if (viewer.seed === null) noteWaiting();
-  else if (isFresh()) schedule();
-  else read();
+  if (viewer.seed && viewer.seed !== adoptedSeed) {
+    // Home owns visibility until we adopt this answer. A request deferred
+    // until the tab came back is fresh, even if an earlier read was missed.
+    missedWhileHidden = viewer.refreshSeed;
+    adopt(viewer.seed);
+  } else if (viewer.seed !== null) {
+    if (isFresh()) schedule();
+    else read();
+  }
   return () => {
     viewers.delete(viewer);
     if (viewers.size > 0) return;
@@ -187,16 +192,7 @@ function handleVisibility() {
     stopTimer();
     return;
   }
-  if (isWaitingForSeed()) noteWaiting();
-  else catchUp();
-}
-
-function noteWaiting() {
-  if (document.hidden) missedWhileHidden = true;
-  // Home has not asked yet, so its answer will be newer than the pause.
-  else if (![...viewers].some((viewer) => viewer.seedPending)) {
-    missedWhileHidden = false;
-  }
+  if (!isWaitingForSeed()) catchUp();
 }
 
 function catchUp() {

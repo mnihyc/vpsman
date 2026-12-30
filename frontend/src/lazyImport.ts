@@ -23,31 +23,37 @@ export async function retryTransientModuleLoad<T>(
   const retries = options.retries ?? TRANSIENT_IMPORT_RETRIES;
   const retryDelayMs = options.retryDelayMs ?? TRANSIENT_IMPORT_RETRY_DELAY_MS;
   const timeoutMs = options.timeoutMs ?? MODULE_LOAD_TIMEOUT_MS;
-  const deadline = Date.now() + timeoutMs;
-  let lastError: unknown;
-  for (let attempt = 0; attempt <= retries; attempt += 1) {
-    try {
-      const remainingMs = deadline - Date.now();
-      if (remainingMs <= 0) {
-        throw moduleLoadTimeoutError(timeoutMs);
+  const timeout = new Error(
+    `Workspace module load timed out after ${timeoutMs}ms`,
+  );
+  if (timeoutMs <= 0) throw timeout;
+  const timers = new AbortController();
+  // Downloads can complete in the background. A suspended tab must not spend
+  // the deadline and reload a page that would have finished on return.
+  const deadline = waitWhileVisible(timeoutMs, timers.signal).then(() => {
+    throw timeout;
+  });
+  try {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await Promise.race([load(), deadline]);
+      } catch (error) {
+        if (
+          error === timeout ||
+          attempt >= retries ||
+          !isTransientModuleLoadError(error)
+        ) {
+          throw error;
+        }
       }
-      return await withTimeout(load(), remainingMs, timeoutMs);
-    } catch (error) {
-      lastError = error;
-      if (
-        attempt >= retries ||
-        !isTransientModuleLoadError(error)
-      ) {
-        throw error;
-      }
-      const delayMs = retryDelayMs * (attempt + 1);
-      if (Date.now() + delayMs >= deadline) {
-        throw moduleLoadTimeoutError(timeoutMs);
-      }
-      await wait(delayMs);
+      await Promise.race([
+        waitWhileVisible(retryDelayMs * (attempt + 1), timers.signal),
+        deadline,
+      ]);
     }
+  } finally {
+    timers.abort();
   }
-  throw lastError;
 }
 
 export function isTransientModuleLoadError(error: unknown): boolean {
@@ -62,35 +68,32 @@ export function isTransientModuleLoadError(error: unknown): boolean {
   );
 }
 
-function withTimeout<T>(
-  pending: Promise<T>,
-  remainingMs: number,
-  timeoutMs: number,
-): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const timeout = globalThis.setTimeout(
-      () => reject(moduleLoadTimeoutError(timeoutMs)),
-      remainingMs,
-    );
-    pending.then(
-      (value) => {
-        globalThis.clearTimeout(timeout);
-        resolve(value);
-      },
-      (error) => {
-        globalThis.clearTimeout(timeout);
-        reject(error);
-      },
-    );
-  });
-}
-
-function moduleLoadTimeoutError(timeoutMs: number): Error {
-  return new Error(`Workspace module load timed out after ${timeoutMs}ms`);
-}
-
-function wait(delayMs: number): Promise<void> {
+/** Count visible time across all pauses without resetting the budget. */
+function waitWhileVisible(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
-    globalThis.setTimeout(resolve, delayMs);
+    let remaining = ms;
+    let started: number;
+    let timer: ReturnType<typeof globalThis.setTimeout> | undefined;
+    function stop() {
+      globalThis.clearTimeout(timer);
+      globalThis.document?.removeEventListener("visibilitychange", update);
+      signal.removeEventListener("abort", stop);
+    }
+    function update() {
+      if (timer !== undefined) {
+        globalThis.clearTimeout(timer);
+        timer = undefined;
+        remaining -= performance.now() - started;
+      }
+      if (globalThis.document?.hidden) return;
+      started = performance.now();
+      timer = globalThis.setTimeout(() => {
+        stop();
+        resolve();
+      }, remaining);
+    }
+    globalThis.document?.addEventListener("visibilitychange", update);
+    signal.addEventListener("abort", stop, { once: true });
+    update();
   });
 }

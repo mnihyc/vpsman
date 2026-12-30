@@ -34,7 +34,7 @@ export default function HomePage() {
   const { attention, complete, counts, limitsKnown, rows } = useServerRows({
     refreshMs: refresh * 1000,
     seed: dashboard.initialHomeMonitoringCards,
-    seedPending: dashboard.initialHomeSnapshotPending,
+    refreshSeed: dashboard.refreshInitialHomeCards,
   });
   const known = dashboard.fleetCoreEvidenceAvailable;
   const visible = layout.order.filter(

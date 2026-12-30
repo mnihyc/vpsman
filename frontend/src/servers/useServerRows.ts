@@ -40,16 +40,16 @@ export function useServerRows({
   history = false,
   refreshMs,
   seed,
-  seedPending = false,
+  refreshSeed = false,
 }: {
   /** Also reads the short metrics history behind the sparklines. */
   history?: boolean;
   refreshMs?: number;
   seed?: SnapshotSource<MonitoringCardView[]> | null;
-  seedPending?: boolean;
+  refreshSeed?: boolean;
 } = {}): ServerRows {
   const { dashboard, scope } = useConsole();
-  const cards = useServerCards({ history, refreshMs, seed, seedPending });
+  const cards = useServerCards({ history, refreshMs, seed, refreshSeed });
   const rows = useRows(scope.agents, cards);
   // They come with the cards, which is all that Home reads, or as rules.
   const limitsKnown =
@@ -127,12 +127,12 @@ function useServerCards({
   history,
   refreshMs,
   seed,
-  seedPending,
+  refreshSeed,
 }: {
   history: boolean;
   refreshMs?: number;
   seed: SnapshotSource<MonitoringCardView[]> | null | undefined;
-  seedPending: boolean;
+  refreshSeed: boolean;
 }): ServerCards {
   const { apiToken } = useConsole().dashboard;
   const current = useSyncExternalStore(
@@ -141,8 +141,11 @@ function useServerCards({
   );
   const watch = useCallback(() => {
     if (!apiToken) return undefined;
-    return watchServerCards({ history, refreshMs, seed, seedPending }, apiToken);
-  }, [apiToken, history, refreshMs, seed, seedPending]);
+    return watchServerCards(
+      { history, refreshMs, seed, refreshSeed },
+      apiToken,
+    );
+  }, [apiToken, history, refreshMs, seed, refreshSeed]);
   useEffect(watch, [watch]);
   // Never show the cards of the account that was signed in before.
   return serverCardsSession() === apiToken ? current : NO_CARDS;

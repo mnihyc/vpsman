@@ -236,6 +236,7 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
   const routeVisitRef = useRef<{ token: AuthSession | null; route: string; sequence: number }>({ token: null, route: "", sequence: 0 });
   const [homeSnapshotSettledKey, setHomeSnapshotSettledKey] = useState("");
   const [homeSnapshotPendingKey, setHomeSnapshotPendingKey] = useState("");
+  const [homeSnapshotPausedKey, setHomeSnapshotPausedKey] = useState("");
   const [homeMonitoringCards, setHomeMonitoringCards] = useState<
     HomeSnapshotRecord["monitoring_cards"] | null
   >(null);
@@ -507,6 +508,7 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     routeVisitRef.current = { token: null, route: "", sequence: 0 };
     setHomeSnapshotSettledKey("");
     setHomeSnapshotPendingKey("");
+    setHomeSnapshotPausedKey("");
     setHomeMonitoringCards(null);
     hiddenFleetRefreshPendingRef.current = false;
     hiddenNetworkEvidenceRefreshPendingRef.current = false;
@@ -750,6 +752,11 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
         const homeSnapshotDeferred = Boolean(
           homeVisitKey && homeSnapshotStartedKeyRef.current !== homeVisitKey,
         );
+        // The Home module can still be downloading. Its first cards need a
+        // catch-up if their request started before the tab went into hiding.
+        if (homeVisitKey && !homeSnapshotDeferred) {
+          setHomeSnapshotPausedKey(homeVisitKey);
+        }
         hiddenFleetRefreshPendingRef.current = Boolean(
           apiToken && !homeSnapshotDeferred,
         );
@@ -881,6 +888,7 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     if (
       !apiToken ||
       !documentVisible ||
+      documentIsHidden() ||
       !homeSnapshotOwnsVisit ||
       (homeSnapshotStartedKeyRef.current === homeVisitKey && !retryRecoveredSnapshot)
     ) {
@@ -889,6 +897,7 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     homeSnapshotAuthFailure.current = null;
     homeSnapshotStartedKeyRef.current = homeVisitKey;
     setHomeSnapshotPendingKey(homeVisitKey);
+    setHomeSnapshotPausedKey("");
     const generation = homeSnapshotGenerationRef.current + 1;
     homeSnapshotGenerationRef.current = generation;
     setHomeMonitoringCards(null);
@@ -1746,8 +1755,12 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     disableTotp: access.disableTotp,
     handleAuth,
     initialHomeMonitoringCards: homeSnapshotOwnsVisit
-      ? homeMonitoringCards
+      ? homeSnapshotSettledKey === homeVisitKey
+        ? homeMonitoringCards
+        : null
       : undefined,
+    refreshInitialHomeCards:
+      homeSnapshotOwnsVisit && homeSnapshotPausedKey === homeVisitKey,
     initialHomeSnapshotPending:
       homeSnapshotOwnsVisit && homeSnapshotPendingKey === homeVisitKey,
     jobs: jobs.jobs,
