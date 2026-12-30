@@ -261,6 +261,12 @@
     grid-row: 1 / span 2;
   }
 
+  /* The label toggles a curve and the adjacent link leaves the chart.
+     Give them both the height of the other touch controls in the list. */
+  .monRow:not([data-stacked]) .monRowName > a {
+    line-height: var(--ctl);
+  }
+
   .monRowSide:has(> .btn) {
     display: contents;
   }
@@ -368,18 +374,26 @@
   }
 }
 
+/* Keep the start of the ranking close to its chart on phones. */
+@media (max-width: 720px) {
+  .monChart {
+    padding-block: var(--s2);
+  }
+
+  .monListTools {
+    padding-top: var(--s2);
+  }
+}
+
 /* On short phones make room for the first list control below the chart.
    Keep the same tick labels, metric choice and time presets. */
 @media (max-width: 720px) and (max-height: 640px) {
   .monBar > .monMetric:not(:has(+ .monDirection)) {
     flex-basis: 0;
   }
-  .monBar, .monChart {
-    padding-block: var(--s2);
-  }
 
-  .monListTools {
-    padding-top: var(--s2);
+  .monBar {
+    padding-block: var(--s2);
   }
 
   .monChart .chart[data-size="md"] {

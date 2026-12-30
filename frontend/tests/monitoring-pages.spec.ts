@@ -27,6 +27,7 @@ const LIMA = "Lima spare (0005)";
 /* Servers -------------------------------------------------------------------------- */
 
 test("the busiest servers come first, each with its curve", async ({
+  isMobile,
   page,
 }) => {
   await openMonitoring(page, "#/monitoring");
@@ -50,6 +51,28 @@ test("the busiest servers come first, each with its curve", async ({
     window: "1d",
   });
   expect(await pageProblems(page)).toEqual([]);
+
+  if (isMobile) {
+    // At the phone fold, comparing and opening a server are separate taps.
+    const third = row(page, PARIS);
+    const pick = third.locator("label");
+    const link = third.getByRole("link");
+    const control = await page.getByLabel("Order").boundingBox();
+    for (const target of [pick, link]) {
+      await expect(target).toBeInViewport({ ratio: 1 });
+      expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(
+        control!.height,
+      );
+    }
+    await pick.tap();
+    await expect(tick(page, PARIS)).toBeChecked();
+    await expect(chart(page, "CPU by server")).toHaveAccessibleName(
+      only([PARIS, "20%"]),
+    );
+    await link.tap();
+    await expect(page).toHaveURL(/#\/server\/paris-0003\/metrics$/);
+    return;
+  }
 
   await row(page, BERLIN).getByRole("link").click();
   await expect(page).toHaveURL(/#\/server\/berlin-0002\/metrics$/);
