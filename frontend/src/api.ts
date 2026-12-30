@@ -212,11 +212,13 @@ const PREVIEW_POST_RETRY_DELAYS_MS = [
 async function fetchGetWithTransientRetry(
   path: string,
   apiToken: AuthSession | null,
+  signal?: AbortSignal,
 ): Promise<Response> {
   let transportAttempt = 0;
   for (;;) {
+    signal?.throwIfAborted();
     try {
-      return await authenticatedApiFetch(path, apiToken);
+      return await authenticatedApiFetch(path, apiToken, { signal });
     } catch (error) {
       const delay = GET_RETRY_DELAYS_MS[transportAttempt];
       if (delay === undefined || !(error instanceof ApiTransportError && error.transient)) {
@@ -267,6 +269,9 @@ export async function apiFetch(
   init?: RequestInit,
 ): Promise<Response> {
   try {
+    // The page can leave while the authenticated request waits for the
+    // browser's session lock. Check again at the actual send boundary.
+    init?.signal?.throwIfAborted();
     return await fetch(input, init);
   } catch (error) {
     throw apiTransportError(error);
@@ -416,8 +421,9 @@ export async function apiPatch<T = JsonValue>(
 export async function apiGet<T = JsonValue>(
   path: string,
   apiToken: AuthSession | null,
+  signal?: AbortSignal,
 ): Promise<T> {
-  const response = await fetchGetWithTransientRetry(path, apiToken);
+  const response = await fetchGetWithTransientRetry(path, apiToken, signal);
   if (response.status === 401) {
     throw new ApiUnauthorizedError();
   }

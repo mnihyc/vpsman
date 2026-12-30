@@ -45,56 +45,64 @@ export function usePortForwardingData(
   const currentApiToken = useRef(apiToken);
   currentApiToken.current = apiToken;
 
-  const loadPortForwardRules = useCallback((): Promise<string | null> => {
-    if (currentApiToken.current !== apiToken) {
-      return Promise.resolve("You signed in again before the rules could load.");
-    }
-    const generation = portForwardLoadGeneration.current + 1;
-    portForwardLoadGeneration.current = generation;
-    setPortForwardLoading(true);
-    setPortForwardError(null);
-    return portForwardLoadConsumer.current.enqueue(async () => {
-      try {
-        const records = await apiGet<PortForwardRuleListItem[]>(
-          "/api/v1/port-forward-rules",
-          apiToken,
+  const loadPortForwardRules = useCallback(
+    (signal?: AbortSignal): Promise<string | null> => {
+      if (currentApiToken.current !== apiToken) {
+        return Promise.resolve(
+          "You signed in again before the rules could load.",
         );
-        if (
-          portForwardLoadGeneration.current !== generation ||
-          currentApiToken.current !== apiToken
-        ) {
-          return SUPERSEDED;
-        }
-        setPortForwardRules(records);
-        setPortForwardLoadedAt(Date.now());
-        return null;
-      } catch (error) {
-        if (
-          portForwardLoadGeneration.current !== generation ||
-          currentApiToken.current !== apiToken
-        ) {
-          return SUPERSEDED;
-        }
-        if (isApiUnauthorized(error)) {
-          onUnauthorized();
-          setPortForwardRules([]);
-          setPortForwardLoadedAt(null);
-          setPortForwardError(SIGN_IN_AGAIN);
-          return SIGN_IN_AGAIN;
-        }
-        const message = errorText(error);
-        setPortForwardError(message);
-        return message;
-      } finally {
-        if (
-          portForwardLoadGeneration.current === generation &&
-          currentApiToken.current === apiToken
-        ) {
-          setPortForwardLoading(false);
-        }
       }
-    });
-  }, [apiToken, onUnauthorized]);
+      const generation = portForwardLoadGeneration.current + 1;
+      portForwardLoadGeneration.current = generation;
+      setPortForwardLoading(true);
+      setPortForwardError(null);
+      return portForwardLoadConsumer.current.enqueue(async () => {
+        try {
+          const records = await apiGet<PortForwardRuleListItem[]>(
+            "/api/v1/port-forward-rules",
+            apiToken,
+            signal,
+          );
+          if (
+            signal?.aborted ||
+            portForwardLoadGeneration.current !== generation ||
+            currentApiToken.current !== apiToken
+          ) {
+            return SUPERSEDED;
+          }
+          setPortForwardRules(records);
+          setPortForwardLoadedAt(Date.now());
+          return null;
+        } catch (error) {
+          if (
+            signal?.aborted ||
+            portForwardLoadGeneration.current !== generation ||
+            currentApiToken.current !== apiToken
+          ) {
+            return SUPERSEDED;
+          }
+          if (isApiUnauthorized(error)) {
+            onUnauthorized();
+            setPortForwardRules([]);
+            setPortForwardLoadedAt(null);
+            setPortForwardError(SIGN_IN_AGAIN);
+            return SIGN_IN_AGAIN;
+          }
+          const message = errorText(error);
+          setPortForwardError(message);
+          return message;
+        } finally {
+          if (
+            portForwardLoadGeneration.current === generation &&
+            currentApiToken.current === apiToken
+          ) {
+            setPortForwardLoading(false);
+          }
+        }
+      });
+    },
+    [apiToken, onUnauthorized],
+  );
 
   const refreshAfterMutation = useCallback(async () => {
     await Promise.allSettled([loadPortForwardRules(), onAuditChanged(), onAdapterBindingsChanged()]);

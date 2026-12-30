@@ -94,6 +94,66 @@ test("nothing is read behind another window, and once when it is back", async ({
   await expectReads(page, once(TUNNELS, STATE, COSTS));
 });
 
+for (const [visit, queued, returnTo, expected] of [
+  ["tunnels", 4, "tunnels", once(TUNNELS, STATE, COSTS, ADAPTERS)],
+  ["tunnels", 4, "port-forwarding", once(RULES, ADAPTERS)],
+  ["port-forwarding", 2, "adapters", once(ADAPTERS, TUNNELS, RULES)],
+] as const) {
+  test(`hide a queued ${visit} visit and return to ${returnTo} without reading behind the tab`, async ({
+    page,
+  }) => {
+    await openConsole(page, "#/preferences");
+    // Another tab is updating the local session while these reads are
+    // scheduled. Hold the lock without reading or changing the record.
+    const stateLock = "vpsman.authSession.state";
+    await page.evaluate(
+      (name) =>
+        new Promise<void>((ready) => {
+          void navigator.locks.request(
+            name,
+            () =>
+              new Promise<void>((release) => {
+                Object.assign(window, { releaseStateRead: release });
+                ready();
+              }),
+          );
+        }),
+      stateLock,
+    );
+    await forgetRequests(page);
+    try {
+      await goTo(page, `#/network/${visit}`);
+      // Wait until every source for this page has queued its initial read.
+      await expect
+        .poll(() =>
+          page.evaluate(
+            async (name) =>
+              (await navigator.locks.query()).pending?.filter(
+                (lock) => lock.name === name,
+              ).length ?? 0,
+            stateLock,
+          ),
+        )
+        .toBeGreaterThanOrEqual(queued);
+      await setHidden(page, true);
+      if (returnTo !== visit) await goTo(page, `#/network/${returnTo}`);
+    } finally {
+      await page.evaluate(() =>
+        (
+          window as Window & { releaseStateRead?: () => void }
+        ).releaseStateRead?.(),
+      );
+    }
+    await page.evaluate(
+      (name) => navigator.locks.request(name, () => undefined),
+      stateLock,
+    );
+    expect(await reads(page)).toEqual({});
+    await setHidden(page, false);
+    await expectReads(page, expected);
+  });
+}
+
 test("Refresh reads only what its own page shows", async ({ page }) => {
   await openConsole(page, "#/network");
   for (const [address, sources] of [

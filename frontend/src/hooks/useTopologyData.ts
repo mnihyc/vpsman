@@ -59,6 +59,13 @@ const TOPOLOGY_SOURCE_ORDER = [
 
 export type TopologySource = (typeof TOPOLOGY_SOURCE_ORDER)[number];
 
+type TopologyReadOptions = {
+  /** Stop a passive read when its page is no longer visible. */
+  signal?: AbortSignal;
+  /** A mutation receipt can report individual refresh failures. */
+  rethrow?: boolean;
+};
+
 const SIGN_IN_AGAIN = "Sign in again.";
 
 /** As many as there can be tunnels, so no tunnel misses its routing cost. */
@@ -172,20 +179,21 @@ export function useTopologyData(
   const loadTopologySource = useCallback(
     async <T>(
       source: TopologySource,
-      request: () => Promise<T>,
+      path: string,
       apply: (value: T) => void,
       reset: () => void,
-      rethrow = false,
+      { signal, rethrow }: TopologyReadOptions = {},
     ) => {
-      if (apiTokenRef.current !== apiToken) {
+      if (signal?.aborted || apiTokenRef.current !== apiToken) {
         return;
       }
       const generation = beginTopologyLoad(source);
       const sharedLoad = topologyLoadConsumers.current[source].enqueue(
         async () => {
           try {
-            const value = await request();
+            const value = await apiGet<T>(path, apiToken, signal);
             if (
+              signal?.aborted ||
               apiTokenRef.current !== apiToken ||
               topologyLoadGenerations.current[source] !== generation
             ) {
@@ -200,6 +208,7 @@ export function useTopologyData(
             setTopologyError(summarizeTopologyErrors(topologyErrors.current));
           } catch (error) {
             if (
+              signal?.aborted ||
               apiTokenRef.current !== apiToken ||
               topologyLoadGenerations.current[source] !== generation
             ) {
@@ -225,10 +234,10 @@ export function useTopologyData(
   );
 
   const loadTunnelPlans = useCallback(
-    () =>
-      loadTopologySource(
+    (signal?: AbortSignal) =>
+      loadTopologySource<TunnelPlanListItem[]>(
         "tunnelPlans",
-        () => apiGet<TunnelPlanListItem[]>("/api/v1/tunnel-plans", apiToken),
+        "/api/v1/tunnel-plans",
         (items) => {
           setTunnelPlans(items.filter(isHealthyTunnelPlan));
           setTunnelPlanCorruptions(items.filter(isCorruptTunnelPlan));
@@ -237,8 +246,9 @@ export function useTopologyData(
           setTunnelPlans([]);
           setTunnelPlanCorruptions([]);
         },
+        { signal },
       ),
-    [apiToken, loadTopologySource],
+    [loadTopologySource],
   );
 
   const queryNetworkObservations = useCallback(
@@ -251,18 +261,15 @@ export function useTopologyData(
   );
 
   const loadNetworkAdapterDefinitions = useCallback(
-    () =>
-      loadTopologySource(
+    (signal?: AbortSignal) =>
+      loadTopologySource<NetworkAdapterDefinitionRecord[]>(
         "networkAdapterDefinitions",
-        () =>
-          apiGet<NetworkAdapterDefinitionRecord[]>(
-            "/api/v1/network-adapter-definitions",
-            apiToken,
-          ),
+        "/api/v1/network-adapter-definitions",
         setNetworkAdapterDefinitions,
         () => setNetworkAdapterDefinitions([]),
+        { signal },
       ),
-    [apiToken, loadTopologySource],
+    [loadTopologySource],
   );
 
   const queryNetworkTrends = useCallback(
@@ -275,54 +282,49 @@ export function useTopologyData(
   );
 
   const loadOspfUpdatePlans = useCallback(
-    (rethrow = false) =>
-      loadTopologySource(
+    (options?: TopologyReadOptions) =>
+      loadTopologySource<NetworkOspfUpdatePlanRecord[]>(
         "ospfUpdatePlans",
-        () =>
-          apiGet<NetworkOspfUpdatePlanRecord[]>(
-            `/api/v1/network/ospf-update-plans?limit=${ROUTING_LIMIT}`,
-            apiToken,
-          ),
+        `/api/v1/network/ospf-update-plans?limit=${ROUTING_LIMIT}`,
         setOspfUpdatePlans,
         () => setOspfUpdatePlans([]),
-        rethrow,
+        options,
       ),
-    [apiToken, loadTopologySource],
+    [loadTopologySource],
   );
 
   /** Without a query it reloads the range that is already chosen. */
   const loadTopologyGraph = useCallback(
-    (query: NetworkEvidenceQuery | null = null, rethrow = false) => {
+    (
+      query: NetworkEvidenceQuery | null = null,
+      options?: TopologyReadOptions,
+    ) => {
       if (query) {
         topologyGraphQueryRef.current = copyNetworkEvidenceQuery(query);
         setTopologyGraphQuery(topologyGraphQueryRef.current);
       }
       const chosen = topologyGraphQueryRef.current;
-      return loadTopologySource(
+      return loadTopologySource<TopologyGraph>(
         "topologyGraph",
-        () =>
-          apiGet<TopologyGraph>(
-            `/api/v1/network/topology-graph?${buildNetworkEvidenceSearch({
-              ...chosen,
-              limit: chosen.limit ?? 240,
-            })}`,
-            apiToken,
-          ),
+        `/api/v1/network/topology-graph?${buildNetworkEvidenceSearch({
+          ...chosen,
+          limit: chosen.limit ?? 240,
+        })}`,
         setTopologyGraph,
         () => setTopologyGraph(emptyTopologyGraph()),
-        rethrow,
+        options,
       );
     },
-    [apiToken, loadTopologySource],
+    [loadTopologySource],
   );
 
   /** What every tunnel screen shows: the tunnels, their live state and costs. */
   const loadTunnelNetwork = useCallback(
-    () =>
+    (signal?: AbortSignal) =>
       Promise.all([
-        loadTunnelPlans(),
-        loadTopologyGraph(),
-        loadOspfUpdatePlans(),
+        loadTunnelPlans(signal),
+        loadTopologyGraph(null, { signal }),
+        loadOspfUpdatePlans({ signal }),
       ]).then(() => undefined),
     [loadOspfUpdatePlans, loadTopologyGraph, loadTunnelPlans],
   );
@@ -583,8 +585,8 @@ export function useTopologyData(
         request,
       );
       const refreshes = await Promise.allSettled([
-        loadOspfUpdatePlans(true),
-        loadTopologyGraph(null, true),
+        loadOspfUpdatePlans({ rethrow: true }),
+        loadTopologyGraph(null, { rethrow: true }),
         onAuditChanged(),
       ]);
       const labels = ["Routing costs", "Live tunnel state", "Activity"];

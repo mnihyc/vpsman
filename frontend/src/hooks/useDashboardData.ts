@@ -247,6 +247,9 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
   const activeSubpageRef = useRef(activeSubpage);
   const hiddenFleetRefreshPendingRef = useRef(false);
   const hiddenNetworkEvidenceRefreshPendingRef = useRef(false);
+  // Only passive visits use this lifetime. Explicit refreshes and the
+  // follow-up to a saved change have independent owners.
+  const networkVisit = useRef<AbortController | null>(null);
   const hiddenBackupRefreshPendingRef = useRef(false);
   const hiddenAuditRefreshPendingRef = useRef(false);
   const hiddenTerminalRefreshPendingRef = useRef(false);
@@ -507,6 +510,8 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     setHomeMonitoringCards(null);
     hiddenFleetRefreshPendingRef.current = false;
     hiddenNetworkEvidenceRefreshPendingRef.current = false;
+    networkVisit.current?.abort();
+    networkVisit.current = null;
     hiddenBackupRefreshPendingRef.current = false;
     hiddenAuditRefreshPendingRef.current = false;
     hiddenTerminalRefreshPendingRef.current = false;
@@ -735,6 +740,13 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
       const visible = !documentIsHidden();
       setDocumentVisible(visible);
       if (!visible) {
+        if (networkVisit.current) {
+          networkVisit.current.abort();
+          networkVisit.current = null;
+          // A partial visit must be loaded on return even if the address
+          // stayed the same. The current route will choose its sources.
+          routeHydrationKeyRef.current = "";
+        }
         const homeSnapshotDeferred = Boolean(
           homeVisitKey && homeSnapshotStartedKeyRef.current !== homeVisitKey,
         );
@@ -1179,12 +1191,14 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
   ]);
 
   useEffect(() => {
-    if (!apiToken || !documentVisible) {
+    if (!apiToken || !documentVisible || documentIsHidden()) {
       return;
     }
     if (routeHydrationKeyRef.current === routeVisitKey) {
       return;
     }
+    networkVisit.current?.abort();
+    networkVisit.current = null;
     routeHydrationKeyRef.current = routeVisitKey;
     if (activeView === "Home") {
       // The generation-fenced aggregate snapshot owns every Home activation.
@@ -1216,19 +1230,25 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
       if (activeSubpage !== "dispatch") void jobs.loadJobHistory();
     } else if (activeView === "Network") {
       networkEvidenceReloadedAt.current = Date.now();
+      const visit = new AbortController();
+      networkVisit.current = visit;
+      const pending: Promise<unknown>[] = [];
       if (activeSubpage === "graph") {
-        void topology.loadTunnelNetwork();
+        pending.push(topology.loadTunnelNetwork(visit.signal));
       } else if (activeSubpage === "tunnel_plans") {
-        void topology.loadTunnelNetwork();
-        void topology.loadNetworkAdapterDefinitions();
+        pending.push(topology.loadTunnelNetwork(visit.signal));
+        pending.push(topology.loadNetworkAdapterDefinitions(visit.signal));
       } else if (activeSubpage === "port_forwards") {
-        void portForwarding.loadPortForwardRules();
-        void topology.loadNetworkAdapterDefinitions();
+        pending.push(portForwarding.loadPortForwardRules(visit.signal));
+        pending.push(topology.loadNetworkAdapterDefinitions(visit.signal));
       } else if (activeSubpage === "adapters") {
-        void topology.loadNetworkAdapterDefinitions();
-        void topology.loadTunnelPlans();
-        void portForwarding.loadPortForwardRules();
+        pending.push(topology.loadNetworkAdapterDefinitions(visit.signal));
+        pending.push(topology.loadTunnelPlans(visit.signal));
+        pending.push(portForwarding.loadPortForwardRules(visit.signal));
       }
+      void Promise.allSettled(pending).then(() => {
+        if (networkVisit.current === visit) networkVisit.current = null;
+      });
     } else if (activeView === "Backups") {
       // Restore requests drafts and transfers only for a destination or
       // the prepared list. A visit to history needs neither.
