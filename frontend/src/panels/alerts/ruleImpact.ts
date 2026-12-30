@@ -26,8 +26,6 @@ import {
  * This works out what will happen, so the person hears it before saving.
  */
 export type RuleImpact = {
-  /** The current feed could not establish the full set of open alerts. */
-  incomplete?: boolean;
   /** Open alerts that will be closed. */
   ends: FleetAlertRecord[];
   /** Schedules that start a job when an alert ends. */
@@ -121,7 +119,7 @@ export function comingAlerts(
 }
 
 /** Open alerts raised by any of these checks. */
-function openAlertsOf(
+export function openAlertsOf(
   checkIds: ReadonlySet<string>,
   alerts: readonly FleetAlertRecord[],
 ): FleetAlertRecord[] {
@@ -135,6 +133,17 @@ function openAlertsOf(
   });
 }
 
+/** The reviewed rule revision and checks are fixed. Open incidents can change. */
+export type RuleChange = {
+  rule: FleetAlertPolicyRecord;
+  checkIds: ReadonlySet<string>;
+  reason:
+    | "policy_changed"
+    | "policy_deleted"
+    | "policy_disabled"
+    | "policy_scope_changed";
+};
+
 export function ruleImpact({
   alerts,
   checkIds,
@@ -143,12 +152,8 @@ export function ruleImpact({
   schedules,
   servers,
   webhooks,
-}: {
+}: RuleChange & {
   alerts: readonly FleetAlertRecord[];
-  checkIds: ReadonlySet<string>;
-  /** Why the alerts end, as the event will say. */
-  reason: "policy_changed" | "policy_deleted" | "policy_disabled" | "policy_scope_changed";
-  rule: FleetAlertPolicyRecord;
   schedules: readonly ScheduleRecord[];
   servers: ReadonlyMap<string, AgentView>;
   webhooks: readonly WebhookRuleRecord[];

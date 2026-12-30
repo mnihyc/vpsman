@@ -1,62 +1,60 @@
 import { useConsole } from "../../console/ConsoleContext";
 import { useServers } from "../../console/navigation";
 import type { FleetAlertPolicyRecord } from "../../types";
+import { Button } from "../../ui/controls";
 import { ReactionWords } from "./ReactionWords";
-import { ruleImpact, type RuleImpact } from "./ruleImpact";
+import { openAlertsOf, ruleImpact, type RuleChange } from "./ruleImpact";
 import { alertCount } from "./useAlertActions";
 import { useConfigurationActions } from "./useConfigurationActions";
 import { useAlertCoverage } from "./useCurrentAlerts";
+import { useLatestCallback } from "./useLatestCallback";
+
+/** Check the latest evidence, including alerts received during a dry run. */
+export function useMayCloseAlerts() {
+  const { alerts, complete } = useAlertCoverage();
+  return useLatestCallback((changes: readonly RuleChange[]) =>
+    changes.some(
+      ({ checkIds }) =>
+        checkIds.size > 0 &&
+        (!complete || openAlertsOf(checkIds, alerts).length > 0),
+    ),
+  );
+}
+
+function wholeRules(
+  rules: readonly FleetAlertPolicyRecord[],
+  reason: "policy_deleted" | "policy_disabled",
+): RuleChange[] {
+  return rules.map((rule) => ({
+    rule,
+    checkIds: new Set(rule.rules.map((check) => check.id)),
+    reason,
+  }));
+}
 
 /** Turning rules on or off and deleting them, with what it sets off. */
 export function useRuleActions() {
   const { dashboard } = useConsole();
-  const { byId } = useServers();
-  const { alerts, complete } = useAlertCoverage();
-  const { fleetAlertPolicies, schedules, webhookRules } = dashboard;
-
-  function impactOf(
-    rules: readonly FleetAlertPolicyRecord[],
-    reason: "policy_deleted" | "policy_disabled",
-  ): RuleImpact {
-    const impacts = rules.map((rule) =>
-      ruleImpact({
-        alerts,
-        checkIds: new Set(rule.rules.map((check) => check.id)),
-        reason,
-        rule,
-        schedules,
-        servers: byId,
-        webhooks: webhookRules,
-      }),
-    );
-    return {
-      incomplete: !complete,
-      ends: impacts.flatMap((impact) => impact.ends),
-      schedules: unique(impacts.flatMap((impact) => impact.schedules)),
-      webhooks: unique(impacts.flatMap((impact) => impact.webhooks)),
-    };
-  }
-
+  const mayClose = useMayCloseAlerts();
   return useConfigurationActions<FleetAlertPolicyRecord>({
-    deleteDetail: (rules) => {
-      const impact = impactOf(rules, "policy_deleted");
-      return (
-        <>
-          Past alerts stay in the history. This cannot be undone.{" "}
-          {(impact.incomplete || impact.ends.length > 0) && (
-            <Consequences impact={impact} what="Deleting" />
-          )}
-        </>
-      );
-    },
-    items: fleetAlertPolicies,
+    deleteDetail: (rules) => (
+      <>
+        Past alerts stay in the history. This cannot be undone.{" "}
+        <Consequences
+          changes={wholeRules(rules, "policy_deleted")}
+          what="Deleting"
+        />
+      </>
+    ),
+    items: dashboard.fleetAlertPolicies,
     mutate: dashboard.bulkMutateFleetAlertPolicies,
     noun: "rule",
-    // Turning off closes what is open; turning on only starts to watch.
+    // Turning off closes what is open. Turning on only starts to watch.
     switchDetail: (enabled, rules) => {
-      const impact = enabled ? null : impactOf(rules, "policy_disabled");
-      return impact && (impact.incomplete || impact.ends.length > 0) ? (
-        <Consequences impact={impact} what="Turning off" />
+      if (enabled) return null;
+      const changes = wholeRules(rules, "policy_disabled");
+      return mayClose(changes) ? (
+        <Consequences changes={changes} what="Turning off" />
       ) : null;
     },
   });
@@ -64,33 +62,65 @@ export function useRuleActions() {
 
 export type RuleActions = ReturnType<typeof useRuleActions>;
 
+/** Keep the action and policy versions fixed while the evidence fills in. */
 export function Consequences({
-  impact,
+  changes,
   what,
+  canRestart = false,
 }: {
-  impact: RuleImpact;
-  /** Starts the second sentence: "Turning off", "Deleting", "Saving". */
-  what: string;
+  changes: readonly RuleChange[];
+  what: "Turning off" | "Deleting" | "Saving";
+  canRestart?: boolean;
 }) {
+  const { dashboard } = useConsole();
+  const { byId } = useServers();
+  const { alerts, complete, pending, retry } = useAlertCoverage();
+  const impacts = changes.map((change) =>
+    ruleImpact({
+      ...change,
+      alerts,
+      schedules: dashboard.schedules,
+      servers: byId,
+      webhooks: dashboard.webhookRules,
+    }),
+  );
+  const count = impacts.reduce(
+    (total, impact) => total + impact.ends.length,
+    0,
+  );
+  if (complete && count === 0)
+    return <span role="status">No open alerts will close.</span>;
   return (
-    <>
-      {impact.incomplete ? (
+    <span role="status">
+      {complete ? (
         <>
-          The full alert list is unavailable. {what} can close open alerts and
-          trigger automation.{" "}
+          Closes {alertCount(count)} that {count === 1 ? "is" : "are"} open
+          now.{" "}
         </>
       ) : (
         <>
-          Closes {alertCount(impact.ends.length)} that{" "}
-          {impact.ends.length === 1 ? "is" : "are"} open now.{" "}
+          {pending
+            ? "Checking open alerts…"
+            : "The full alert list is unavailable."}{" "}
+          {count > 0
+            ? `Closes at least ${alertCount(count)} and may trigger automation. `
+            : `${what} can close open alerts and trigger automation. `}
+          {!pending && (
+            <>
+              <Button onClick={retry} variant="link">
+                Check again
+              </Button>{" "}
+            </>
+          )}
         </>
       )}
       <ReactionWords
-        schedules={impact.schedules}
-        webhooks={impact.webhooks}
+        schedules={unique(impacts.flatMap((impact) => impact.schedules))}
+        webhooks={unique(impacts.flatMap((impact) => impact.webhooks))}
         what={what}
       />
-    </>
+      {canRestart && "If the problem is still there, a new alert starts."}
+    </span>
   );
 }
 

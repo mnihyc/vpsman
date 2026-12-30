@@ -5,6 +5,7 @@ import { NotificationsPage } from "../../panels/alerts/NotificationsPage";
 import { RulesPage } from "../../panels/alerts/RulesPage";
 import { CurrentAlertFeed } from "../../panels/alerts/CurrentAlertFeed";
 import "../../ui/pages/alerts.css";
+import { ConfirmProvider } from "../confirm";
 import { useNavigation } from "../navigation";
 import { pageForRoute } from "../routes";
 
@@ -24,7 +25,10 @@ function AlertPage() {
     case "alerts.rules":
       return (
         <AlertDefinitions source="fleet alert policies">
-          <RulesPage />
+          {/* Rule questions need the same live coverage as the list. */}
+          <ConfirmProvider>
+            <RulesPage />
+          </ConfirmProvider>
         </AlertDefinitions>
       );
     case "alerts.notifications":

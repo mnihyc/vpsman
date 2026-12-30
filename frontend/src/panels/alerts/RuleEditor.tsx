@@ -403,7 +403,7 @@ function NotesField({
 }
 
 function WhatHappens({ checked }: { checked: CheckedRule }) {
-  const { coming, impact, request } = checked;
+  const { coming, closing, request } = checked;
   return (
     <>
       {coming.count > 0 && (
@@ -413,11 +413,13 @@ function WhatHappens({ checked }: { checked: CheckedRule }) {
             : `The condition is already true, so ${alertCount(coming.count)} will start unless it goes back to normal first.`}
         </p>
       )}
-      {impact && (impact.incomplete || impact.ends.length > 0) && (
+      {closing && (
         <p>
-          <Consequences impact={impact} what="Saving" />
-          {request.enabled !== false &&
-            "If the problem is still there, a new alert starts."}
+          <Consequences
+            changes={[closing]}
+            what="Saving"
+            canRestart={request.enabled !== false}
+          />
         </p>
       )}
     </>

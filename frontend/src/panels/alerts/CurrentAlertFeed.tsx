@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useConsole } from "../../console/ConsoleContext";
 import { useNavigation } from "../../console/navigation";
+import { pageForRoute } from "../../console/routes";
 import { useJobTargets } from "../../hooks/useJobTargets";
 import type { FleetAlertRecord } from "../../types";
 import { Button } from "../../ui/controls";
@@ -44,8 +45,10 @@ export function CurrentAlertFeed({
     fleetAlertEventReviewVerified: verified,
     fleetAlertEventReviewHasMore: more,
   } = dashboard;
-  const rules = route.view === "Observability" && route.subpage === "alerts";
-  const list = route.view === "Fleet" && route.subpage === "alerts";
+  // Detail and edit routes include the rule ID in their subpage key.
+  const pageId = pageForRoute(route).id;
+  const rules = pageId === "alerts.rules";
+  const list = pageId === "alerts";
   const narrow = list ? narrowFromTab(route.tab) : null;
   const server =
     clientId ?? (narrow?.kind === "server" ? narrow.id : undefined);
@@ -109,7 +112,9 @@ export function CurrentAlertFeed({
 
   const result = needed && answer?.key === key ? answer : null;
   const ready = result?.source === fleetAlerts && !result?.error;
-  const pending = needed && result?.source !== fleetAlerts;
+  const pending =
+    (needed && result?.source !== fleetAlerts) ||
+    (!verified && dashboard.fleetAlertEventReviewLoading);
   const issue = result?.error;
   const alerts = useMemo(() => {
     if (!result || issue) return snapshot;
@@ -133,15 +138,26 @@ export function CurrentAlertFeed({
     !eventsPaged &&
     (!fleetAlertsTruncated || ready);
 
+  function retry() {
+    if (!fleetAlertsEvidenceAvailable) void dashboard.loadFleet(true);
+    if (!verified) void dashboard.syncFleetAlertEvents();
+    if (issue) {
+      setAnswer(null);
+      setRevision((n) => n + 1);
+    }
+  }
+
   return (
-    <AlertCoverage.Provider value={{ alerts, complete, eventsPaged, pending }}>
+    <AlertCoverage.Provider
+      value={{ alerts, complete, eventsPaged, pending, retry }}
+    >
       {issue && (
         <div className="pageNotice">
           <Notice
             title="Some open alerts could not be checked"
             tone="warn"
             action={
-              <Button size="sm" onClick={() => setRevision((n) => n + 1)}>
+              <Button size="sm" onClick={retry}>
                 Try again
               </Button>
             }

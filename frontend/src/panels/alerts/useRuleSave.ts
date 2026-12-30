@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiResponseError } from "../../api";
 import { useConsole } from "../../console/ConsoleContext";
-import { useServers } from "../../console/navigation";
 import type {
   FleetAlertPolicyRecord,
   PolicyDryRunRequest,
@@ -17,25 +16,22 @@ import {
 import {
   checksThatEnd,
   comingAlerts,
-  ruleImpact,
   type ComingAlerts,
-  type RuleImpact,
+  type RuleChange,
 } from "./ruleImpact";
-import { useAlertCoverage } from "./useCurrentAlerts";
+import { useMayCloseAlerts } from "./useRuleActions";
 
 /** A rule as the control plane checked it, and what saving it would set off. */
 export type CheckedRule = {
   coming: ComingAlerts;
-  impact: RuleImpact | null;
+  closing: RuleChange | null;
   /** Frozen: this is what will be saved, whatever is typed afterwards. */
   request: PolicyDryRunRequest;
   response: PolicyDryRunResponse;
 };
 
-export function asksBefore({ coming, impact }: CheckedRule): boolean {
-  return (
-    coming.count > 0 || !!impact?.incomplete || (impact?.ends.length ?? 0) > 0
-  );
+export function asksBefore({ coming, closing }: CheckedRule): boolean {
+  return coming.count > 0 || closing !== null;
 }
 
 export type RuleSaveStep =
@@ -59,8 +55,7 @@ export function useRuleSave({
   onSaved: (rule: FleetAlertPolicyRecord) => void;
 }) {
   const { dashboard } = useConsole();
-  const { byId } = useServers();
-  const { alerts, complete } = useAlertCoverage();
+  const mayClose = useMayCloseAlerts();
   const generation = useRef(0);
   const saving = useRef(false);
   const [step, setStep] = useState<RuleSaveStep>("idle");
@@ -89,27 +84,19 @@ export function useRuleSave({
         setStep("idle");
         return null;
       }
-      const ending = base && checksThatEnd(base, request);
+      const change: RuleChange | null = base && {
+        rule: base,
+        checkIds: checksThatEnd(base, request),
+        reason:
+          base.enabled && request.enabled === false
+            ? "policy_disabled"
+            : base.selector_expression !== request.selector_expression
+              ? "policy_scope_changed"
+              : "policy_changed",
+      };
       const next: CheckedRule = {
         coming: comingAlerts(base, request, response),
-        impact: base &&
-          ending && {
-            incomplete: !complete && ending.size > 0,
-            ...ruleImpact({
-              alerts,
-              checkIds: ending,
-              reason:
-                base.enabled && request.enabled === false
-                  ? "policy_disabled"
-                  : base.selector_expression !== request.selector_expression
-                    ? "policy_scope_changed"
-                    : "policy_changed",
-              rule: base,
-              schedules: dashboard.schedules,
-              servers: byId,
-              webhooks: dashboard.webhookRules,
-            }),
-          },
+        closing: change && mayClose([change]) ? change : null,
         request,
         response,
       };

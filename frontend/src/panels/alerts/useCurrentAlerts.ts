@@ -50,6 +50,7 @@ export const AlertCoverage = createContext<{
   complete: boolean;
   eventsPaged: boolean;
   pending: boolean;
+  retry: () => void;
 } | null>(null);
 
 export function useAlertCoverage() {
