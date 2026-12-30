@@ -25,8 +25,9 @@ tag-derived version that appears in `version.json`, so an agent reports
 
 ## Update a selection now
 
-Select servers in **All servers** or **Automation > Agent updates** and use
-**Update agents** or **Update selected**. The final review defaults to
+On **All servers**, check one or more rows and choose **Update agent** or
+**Update agents** directly on the selection bar. On **Automation > Agent
+updates**, use **Update selected**. The final review defaults to
 installing a newer build and restarting the agent, with all selected
 targets together. Use **Update options**
 for another manifest or **Set up stages** for an optional rollout. Automatic
@@ -147,11 +148,14 @@ job without staging.
 
 ## Dispatch A Direct Update Job
 
-Select one or more servers in **Automation > Agent updates** or **Servers**.
-Choose **Update agent** or **Update agents**, unlock if prompted, then check
+Choose the update action for the selection, unlock if prompted, then check
 the servers and confirm. The default checks the latest GitHub release,
 installs a newer build when available and restarts the agent. Restarting
 interrupts work and terminals on that server.
+
+An unprivileged agent can be skipped. If its service account owns the
+installation, use **Try anyway** in the review to request an attempt with
+that account’s existing permissions.
 
 On **Agent updates** you can also search by server or build. With no checked
 rows, **Update agents** names the number of matches across all pages.
@@ -171,8 +175,9 @@ For a gradual update, choose **Set up stages** in the multi-server review,
 then select the first server, batch size and pause policy. **Update options**
 opens the same selected servers in **Run** for a different manifest, restart
 choice or time limit. **Use server settings** checks the source configured
-on each agent. Editing an existing job preserves that choice. You can change the order under **Options** before
-confirming. **Run again** keeps the original order when the selection still
+on each agent. Editing an existing job preserves that choice. You can
+change the order under **Options** before confirming. **Run again** keeps
+the original order when the selection still
 supports it. Choose **Run all at once instead** to drop the stages, or
 **Change it first** to edit the order.
 

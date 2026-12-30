@@ -546,6 +546,10 @@ test.describe("what can be done from the list", () => {
       ).toBeVisible();
     }
     const one = await offered();
+    await expect(
+      bar.getByRole("button", { name: "Update agent…" }),
+    ).toBeVisible();
+    expect(one).not.toContain("Update agent…");
     expect(one).toContain("Terminal");
     expect(one).toContain("Rename…");
     expect(one).not.toContain("Compare");
@@ -563,6 +567,10 @@ test.describe("what can be done from the list", () => {
       ).toBeVisible();
     }
     const several = await offered();
+    await expect(
+      bar.getByRole("button", { name: "Update agents…" }),
+    ).toBeVisible();
+    expect(several).not.toContain("Update agents…");
     expect(several).toContain("Compare");
     expect(several).not.toContain("Terminal");
     expect(several.slice(-4)).toEqual([
@@ -583,9 +591,14 @@ test.describe("what can be done from the list", () => {
   }) => {
     await openConsole(page, "#/servers");
     await selectServers(page, [FRA]);
-    await chooseForSelection(page, "Update agent…");
+    await page
+      .getByRole("toolbar", { name: "Selection" })
+      .getByRole("button", { name: "Update agent…" })
+      .click();
     await fillUnlockDialog(page);
-    const dialog = page.getByRole("dialog", { name: "Update the agent on 1 server?" });
+    const dialog = page.getByRole("dialog", {
+      name: "Update the agent on 1 server?",
+    });
     await expect(dialog).toContainText("core-fra-02");
     await expect(dialog).toContainText(DEFAULT_UPDATE_VERSION_URL);
     await dialog.getByRole("button", { name: "Cancel" }).click();

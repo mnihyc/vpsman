@@ -68,8 +68,12 @@ export function SelectionActions<T>({
 }) {
   const inside = rows.length - (outside?.count ?? 0);
   const remaining = matching === null ? 0 : matching - inside;
-  const inline =
-    actions.length > INLINE_ACTIONS + 1 ? INLINE_ACTIONS : actions.length;
+  // Keep the usual shortcuts in place when a list needs another direct action.
+  // A single remaining item gets its own button instead of a one-item menu.
+  const inline = (action: ConsoleDataGridAction<T>, index: number) =>
+    index < INLINE_ACTIONS || action.keepVisible;
+  const more = actions.filter((action, index) => !inline(action, index));
+  const buttons = more.length > 1 ? actions.filter(inline) : actions;
   return (
     <div aria-label="Selection" className="gridSelection" role="toolbar">
       <span className="gridSelectionCount">
@@ -98,7 +102,7 @@ export function SelectionActions<T>({
           Deselect {outside.count} {outside.label}
         </Button>
       )}
-      {actions.slice(0, inline).map((action) => {
+      {buttons.map((action) => {
         const disabled = action.disabled?.(rows) ?? false;
         const description = action.description?.(rows);
         return (
@@ -114,9 +118,9 @@ export function SelectionActions<T>({
           </Button>
         );
       })}
-      {actions.length > inline && (
+      {more.length > 1 && (
         <Menu
-          items={menuItems(actions.slice(inline), rows)}
+          items={menuItems(more, rows)}
           label="More actions"
           trigger={<Button iconRight={ChevronDown}>More</Button>}
         />

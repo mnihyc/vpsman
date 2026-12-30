@@ -376,3 +376,78 @@ test("registered-only policy blocks an unpinned rollback without blocking update
     toolbar.getByRole("button", { name: "Update agent" }),
   ).toBeEnabled();
 });
+
+test("Share in the header follows the checked servers after the search changes", async ({
+  page,
+}) => {
+  await openAt(page, "#/servers");
+  await selectServers(page, ["agent-sfo-01"]);
+  const search = page.getByPlaceholder("Name, ID, IP, tag, provider");
+  await search.fill("core-fra-02");
+  await expect(page.getByText("1 outside this search")).toBeVisible();
+  await page
+    .getByRole("button", { name: /^Share .*on a page for others$/ })
+    .click();
+  const sheet = page.getByRole("dialog", { name: "New shared page" });
+  await sheet.getByLabel("Name", { exact: true }).fill("Only checked");
+  await sheet.getByRole("button", { name: "Create page" }).click();
+  const review = page.getByRole("dialog", { name: "Share Only checked?" });
+  await expect(review).toContainText("edge-sfo-01");
+  await expect(review).not.toContainText("core-fra-02");
+  await expect(review).not.toContainText("backup-nyc-03");
+});
+
+test("checking even the whole server list gives Share fixed members", async ({
+  page,
+}) => {
+  await openAt(page, "#/servers/cards");
+  await selectServers(page, ["agent-sfo-01"]);
+  await page.getByRole("button", { name: "Select all 3" }).click();
+  await page
+    .getByRole("button", { name: /^Share .*on a page for others$/ })
+    .click();
+  const sheet = page.getByRole("dialog", { name: "New shared page" });
+  await expect(sheet).toContainText("edge-sfo-01");
+  await expect(sheet).toContainText("core-fra-02");
+  await expect(sheet).toContainText("backup-nyc-03");
+  await expect(sheet).not.toContainText("All servers");
+});
+
+test("All servers has a direct agent update for one row or several", async ({
+  page,
+}) => {
+  await openAt(page, "#/servers");
+  await unlockPrivilegeFromTop(page);
+  const bar = page.getByRole("toolbar", { name: "Selection" });
+  await selectServers(page, ["agent-sfo-01"]);
+  await expect(
+    bar.getByRole("button", { name: "Update agent…" }),
+  ).toBeVisible();
+  await selectServers(page, ["agent-fra-02"]);
+  await bar.getByRole("button", { name: "Update agents…" }).click();
+  const review = page.getByRole("dialog", {
+    name: "Update the agent on 2 servers?",
+  });
+  await expect(review).toContainText("All at once");
+  await expect(
+    review.getByRole("button", { name: "Set up stages" }),
+  ).toBeVisible();
+  await expect(
+    review.getByRole("button", { name: "Update options" }),
+  ).toBeVisible();
+  await expect(review).not.toContainText("backup-nyc-03");
+  await review
+    .getByRole("button", { name: "Update the agent on 2 servers" })
+    .click();
+  await expect.poll(() => submittedJobs(page)).toHaveLength(1);
+  const [job] = await submittedJobs(page);
+  expect(job).toMatchObject({
+    command: "agent_update_check",
+    operation: { activate: true, restart_agent: true },
+    rollout: null,
+  });
+  expect(job.target_client_ids.slice().sort()).toEqual([
+    "agent-fra-02",
+    "agent-sfo-01",
+  ]);
+});

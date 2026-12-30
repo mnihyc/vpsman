@@ -160,11 +160,14 @@ function ServerList() {
       <div className="fill" {...listeners}>
         <ConsoleDataGrid
           actions={selectionActions}
-          renderMatchingActions={(matching) => (
+          renderMatchingActions={(matching, checked) => (
             <PageActions>
               <ShareButton
-                rows={matching}
-                wholeFleet={!scope.active && filter === "all" && !params.get("q")?.trim()}
+                matching={matching}
+                checked={checked}
+                wholeFleet={
+                  !scope.active && filter === "all" && !params.get("q")?.trim()
+                }
               />
               {permissions.admin && (
                 <Button icon={Plus} onClick={addServer} variant="primary">
@@ -390,19 +393,33 @@ function ListSummary({
   );
 }
 
-function ShareButton({ rows, wholeFleet }: { rows: readonly ServerRow[]; wholeFleet: boolean }) {
+function ShareButton({
+  checked,
+  matching,
+  wholeFleet,
+}: {
+  checked: readonly ServerRow[];
+  matching: readonly ServerRow[];
+  wholeFleet: boolean;
+}) {
   const { agents } = useConsole();
   const { go } = useNavigation();
+  // An explicit choice stays fixed, even after a new search or Select all.
+  const rows = checked.length ? checked : matching;
   if (rows.length === 0) return null;
   return (
     <IconButton
       icon={Share2}
-      label="Share these servers on a page for others"
+      label={
+        checked.length
+          ? `Share ${checked.length} selected ${checked.length === 1 ? "server" : "servers"} on a page for others`
+          : "Share these servers on a page for others"
+      }
       onClick={() => {
         handServersTo(
           "monitoring.shared",
-          // The whole list stays the whole list when a server is added later.
-          wholeFleet && rows.length === agents.length
+          // Only the unfiltered list can match future additions on refresh.
+          !checked.length && wholeFleet && rows.length === agents.length
             ? "*"
             : exactServerExpression(rows.map((row) => row.id)),
         );

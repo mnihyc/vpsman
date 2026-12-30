@@ -52,6 +52,8 @@ export type ConsoleDataGridAction<T> = {
   expandRow?: boolean;
   hidden?: (rows: T[]) => boolean;
   icon?: ReactNode;
+  /** Keep this action on the selection bar even if it would move into More. */
+  keepVisible?: boolean;
   label: string;
   onSelect: (rows: T[]) => void;
   separatorBefore?: boolean;

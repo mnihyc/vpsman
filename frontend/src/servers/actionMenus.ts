@@ -315,6 +315,7 @@ function useSharedActions(
       },
       updateAgents: {
         ...permitted(runReason),
+        keepVisible: true,
         label: several ? "Update agents…" : "Update agent…",
         onSelect: (rows) => updateAgents(rows.map(serverOf)),
       },
