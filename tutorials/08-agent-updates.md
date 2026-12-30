@@ -38,7 +38,9 @@ The one-shot equivalent is `vpsctl update-agents -y edge-01 edge-02`. Omit
 servers. Choose `--version-url` for another manifest or `--configured-source`
 to let each agent use its own configured source. `--stage-only` skips
 activation. `--no-restart` activates and leaves the restart to you.
-The existing `agent-update-check` keeps its download-only default.
+Staging a binary means keeping the download for later. To send a job
+to one server first and pause before the rest, use `--first edge-01`.
+These choices are independent.
 
 ## Rolling Update Contract
 
@@ -177,8 +179,8 @@ opens the same selected servers in **Run** for a different manifest, restart
 choice or time limit. **Use server settings** checks the source configured
 on each agent. Editing an existing job preserves that choice. You can
 change the order under **Options** before confirming. **Run again** keeps
-the original order when the selection still
-supports it. Choose **Run all at once instead** to drop the stages, or
+the original order when the selection still supports it. Choose
+**Run all at once instead** to drop the stages, or
 **Change it first** to edit the order.
 
 Manifest-check jobs are privileged mutating jobs when activation is enabled. They
@@ -195,12 +197,12 @@ cargo run -p vpsctl -- agent-update-check \
   --confirmed
 ```
 
-The CLI default checks and stages only. In the console **Switch to it when it is
-newer** and **Restart the agent, so it is used at once** are both on, so every
-VPS can select, verify, promote, and restart its own architecture-specific
-manifest artifact in the same reviewed job. Clear the first one for a stage-only
-check. CLI operators add `--activate --restart-agent` for the same combined
-behavior.
+The `agent-update-check` command above downloads and verifies a newer
+build by default. Add `--activate --restart-agent` to install and restart.
+The `update-agents` shortcut and the console both request installation
+and restart by default. In the console, clear **Switch to it when it is
+newer** to keep just the download, or clear **Restart the agent, so it is
+used at once** to handle the restart yourself.
 
 Manual update jobs download from the supplied external HTTPS URL, verify
 SHA-256, stage the binary, and create local rollback material. Use **Run >

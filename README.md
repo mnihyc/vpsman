@@ -302,6 +302,23 @@ Resolve hysteresis absorb flapping before automation runs.
 
 Read more in [docs/target-selectors.md](docs/target-selectors.md).
 
+### Everyday jobs
+
+On **All servers**, check the rows and choose **Run command** or
+**Update agents** on the selection bar. The checked rows stay selected
+across searches. **Share** in the header follows the same selection.
+With nothing checked, Share uses the current matches.
+
+New jobs start **All at once**. For eligible operations, choose **In stages**
+when you want a first server, a pause or smaller batches. A repeated job
+can keep its original order or switch back to all at once.
+See [Daily operations](tutorials/04-daily-operations.md) and
+[Agent updates](tutorials/08-agent-updates.md).
+
+For system packages, use **Automation > OS updates** to check candidates.
+Choose **Install selected** to review several servers together. Each server
+uses its own reviewed package list. Reboots are separate.
+
 ### Expected-offline suspension
 
 A server that is offline, not responding, or has never connected can be marked
@@ -544,7 +561,7 @@ project does not maintain a separate rolling changelog.
 - [Host management and Linux support](docs/host-management.md)
 - [Telemetry metric definitions](docs/telemetry-metrics.md)
 - [Port forwarding](docs/port-forwarding.md)
-- [Build notes](docs/build.md)
+- [Operator workflow review](docs/operator-workflow-review.md)
 
 ## Support and Contributing
 
