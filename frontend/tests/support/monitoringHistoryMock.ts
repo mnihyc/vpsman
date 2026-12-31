@@ -90,7 +90,13 @@ export async function openMonitoring(
   {
     options = {},
     servers = MONITORED,
-  }: { options?: MockOptions; servers?: readonly MonitoredServer[] } = {},
+    states = {},
+  }: {
+    options?: MockOptions;
+    servers?: readonly MonitoredServer[];
+    /** By server ID, for those that are not online. */
+    states?: Record<string, string>;
+  } = {},
 ) {
   const [template] = manyServers(1);
   const agents = [
@@ -98,7 +104,7 @@ export async function openMonitoring(
       ...template,
       display_name: name,
       id,
-      status: "online",
+      status: states[id] ?? "online",
       tags,
     })),
     {
@@ -268,9 +274,18 @@ function answerHistories(servers: readonly MonitoredServer[]) {
       (left, right) => right.traffic - left.traffic,
     );
     const curve = body.resource_curve as Row;
+    const [group] = body.label_clusters as Row[];
     return {
       ...body,
       generated_at: iso(range.end),
+      ...(query.get("group_by") === "clients" && {
+        label_clusters: inScope.map(({ id, name }) => ({
+          ...group,
+          kind: "client",
+          label: name,
+          query: `id:${id}`,
+        })),
+      }),
       network: {
         ...(body.network as Row),
         points: times.map((time) => ({

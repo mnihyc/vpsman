@@ -530,11 +530,13 @@ bandwidth as evidence, not as automatic discovery of link capacity.
   units the API stores.
 
 **Monitoring > Servers > Chart settings** has independent line counts for
-resource and network rankings, up to 16. A row exclusion uses `exact:ID`.
-An exception to a broader exclusion uses `keep:ID`. Both respect case.
-Older `id:` prefixes, name fragments, provider, country and tag exclusions
-still apply to other matches. Exclusions affect automatic ranking. They
-leave totals and accounting intact.
+resource and network rankings, up to 16. From the ninth line on, the colors
+return as dashed lines. A server is left out with its menu in the list, several
+together by a tag, a part of the name or the start of the ID. The preference
+stores `exact:ID` for one server, `keep:ID` for an exception to a broader rule,
+and `tag:`, `name:` or `id:` with the text. `exact:` and `keep:` respect case.
+Stored `provider:` and `country:` rules still apply. Exclusions affect
+automatic ranking. They leave totals and accounting intact.
 
 **Snapshot** shows grouped health, active alerts, running jobs and backups
 for the selected range. **Export JSON** saves that response. Use all servers,

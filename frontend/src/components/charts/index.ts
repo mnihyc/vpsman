@@ -1,9 +1,10 @@
 export { ChartCard } from "./ChartCard";
 export {
   CHART_COLOR,
-  MUTED_COLOR,
   SERIES_COLORS,
-  useSeriesColors,
+  seriesSwatch,
+  useSeriesLooks,
+  type SeriesLook,
 } from "./colors";
 export type { ChartRangeBounds, ChartTime } from "./frame";
 export {

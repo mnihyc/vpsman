@@ -87,11 +87,58 @@ test("explicit chart picks take precedence and switching back to all matches is 
     .toEqual([{ client_ids: ["berlin-0002", "paris-0003"] }]);
   await report.getByLabel("Servers to include").selectOption("matches");
   await expect(
-    report.getByText("All VPS", { exact: true }).first(),
+    report.getByText("All servers", { exact: true }).first(),
   ).toBeVisible();
   await expect(
     report.getByText("Included servers", { exact: false }).first(),
   ).toBeVisible();
+});
+
+test("the snapshot lists who needs attention like Home and names the servers it leaves out", async ({
+  page,
+}) => {
+  const states = { "berlin-0002": "stale", "oslo-0004": "suspended" };
+  await openMonitoring(page, "#/monitoring", { states });
+  const report = await openReport(page);
+  await expect(
+    report.getByLabel("Servers to include").locator("option:checked"),
+  ).toHaveText("All servers (5)");
+  // Offline and over its quota count as well, not only a missing answer.
+  await expect(
+    report.getByRole("list", { name: "Needs attention now" }).locator("li"),
+  ).toHaveText([
+    /^Lima spare.*Offline$/,
+    /^Paris web.*Traffic 120% of quota and 1 more$/,
+    /^Berlin DB.*Not responding$/,
+    /^Tokyo edge.*No heartbeat$/,
+  ]);
+  const leftOut = report.getByRole("status").filter({ hasText: "left out" });
+  await expect(leftOut).toContainText("1 suspended server is left out");
+  await expect(leftOut).toContainText("suspended: Oslo cache");
+  await expect(report).not.toContainText("oslo-0004");
+  await expect(report).not.toContainText(/VPS|stale/);
+  await report.getByLabel("Group by").selectOption({ label: "Server" });
+  await expect(
+    report.getByRole("rowheader").getByRole("link", { name: "Tokyo edge (0001)" }),
+  ).toHaveAttribute("href", /#\/server\/tokyo-0001$/);
+});
+
+test("a suspended server among the pinned ones is named, and it is not counted", async ({
+  page,
+}) => {
+  await openMonitoring(
+    page,
+    "?servers=berlin-0002,oslo-0004,paris-0003#/monitoring",
+    { states: { "oslo-0004": "suspended" } },
+  );
+  const report = await openReport(page);
+  await expect(
+    report.getByRole("status").filter({ hasText: "left out" }),
+  ).toContainText("suspended: Oslo cache");
+  await report.getByText("Included servers", { exact: false }).first().click();
+  await expect(report.locator(".snapshotMembers").first()).toHaveText(
+    /Berlin DB.*Paris web/,
+  );
 });
 
 test("no matches cannot turn into a snapshot of the entire fleet", async ({

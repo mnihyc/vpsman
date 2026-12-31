@@ -14,7 +14,6 @@ import { CompareRow } from "./CompareRow";
 
 /** Every tunnel with its value, worst first. Ticked ones go into the chart. */
 export function TunnelList({
-  colors,
   compared,
   highlightId,
   metric,
@@ -25,8 +24,8 @@ export function TunnelList({
   pending,
   picked,
   statusOf,
+  swatches,
 }: {
-  colors: ReadonlyMap<string, string>;
   compared: readonly ComparedTunnel[];
   highlightId: string | null;
   metric: TunnelMetric;
@@ -38,6 +37,8 @@ export function TunnelList({
   pending: boolean;
   picked: readonly string[];
   statusOf: ReadonlyMap<string, TunnelStatus>;
+  /** Of the tunnels the chart shows now. */
+  swatches: ReadonlyMap<string, string>;
 }) {
   const { name } = useServers();
   const [search, setSearch] = useState("");
@@ -117,7 +118,6 @@ export function TunnelList({
               metric.id === "speed" ? plan.plan.bandwidth_mbps : largest;
             return (
               <CompareRow
-                color={colors.get(plan.id) ?? null}
                 disabled={
                   picked.length >= MOST_COMPARED && !picked.includes(plan.id)
                 }
@@ -138,6 +138,7 @@ export function TunnelList({
                 onPick={pick}
                 picked={picked.includes(plan.id)}
                 stacked
+                swatch={swatches.get(plan.id) ?? null}
                 things="tunnels"
                 title={tunnelTitle}
                 value={

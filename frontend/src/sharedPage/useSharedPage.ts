@@ -70,14 +70,15 @@ export function useSharedPage({ secret, shareId }: SharedLink): {
         stop();
         setPage({ ...NOTHING, ended: true });
       } else if (cause instanceof SharedPageChangedError) {
-        stop();
-        setPage({ ...NOTHING, error: errorText(cause) });
+        // Some of what was shown may not be shared any more: start over.
+        setPage((current) => ({ ...NOTHING, visitorId: current.visitorId }));
+        refresh.current?.();
       } else {
         setPage((current) => ({ ...current, error: errorText(cause) }));
       }
     }
 
-    function read(visitorId: string, first: boolean) {
+    function read(visitorId: string) {
       reads
         .enqueue(async () => {
           if (!active) return;
@@ -98,10 +99,11 @@ export function useSharedPage({ secret, shareId }: SharedLink): {
             (part) => {
               if (!active) return;
               setPage((current) =>
-                first ||
-                (current.share && !samePublication(current.share, part.share))
-                  ? { ...current, ...part, loadedAt: null }
-                  : current,
+                current.loadedAt !== null &&
+                current.share &&
+                samePublication(current.share, part.share)
+                  ? current
+                  : { ...current, ...part, loadedAt: null },
               );
             },
           );
@@ -138,9 +140,9 @@ export function useSharedPage({ secret, shareId }: SharedLink): {
         });
         refresh.current = () => {
           missed = document.hidden;
-          if (!missed) read(opened.visitor_id, false);
+          if (!missed) read(opened.visitor_id);
         };
-        read(opened.visitor_id, true);
+        read(opened.visitor_id);
         timer = window.setInterval(
           () => refresh.current?.(),
           MONITORING_REFRESH_INTERVAL_MS,

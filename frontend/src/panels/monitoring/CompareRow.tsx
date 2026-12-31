@@ -5,8 +5,6 @@ import { IconButton, Menu, type MenuItem } from "../../ui/controls";
 import { Meter } from "../../ui/display";
 
 export type CompareRowProps = {
-  /** Color of its line while the chart shows it. */
-  color: string | null;
   /** No more lines fit. */
   disabled: boolean;
   highlighted: boolean;
@@ -28,6 +26,8 @@ export type CompareRowProps = {
   silent?: boolean;
   /** Names are long, so note and bar get a line of their own. */
   stacked?: boolean;
+  /** Looks like its line while the chart shows it. */
+  swatch: string | null;
   /** Plural of what is compared, for the reason why a box is off. */
   things: string;
   /** Draws the name as a link to the page of the object. */
@@ -41,7 +41,6 @@ export type CompareRowProps = {
  * when its own values changed. Callbacks must be stable.
  */
 export const CompareRow = memo(function CompareRow({
-  color,
   disabled,
   highlighted,
   id,
@@ -56,6 +55,7 @@ export const CompareRow = memo(function CompareRow({
   picked,
   silent = false,
   stacked = false,
+  swatch,
   things,
   title,
   value,
@@ -85,7 +85,7 @@ export const CompareRow = memo(function CompareRow({
         <i
           aria-hidden
           className="monSwatch"
-          style={color ? { background: color } : undefined}
+          style={swatch ? { background: swatch } : undefined}
         />
       </label>
       <span className="monRowName" title={name}>

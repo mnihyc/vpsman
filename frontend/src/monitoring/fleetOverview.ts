@@ -1,11 +1,15 @@
+import { agentStatusPresentation } from "../agentDisplayState";
 import type { ChartRange } from "../components/charts/range";
 import { exactServerExpression, parseServerChoice } from "../serverChoice";
+import { countryTagValue, providerTagValue } from "../tagDisplay";
 import type {
   AgentView,
   DashboardGroupBy,
+  DashboardLabelClusterRecord,
   DashboardResourceMetric,
 } from "../types";
 import { requestPoints } from "./historyQuery";
+import { countryName } from "./ranking";
 
 /** The servers the control plane can add up or rank for us. */
 export type OverviewScope =
@@ -84,6 +88,20 @@ function simpleScope(
     return { kind: "client", value };
   }
   return null;
+}
+
+/** Names a group as the server lists do. The API sends its tag or raw state. */
+export function overviewGroupName(
+  { kind, label }: Pick<DashboardLabelClusterRecord, "kind" | "label">,
+  by: DashboardGroupBy,
+): string {
+  if (kind === "all") return "All servers";
+  if (kind === "status") return agentStatusPresentation(label).label;
+  // Among all tags, only the whole tag says what it stands for.
+  if (by === "labels") return label;
+  const country = kind === "country" && countryTagValue([label]);
+  if (country) return countryName(country);
+  return (kind === "provider" && providerTagValue([label])) || label;
 }
 
 /** Selected IDs are sent in the POST body, outside the URL. */

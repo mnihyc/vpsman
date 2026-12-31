@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useCallback, useMemo, useRef } from "react";
 import { tokenColor } from "../../ui/appearance";
 
 /** Theme tokens for series, in the order that keeps neighbors apart. */
@@ -11,13 +11,10 @@ export const SERIES_COLORS = [
   "--c6",
   "--c7",
   "--c8",
-  // Additional server lines are contrast-adjusted against the active theme.
-  "#007c91", "#a45519", "#ad4077", "#508029",
-  "#7449b9", "#4164a1", "#877013", "#bd4531",
 ] as const;
 
-/** Lines beyond the palette that can be told apart. They gain ink on hover. */
-export const MUTED_COLOR = "--line-strong";
+/** Lines beyond those that can be told apart. They gain ink on hover. */
+const MUTED_COLOR = "--line-strong";
 
 /** The same thing has the same color in every chart. */
 export const CHART_COLOR = {
@@ -25,6 +22,21 @@ export const CHART_COLOR = {
   sent: "--c2",
   total: "--ink-3",
 } as const;
+
+/** How one of many lines is drawn. */
+export type SeriesLook = { color: string; dashed: boolean };
+
+/** More than eight colors look alike, so each serves a second, dashed line. */
+const LOOKS = SERIES_COLORS.length * 2;
+
+export function seriesLook(slot: number | undefined): SeriesLook {
+  return slot === undefined || slot >= LOOKS
+    ? { color: MUTED_COLOR, dashed: false }
+    : {
+        color: SERIES_COLORS[slot % SERIES_COLORS.length],
+        dashed: slot >= SERIES_COLORS.length,
+      };
+}
 
 /**
  * Color belongs to a server or target, not to its rank. When the list
@@ -47,24 +59,33 @@ export function assignColorSlots(
   for (const id of ids) {
     if (slots.has(id)) continue;
     while (used.has(next)) next += 1;
-    if (next >= SERIES_COLORS.length) break;
+    if (next >= LOOKS) break;
     slots.set(id, next);
     used.add(next);
   }
   return slots;
 }
 
-/** Color token for each id, stable while ids come and go. */
-export function useSeriesColors(
+/** The look of each id, stable while ids come and go. */
+export function useSeriesLooks(
   ids: readonly string[],
-): (id: string) => string {
+): (id: string) => SeriesLook {
   const slotsRef = useRef<ReadonlyMap<string, number>>(new Map());
-  const slots = assignColorSlots(slotsRef.current, ids);
-  slotsRef.current = slots;
-  return (id) => {
-    const slot = slots.get(id);
-    return slot === undefined ? MUTED_COLOR : SERIES_COLORS[slot];
-  };
+  const slots = useMemo(() => {
+    slotsRef.current = assignColorSlots(slotsRef.current, ids);
+    return slotsRef.current;
+  }, [ids]);
+  return useCallback((id) => seriesLook(slots.get(id)), [slots]);
+}
+
+/** Fills a swatch, so that it looks like the line it stands for. */
+export function seriesSwatch({ color, dashed }: SeriesLook): string {
+  const ink = color.startsWith("--")
+    ? `var(${color})`
+    : resolveSeriesColor(color);
+  return dashed
+    ? `repeating-linear-gradient(90deg, ${ink} 0 5px, transparent 5px 7px)`
+    : ink;
 }
 
 /** A token or CSS color as the canvas needs it, legible on the surface. */

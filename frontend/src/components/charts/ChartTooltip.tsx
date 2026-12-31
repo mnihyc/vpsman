@@ -1,7 +1,8 @@
 export type TooltipRow = {
-  color: string;
   id: string;
   label: string;
+  /** Background of the stroke beside the name. */
+  swatch: string;
   /** Null means this series has no sample here. */
   text: string;
   value: number | null;
@@ -47,7 +48,7 @@ export function ChartTooltip({
           data-highlight={row.id === highlightId || undefined}
           key={row.id}
         >
-          <i style={{ background: row.color }} />
+          <i style={{ background: row.swatch }} />
           <span>{row.label}</span>
           <b className="num">{row.text}</b>
         </div>

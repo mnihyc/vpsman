@@ -14,6 +14,7 @@ import {
   type ServerOrder,
 } from "../../monitoring/ranking";
 import { useByteUnitDisplayMode } from "../../panelDisplay";
+import { formatShare } from "../../servers/serverWords";
 import { SearchInput, Select } from "../../ui/controls";
 import { NoRows, PickHint, useHeldOrder } from "./CompareParts";
 import { CompareRow } from "./CompareRow";
@@ -23,7 +24,6 @@ import { CompareRow } from "./CompareRow";
  * chart, the ranking, and the place to choose which servers the chart shows.
  */
 export function ServerList({
-  chartedColors,
   group,
   highlightId,
   leftOut,
@@ -39,9 +39,8 @@ export function ServerList({
   picked,
   ranked,
   rankedByRange,
+  swatches,
 }: {
-  /** Color of each server the chart shows now. */
-  chartedColors: ReadonlyMap<string, string>;
   group: GroupBy;
   highlightId: string | null;
   leftOut: (id: string) => boolean;
@@ -59,6 +58,8 @@ export function ServerList({
   ranked: readonly RankedServer[];
   /** Entries carry the peak of the range where it is known. */
   rankedByRange: boolean;
+  /** Of the servers the chart shows now. */
+  swatches: ReadonlyMap<string, string>;
 }) {
   const mode = useByteUnitDisplayMode();
   const [search, setSearch] = useState("");
@@ -119,7 +120,6 @@ export function ServerList({
       return (
         <CompareRow
           {...barOf(entry, metric, value, largest)}
-          color={chartedColors.get(row.id) ?? null}
           disabled={full && !picked.includes(row.id)}
           highlighted={row.id === highlightId}
           id={row.id}
@@ -131,6 +131,7 @@ export function ServerList({
           options={options}
           picked={picked.includes(row.id)}
           silent={silent}
+          swatch={swatches.get(row.id) ?? null}
           things="servers"
           title={serverTitle}
           value={
@@ -299,7 +300,7 @@ function noteOf(
     return `${metrics.cores} ${metrics.cores === 1 ? "core" : "cores"}`;
   }
   if (metric.id === "traffic" && traffic.percent !== null) {
-    return `${Math.round(traffic.percent)}%`;
+    return formatShare(traffic.percent);
   }
   return leftOut ? "Left out of charts" : null;
 }

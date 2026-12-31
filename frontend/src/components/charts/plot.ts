@@ -10,6 +10,8 @@ export type PlotSeries = {
   color: string;
   /** Column of the frame this line draws. */
   column: number;
+  /** The second line of its color. Its dots are rings. */
+  dashed: boolean;
   id: string;
   muted: boolean;
 };
@@ -64,6 +66,9 @@ const VALUE_GAP = 8;
 /** Lines up the plots of cards that stand above each other. */
 const SMALLEST_VALUE_GUTTER = 52;
 const BAR_SHARE = 0.72;
+/** Longer than the dashes of a reference line, so the two do not look alike. */
+const DASH = [8, 4];
+const RING_PX = 1.5;
 
 /** Plot columns in draw order; uPlot wants time first. */
 export function plotData(view: PlotView): uPlot.AlignedData {
@@ -131,6 +136,7 @@ export function plotOptions({
       // The line lies behind the curves, its name stays readable in front.
       draw: [(plot) => drawThresholds(plot, view(), "name")],
       drawAxes: [(plot) => drawThresholds(plot, view(), "line")],
+      drawClear: [(plot) => styleLines(plot, view())],
       setCursor: [(plot) => events().onCursor(plot.cursor.idx ?? null)],
       setSelect: [
         (plot) => {
@@ -178,7 +184,10 @@ export function plotOptions({
           label: series.id,
           paths: kind === "bars" ? groupedBars(view) : undefined,
           points: {
-            fill: (_plot, at) => seriesColor(view(), live(), at),
+            fill: (_plot, at) =>
+              view().series[at - 1]?.dashed
+                ? view().surface
+                : seriesColor(view(), live(), at),
             filter: (_plot, at) => visibleDots(view(), at),
             show: () => false,
             size: kind === "points" ? 6 : 5,
@@ -206,6 +215,15 @@ function seriesColor(
   return series.muted && series.id === live.highlightId
     ? view.highlightText
     : series.color;
+}
+
+/** Fixed values for uPlot, though a position gets another line now and then. */
+function styleLines(plot: uPlot, view: PlotView) {
+  plot.series.forEach((line, plotIndex) => {
+    const dashed = view.series[plotIndex - 1]?.dashed;
+    line.dash = dashed ? DASH.map((length) => length * uPlot.pxRatio) : undefined;
+    if (line.points) line.points.width = dashed ? RING_PX : 0;
+  });
 }
 
 /** Lone samples get a dot; so does every sample when lines would mislead. */

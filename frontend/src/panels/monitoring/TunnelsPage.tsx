@@ -4,12 +4,13 @@ import { apiGet } from "../../api";
 import {
   ChartCard,
   RangePicker,
+  seriesSwatch,
   TimeSeriesChart,
-  useSeriesColors,
+  useSeriesLooks,
   type ChartSeries,
   type ChartThreshold,
+  type SeriesLook,
 } from "../../components/charts";
-import { resolveSeriesColor } from "../../components/charts/colors";
 import { spokenStep } from "../../components/charts/timeLabels";
 import { useMediaQuery } from "../../components/ConsoleDataGrid";
 import { useConsole } from "../../console/ConsoleContext";
@@ -188,10 +189,10 @@ export function TunnelsPage() {
     ),
   });
   const lines = history.entry("lines");
-  const colorOf = useSeriesColors(lineIds);
-  const colors = useMemo(
-    () => new Map(lineIds.map((id) => [id, resolveSeriesColor(colorOf(id))])),
-    [colorOf, lineIds],
+  const lookOf = useSeriesLooks(lineIds);
+  const swatches = useMemo(
+    () => new Map(lineIds.map((id) => [id, seriesSwatch(lookOf(id))])),
+    [lineIds, lookOf],
   );
 
   /* The picture ---------------------------------------------------------------------- */
@@ -205,7 +206,7 @@ export function TunnelsPage() {
     if (!lines.view || !bounds) return null;
     const single = charted.length === 1 ? charted[0] : null;
     if (metric.id === "speed") {
-      return speedPicture(lines.view.observations, charted, colorOf, name);
+      return speedPicture(lines.view.observations, charted, lookOf, name);
     }
     const {
       lines: drawn,
@@ -222,12 +223,9 @@ export function TunnelsPage() {
       series: drawn.map((line): ChartSeries => {
         const plan = charted.find((entry) => entry.id === line.planId);
         return {
-          color:
-            line.side === null
-              ? colorOf(line.planId)
-              : line.side === "left"
-                ? "--c1"
-                : "--c2",
+          ...(line.side === null
+            ? lookOf(line.planId)
+            : { color: line.side === "left" ? "--c1" : "--c2" }),
           id: line.id,
           label:
             line.side === null
@@ -239,7 +237,7 @@ export function TunnelsPage() {
       stepSecs,
       times,
     };
-  }, [bounds, charted, colorOf, lines.view, metric.id, name]);
+  }, [bounds, charted, lines.view, lookOf, metric.id, name]);
   const threshold =
     metric.id === "speed" && charted.length === 1
       ? [{ label: "Set bandwidth", value: charted[0].plan.bandwidth_mbps }]
@@ -383,7 +381,6 @@ export function TunnelsPage() {
           </div>
           {loaded ? (
             <TunnelList
-              colors={colors}
               compared={compared}
               highlightId={highlightId}
               metric={metric}
@@ -396,6 +393,7 @@ export function TunnelsPage() {
               pending={!graph.view && !graph.error}
               picked={picked}
               statusOf={statusOf}
+              swatches={swatches}
             />
           ) : (
             <LoadingRows label="Loading tunnels" rows={10} />
@@ -470,7 +468,7 @@ async function readMeasurements(
 function speedPicture(
   observations: TunnelMeasurements["observations"],
   plans: readonly TunnelPlanRecord[],
-  colorOf: (id: string) => string,
+  lookOf: (id: string) => SeriesLook,
   name: (clientId: string) => string,
 ): { series: ChartSeries[]; stepSecs: number; times: number[] } {
   const tests = plans.flatMap((plan) =>
@@ -492,7 +490,7 @@ function speedPicture(
           tests: tests.filter((test) => test.from === from),
         }))
       : plans.map((plan) => ({
-          color: colorOf(plan.id),
+          ...lookOf(plan.id),
           id: plan.id,
           label: plan.name,
           tests: tests.filter((test) => test.plan === plan),

@@ -139,6 +139,8 @@ test("speed and traffic add up, or get one line for each server", async ({
   await metric(page, "Traffic");
   await expect(names(page).first()).toHaveText(PARIS);
   await expect(row(page, PARIS)).toContainText("120%");
+  // Written like everywhere else, so 100.3% is not taken for 100%.
+  await expect(row(page, TOKYO)).toContainText("90.0%");
   await page.getByRole("button", { name: "All together" }).click();
   await expect(chart(page, "Traffic of all servers")).toBeVisible();
   expect(await pageProblems(page)).toEqual([]);
@@ -171,6 +173,85 @@ test("ticked servers are compared, and one can be left out for good", async ({
   // A tick is a choice of its own.
   await tick(page, TOKYO).check();
   await expect(curves).toHaveAccessibleName(only([TOKYO, "91%"]));
+});
+
+test("servers are left out of charts by what they have in common", async ({
+  page,
+}) => {
+  await openMonitoring(page, "#/monitoring");
+  const curves = chart(page, "CPU by server");
+  await expect(curves).toHaveAccessibleName(reads([BERLIN, "55%"]));
+  await page.getByRole("button", { name: "Chart settings" }).click();
+  const settings = page.getByRole("dialog", { name: "Chart settings" });
+  const add = settings.getByRole("button", { name: "Leave out" });
+  await settings.getByLabel("With the tag").fill("provider:beta");
+  await expect(settings).toContainText("3 of 5 servers match");
+  await add.click();
+  await expect(settings).toContainText("Tag provider:beta");
+  await settings
+    .getByLabel("Leave out servers by")
+    .selectOption({ label: "Name contains" });
+  const text = settings.getByRole("textbox", { name: "Name contains" });
+  await text.fill("oslo");
+  await expect(settings).toContainText("1 of 5 servers match");
+  await text.press("Enter");
+  await expect(settings).toContainText("Name contains oslo");
+  await expect(text).toHaveValue("");
+  await expect(curves).toHaveAccessibleName(only([TOKYO, "91%"]));
+  const saved = await sent(page, "operatorPreferences");
+  expect(saved.at(-1)).toMatchObject({
+    dashboard_curve_exclusions: ["tag:provider:beta", "name:oslo"],
+  });
+  expect(await pageProblems(page)).toEqual([]);
+  await settings
+    .getByRole("button", { name: "Remove rule Tag provider:beta" })
+    .click();
+  await expect(curves).toHaveAccessibleName(
+    only([TOKYO, "91%"], [BERLIN, "55%"], [PARIS, "20%"]),
+  );
+});
+
+test("from the ninth line on, colors return as dashed lines in the chart and the list", async ({
+  page,
+}) => {
+  const servers = Array.from({ length: 11 }, (_, index) => ({
+    ...MONITORED[0],
+    cpu: (90 - index * 5) / 100,
+    id: `node-${index + 1}`,
+    name: `Node ${index + 1}`,
+  }));
+  await page.addInitScript(recordStrokes);
+  const ids = servers.slice(0, 10).map((server) => server.id);
+  await openMonitoring(page, `?servers=${ids.join()}#/monitoring`, { servers });
+  const looks = () =>
+    page.locator(".monSwatch").evaluateAll((all) =>
+      all.flatMap((swatch) => {
+        const { background } = (swatch as HTMLElement).style;
+        const color = /var\((--c\d)\)/.exec(background)?.[1];
+        const line = background.includes("gradient") ? "dashed" : "solid";
+        return color ? [`${color} ${line}`] : [];
+      }),
+    );
+  const eight = [1, 2, 3, 4, 5, 6, 7, 8].map((color) => `--c${color} solid`);
+  await expect
+    .poll(looks)
+    .toEqual([...eight, "--c1 dashed", "--c2 dashed"]);
+  await expect.poll(() => dashedTwins(page)).toBe(2);
+
+  // The newcomer gets the free look, wherever its line is in the order.
+  const box = (number: number) =>
+    page.getByRole("checkbox", { name: `Show Node ${number} (` });
+  await box(1).uncheck();
+  await box(11).check();
+  await expect
+    .poll(looks)
+    .toEqual([...eight.slice(1), "--c1 dashed", "--c2 dashed", "--c1 solid"]);
+  await page.evaluate(() =>
+    (window as unknown as { __strokes: Set<string> }).__strokes.clear(),
+  );
+  // Pointing at a line draws all of them anew.
+  await box(9).hover();
+  await expect.poll(() => dashedTwins(page)).toBe(2);
 });
 
 test("groups add speeds up and average the rest", async ({ page }) => {
@@ -391,6 +472,33 @@ test("a link to the former network metrics opens the same metric", async ({
 });
 
 /* Finding things ------------------------------------------------------------------- */
+
+/** Notes the color of every line on a canvas and whether it is dashed. */
+function recordStrokes() {
+  const strokes = new Set<string>();
+  Object.assign(window, { __strokes: strokes });
+  const context = CanvasRenderingContext2D.prototype;
+  const stroke = context.stroke;
+  context.stroke = function (this: CanvasRenderingContext2D, path?: Path2D) {
+    const dashed = this.getLineDash().length > 0;
+    strokes.add(`${dashed ? "dashed" : "solid"} ${this.strokeStyle}`);
+    if (path) stroke.call(this, path);
+    else stroke.call(this);
+  };
+}
+
+/** Dashed lines in the color of a solid one. -1 if one has a color of its own. */
+function dashedTwins(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const all = [...(window as unknown as { __strokes: Set<string> }).__strokes];
+    const dashed = all.filter((stroke) => stroke.startsWith("dashed "));
+    return dashed.every((stroke) =>
+      all.includes(stroke.replace("dashed", "solid")),
+    )
+      ? dashed.length
+      : -1;
+  });
+}
 
 type Value = [name: string, value?: string];
 

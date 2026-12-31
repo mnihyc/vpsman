@@ -1,6 +1,10 @@
 import { expect, test } from "@playwright/test";
 import { chartCsv } from "../src/components/charts/chartCsv";
-import { assignColorSlots, readableOn } from "../src/components/charts/colors";
+import {
+  assignColorSlots,
+  readableOn,
+  seriesLook,
+} from "../src/components/charts/colors";
 import {
   buildChartFrame,
   isolatedIndexes,
@@ -292,9 +296,16 @@ test.describe("series colors", () => {
     expect(second.get("d")).toBe(1);
   });
 
-  test("the largest configurable chart has sixteen distinct slots", () => {
+  test("the largest configurable chart has sixteen distinct lines", () => {
     const ids = Array.from({ length: 17 }, (_, index) => `s${index}`);
-    expect(new Set(assignColorSlots(new Map(), ids).values()).size).toBe(16);
+    const slots = assignColorSlots(new Map(), ids);
+    const looks = ids.map((id) => seriesLook(slots.get(id)));
+    expect(new Set(looks.map((look) => JSON.stringify(look))).size).toBe(17);
+    expect(looks.slice(0, 8).some((look) => look.dashed)).toBe(false);
+    expect(looks[8]).toEqual({ ...looks[0], dashed: true });
+    expect(looks[15]).toEqual({ ...looks[7], dashed: true });
+    // One more than can be told apart is context only.
+    expect(looks[16]).toEqual(seriesLook(undefined));
   });
 
   test("a chosen color is only moved when it would not be visible", () => {

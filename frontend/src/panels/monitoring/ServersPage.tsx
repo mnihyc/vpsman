@@ -4,12 +4,12 @@ import {
   ChartCard,
   CHART_COLOR,
   RangePicker,
+  seriesSwatch,
   TimeSeriesChart,
-  useSeriesColors,
+  useSeriesLooks,
   type ChartRange,
   type ChartSeries,
 } from "../../components/charts";
-import { resolveSeriesColor } from "../../components/charts/colors";
 import { spokenStep } from "../../components/charts/timeLabels";
 import { useMediaQuery } from "../../components/ConsoleDataGrid";
 import { useConsole } from "../../console/ConsoleContext";
@@ -213,10 +213,10 @@ export function ServersPage() {
     projection: metricProjection(metric.id),
     range,
   });
-  const colorOf = useSeriesColors(lineIds);
-  const chartedColors = useMemo(
-    () => new Map(lineIds.map((id) => [id, resolveSeriesColor(colorOf(id))])),
-    [colorOf, lineIds],
+  const lookOf = useSeriesLooks(lineIds);
+  const swatches = useMemo(
+    () => new Map(lineIds.map((id) => [id, seriesSwatch(lookOf(id))])),
+    [lineIds, lookOf],
   );
   const nameOf = useMemo(
     () => new Map(rows.map((row) => [row.id, row.name])),
@@ -268,7 +268,7 @@ export function ServersPage() {
           metric.id === "traffic" ? bounds.trafficStepSecs : bounds.stepSecs,
       },
       series: lineIds.map((id) => ({
-        color: colorOf(id),
+        ...lookOf(id),
         exportLabel: exportName(nameOf.get(id) ?? id, metric),
         id,
         label: nameOf.get(id) ?? id,
@@ -278,9 +278,9 @@ export function ServersPage() {
     };
     // `versions` stands for the content of `entries`.
   }, [
-    colorOf,
     fromRanking,
     lineIds,
+    lookOf,
     metric,
     nameOf,
     overview.entry.view,
@@ -379,7 +379,7 @@ export function ServersPage() {
         <FleetSnapshot
           groupBy={snapshot}
           scope={overScope}
-          scopedIds={rows.map(row=>row.id)}
+          rows={rows}
           pinnedIds={state.picked}
           leftOut={leftOut}
           expression={scope.fleetQuery}
@@ -506,7 +506,6 @@ export function ServersPage() {
           </div>
           {known ? (
             <ServerList
-              chartedColors={chartedColors}
               group={state.group}
               highlightId={highlightId}
               leftOut={leftOut}
@@ -530,6 +529,7 @@ export function ServersPage() {
               picked={picked}
               ranked={ranked}
               rankedByRange={ranking !== null}
+              swatches={swatches}
             />
           ) : (
             <LoadingRows label="Loading servers" rows={10} />

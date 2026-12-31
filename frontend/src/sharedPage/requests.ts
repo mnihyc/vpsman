@@ -17,11 +17,10 @@ export class SharedPageEndedError extends Error {
   }
 }
 
+/** Its owner changed the page while the list was read. Reading again helps. */
 export class SharedPageChangedError extends Error {
   constructor() {
-    super(
-      "The shared page changed while it was loading. Refresh to see the current list.",
-    );
+    super("The shared page changed while it was loading.");
   }
 }
 
@@ -61,7 +60,10 @@ export function openSharedPage({
   return request;
 }
 
-/** The only requests a visitor makes. They never carry a console session. */
+/**
+ * The only requests a visitor makes. The one cookie they carry tells the
+ * control plane that a reload is the same visitor; the console has none.
+ */
 export async function readShared<T>(
   path: string,
   secret: string,
@@ -70,7 +72,7 @@ export async function readShared<T>(
 ): Promise<T> {
   const response = await apiFetch(path, {
     cache: "no-store",
-    credentials: "omit",
+    credentials: "same-origin",
     headers: {
       "x-vpsman-share-token": secret,
       ...(visitorId ? { "x-vpsman-share-visitor": visitorId } : {}),

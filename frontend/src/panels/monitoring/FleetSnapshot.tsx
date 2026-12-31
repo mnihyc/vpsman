@@ -4,6 +4,7 @@ import { JobTable } from "../jobs/JobTable";
 import { Disclosure } from "../../ui/page";
 import type { ChartRange } from "../../components/charts/range";
 import {
+  overviewGroupName,
   overviewPath,
   selectedScope,
   type OverviewScope,
@@ -16,6 +17,8 @@ import type {
   DashboardResourceMetric,
 } from "../../types";
 import { saveBlob } from "../../saveBlob";
+import { ServerNames } from "../../servers/ServerNames";
+import { attentionRows, type ServerRow } from "../../servers/serverRow";
 import {
   Button,
   Field,
@@ -23,7 +26,14 @@ import {
   Segmented,
   Select,
 } from "../../ui/controls";
-import { Empty, Facts, LoadingRows, Notice, Time } from "../../ui/display";
+import {
+  Empty,
+  Facts,
+  LoadingRows,
+  Notice,
+  Status,
+  Time,
+} from "../../ui/display";
 import { Sheet } from "../../ui/overlays";
 import { formatFullTime } from "../../utils";
 import { ServerLink, useServers } from "../../console/navigation";
@@ -34,7 +44,7 @@ const GROUPS: Record<DashboardGroupBy, string> = {
   tags: "Tag",
   status: "Status",
   clients: "Server",
-  labels: "Labels",
+  labels: "All tags",
   date: "Date",
 };
 export function snapshotGroup(group: GroupBy): DashboardGroupBy {
@@ -52,7 +62,7 @@ export function snapshotGroup(group: GroupBy): DashboardGroupBy {
 export function FleetSnapshot({
   groupBy,
   scope: baseScope,
-  scopedIds,
+  rows,
   pinnedIds,
   leftOut,
   expression,
@@ -65,7 +75,8 @@ export function FleetSnapshot({
 }: {
   groupBy: string;
   scope: OverviewScope | null;
-  scopedIds: readonly string[];
+  /** The servers that match the fleet filter. */
+  rows: readonly ServerRow[];
   pinnedIds: readonly string[];
   leftOut: (id: string) => boolean;
   expression: string;
@@ -83,9 +94,9 @@ export function FleetSnapshot({
     "snapshot.view",
     "summary",
   );
-  const ids = new Set(scopedIds);
+  const ids = new Set(rows.map((row) => row.id));
   const pins = pinnedIds.filter((id) => ids.has(id));
-  const eligible = scopedIds.filter((id) => !leftOut(id));
+  const eligible = [...ids].filter((id) => !leftOut(id));
   const current =
     basis === "pins"
       ? selectedScope(pins)
@@ -184,7 +195,7 @@ export function FleetSnapshot({
             hint={
               basis === "eligible"
                 ? "Applies chart exclusions before counting."
-                : basis === "matches" && eligible.length < scopedIds.length
+                : basis === "matches" && eligible.length < rows.length
                   ? "Includes servers hidden from charts."
                   : undefined
             }
@@ -194,7 +205,7 @@ export function FleetSnapshot({
               onChange={(event) => setBasis(event.target.value as typeof basis)}
               options={[
                 {
-                  label: `${expression ? "Matching servers" : "Whole fleet"} (${scopedIds.length})`,
+                  label: `${expression ? "Matching servers" : "All servers"} (${rows.length})`,
                   value: "matches",
                 },
                 ...(pinnedIds.length || basis === "pins"
@@ -205,7 +216,7 @@ export function FleetSnapshot({
                       },
                     ]
                   : []),
-                ...(eligible.length < scopedIds.length || basis === "eligible"
+                ...(eligible.length < rows.length || basis === "eligible"
                   ? [
                       {
                         label: `After chart exclusions (${eligible.length})`,
@@ -272,16 +283,15 @@ export function FleetSnapshot({
                 ]}
               />
             )}
-            {!!snapshot.scope.missing_client_ids?.length && (
-              <Notice tone="warn">
-                These servers are unavailable and excluded from the counts.{" "}
-                {snapshot.scope.missing_client_ids.join(", ")}
-              </Notice>
-            )}
+            <NotCounted rows={rows} scope={snapshot.scope} />
             {searching ? (
               <SnapshotJobs snapshot={snapshot} running={view === "running"} />
             ) : (
-              <SnapshotSummary snapshot={snapshot} expression={expression} />
+              <SnapshotSummary
+                expression={expression}
+                rows={rows}
+                snapshot={snapshot}
+              />
             )}
           </>
         )}
@@ -290,19 +300,68 @@ export function FleetSnapshot({
   );
 }
 
-function SnapshotSummary({
-  snapshot,
-  expression,
+/** Servers that were asked for and that no number of the snapshot covers. */
+function NotCounted({
+  rows,
+  scope,
 }: {
-  snapshot: DashboardOverviewRecord;
-  expression: string;
+  rows: readonly ServerRow[];
+  scope: DashboardOverviewRecord["scope"];
 }) {
-  const { summary, operations: ops } = snapshot;
+  const { byId } = useServers();
+  // The answer names the missing ones only where servers were named.
+  const missing =
+    scope.kind === "clients"
+      ? (scope.missing_client_ids ?? [])
+      : rows.flatMap((row) => (row.state.key === "suspended" ? [row.id] : []));
+  const suspended = missing.filter((id) => byId.has(id));
+  const gone = missing.filter((id) => !byId.has(id));
+  return (
+    <>
+      {suspended.length > 0 && (
+        <Notice
+          title={`${suspended.length} suspended ${suspended.length === 1 ? "server is" : "servers are"} left out`}
+        >
+          Nothing is measured while a server is suspended:{" "}
+          <ServerNames ids={suspended} />
+        </Notice>
+      )}
+      {gone.length > 0 && (
+        <Notice
+          title={`${gone.length} deleted ${gone.length === 1 ? "server is" : "servers are"} left out`}
+        >
+          <ServerNames ids={gone} />
+        </Notice>
+      )}
+    </>
+  );
+}
+
+function SnapshotSummary({
+  expression,
+  rows,
+  snapshot,
+}: {
+  expression: string;
+  rows: readonly ServerRow[];
+  snapshot: DashboardOverviewRecord;
+}) {
+  const { operations: ops, scope, summary } = snapshot;
+  const counted = new Set(scope.client_ids);
+  const attention = attentionRows(rows.filter((row) => counted.has(row.id)));
   return (
     <>
       <Facts
         items={[
-          { label: "Scope", value: snapshot.scope.label },
+          {
+            label: "Scope",
+            value:
+              scope.kind === "all"
+                ? "All servers"
+                : scope.kind === "tag"
+                  ? `With the tag ${scope.value}`
+                  : "Selected servers",
+          },
           {
             label: "Range",
             value: (
@@ -318,7 +377,7 @@ function SnapshotSummary({
           },
           {
             label: "Servers",
-            value: `${summary.online} of ${summary.total} online · ${summary.offline} offline · ${summary.stale} stale${summary.revoked ? ` · ${summary.revoked} revoked` : ""}`,
+            value: `${summary.online} of ${summary.total} online · ${summary.offline} offline · ${summary.stale} not responding${summary.revoked ? ` · ${summary.revoked} with access revoked` : ""}`,
           },
           {
             label: "Open alerts triggered by range end",
@@ -334,8 +393,8 @@ function SnapshotSummary({
           },
         ]}
       />
-      {snapshot.scope.client_ids && (
-        <ScopeMembers ids={snapshot.scope.client_ids} expression={expression} />
+      {scope.client_ids && (
+        <ScopeMembers ids={scope.client_ids} expression={expression} />
       )}
       {(ops.alerts_truncated ||
         ops.running_jobs_truncated ||
@@ -355,19 +414,20 @@ function SnapshotSummary({
         </Notice>
       )}
       <GroupTable snapshot={snapshot} />
-      {ops.degraded_agents.length > 0 && (
+      {attention.length > 0 && (
         <section>
-          <h3>
-            Servers needing attention
-            {ops.degraded_agents.length < ops.stale_agents
-              ? ` (first ${ops.degraded_agents.length})`
-              : ""}
-          </h3>
-          {ops.degraded_agents.map((agent) => (
-            <p key={agent.client_id}>
-              <ServerLink id={agent.client_id} /> · {agent.status}
-            </p>
-          ))}
+          <h3>Needs attention now ({attention.length})</h3>
+          <ul aria-label="Needs attention now" className="snapshotMembers">
+            {attention.map(({ id, reasons: [first, ...others] }) => (
+              <li key={id}>
+                <ServerLink id={id} />
+                <Status tone={first.tone}>
+                  {first.text}
+                  {others.length > 0 && ` and ${others.length} more`}
+                </Status>
+              </li>
+            ))}
+          </ul>
         </section>
       )}
       {ops.recent_alerts.length > 0 && (
@@ -503,7 +563,13 @@ function GroupTable({ snapshot }: { snapshot: DashboardOverviewRecord }) {
               return (
                 <tr key={group.kind + "/" + group.label + "/" + group.query}>
                   <th scope="row">
-                    {date ? formatFullTime(group.label) : group.label}
+                    {date ? (
+                      formatFullTime(group.label)
+                    ) : group.kind === "client" && group.query ? (
+                      <ServerLink id={group.query.slice("id:".length)} />
+                    ) : (
+                      overviewGroupName(group, snapshot.group_by)
+                    )}
                   </th>
                   <td>
                     {date

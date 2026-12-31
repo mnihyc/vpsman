@@ -1,6 +1,10 @@
 import { expect, test } from "@playwright/test";
 import type { ChartRange } from "../src/components/charts/range";
-import { overviewPath, overviewScope } from "../src/monitoring/fleetOverview";
+import {
+  overviewGroupName,
+  overviewPath,
+  overviewScope,
+} from "../src/monitoring/fleetOverview";
 import {
   fromClientMonitoring,
   fromPublicDetail,
@@ -32,6 +36,7 @@ import {
   rangeQuery,
 } from "../src/monitoring/queryState";
 import {
+  exclusionText,
   groupServers,
   isLeftOut,
   rankServers,
@@ -762,6 +767,18 @@ test.describe("ranking servers", () => {
   });
 });
 
+test("a stored rule for charts is shown in words, however it was written", () => {
+  const words = (rule: string) => exclusionText(rule, (id) => `<${id}>`);
+  expect(words("exact:a-1")).toBe("<a-1>");
+  expect(words("keep:a-1")).toBe("Except <a-1>");
+  expect(words("id:a-")).toBe("ID starts with a-");
+  expect(words("Name: spare")).toBe("Name contains spare");
+  expect(words("tag:country:DE")).toBe("Tag country:DE");
+  expect(words("provider:alpha")).toBe("Tag provider:alpha");
+  expect(words("role:db")).toBe("Tag role:db");
+  expect(words("spare")).toBe("Tag spare");
+});
+
 test.describe("comparing servers", () => {
   test("histories share one time axis and keep their gaps", () => {
     const lines = metricLines(
@@ -833,6 +850,25 @@ test.describe("asking the control plane about all servers", () => {
     const url=overviewPath({scope:mixed!,metric:"cpu_load",range:{window:"1d"},maxPoints:240});
     expect(url).toContain("scope_kind=clients");
     expect(url).not.toContain("abc");
+  });
+
+  test("its groups are named like the groups of the server list", () => {
+    const named = (
+      by: Parameters<typeof overviewGroupName>[1],
+      kind: string,
+      label: string,
+    ) => overviewGroupName({ kind, label }, by);
+    expect(named("providers", "provider", "provider:alpha")).toBe("alpha");
+    expect(named("countries", "country", "country:DE")).toBe("Germany");
+    expect(named("status", "status", "stale")).toBe("Not responding");
+    expect(named("status", "status", "revoked")).toBe("Access revoked");
+    expect(named("status", "status", "never")).toBe("Never connected");
+    expect(named("tags", "tag", "role:db")).toBe("role:db");
+    // Among all tags, "alpha" alone could be any of them.
+    expect(named("labels", "provider", "provider:alpha")).toBe(
+      "provider:alpha",
+    );
+    expect(named("labels", "all", "All VPS")).toBe("All servers");
   });
 
   test("a custom range sends its bounds instead of a window", () => {

@@ -105,7 +105,7 @@
   --off-soft: #eceee8;
   --off-line: #d6d9cf;
 
-  /* Chart series: fixed order, validated for color-blind separation. */
+  /* Chart series. The order keeps neighbors apart, also when red and green look alike. */
   --c1: #2f50e0;
   --c2: #e8701a;
   --c3: #0f9d8a;

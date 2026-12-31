@@ -1,11 +1,12 @@
 import { Button } from "../../ui/controls";
 
 export type LegendEntry = {
-  color: string;
   hidden: boolean;
   id: string;
   label: string;
   reading: string;
+  /** Background of the stroke beside the name. */
+  swatch: string;
 };
 
 /** With fewer names, one more click brings a hidden one back just as fast. */
@@ -62,7 +63,7 @@ export function ChartLegend({
             }
             type="button"
           >
-            <i style={{ background: entry.color }} />
+            <i style={{ background: entry.swatch }} />
             <span>{entry.label}</span> <b className="num">{entry.reading}</b>
           </button>
         );

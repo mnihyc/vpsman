@@ -24,7 +24,7 @@ import { ChartMenu } from "./ChartMenu";
 import { useChartSlots } from "./ChartSlots";
 import { ChartTable } from "./ChartTable";
 import { ChartTooltip } from "./ChartTooltip";
-import { MUTED_COLOR, resolveSeriesColor, SERIES_COLORS } from "./colors";
+import { resolveSeriesColor, seriesLook, seriesSwatch } from "./colors";
 import {
   buildChartFrame,
   latestValue,
@@ -47,6 +47,8 @@ import { usePlot } from "./usePlot";
 export type ChartSeries = {
   /** Theme token such as "--c1", or a CSS color chosen by a person. */
   color?: string;
+  /** Tells it apart from another line of the same color. */
+  dashed?: boolean;
   defaultHidden?: boolean;
   /** Column name in the CSV, with the stored unit where it differs. */
   exportLabel?: string;
@@ -169,15 +171,19 @@ export function TimeSeriesChart({
     () => new Set<string>(JSON.parse(hiddenKey) as string[]),
     [hiddenKey],
   );
-  const colors = useMemo(
+  const looks = useMemo(
     () =>
-      series.map((entry, index) =>
-        resolveSeriesColor(
-          entry.muted
-            ? MUTED_COLOR
-            : (entry.color ?? SERIES_COLORS[index] ?? MUTED_COLOR),
-        ),
-      ),
+      series.map((entry, index) => {
+        const look =
+          entry.color && !entry.muted
+            ? { color: entry.color, dashed: Boolean(entry.dashed) }
+            : seriesLook(entry.muted ? undefined : index);
+        return {
+          color: resolveSeriesColor(look.color),
+          dashed: look.dashed,
+          swatch: seriesSwatch(look),
+        };
+      }),
     // Tokens hold other values after the theme or accent changed.
     [accent, series, theme],
   );
@@ -201,8 +207,9 @@ export function TimeSeriesChart({
       kind,
       series: series
         .map((entry, column) => ({
-          color: colors[column],
+          color: looks[column].color,
           column,
+          dashed: looks[column].dashed,
           id: entry.id,
           muted: Boolean(entry.muted),
         }))
@@ -230,9 +237,9 @@ export function TimeSeriesChart({
     };
   }, [
     byteMode,
-    colors,
     frame,
     kind,
+    looks,
     series,
     size,
     stepSecs,
@@ -423,11 +430,11 @@ export function TimeSeriesChart({
   const names = named && hasData && (
     <ChartLegend
       entries={series.map((entry, column) => ({
-        color: colors[column],
         hidden: hidden.has(entry.id),
         id: entry.id,
         label: entry.label,
         reading: readingOf(column),
+        swatch: looks[column].swatch,
       }))}
       highlightId={highlightId}
       label={label}
@@ -541,9 +548,9 @@ export function TimeSeriesChart({
                 const column = series.indexOf(entry);
                 const value = frame.columns[column][index];
                 return {
-                  color: colors[column],
                   id: entry.id,
                   label: entry.label,
+                  swatch: looks[column].swatch,
                   text: format(value),
                   value,
                 };

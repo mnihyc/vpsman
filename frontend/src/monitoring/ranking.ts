@@ -144,7 +144,7 @@ const MISSING_LABEL: Record<Exclude<GroupBy, "none">, string> = {
 };
 
 /** "Germany" for "DE". Tags can hold anything, so other text stays as it is. */
-function countryName(code: string): string {
+export function countryName(code: string): string {
   try {
     return COUNTRY_NAMES.of(code) ?? code;
   } catch {
@@ -238,6 +238,29 @@ export function isLeftOut(
         return hasTag(selector);
     }
   });
+}
+
+/** A stored rule in words, by the same reading as `isLeftOut`. */
+export function exclusionText(
+  rule: string,
+  serverName: (id: string) => string,
+): string {
+  if (rule.startsWith("exact:")) return serverName(rule.slice(6));
+  if (rule.startsWith("keep:")) return `Except ${serverName(rule.slice(5))}`;
+  const split = rule.indexOf(":");
+  const kind = rule.slice(0, Math.max(0, split)).trim().toLowerCase();
+  const value = rule.slice(split + 1).trim();
+  switch (kind) {
+    case "name":
+      return `Name contains ${value}`;
+    case "id":
+      return `ID starts with ${value}`;
+    case "country":
+    case "provider":
+      return `Tag ${value.startsWith(`${kind}:`) ? value : `${kind}:${value}`}`;
+    default:
+      return `Tag ${kind === "tag" ? value : rule}`;
+  }
 }
 
 /** Preserve prefix and tag rules, including their effect on future servers. */

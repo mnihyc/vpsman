@@ -443,6 +443,16 @@
   gap: var(--s4);
 }
 
+.monLeaveOut {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--s2);
+}
+
+.monLeaveOut > :is(.select, .fieldHint) {
+  grid-column: 1 / -1;
+}
+
 .monViews > form {
   gap: var(--s3);
 }

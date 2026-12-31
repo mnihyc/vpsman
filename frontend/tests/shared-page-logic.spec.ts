@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { readSharedServers } from "../src/sharedPage/requests";
+import { readShared, readSharedServers } from "../src/sharedPage/requests";
 import {
   compareSharedServers,
   SHARED_SORTS,
@@ -525,4 +525,23 @@ test("the public report excludes missing and expired readings from every current
   }
   expect(sharedTotals([after, missing], ALL).traffic).toBeNull();
   expect(record.traffic?.total_bytes).toBe(1100);
+});
+
+test("a reload is the same visitor, so the visitor cookie goes along", async () => {
+  const original = globalThis.fetch;
+  const asked: RequestInit[] = [];
+  globalThis.fetch = async (_input, init) => {
+    asked.push(init ?? {});
+    return new Response("{}", {
+      headers: { "content-type": "application/json" },
+      status: 200,
+    });
+  };
+  try {
+    await readShared("/api/v1/public/monitoring-share", "secret");
+  } finally {
+    globalThis.fetch = original;
+  }
+  // "omit" would neither send nor keep it: every reload counted as somebody new.
+  expect(asked.map(({ credentials }) => credentials)).toEqual(["same-origin"]);
 });

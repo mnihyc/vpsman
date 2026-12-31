@@ -3,6 +3,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { installConsoleApiMock } from "./support/consoleLayoutFixtures";
 import { pageProblems } from "./support/pageChecks";
 import { gate } from "./support/requestGate";
+import type { PublicMonitoringDataView } from "../src/types";
 import {
   installPublicPageApiMock,
   publicClientKey,
@@ -221,6 +222,53 @@ test("a hidden tab does not ask, and catches up when it is looked at", async ({
   expect(reads).toBe(first);
   await setHidden(page, false);
   await expect.poll(() => reads).toBe(first + 1);
+});
+
+test("a page that changes while its list is read starts over by itself", async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date() });
+  await openPage(page, { cardCount: 8 });
+  await expect(card(page)).toContainText("KB/s");
+  const whole = await page.evaluate(
+    async ([path, secret]): Promise<PublicMonitoringDataView> =>
+      (
+        await fetch(`${path}?limit=1000&offset=0`, {
+          headers: { "x-vpsman-share-token": secret },
+        })
+      ).json(),
+    [DATA, publicShareSecret],
+  );
+  const withoutSpeeds = {
+    ...whole.share,
+    visibility: { ...whole.share.visibility, network: false },
+  };
+  // The list comes in two parts, as it does with more than 1,000 servers. The
+  // owner hides the speeds after the first part was sent.
+  const asked: number[] = [];
+  await page.route(new RegExp(`${DATA}\\?`), async (route) => {
+    const url = new URL(route.request().url());
+    const offset = Number(url.searchParams.get("offset"));
+    asked.push(offset);
+    await route.fulfill({
+      json: {
+        ...whole,
+        cards: offset === 0 ? whole.cards.slice(0, 5) : whole.cards.slice(5),
+        next_offset: offset === 0 ? 5 : null,
+        offset,
+        share: asked.length === 1 ? whole.share : withoutSpeeds,
+      },
+    });
+  });
+  await page.clock.runFor(16_000);
+  await expect.poll(() => asked).toEqual([0, 5, 0, 5]);
+  await expect(card(page)).toBeVisible();
+  await expect(card(page)).not.toContainText("KB/s");
+  await expect(page.getByRole("article")).toHaveCount(8);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  // It goes on as before.
+  await page.clock.runFor(16_000);
+  await expect.poll(() => asked).toEqual([0, 5, 0, 5, 0, 5]);
 });
 
 /* The list -------------------------------------------------------------------------- */
@@ -669,6 +717,32 @@ test("comparison exports all filtered rows, keeps column choices through history
   await expect(
     table.getByRole("columnheader", { name: "CPU", exact: true }),
   ).toHaveCount(0);
+});
+
+test("the last speeds of an offline server say how old they are, also in the download", async ({
+  page,
+}) => {
+  await openPage(page, { cardCount: 8 });
+  await page.getByRole("button", { name: "Compare", exact: true }).click();
+  const table = page.getByRole("table", { name: "Shared server comparison" });
+  const speeds = (name: string) =>
+    table
+      .getByRole("row")
+      .filter({ has: page.getByRole("rowheader", { name }) })
+      .getByRole("cell")
+      .filter({ hasText: "KB/s" });
+  await expect(speeds("Mumbai worker")).toHaveCount(2);
+  await expect(speeds("Mumbai worker").locator("time")).toHaveCount(2);
+  await expect(speeds("Shared edge")).toHaveCount(2);
+  await expect(speeds("Shared edge").locator("time")).toHaveCount(0);
+  const event = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download JSON (8)" }).click();
+  const { servers } = JSON.parse(
+    await readFile(await (await event).path(), "utf8"),
+  ) as { servers: Array<{ name: string; status: string; updated_at: string }> };
+  const offline = servers.find((server) => server.name === "Mumbai worker");
+  expect(offline?.status).toBe("Offline");
+  expect(Date.parse(offline?.updated_at ?? "")).toBeGreaterThan(0);
 });
 
 test("a visitor can compare without any private identity, detail or account controls", async ({

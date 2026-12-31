@@ -3,6 +3,7 @@ import { saveBlob } from "../saveBlob";
 import { formatShare, pingText } from "../servers/serverWords";
 import { formatUptime } from "../telemetryMetrics";
 import { Button, Checkbox, followInApp } from "../ui/controls";
+import { Time } from "../ui/display";
 import { Disclosure } from "../ui/page";
 import { formatMoment } from "../utils";
 import {
@@ -19,6 +20,8 @@ type Column = {
   read: (server: SharedServer) => number | string | null | undefined;
   format?: (value: number) => string;
   extra?: boolean;
+  /** When it was measured. Shown beside the last value of an offline server. */
+  measuredAt?: (server: SharedServer) => string | null | undefined;
   words?: boolean;
 };
 
@@ -103,6 +106,7 @@ export function SharedComparison({
             ? null
             : s.card.network?.rx_bps,
         format: rate,
+        measuredAt: (s) => s.card.network?.observed_at,
       },
       {
         field: "tx_bps",
@@ -112,6 +116,7 @@ export function SharedComparison({
             ? null
             : s.card.network?.tx_bps,
         format: rate,
+        measuredAt: (s) => s.card.network?.observed_at,
       },
     );
   if (sees.traffic)
@@ -204,6 +209,8 @@ export function SharedComparison({
       servers: matches.map((s) => ({
         name: s.name,
         status: statusText(s),
+        // Values of an offline server are its last ones.
+        updated_at: s.updatedAt,
         ...Object.fromEntries(
           visible.map((col) => [col.field, col.read(s) ?? null]),
         ),
@@ -288,6 +295,8 @@ export function SharedComparison({
                 </td>
                 {visible.map((col) => {
                   const value = col.read(server);
+                  const measuredAt =
+                    server.state.key !== "online" && col.measuredAt?.(server);
                   return (
                     <td
                       key={col.field}
@@ -302,7 +311,15 @@ export function SharedComparison({
                           –
                         </span>
                       ) : typeof value === "number" && col.format ? (
-                        col.format(value)
+                        <>
+                          {col.format(value)}
+                          {measuredAt && (
+                            <span className="muted">
+                              {" · "}
+                              <Time value={measuredAt} />
+                            </span>
+                          )}
+                        </>
                       ) : col.field === "updated_at" ? (
                         formatMoment(String(value))
                       ) : (
