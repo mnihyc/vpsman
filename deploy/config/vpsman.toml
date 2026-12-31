@@ -44,7 +44,6 @@ backup_policy_prune_limit = 50
 backup_policy_prune_dry_run = false
 backup_policy_prune_include_disabled = false
 backup_policy_prune_delete_objects = false
-backup_policy_prune_object_store_dir = "/var/lib/vpsman/objects/backups"
 schedule_job_max_timeout_secs = 3600
 require_registered_agent_updates = false
 

@@ -252,8 +252,6 @@ struct Args {
         default_value_t = false
     )]
     backup_policy_prune_delete_objects: bool,
-    #[arg(long, env = "VPSMAN_WORKER_BACKUP_POLICY_PRUNE_OBJECT_STORE_DIR")]
-    backup_policy_prune_object_store_dir: Option<PathBuf>,
     #[arg(long, env = "VPSMAN_BACKUP_OBJECT_STORE_DIR")]
     backup_object_store_dir: Option<PathBuf>,
     #[arg(long, env = "VPSMAN_OBJECT_ENDPOINT")]
@@ -1471,8 +1469,6 @@ mod worker_wake_owner_tests {
 impl WorkerRuntimeConfig {
     fn from_args(args: &Args) -> Result<Self> {
         let backup_object_store = build_backup_object_store(args)?;
-        let backup_policy_prune_object_store = build_backup_policy_prune_object_store(args)?
-            .or_else(|| Some(backup_object_store.clone()));
         Ok(Self {
             tick_secs: args.tick_secs.max(1),
             agent_offline_timeout_secs: args.agent_offline_timeout_secs,
@@ -1496,7 +1492,6 @@ impl WorkerRuntimeConfig {
                 args.backup_policy_prune_dry_run,
                 args.backup_policy_prune_include_disabled,
                 args.backup_policy_prune_delete_objects,
-                backup_policy_prune_object_store,
             ),
             schedule_dispatch_config: ScheduleDispatchConfig::new(
                 args.schedule_job_max_timeout_secs,
@@ -1616,14 +1611,6 @@ impl Args {
             config.worker.backup_policy_prune_delete_objects,
         );
         apply_opt_path(
-            &mut self.backup_policy_prune_object_store_dir,
-            "VPSMAN_WORKER_BACKUP_POLICY_PRUNE_OBJECT_STORE_DIR",
-            config
-                .worker
-                .backup_policy_prune_object_store_dir
-                .as_deref(),
-        );
-        apply_opt_path(
             &mut self.backup_object_store_dir,
             "VPSMAN_BACKUP_OBJECT_STORE_DIR",
             config.storage.backup_object_store_dir.as_deref(),
@@ -1673,14 +1660,6 @@ impl Args {
         );
         Ok(())
     }
-}
-
-fn build_backup_policy_prune_object_store(args: &Args) -> Result<Option<BackupObjectStore>> {
-    args.backup_policy_prune_object_store_dir
-        .clone()
-        .filter(|path| !path.as_os_str().is_empty())
-        .map(BackupObjectStore::filesystem)
-        .transpose()
 }
 
 fn build_backup_object_store(args: &Args) -> Result<BackupObjectStore> {
@@ -1875,15 +1854,8 @@ async fn main() -> Result<()> {
         )
         .await?;
         let mut backup_artifact_deletions = 0_u64;
-        while process_next_artifact_deletion_intent(
-            &pool,
-            &runtime_config.backup_object_store,
-            runtime_config
-                .backup_policy_prune_config
-                .object_store
-                .as_ref(),
-        )
-        .await?
+        while process_next_artifact_deletion_intent(&pool, &runtime_config.backup_object_store)
+            .await?
         {
             backup_artifact_deletions = backup_artifact_deletions.saturating_add(1);
             tokio::task::yield_now().await;
@@ -2593,15 +2565,8 @@ async fn run_artifact_deletion_lane(
         let runtime_config = runtime_config_rx.borrow().clone();
         let mut deleted = 0_u64;
         loop {
-            match process_next_artifact_deletion_intent(
-                &pool,
-                &runtime_config.backup_object_store,
-                runtime_config
-                    .backup_policy_prune_config
-                    .object_store
-                    .as_ref(),
-            )
-            .await
+            match process_next_artifact_deletion_intent(&pool, &runtime_config.backup_object_store)
+                .await
             {
                 Ok(true) => {
                     deleted = deleted.saturating_add(1);
@@ -3275,8 +3240,6 @@ struct ArtifactCleanupRun {
     failed_jobs: i64,
     deleted_rows: i64,
     deleted_bytes: i64,
-    tombstoned_rows: i64,
-    tombstoned_bytes: i64,
     skipped_rows: i64,
 }
 
@@ -3286,8 +3249,6 @@ impl ArtifactCleanupRun {
         self.failed_jobs = self.failed_jobs.saturating_add(page.failed_jobs);
         self.deleted_rows = self.deleted_rows.saturating_add(page.deleted_rows);
         self.deleted_bytes = self.deleted_bytes.saturating_add(page.deleted_bytes);
-        self.tombstoned_rows = self.tombstoned_rows.saturating_add(page.tombstoned_rows);
-        self.tombstoned_bytes = self.tombstoned_bytes.saturating_add(page.tombstoned_bytes);
         self.skipped_rows = self.skipped_rows.saturating_add(page.skipped_rows);
     }
 }
@@ -3333,20 +3294,14 @@ impl std::error::Error for ClaimedArtifactDeletionError {}
 async fn process_next_artifact_deletion_intent(
     pool: &PgPool,
     object_store: &BackupObjectStore,
-    policy_store: Option<&BackupObjectStore>,
 ) -> Result<bool> {
     let Some(owner) = claim_artifact_deletion(pool, None, None, None).await? else {
         return Ok(false);
     };
     let result = match owner.source_kind.as_str() {
-        // The policy scan queues work. Its configured store belongs to the
-        // deletion consumer too. Checking absence in the general store would
-        // falsely confirm deletion when a separate backup folder is in use.
-        "backup_policy" => {
-            delete_backup_policy_artifact(pool, policy_store.unwrap_or(object_store), &owner)
-                .await
-                .map(|_| ())
-        }
+        "backup_policy" => delete_backup_policy_artifact(pool, object_store, &owner)
+            .await
+            .map(|_| ()),
         "manual_cleanup" => consume_manual_artifact_deletion(pool, object_store, &owner).await,
         "history_retention" => consume_history_artifact_deletion(pool, object_store, &owner).await,
         source_kind => {
@@ -3689,18 +3644,14 @@ async fn process_next_artifact_cleanup_job(
                     status = $2,
                     deleted_count = $3,
                     deleted_bytes = $4,
-                    metadata = metadata || jsonb_build_object(
-                        'tombstoned_count', $5::bigint,
-                        'tombstoned_bytes', $6::bigint,
-                        'skipped_count', $7::bigint
-                    ),
+                    metadata = metadata || jsonb_build_object('skipped_count', $5::bigint),
                     completed_at = now(),
                     error = NULL,
                     lease_id = NULL,
                     lease_until = NULL
                 WHERE id = $1
-                  AND status = $8
-                  AND lease_id = $9
+                  AND status = $6
+                  AND lease_id = $7
                   AND lease_until > now()
                 "#,
             )
@@ -3708,8 +3659,6 @@ async fn process_next_artifact_cleanup_job(
             .bind(SERVER_JOB_STATUS_COMPLETED)
             .bind(run.deleted_rows)
             .bind(run.deleted_bytes)
-            .bind(run.tombstoned_rows)
-            .bind(run.tombstoned_bytes)
             .bind(run.skipped_rows)
             .bind(SERVER_JOB_STATUS_RUNNING)
             .bind(job.lease_id)
@@ -4049,8 +3998,6 @@ async fn load_artifact_cleanup_progress(pool: &PgPool, job_id: Uuid) -> Result<A
         SELECT
             count(*) FILTER (WHERE outcome = 'deleted')::bigint AS deleted_rows,
             COALESCE(sum(size_bytes) FILTER (WHERE outcome = 'deleted'), 0)::bigint AS deleted_bytes,
-            count(*) FILTER (WHERE outcome = 'tombstoned')::bigint AS tombstoned_rows,
-            COALESCE(sum(size_bytes) FILTER (WHERE outcome = 'tombstoned'), 0)::bigint AS tombstoned_bytes,
             count(*) FILTER (WHERE outcome = 'skipped')::bigint AS skipped_rows
         FROM server_job_artifact_cleanup_targets
         WHERE server_job_id = $1
@@ -4062,8 +4009,6 @@ async fn load_artifact_cleanup_progress(pool: &PgPool, job_id: Uuid) -> Result<A
     Ok(ArtifactCleanupRun {
         deleted_rows: row.try_get("deleted_rows")?,
         deleted_bytes: row.try_get("deleted_bytes")?,
-        tombstoned_rows: row.try_get("tombstoned_rows")?,
-        tombstoned_bytes: row.try_get("tombstoned_bytes")?,
         skipped_rows: row.try_get("skipped_rows")?,
         ..ArtifactCleanupRun::default()
     })
@@ -4144,8 +4089,10 @@ async fn apply_artifact_cleanup_candidate(
         candidate.domain.as_str(),
         "job_output" | "file_transfer_handoff" | "file_transfer_source" | "backup_artifact"
     ) {
-        return tombstone_server_artifact(pool, job, candidate, "unsupported_artifact_domain")
-            .await;
+        bail!(
+            "artifact cleanup cannot delete files of the kind {}",
+            candidate.domain
+        );
     }
     let inserted = enqueue_artifact_deletion(
         pool,
@@ -4386,75 +4333,6 @@ async fn finalize_artifact_cleanup_deletion(
     .execute(&mut *tx)
     .await?;
     publish_artifact_deletion_completion_in_tx(&mut tx, job.id).await?;
-    tx.commit().await?;
-    Ok(())
-}
-
-async fn tombstone_server_artifact(
-    pool: &PgPool,
-    job: &ArtifactCleanupJob,
-    candidate: &ArtifactCleanupCandidate,
-    reason: &str,
-) -> Result<()> {
-    let mut tx = pool.begin().await?;
-    ensure!(
-        lock_artifact_cleanup_job_in_tx(&mut tx, job).await?,
-        "artifact cleanup ownership lost while tombstoning"
-    );
-    let marked = sqlx::query(
-        r#"
-        UPDATE server_artifacts artifact
-        SET status = 'tombstoned', tombstoned_at = now()
-        WHERE artifact.id = $1
-          AND artifact.object_key = $2
-          AND artifact.sha256_hex = $3
-          AND artifact.size_bytes = $4
-          AND artifact.status IN ('active', 'delete_failed')
-          AND NOT EXISTS (
-              SELECT 1 FROM server_artifact_deletion_intents intent
-              WHERE intent.artifact_id = artifact.id
-          )
-        "#,
-    )
-    .bind(candidate.id)
-    .bind(&candidate.object_key)
-    .bind(&candidate.sha256_hex)
-    .bind(candidate.size_bytes)
-    .execute(&mut *tx)
-    .await?;
-    if marked.rows_affected() != 1 {
-        tx.rollback().await?;
-        ensure!(
-            mark_artifact_cleanup_target_outcome(
-                pool,
-                job,
-                candidate.id,
-                "skipped",
-                "artifact_deletion_owned_elsewhere",
-            )
-            .await?,
-            "artifact cleanup ownership lost while skipping tombstone"
-        );
-        return Ok(());
-    }
-    let target = sqlx::query(
-        r#"
-        UPDATE server_job_artifact_cleanup_targets
-        SET outcome = 'tombstoned', outcome_reason = $3, processed_at = now()
-        WHERE server_job_id = $1
-          AND artifact_id = $2
-          AND outcome = 'pending'
-        "#,
-    )
-    .bind(job.id)
-    .bind(candidate.id)
-    .bind(reason)
-    .execute(&mut *tx)
-    .await?;
-    ensure!(
-        target.rows_affected() == 1,
-        "artifact cleanup target already resolved"
-    );
     tx.commit().await?;
     Ok(())
 }

@@ -1666,14 +1666,6 @@ fn worker_runtime_config_reloads_suite_file_from_base_args() {
         assert_eq!(runtime.webhook_rule_config.retention_prune_limit, 300);
         assert_eq!(runtime.webhook_rule_config.webhook_timeout_secs, 13);
         assert!(runtime.backup_policy_prune_config.enabled);
-        assert_eq!(
-            runtime
-                .backup_policy_prune_config
-                .object_store
-                .as_ref()
-                .map(BackupObjectStore::kind),
-            Some("filesystem")
-        );
         assert_eq!(runtime.backup_object_store.kind(), "filesystem");
 
         std::fs::write(
@@ -1712,33 +1704,6 @@ fn worker_runtime_config_reloads_suite_file_from_base_args() {
         assert!(!runtime.backup_policy_prune_config.enabled);
 
         let _ = std::fs::remove_file(path);
-    });
-}
-
-#[test]
-fn backup_policy_prune_store_flag_configures_retention_store() {
-    with_cleared_worker_env(WORKER_HOT_RELOAD_ENV, || {
-        let object_dir =
-            temp_suite_config_path("worker-policy-prune-store").with_extension("objects");
-        let args = Args::parse_from([
-            "vpsman-worker",
-            "--backup-policy-prune-enabled",
-            "--backup-policy-prune-delete-objects",
-            "--backup-policy-prune-object-store-dir",
-            object_dir.to_str().unwrap(),
-        ]);
-
-        let runtime = WorkerRuntimeConfig::from_args(&args).unwrap();
-
-        assert_eq!(
-            runtime
-                .backup_policy_prune_config
-                .object_store
-                .as_ref()
-                .map(BackupObjectStore::kind),
-            Some("filesystem")
-        );
-        assert_eq!(runtime.backup_object_store.kind(), "filesystem");
     });
 }
 
@@ -2153,7 +2118,6 @@ const WORKER_HOT_RELOAD_ENV: &[&str] = &[
     "VPSMAN_WORKER_BACKUP_POLICY_PRUNE_DRY_RUN",
     "VPSMAN_WORKER_BACKUP_POLICY_PRUNE_INCLUDE_DISABLED",
     "VPSMAN_WORKER_BACKUP_POLICY_PRUNE_DELETE_OBJECTS",
-    "VPSMAN_WORKER_BACKUP_POLICY_PRUNE_OBJECT_STORE_DIR",
     "VPSMAN_BACKUP_OBJECT_STORE_DIR",
     "VPSMAN_OBJECT_ENDPOINT",
     "VPSMAN_OBJECT_BUCKET",

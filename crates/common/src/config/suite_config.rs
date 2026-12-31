@@ -70,6 +70,8 @@ pub struct SuiteWorkerConfig {
     pub backup_policy_prune_dry_run: Option<bool>,
     pub backup_policy_prune_include_disabled: Option<bool>,
     pub backup_policy_prune_delete_objects: Option<bool>,
+    /// Has no effect. Backups are deleted from `[storage]`, where they were
+    /// written. Existing files name this folder and must still load.
     pub backup_policy_prune_object_store_dir: Option<String>,
     pub schedule_job_max_timeout_secs: Option<u64>,
     pub require_registered_agent_updates: Option<bool>,

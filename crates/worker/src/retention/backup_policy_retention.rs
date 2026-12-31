@@ -18,7 +18,6 @@ pub(crate) struct BackupPolicyRetentionPruneConfig {
     pub(crate) dry_run: bool,
     pub(crate) include_disabled: bool,
     pub(crate) delete_objects: bool,
-    pub(crate) object_store: Option<BackupObjectStore>,
 }
 
 impl BackupPolicyRetentionPruneConfig {
@@ -28,7 +27,6 @@ impl BackupPolicyRetentionPruneConfig {
         dry_run: bool,
         include_disabled: bool,
         delete_objects: bool,
-        object_store: Option<BackupObjectStore>,
     ) -> Self {
         Self {
             enabled,
@@ -36,7 +34,6 @@ impl BackupPolicyRetentionPruneConfig {
             dry_run,
             include_disabled,
             delete_objects,
-            object_store,
         }
     }
 }
@@ -563,7 +560,6 @@ async fn insert_prune_audit(
         "dry_run": config.dry_run,
         "metadata_only": config.dry_run || !config.delete_objects,
         "object_delete_requested": config.delete_objects,
-        "object_delete_configured": config.object_store.is_some(),
         "include_disabled": config.include_disabled,
         "limit": config.limit,
         "policies_scanned": run.policies_scanned,
@@ -580,7 +576,6 @@ async fn insert_prune_audit(
             "pruned_rows": outcome.pruned_rows,
             "object_key_count": outcome.object_key_count,
             "queued_rows": outcome.queued_rows,
-            "object_delete_attempted": false,
             "object_delete_errors": outcome.object_delete_errors.len(),
             "object_delete_error_messages": &outcome.object_delete_errors,
         })).collect::<Vec<_>>(),

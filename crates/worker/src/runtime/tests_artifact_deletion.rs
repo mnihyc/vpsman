@@ -346,13 +346,13 @@ async fn claimed_artifact_failure_keeps_later_independent_intents_claimable() {
     }
 
     for _ in 0..2 {
-        let error = crate::process_next_artifact_deletion_intent(&db.pool, &store, None)
+        let error = crate::process_next_artifact_deletion_intent(&db.pool, &store)
             .await
             .unwrap_err();
         assert!(error.is::<crate::ClaimedArtifactDeletionError>());
     }
     assert!(
-        !crate::process_next_artifact_deletion_intent(&db.pool, &store, None)
+        !crate::process_next_artifact_deletion_intent(&db.pool, &store)
             .await
             .unwrap()
     );
@@ -460,7 +460,7 @@ async fn manual_cleanup_producer_commits_intent_before_named_consumer_deletes() 
     assert!(tokio::fs::try_exists(root.join(&object_key)).await.unwrap());
 
     assert!(
-        crate::process_next_artifact_deletion_intent(&db.pool, &store, None)
+        crate::process_next_artifact_deletion_intent(&db.pool, &store)
             .await
             .unwrap()
     );
@@ -634,13 +634,87 @@ async fn manual_cleanup_keeps_referenced_backups_downloadable_in_legacy_queues()
             "backup_reference_protected".into()
         )
     );
+    assert_eq!((result.deleted_rows, result.skipped_rows), (0, 1));
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn backup_plans_delete_expired_files_from_the_storage_they_were_written_to() {
+    use crate::{
+        backup_policy_retention::{
+            process_backup_policy_retention_prune, BackupPolicyRetentionPruneConfig,
+        },
+        test_support::PgWorkerTestDb,
+    };
+    use vpsman_object_store::BackupObjectStore;
+    let Some(db) = PgWorkerTestDb::maybe_new().await else {
+        return;
+    };
+    sqlx::raw_sql(
+        r#"
+        INSERT INTO operators(id,username,password_hash,status,role,scopes)
+        VALUES(md5('owner')::uuid,'plan-owner','fixture','active','operator','["backups:write","schedules:write"]');
+        INSERT INTO clients(id,display_name,public_key,status)
+        VALUES('v-1','v-1',decode('','hex'),'online');
+        INSERT INTO schedules(id,actor_id,name,operation,selector_expression,target_client_ids,
+            cron_expr,next_run_at,catch_up_policy,catch_up_limit)
+        VALUES(md5('plan')::uuid,md5('owner')::uuid,'nightly',
+            '{"type":"backup","paths":["/etc/hostname"],"include_config":false}','id:v-1',ARRAY['v-1'],
+            '0 3 * * *',now()+interval '1 day','skip_missed',1);
+        INSERT INTO backup_policies(schedule_id,retention_days,keep_last)
+        VALUES(md5('plan')::uuid,1,1);
+        INSERT INTO backup_artifacts(id,client_id,object_key,sha256_hex,size_bytes,created_at)
+        SELECT md5('file'||n)::uuid,'v-1','backups/v-1/'||n||'.tar',repeat('cd',32),4,now()-n*interval '3 days'
+        FROM generate_series(0,1) n;
+        INSERT INTO backup_requests(id,client_id,status,payload_hash,command_scope,artifact_id,source_schedule_id)
+        SELECT md5('request'||n)::uuid,'v-1','artifact_metadata_recorded','payload','backup',
+            md5('file'||n)::uuid,md5('plan')::uuid
+        FROM generate_series(0,1) n;
+        INSERT INTO server_artifacts(id,domain,object_key,sha256_hex,size_bytes,backup_artifact_id,backup_request_id)
+        SELECT gen_random_uuid(),'backup_artifact',a.object_key,a.sha256_hex,a.size_bytes,a.id,r.id
+        FROM backup_artifacts a JOIN backup_requests r ON r.artifact_id=a.id;
+        "#,
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let root = std::env::temp_dir().join(format!("vpsman-plan-files-{}", uuid::Uuid::new_v4()));
+    let file = |n: u8| root.join(format!("backups/v-1/{n}.tar"));
+    tokio::fs::create_dir_all(root.join("backups/v-1"))
+        .await
+        .unwrap();
+    for n in 0..2 {
+        tokio::fs::write(file(n), b"file").await.unwrap();
+    }
+    let store = BackupObjectStore::filesystem(root.clone()).unwrap();
+
+    let run = process_backup_policy_retention_prune(
+        &db.pool,
+        BackupPolicyRetentionPruneConfig::new(true, 10, false, false, true),
+    )
+    .await
+    .unwrap();
     assert_eq!(
-        (
-            result.deleted_rows,
-            result.tombstoned_rows,
-            result.skipped_rows
-        ),
-        (0, 0, 1)
+        (run.matched_rows, run.queued_rows, run.pruned_rows),
+        (1, 1, 0)
     );
+    assert!(file(1).exists(), "a queued deletion has not happened yet");
+    assert!(
+        crate::process_next_artifact_deletion_intent(&db.pool, &store)
+            .await
+            .unwrap()
+    );
+    assert!(file(0).exists() && !file(1).exists());
+    let state: (i64, i64, i64) = sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE artifact_pruned_at IS NOT NULL AND artifact_id IS NULL),
+                count(*) FILTER (WHERE artifact_id IS NOT NULL),
+                (SELECT count(*) FROM audit_logs WHERE action='backup_policy.artifact_removed')
+         FROM backup_requests",
+    )
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(state, (1, 1, 1));
+    tokio::fs::remove_dir_all(&root).await.unwrap();
     db.cleanup().await;
 }
