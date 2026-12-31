@@ -185,13 +185,18 @@ function gatewayHealth(dashboard: SystemDashboardRecord): HealthArea {
       : `${eventCount(waiting)} waiting${oldest === null ? "" : `, the oldest for ${formatDuration(oldest)}`}`;
   const lost = gatewayLosses(dashboard);
   if (lost.serious > 0) {
+    const late = lost.serious - lost.refused;
     return {
       ...base,
       problem: {
-        note:
-          lost.refused > 0
-            ? `The API refused ${eventCount(lost.refused)} from jobs or terminals in the selected period. Later results can still arrive. Check output delivery for recent causes.`
-            : `The API did not take ${eventCount(lost.serious)} in time in the selected period. Some job results or states may be missing.`,
+        note: [
+          lost.refused > 0 &&
+            `The API refused ${eventCount(lost.refused)} from jobs or terminals in the selected period. Later results can still arrive. Check output delivery for recent causes.`,
+          late > 0 &&
+            `The API did not take ${eventCount(late)} in time in the selected period. Some job results or states may be missing.`,
+        ]
+          .filter(Boolean)
+          .join(" "),
         title:
           lost.refused === lost.serious
             ? "The API refused output"
@@ -299,9 +304,7 @@ export function gatewayLosses(dashboard: SystemDashboardRecord): GatewayLosses {
     "gateway_events.refused_outputs",
     events.refused_outputs ?? null,
   );
-  const nonTelemetry = (
-    ["command_output", "terminal_output", "lifecycle", "other"] as const
-  ).reduce(
+  const outputs = (["command_output", "terminal_output"] as const).reduce(
     (total, kind) =>
       total +
       added(
@@ -319,8 +322,10 @@ export function gatewayLosses(dashboard: SystemDashboardRecord): GatewayLosses {
     metrics,
     // By-kind counts already include the refused outputs. Older histories
     // may only have reason counters. Avoid adding the same drop twice.
+    // Other kinds are only refused after a new connection of the same agent
+    // has replaced theirs. That loses nothing.
     serious: Math.max(
-      nonTelemetry,
+      outputs,
       Math.max(critical, full - metrics, 0) + refused,
     ),
   };

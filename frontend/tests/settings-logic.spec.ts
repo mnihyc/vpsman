@@ -7,6 +7,7 @@ import {
   restartNeeded,
   serviceNames,
   unknownControlPlaneKeys,
+  UNUSED_KEY,
 } from "../src/panels/settings/controlPlaneSettings";
 import { parseRouteHash, resolveRoute, routeHash } from "../src/console/routes";
 import {
@@ -21,6 +22,7 @@ import {
   suiteDifferences,
   suiteTextProblem,
   suiteValues,
+  withoutSecrets,
 } from "../src/panels/settings/suiteDocument";
 import { settingProblem } from "../src/panels/config/settingValues";
 import { suiteConfigKeys } from "./support/suiteConfigFixtures";
@@ -118,13 +120,34 @@ test.describe("the control plane file", () => {
     expect(suiteTextProblem("version = ")).not.toBeNull();
     expect(suiteTextProblem(tricky)).toBeNull();
   });
+
+  test("the password of the database is hidden however the file writes it", () => {
+    const address = "postgres://vpsman:hunter2@db:5432/vpsman";
+    for (const text of [
+      `[database]\npostgres_url = "${address}" # main\n`,
+      `database.postgres_url = '${address}'\n`,
+      `database = { postgres_url = "${address}" }\n`,
+      `[database]\n"postgres_url" = """${address}"""\n`,
+      `[database]\npostgres_url = "host=db password=hunter2"\n`,
+      `[database]\n# postgres_url = "${address}"\nmigrations_dir = "/x"\n`,
+    ]) {
+      const shown = withoutSecrets(text);
+      expect(shown, text).not.toContain("hunter2");
+      expect(shown, text).toContain("(hidden)");
+      expect(suiteTextProblem(shown), text).toBeNull();
+    }
+    expect(withoutSecrets(SHIPPED)).toBe(SHIPPED);
+  });
 });
 
 test.describe("control plane settings", () => {
   test("name every value the control plane's file may hold", () => {
-    expect(CONTROL_PLANE_SETTINGS.map((setting) => setting.key).sort()).toEqual(
-      [...suiteConfigKeys].sort(),
-    );
+    expect(
+      [
+        ...CONTROL_PLANE_SETTINGS.map((setting) => setting.key),
+        UNUSED_KEY,
+      ].sort(),
+    ).toEqual([...suiteConfigKeys].sort());
   });
 
   test("defaults pass their own checks", () => {
@@ -161,6 +184,86 @@ test.describe("control plane settings", () => {
     ).toHaveProperty(["worker.schedule_job_max_timeout_secs"]);
   });
 
+  test("an address is fine only when the service that reads it starts with it", () => {
+    const addresses: Record<string, { bad: string[]; good: string[] }> = {
+      "api.bind": {
+        bad: ["localhost:8080", "127.0.0.1", "127.0.0.1:0", "::1:8080"],
+        good: ["127.0.0.1:8080", "[::]:8080"],
+      },
+      "api.gateway_control_url": {
+        bad: ["https://gateway:9444", "http://gateway", "unix:", "unix://"],
+        good: ["unix:/run/gateway.sock", "http://gateway:9444"],
+      },
+      "gateway.api_url": {
+        bad: ["https://api:8080", "unix:/run/api.sock", "http://api"],
+        good: ["http://api:8080", "http://[::1]:8080/base"],
+      },
+      "gateway.bind": {
+        bad: ["9443", ":9443", "http://edge:9443", "edge:99999"],
+        good: ["0.0.0.0:9443", "[::]:9443", "edge.example.com:9443"],
+      },
+      "gateway.control_bind": {
+        bad: ["http://127.0.0.1:9444", "/run/gateway.sock"],
+        good: ["unix:./runtime/gateway.sock", "127.0.0.1:9444"],
+      },
+      "storage.object_bucket": {
+        bad: ["Files", "my.bucket", "ab", "-files"],
+        good: ["vpsman-files"],
+      },
+      "storage.object_endpoint": {
+        bad: [
+          "http://minio:9000",
+          "https://key@s3.example.com",
+          "s3.example.com",
+          "unix:/run/s3.sock",
+        ],
+        good: [
+          "https://s3.example.com",
+          "https://s3.example.com:9000/files",
+          "http://localhost:9000",
+          "http://127.0.0.1:9000",
+        ],
+      },
+    };
+    for (const [key, { bad, good }] of Object.entries(addresses)) {
+      const spec = controlPlaneSetting(key)!;
+      for (const value of good) {
+        expect(settingProblem(spec, value), `${key} ${value}`).toBeNull();
+      }
+      for (const value of bad) {
+        expect(settingProblem(spec, value), `${key} ${value}`).not.toBeNull();
+      }
+    }
+  });
+
+  test("object storage is complete or unused, because a part of it stops the services", () => {
+    const bucket = { "storage.object_bucket": "vpsman-files" };
+    const check = (
+      values: Record<string, string>,
+      environment?: Record<string, string>,
+    ) =>
+      Object.keys(controlPlaneCombinedProblems((key) => values[key], environment));
+    expect(check({})).toEqual([]);
+    expect(check(bucket)).toContain("storage.object_bucket");
+    // A folder wins, and then nothing else is read.
+    expect(
+      check({ ...bucket, "storage.backup_object_store_dir": "/srv/files" }),
+    ).toEqual([]);
+    const address = { "storage.object_endpoint": "https://s3.example.com" };
+    expect(check({ ...bucket, ...address })).toContain(
+      "storage.object_endpoint",
+    );
+    expect(
+      check(
+        { ...bucket, ...address },
+        {
+          "secrets.object_access_key_file": "VPSMAN_OBJECT_ACCESS_KEY",
+          "secrets.object_secret_key_file": "VPSMAN_OBJECT_SECRET_KEY",
+        },
+      ),
+    ).toEqual([]);
+  });
+
   test("the control plane decides what needs a restart", () => {
     const validation = { restart_required_fields: ["secrets.*", "api.bind"] };
     expect(restartNeeded("secrets.gateway_private_key_file", validation)).toEqual([
@@ -169,9 +272,9 @@ test.describe("control plane settings", () => {
     expect(restartNeeded("gateway.bind", validation)).toEqual([]);
     expect(restartNeeded("api.bind", null)).toEqual(["API"]);
     expect(serviceNames(["API", "worker", "API"])).toBe("the API and the worker");
-    expect(unknownControlPlaneKeys(["version", "api.bind", "api.nope"])).toEqual([
-      "api.nope",
-    ]);
+    expect(
+      unknownControlPlaneKeys(["version", "api.bind", "api.nope", UNUSED_KEY]),
+    ).toEqual(["api.nope"]);
   });
 });
 
@@ -302,15 +405,39 @@ test.describe("control plane health", () => {
       ];
     });
     expect(gatewayLosses(record)).toMatchObject({ serious: 2, refused: 2 });
-    const area = controlPlaneHealth(record).find(
-      (item) => item.id === "gateway",
-    );
-    expect(area?.problem?.note).toContain("The API refused 2 events");
+    const note = () =>
+      controlPlaneHealth(record).find((item) => item.id === "gateway")?.problem
+        ?.note;
+    expect(note()).toContain("The API refused 2 events");
+    expect(note()).not.toContain("did not take");
+    // Another one that did not get through in time is named as well.
+    record.current.gateway_events.critical_failures = 1;
+    record.series.push(series("gateway_events.critical_failures", [0, 1]));
+    expect(note()).toContain("The API refused 2 events");
+    expect(note()).toContain("The API did not take 1 event in time");
     record.series = [
+      series("gateway_events.critical_failures", [1, 1]),
       series("gateway_events.refused_outputs", [2, 2]),
       series("gateway_events.dropped_by_kind.command_output", [2, 2]),
     ];
     expect(gatewayLosses(record).serious).toBe(0);
+  });
+
+  test("a report of a replaced agent connection is not a lost result", () => {
+    const record = dashboard((next) => {
+      const events = next.current.gateway_events;
+      events.dropped_by_kind.lifecycle = 4;
+      events.dropped_by_reason.protocol_conflict = 4;
+      next.series = [
+        series("gateway_events.dropped_by_kind.lifecycle", [0, 4]),
+      ];
+    });
+    expect(gatewayLosses(record).serious).toBe(0);
+    expect(controlPlaneProblems(record)).toEqual([]);
+    // One that expired is lost, whatever its kind.
+    record.current.gateway_events.critical_failures = 1;
+    record.series.push(series("gateway_events.critical_failures", [0, 1]));
+    expect(gatewayLosses(record).serious).toBe(1);
   });
 
   test("an old loss or a retry does not warn forever", () => {

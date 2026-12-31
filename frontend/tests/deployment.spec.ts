@@ -100,10 +100,11 @@ test("a host edit after the last read keeps the draft for comparison", async ({
     window.fetch = async (input, init) => {
       if (first && String(input).endsWith(file) && init?.method === "PUT") {
         first = false;
-        const { toml } = await (await send(file)).json();
+        const { revision, toml } = await (await send(file)).json();
         await send(file, {
           method: "PUT",
           body: JSON.stringify({
+            expected_revision: revision,
             toml: toml.replace("tick_secs = 30", "tick_secs = 44"),
           }),
         });

@@ -28,6 +28,7 @@ import {
   CONTROL_PLANE_SETTINGS,
   serviceNames,
   unknownControlPlaneKeys,
+  UNUSED_KEY,
   type ControlPlaneSetting,
 } from "./controlPlaneSettings";
 import {
@@ -227,7 +228,8 @@ function Messages({
   loadError: string | null;
   retry: ReactNode;
 }) {
-  const unknown = unknownControlPlaneKeys(allKeys(draft.values));
+  const keys = allKeys(draft.values);
+  const unknown = unknownControlPlaneKeys(keys);
   const { setTab } = useNavigation();
   const startup = draft.config ? changedAtStartup(draft.config) : [];
   const messages = [
@@ -255,13 +257,28 @@ function Messages({
         {loadError}
       </Notice>
     ),
+    keys.includes(UNUSED_KEY) && (
+      <Notice
+        action={
+          <Button onClick={() => draft.useDefault(UNUSED_KEY)} size="sm">
+            Remove it
+          </Button>
+        }
+        key="unused"
+        title="One line in the file has no effect any more"
+        tone="info"
+      >
+        <span className="code cfgWrap">{UNUSED_KEY}</span>. Expired backups are
+        deleted from the storage they were written to.
+      </Notice>
+    ),
     unknown.length > 0 && (
       <Notice
         key="unknown"
-        title="The file has settings this console does not know"
-        tone="info"
+        title="The control plane does not know these names"
+        tone="warn"
       >
-        They stay as they are: {unknown.join(", ")}
+        It will not save the file with them: {unknown.join(", ")}
       </Notice>
     ),
   ].filter(Boolean);
@@ -289,7 +306,7 @@ function ControlPlaneRow({
 }) {
   const edited = draft.edited.has(spec.key);
   const own = differsFromDefault(spec, draft);
-  const environment = draft.config?.api_environment?.[spec.key];
+  const environment = draft.config?.api_environment[spec.key];
   const restart = spec.restart
     ? `Takes effect after a restart of ${serviceNames(spec.restart)}.`
     : null;
@@ -305,7 +322,9 @@ function ControlPlaneRow({
       }
       onChange={(value) => draft.setValue(spec.key, value)}
       onUndo={edited ? () => draft.undo(spec.key) : undefined}
-      onUseDefault={own ? () => draft.useDefault(spec.key) : undefined}
+      onUseDefault={
+        own && !spec.required ? () => draft.useDefault(spec.key) : undefined
+      }
       origin={
         own && spec.defaultValue !== undefined
           ? `Default: ${formatSettingValue(spec, spec.defaultValue)}`
@@ -326,10 +345,14 @@ function ControlPlaneRow({
 }
 
 function FileText({ draft }: { draft: ControlPlaneDraft }) {
+  // The form marks the setting itself. Here its name has to say which one.
+  const wrong = Object.entries(draft.problems)
+    .map(([key, problem]) => `${settingNames([key])}: ${problem}`)
+    .join(" ");
   return (
     <Section title="The whole file">
       <Field
-        error={draft.textProblem}
+        error={draft.textProblem ?? (wrong || null)}
         hint="Saved exactly as it is here, with comments. It holds the address of the database, which may contain a password."
         label="Settings as TOML"
       >
@@ -387,6 +410,7 @@ function ControlPlaneBar({ draft }: { draft: ControlPlaneDraft }) {
 function outcomeOf(draft: ControlPlaneDraft): ReactNode {
   const { saved } = draft;
   if (draft.newer) {
+    const values = draft.edited.size > 0;
     return (
       <Notice
         action={
@@ -394,15 +418,23 @@ function outcomeOf(draft: ControlPlaneDraft): ReactNode {
             <Button onClick={draft.discard} size="sm">
               Discard mine
             </Button>
-            <Button onClick={draft.takeOver} size="sm">
-              Put my changes into it
-            </Button>
+            {values && (
+              <Button onClick={draft.takeOver} size="sm">
+                Put my changes into it
+              </Button>
+            )}
           </>
         }
         title="Somebody else changed the file"
         tone="warn"
       >
         Your changes were made on an older version, which would undo theirs.
+        {draft.textProblem
+          ? " Correct your text first. Then its values can be put into theirs."
+          : !values
+            ? " You changed only comments or line order. They cannot be put into theirs, so copy what you want to keep."
+            : draft.dropsText() &&
+              " Only values are put into theirs. Your comments and line order are dropped."}
       </Notice>
     );
   }
@@ -421,7 +453,7 @@ function SavedResult({ draft }: { draft: ControlPlaneDraft }) {
   const { setTab } = useNavigation();
   const saved = draft.saved!;
   const outstanding = new Map(saved.restart);
-  if (draft.config?.keys_changed_since_api_start) {
+  if (draft.config) {
     const api = changedAtStartup(draft.config);
     if (!api.length) outstanding.delete("API");
     else outstanding.set("API", api);

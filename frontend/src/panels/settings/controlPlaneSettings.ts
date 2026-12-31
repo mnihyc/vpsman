@@ -12,6 +12,8 @@ export type ControlPlaneService = "API" | "gateway" | "worker";
 export type ControlPlaneSetting = SettingSpec & {
   /** Set by the bundled container, so the value in the file has no effect there. */
   environment?: string;
+  /** The services that read it do not start without it. */
+  required?: true;
   /** Services that read the value only when they start. */
   restart?: readonly ControlPlaneService[];
 };
@@ -222,7 +224,7 @@ export const CONTROL_PLANE_GROUPS: readonly ControlPlaneGroup[] = [
         max: 300,
         min: 1,
         name: "Internal requests: connect within",
-        restart: API_AND_GATEWAY,
+        restart: API,
       },
       {
         defaultValue: 10,
@@ -232,7 +234,7 @@ export const CONTROL_PLANE_GROUPS: readonly ControlPlaneGroup[] = [
         max: 300,
         min: 1,
         name: "Internal requests: send within",
-        restart: API_AND_GATEWAY,
+        restart: API,
       },
       {
         defaultValue: 15,
@@ -304,13 +306,6 @@ export const CONTROL_PLANE_GROUPS: readonly ControlPlaneGroup[] = [
         min: 1,
         name: "Backup plans checked per round",
         unit: "plans",
-      },
-      {
-        check: absolutePathProblem,
-        key: "worker.backup_policy_prune_object_store_dir",
-        keywords: "prune folder path",
-        kind: "text",
-        name: "Folder with the backup files to delete",
       },
     ],
     title: "Worker and backup clean-up",
@@ -495,7 +490,7 @@ export const CONTROL_PLANE_GROUPS: readonly ControlPlaneGroup[] = [
     id: "addresses",
     settings: [
       {
-        check: listenAddressProblem,
+        check: apiListenProblem,
         defaultValue: "127.0.0.1:8080",
         environment: "VPSMAN_API_BIND",
         key: "api.bind",
@@ -505,7 +500,7 @@ export const CONTROL_PLANE_GROUPS: readonly ControlPlaneGroup[] = [
         restart: API,
       },
       {
-        check: listenAddressProblem,
+        check: gatewayListenProblem,
         defaultValue: "127.0.0.1:9443",
         environment: "VPSMAN_GATEWAY_BIND",
         help: "Servers connect to this address.",
@@ -516,7 +511,7 @@ export const CONTROL_PLANE_GROUPS: readonly ControlPlaneGroup[] = [
         restart: GATEWAY,
       },
       {
-        check: endpointProblem,
+        check: gatewayControlProblem,
         defaultValue: "unix:./runtime/gateway-control.sock",
         key: "api.gateway_control_url",
         keywords: "socket control",
@@ -525,6 +520,7 @@ export const CONTROL_PLANE_GROUPS: readonly ControlPlaneGroup[] = [
         restart: API,
       },
       {
+        check: controlListenProblem,
         defaultValue: "unix:./runtime/gateway-control.sock",
         help: "Keep it private. The API controls the gateway through it.",
         key: "gateway.control_bind",
@@ -534,11 +530,12 @@ export const CONTROL_PLANE_GROUPS: readonly ControlPlaneGroup[] = [
         restart: GATEWAY,
       },
       {
-        check: endpointProblem,
+        check: apiAddressProblem,
         key: "gateway.api_url",
         keywords: "api address",
         kind: "text",
         name: "The gateway reaches the API at",
+        required: true,
         restart: GATEWAY,
       },
       {
@@ -571,6 +568,7 @@ export const CONTROL_PLANE_GROUPS: readonly ControlPlaneGroup[] = [
         keywords: "postgres connection",
         kind: "text",
         name: "Database address",
+        required: true,
         restart: API_AND_WORKER,
         secret: true,
       },
@@ -608,7 +606,7 @@ export const CONTROL_PLANE_GROUPS: readonly ControlPlaneGroup[] = [
       },
       {
         check: absolutePathProblem,
-        help: "Used when no object storage is set up.",
+        help: "Backups and stored files are kept here. Clear it to use the object storage below. Files that are already here are not moved.",
         key: "storage.backup_object_store_dir",
         keywords: "backup folder path",
         kind: "text",
@@ -616,8 +614,8 @@ export const CONTROL_PLANE_GROUPS: readonly ControlPlaneGroup[] = [
         restart: API_AND_WORKER,
       },
       {
-        check: endpointProblem,
-        help: "Address of an S3-compatible storage for backups and stored files.",
+        check: objectStorageProblem,
+        help: "An S3-compatible storage for backups and stored files. It is used only while the folder for backups is empty.",
         key: "storage.object_endpoint",
         keywords: "s3 minio endpoint",
         kind: "text",
@@ -625,6 +623,7 @@ export const CONTROL_PLANE_GROUPS: readonly ControlPlaneGroup[] = [
         restart: API_AND_WORKER,
       },
       {
+        check: bucketProblem,
         key: "storage.object_bucket",
         keywords: "s3 minio bucket",
         kind: "text",
@@ -660,6 +659,7 @@ export const CONTROL_PLANE_GROUPS: readonly ControlPlaneGroup[] = [
         keywords: "token",
         kind: "text",
         name: "Internal token",
+        required: true,
         restart: API_AND_GATEWAY,
       },
       {
@@ -669,6 +669,7 @@ export const CONTROL_PLANE_GROUPS: readonly ControlPlaneGroup[] = [
         keywords: "noise private key",
         kind: "text",
         name: "Private key of the gateway",
+        required: true,
         restart: GATEWAY,
       },
       {
@@ -678,6 +679,7 @@ export const CONTROL_PLANE_GROUPS: readonly ControlPlaneGroup[] = [
         keywords: "privilege unlock verifier key",
         kind: "text",
         name: "Key that checks unlocked actions",
+        required: true,
         restart: GATEWAY,
       },
       {
@@ -714,25 +716,52 @@ export function controlPlaneSetting(
   return SETTING_BY_KEY.get(key);
 }
 
-/** Keys the control plane refuses, because it knows no such setting. */
+/** Installed files may still name it, so it is accepted. Nothing reads it. */
+export const UNUSED_KEY = "worker.backup_policy_prune_object_store_dir";
+
+/** Names the control plane does not know. It saves no file that has one. */
 export function unknownControlPlaneKeys(keys: readonly string[]): string[] {
-  return keys.filter((key) => key !== "version" && !SETTING_BY_KEY.has(key));
+  return keys.filter(
+    (key) =>
+      key !== "version" && key !== UNUSED_KEY && !SETTING_BY_KEY.has(key),
+  );
 }
 
-/** The longest scheduled job depends on another value, so it is checked here. */
+const FOLDER = "storage.backup_object_store_dir";
+const OBJECT_STORAGE = [
+  "storage.object_endpoint",
+  "storage.object_bucket",
+  "secrets.object_access_key_file",
+  "secrets.object_secret_key_file",
+];
+
+/** What is wrong with values that depend on each other. */
 export function controlPlaneCombinedProblems(
   valueOf: (key: string) => JsonValue | undefined,
+  /** Settings that the API takes from its environment, by name. */
+  environment: Readonly<Record<string, string>> = {},
 ): Record<string, string> {
+  const problems: Record<string, string> = {};
   const longest = valueOf("timeout.max_job_timeout_secs") ?? HOUR;
   const scheduled = valueOf("worker.schedule_job_max_timeout_secs");
-  return typeof longest === "number" &&
+  if (
+    typeof longest === "number" &&
     typeof scheduled === "number" &&
     scheduled > longest
-    ? {
-        "worker.schedule_job_max_timeout_secs":
-          "Cannot be longer than the longest job.",
-      }
-    : {};
+  ) {
+    problems["worker.schedule_job_max_timeout_secs"] =
+      "Cannot be longer than the longest job.";
+  }
+  // Without a folder the API and the worker start only with all four or none.
+  const isSet = (key: string) => Boolean(environment[key] || valueOf(key));
+  const count = OBJECT_STORAGE.filter(isSet).length;
+  if (!isSet(FOLDER) && count > 0 && count < OBJECT_STORAGE.length) {
+    for (const key of [FOLDER, ...OBJECT_STORAGE]) {
+      problems[key] =
+        "Object storage needs its address, bucket, access key and secret key.";
+    }
+  }
+  return problems;
 }
 
 /** Services to restart before the change takes effect; empty when none. */
@@ -765,17 +794,73 @@ export function serviceNames(services: Iterable<ControlPlaneService>): string {
 
 /* Checks --------------------------------------------------------------------------- */
 
-function listenAddressProblem(value: string): string | null {
-  const port = Number(/:(\d{1,5})$/.exec(value)?.[1]);
-  return port >= 1 && port <= 65535 && !/\s/.test(value)
+// Addresses are checked like the service does that reads them when it starts.
+
+/** The API needs an IP address; the gateway takes a host name, too. */
+function apiListenProblem(value: string): string | null {
+  const host = hostWithPort(value) ?? "";
+  const inBrackets = /^\[(.+)\]$/.exec(host)?.[1];
+  return (inBrackets ? ipFamily(inBrackets) === 6 : ipFamily(host) === 4)
     ? null
-    : "Enter address and port, for example 127.0.0.1:8080.";
+    : "Enter an IP address and a port, for example 127.0.0.1:8080.";
 }
 
-function endpointProblem(value: string): string | null {
-  return /^(https?:\/\/\S+|unix:\S+)$/.test(value)
+function gatewayListenProblem(value: string): string | null {
+  return hostWithPort(value) === null
+    ? "Enter an address and a port, for example 127.0.0.1:9443."
+    : null;
+}
+
+function controlListenProblem(value: string): string | null {
+  return isSocket(value) || hostWithPort(value) !== null
     ? null
-    : "Enter an address that starts with http://, https:// or unix:.";
+    : "Enter unix: and a path, or an address such as 127.0.0.1:9444.";
+}
+
+function gatewayControlProblem(value: string): string | null {
+  return isSocket(value) || isHttpWithPort(value)
+    ? null
+    : "Enter unix: and a path, or an address such as http://127.0.0.1:9444.";
+}
+
+function apiAddressProblem(value: string): string | null {
+  return isHttpWithPort(value)
+    ? null
+    : "Enter an address such as http://api:8080.";
+}
+
+function objectStorageProblem(value: string): string | null {
+  const match =
+    /^(https?):\/\/(\[[^\]\s]+\]|[^\s/:?#@]+)(?::(\d{1,5}))?(?:\/[^\s?#]*)?$/.exec(
+      value,
+    );
+  if (!match || !isPort(match[3] ?? "443")) {
+    return "Enter an address such as https://s3.example.com.";
+  }
+  const [, scheme, host] = match;
+  return scheme === "https" ||
+    /^(localhost|127(\.\d{1,3}){3}|\[::1\])$/i.test(host)
+    ? null
+    : "Use https://. Only localhost may be reached with http://.";
+}
+
+function bucketProblem(value: string): string | null {
+  return /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(value)
+    ? null
+    : "Use 3 to 63 lowercase letters, digits or hyphens.";
+}
+
+const isSocket = (value: string) => /^unix:(?!\/\/$)\S+$/.test(value);
+
+const isHttpWithPort = (value: string) =>
+  hostWithPort(/^http:\/\/([^/]+)(\/\S*)?$/.exec(value)?.[1] ?? "") !== null;
+
+const isPort = (value: string) => Number(value) >= 1 && Number(value) <= 65535;
+
+/** The host of "host:port", or null when one of them is missing. */
+function hostWithPort(value: string): string | null {
+  const match = /^([^\s/]+):(\d{1,5})$/.exec(value);
+  return match && isPort(match[2]) ? match[1] : null;
 }
 
 function publicKeyProblem(value: string): string | null {
@@ -804,13 +889,17 @@ function networkFamily(
   value: string,
 ): { family: 4 | 6; prefix: number } | null {
   const match = /^([^/\s]+)\/(\d{1,3})$/.exec(value.trim());
-  if (!match) return null;
+  const family = match && ipFamily(match[1]);
+  if (!family) return null;
   const prefix = Number(match[2]);
-  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(match[1])) {
-    const valid = match[1].split(".").every((part) => Number(part) <= 255);
-    return valid && prefix <= 32 ? { family: 4, prefix } : null;
+  return prefix <= (family === 4 ? 32 : 128) ? { family, prefix } : null;
+}
+
+function ipFamily(address: string): 4 | 6 | null {
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(address)) {
+    return address.split(".").every((part) => Number(part) <= 255) ? 4 : null;
   }
-  return isIpv6(match[1]) && prefix <= 128 ? { family: 6, prefix } : null;
+  return isIpv6(address) ? 6 : null;
 }
 
 function isIpv6(value: string): boolean {

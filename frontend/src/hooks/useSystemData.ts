@@ -149,7 +149,7 @@ export function useSystemData(apiToken: AuthSession | null, onUnauthorized: () =
     async (
       toml: string,
       privilegeAssertion: unknown,
-      expectedRevision?: string,
+      expectedRevision: string,
     ) => {
       const response = await apiPut<SuiteConfigUpdateResponse>(
         "/api/v1/admin/suite-config",

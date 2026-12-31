@@ -72,6 +72,18 @@ export function suiteTextProblem(text: string): string | null {
   }
 }
 
+const DATABASE = "database.postgres_url";
+
+/** The file for the eyes of others, without the password of the database. */
+export function withoutSecrets(text: string): string {
+  // However the value is written, reading the file finds it.
+  const shown = hasAtPath(suiteValues(text), splitPath(DATABASE))
+    ? editSuiteDocument(text, DATABASE, "(hidden)").text
+    : text;
+  // A former address may still be there as a comment.
+  return shown.replace(/(:\/\/[^\s:/@"']*):[^\s"']*@/g, "$1:(hidden)@");
+}
+
 export type SuiteDifference = {
   after: JsonValue | undefined;
   before: JsonValue | undefined;

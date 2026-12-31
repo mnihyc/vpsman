@@ -43,7 +43,7 @@ function useServedBuild() {
     setServed(undefined);
     void fetch("/build-info.json", {
       cache: "no-store",
-      credentials: "omit",
+      credentials: "same-origin",
       signal: request.signal,
     })
       .then(async (response) =>
@@ -82,12 +82,10 @@ export function DeploymentSheet({
   );
   // Only the API has direct startup evidence. Never infer activation by a
   // gateway or worker from the API's start time or the desired file alone.
-  if (config.keys_changed_since_api_start) {
-    if (checked.length) restart.set("API", checked);
-    else restart.delete("API");
-  }
+  if (checked.length) restart.set("API", checked);
+  else restart.delete("API");
   const plan = activation(keys, restart, config);
-  const overrides = Object.entries(config.api_environment ?? {});
+  const overrides = Object.entries(config.api_environment);
   return (
     <Sheet
       title="Deployment"
@@ -124,11 +122,9 @@ export function DeploymentSheet({
             items={[
               {
                 label: "Control API",
-                value: api
-                  ? `${api.release_tag ?? api.version} · build ${api.build_number}`
-                  : "Not reported",
+                value: `${api.release_tag ?? api.version} · build ${api.build_number}`,
               },
-              Boolean(config.api_started_at) && {
+              {
                 label: "API started",
                 value: <Time value={config.api_started_at} />,
               },
@@ -198,9 +194,8 @@ export function DeploymentSheet({
             <p>Changed since the API started · {names(checked)}</p>
           ) : (
             <p>
-              {config.keys_changed_since_api_start
-                ? "The saved startup settings of the API match this process, apart from overrides."
-                : "This API does not report its startup settings."}
+              The saved startup settings of the API match this process, apart
+              from overrides.
             </p>
           )}
           {overrides.length > 0 && (

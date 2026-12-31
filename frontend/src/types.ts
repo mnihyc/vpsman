@@ -1993,7 +1993,7 @@ export type TotpSetupResponse = {
 
 export type JobHistoryRecord = {
   id: string;
-  /** Absent on older panels and for readers without access to job details. */
+  /** Absent for readers without access to job details. */
   has_rollout?: boolean;
   actor_id: string | null;
   command_type: string;
@@ -4558,12 +4558,13 @@ export type SuiteConfigValidationRecord = {
 };
 
 export type SuiteConfigResponse = {
-  /** Optional when talking to an older API. */
-  revision?: string;
-  api_started_at?: string;
-  api_environment?: Record<string, string>;
-  keys_changed_since_api_start?: string[];
-  api_build?: { version: string; release_tag?: string; build_number: number };
+  /** The version of the file. A save names the one it was made on. */
+  revision: string;
+  api_started_at: string;
+  /** Settings that the API takes from its environment, with their variables. */
+  api_environment: Record<string, string>;
+  keys_changed_since_api_start: string[];
+  api_build: { version: string; release_tag?: string; build_number: number };
   path: string;
   exists: boolean;
   effective_require_registered_agent_updates: boolean;

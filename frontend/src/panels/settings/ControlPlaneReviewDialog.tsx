@@ -5,6 +5,7 @@ import { activation } from "./deployment";
 import { ChangeList } from "../config/ChangeList";
 import { formatSettingValue } from "../config/settingValues";
 import { controlPlaneSetting, serviceNames } from "./controlPlaneSettings";
+import { withoutSecrets } from "./suiteDocument";
 import type { ControlPlaneDraft } from "./useControlPlaneDraft";
 
 /** What changes, what needs a restart, and what gets lost on the way. */
@@ -123,12 +124,4 @@ export function settingNames(keys: readonly string[]): string {
   return [...new Set(keys)]
     .map((key) => controlPlaneSetting(key)?.name ?? key)
     .join(", ");
-}
-
-/** The file as it will be written, without the password of the database. */
-function withoutSecrets(text: string): string {
-  return text.replace(
-    /^(\s*postgres_url\s*=\s*).*$/gm,
-    (_line, start: string) => `${start}"(hidden)"`,
-  );
 }

@@ -17,7 +17,7 @@ export function activation(
   config: SuiteConfigResponse | null,
 ) {
   const api = keys.flatMap((key) => {
-    const variable = config?.api_environment?.[key];
+    const variable = config?.api_environment[key];
     return variable ? [{ key, variable }] : [];
   });
   const bundled = keys.flatMap((key) => {
@@ -28,7 +28,7 @@ export function activation(
   const custom = new Map<ControlPlaneService, string[]>();
   for (const service of ORDER) {
     const affected = (restart.get(service) ?? []).filter(
-      (key) => service !== "API" || !config?.api_environment?.[key],
+      (key) => service !== "API" || !config?.api_environment[key],
     );
     if (affected.length) custom.set(service, affected);
     const fromFile = affected.filter(
@@ -49,12 +49,10 @@ export function activation(
 }
 
 export function changedAtStartup(config: SuiteConfigResponse) {
-  return (
-    config.keys_changed_since_api_start?.filter(
-      (key) =>
-        !config.api_environment?.[key] &&
-        restartNeeded(key, config.validation).includes("API"),
-    ) ?? []
+  return config.keys_changed_since_api_start.filter(
+    (key) =>
+      !config.api_environment[key] &&
+      restartNeeded(key, config.validation).includes("API"),
   );
 }
 
@@ -95,10 +93,10 @@ export function deploymentCheck(
     (tab.build_number !== served.build_number ||
       served.release_tag !== tab.release_tag);
   const tag = served?.release_tag;
-  const drift = Boolean(tag && api?.release_tag && api.release_tag !== tag);
+  const drift = Boolean(tag && api.release_tag && api.release_tag !== tag);
   return {
     oldTab: Boolean(oldTab),
     drift,
-    match: Boolean(tag && api?.release_tag === tag),
+    match: Boolean(tag && api.release_tag === tag),
   };
 }

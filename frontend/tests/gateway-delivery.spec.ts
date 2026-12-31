@@ -83,7 +83,7 @@ test("gateway delivery separates refusal, recovery, pending output and missing j
   const sheet = page.getByRole("dialog", { name: "Output delivery" });
   await expect(sheet).toContainText("HTTP 413");
   await expect(sheet).toContainText("Output too large");
-  await expect(sheet).toContainText("Job or target missing");
+  await expect(sheet).toContainText("No such job for this server");
   await expect(sheet.getByRole("link", { name: "Open job" })).toHaveCount(2);
   await expect(
     sheet.getByRole("button", { name: /Copy unavailable job ID/ }),

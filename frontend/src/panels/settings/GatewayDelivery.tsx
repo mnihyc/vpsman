@@ -35,8 +35,8 @@ const CAUSES: Record<Issue["cause"], string> = {
   session_ended: "Agent connection ended",
   invalid: "Invalid result",
   too_large: "Output too large",
-  job_missing: "Job or target missing",
-  target_inactive: "Target no longer active",
+  job_missing: "No such job for this server",
+  target_inactive: "Job already over on this server",
   conflict: "Output conflicts with an earlier event",
   global_queue_full: "Gateway queue full",
   target_queue_full: "Server queue full",
@@ -61,14 +61,14 @@ function nextAction(row: Issue): string {
     case "job_missing":
       return "Check retention and the server identity.";
     case "conflict":
-      return "Compare the sequence with the retained job output.";
+      return "Compare it with the output kept for the job.";
     case "invalid":
       return "Check agent and server versions and inspect the job.";
     case "global_queue_full":
     case "target_queue_full":
       return "Check queue capacity and verify the server state.";
     case "replay_failed":
-      return "Check the gateway spool and available disk space.";
+      return "Check the event buffer of the gateway and its free disk space.";
     default:
       return "Check the actual server state before repeating work.";
   }

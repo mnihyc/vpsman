@@ -5,6 +5,7 @@ import {
   buildPrivilegeAssertion,
   canonicalDbPrivilegeIntent,
   textPayloadHashHex,
+  type PrivilegeMaterial,
 } from "../../privilege";
 import type { JsonValue, SuiteConfigValidationRecord } from "../../types";
 import { toast } from "../../ui/display";
@@ -15,6 +16,7 @@ import {
   controlPlaneCombinedProblems,
   controlPlaneSetting,
   restartNeeded,
+  serviceNames,
   type ControlPlaneService,
 } from "./controlPlaneSettings";
 import {
@@ -41,8 +43,8 @@ type Draft = {
 };
 
 export type ControlPlaneReview = {
-  base: string;
-  revision?: string;
+  /** The version that was read, which the save must still find. */
+  revision: string;
   changes: SuiteDifference[];
   keptComments: boolean;
   restart: ReadonlyMap<ControlPlaneService, string[]>;
@@ -119,17 +121,23 @@ export function useControlPlaneDraft() {
   if (edited.size > 0 && !textProblem) {
     const combined = controlPlaneCombinedProblems(
       (key) => wantedValue(key) ?? undefined,
+      config?.api_environment,
     );
     for (const key of edited) {
       const spec = controlPlaneSetting(key);
       const value = wantedValue(key);
-      // Taking a value out of the file is always fine.
-      const removed =
-        !blank.includes(key) && getAtPath(values, splitPath(key)) === undefined;
-      const problem =
-        (spec && !removed ? settingProblem(spec, value ?? undefined) : null) ??
-        combined[key];
-      if (problem) problems[key] = problem;
+      // Services read an empty text without a default like a missing one.
+      const unset =
+        !blank.includes(key) &&
+        (getAtPath(values, splitPath(key)) === undefined ||
+          (value === "" && spec?.defaultValue === undefined));
+      const problem = !unset
+        ? spec && settingProblem(spec, value ?? undefined)
+        : spec?.required &&
+          !config?.api_environment[key] &&
+          `Enter a value. Without it ${serviceNames(spec.restart ?? [])} cannot start.`;
+      const text = problem || combined[key];
+      if (text) problems[key] = text;
     }
   }
 
@@ -169,6 +177,16 @@ export function useControlPlaneDraft() {
     edit({ base: current, blank, keptComments, text: next });
   }
 
+  /** Comments or line order were changed as text, which `takeOver` drops. */
+  function dropsText(): boolean {
+    return (
+      differences.reduce(
+        (file, { after, key }) => editSuiteDocument(file, key, after).text,
+        base,
+      ) !== text
+    );
+  }
+
   function discard() {
     generation.current += 1;
     setReviewing(false);
@@ -191,7 +209,6 @@ export function useControlPlaneDraft() {
       if (run !== generation.current) return;
       setSaveError(null);
       setReview({
-        base,
         revision: fresh.revision,
         changes: differences,
         keptComments: draft?.keptComments ?? true,
@@ -205,6 +222,41 @@ export function useControlPlaneDraft() {
     }
   }
 
+  /**
+   * Writes the reviewed file. An answer that got lost is looked up in the file
+   * instead of being asked for again, also when an earlier try wrote it.
+   */
+  async function write(
+    { revision, text: next }: ControlPlaneReview,
+    material: PrivilegeMaterial,
+  ) {
+    const fresh = await loadSuiteConfig();
+    if (!fresh) throw new Error(NOT_READ_AGAIN);
+    if (fresh.toml === next) return fresh;
+    if (fresh.revision !== revision) throw new Error(CHANGED_MEANWHILE);
+    try {
+      return await dashboard.updateSuiteConfig(
+        next,
+        await buildPrivilegeAssertion({
+          intent: canonicalDbPrivilegeIntent({
+            action: "suite_config.update",
+            confirmed: true,
+            payloadHash: await textPayloadHashHex(
+              JSON.stringify([revision, await textPayloadHashHex(next)]),
+            ),
+            target: "suite_config",
+          }),
+          privilegeMaterial: material,
+        }),
+        revision,
+      );
+    } catch (failure) {
+      const now = await loadSuiteConfig();
+      if (now?.toml === next) return now;
+      throw failure;
+    }
+  }
+
   async function save() {
     if (!review) return;
     setSaving(true);
@@ -212,28 +264,7 @@ export function useControlPlaneDraft() {
     try {
       const material = await privilege.ensure("to change the control plane");
       if (!material) return;
-      const fresh = await loadSuiteConfig();
-      if (!fresh) throw new Error(NOT_READ_AGAIN);
-      if (fresh.toml !== review.base || fresh.revision !== review.revision)
-        throw new Error(CHANGED_MEANWHILE);
-      const replacementHash = await textPayloadHashHex(review.text);
-      const response = await dashboard.updateSuiteConfig(
-        review.text,
-        await buildPrivilegeAssertion({
-          intent: canonicalDbPrivilegeIntent({
-            action: "suite_config.update",
-            confirmed: true,
-            payloadHash: review.revision
-              ? await textPayloadHashHex(
-                  JSON.stringify([review.revision, replacementHash]),
-                )
-              : replacementHash,
-            target: "suite_config",
-          }),
-          privilegeMaterial: material,
-        }),
-        review.revision,
-      );
+      const answer = await write(review, material);
       const changedKeys = [
         ...new Set([
           ...(saved?.changedKeys ?? []),
@@ -243,18 +274,19 @@ export function useControlPlaneDraft() {
       const outcome = {
         changedKeys,
         auditIncomplete:
-          response.audit_status !== "applied_recorded" ||
+          ("audit_status" in answer &&
+            answer.audit_status !== "applied_recorded") ||
           Boolean(saved?.auditIncomplete),
         restart: restartsFor(
           changedKeys.map((key) => ({ key })),
-          response.validation,
+          answer.validation,
         ),
       };
       discard();
       if (
         outcome.auditIncomplete ||
         outcome.restart.size > 0 ||
-        changedKeys.some((key) => fresh.api_environment?.[key])
+        changedKeys.some((key) => config?.api_environment[key])
       ) {
         setSaved(outcome);
       } else {
@@ -265,7 +297,6 @@ export function useControlPlaneDraft() {
       }
     } catch (failure) {
       setSaveError(configErrorText(failure));
-      void loadSuiteConfig();
     } finally {
       setSaving(false);
     }
@@ -278,6 +309,7 @@ export function useControlPlaneDraft() {
     differences,
     discard,
     dismissSaved: () => setSaved(null),
+    dropsText,
     edited,
     /** The file on the control plane is another one than these edits are for. */
     newer: changed && config !== null && current !== base,
