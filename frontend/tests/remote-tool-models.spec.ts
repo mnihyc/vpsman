@@ -401,6 +401,34 @@ test.describe("storage", () => {
     expect(tree.filter((row) => row.device.path === "/dev/md0")).toHaveLength(1);
   });
 
+  test("finds the mount of a btrfs volume, which has a number of its own", () => {
+    const volume = device({
+      filesystem_type: "btrfs",
+      filesystem_used_percent: 40,
+      major_minor: "254:2",
+      mount_points: ["/data"],
+      path: "/dev/vda2",
+    });
+    const mount = {
+      filesystem_type: "btrfs",
+      major_minor: "0:28",
+      mount_id: 1,
+      options: [],
+      parent_id: 0,
+      pseudo: false,
+      read_only: true,
+      root: "/",
+      source: "/dev/vda2",
+      target: "/data",
+    };
+    const [row] = filesystemRows({
+      ...inventory,
+      devices: [volume],
+      mounts: [mount],
+    } as unknown as HostStorageInventoryRecord);
+    expect(row).toMatchObject({ mountPoint: "/data", readOnly: true });
+  });
+
   test("mentions read-only only where it is a surprise", () => {
     const mount = {
       filesystem_type: "ext4",
@@ -616,6 +644,22 @@ test.describe("a control plane with a problem", () => {
     expect(describeTransferError(deadlock).text).toBe(
       "The control plane has a problem and did not take the job. Try again in a moment.",
     );
+  });
+
+  test("a changed file is told apart from changed settings", () => {
+    const text = (message: string) =>
+      describeTransferError(new Error(message)).text;
+    for (const settings of [
+      "file transfer session metadata does not match start request",
+      "file transfer ownership differs from start request",
+    ]) {
+      expect(text(settings)).toContain("Use the original transfer settings");
+    }
+    expect(
+      text(
+        "file transfer download session metadata does not match start request",
+      ),
+    ).toContain("The file has changed since this transfer began");
   });
 
   test("is not asked again after it has said no", async () => {

@@ -381,7 +381,7 @@ test("multipart uploads commit the reviewed owner and respect missing accounts",
 
   server.failWith = () => null;
   const kept = await until(upload(file, "/srv/b", { owner: "absent", ownershipPolicy: "ignore" }, "parts"), "done");
-  expect(kept.note).toContain("Uploaded without changing ownership");
+  expect(kept.note).toContain("The owner was not set");
   expect(server.requests[server.requests.length - 1].operation).toMatchObject({
     type: "file_transfer_commit", ownership: { owner: "absent", policy: "ignore" },
   });
@@ -402,7 +402,7 @@ test("a download waits for the selected server even when another server answers"
     rateLimitKbps: 0,
   });
   const result = await until(id!, "failed");
-  expect(result.error?.text).toContain("edge-1 did not confirm");
+  expect(result.error?.text).toContain("The server did not confirm");
   expect(result.error?.detail).toContain("missing edge-1");
   expect(server.types()).toEqual(["file_transfer_download_start"]);
 });

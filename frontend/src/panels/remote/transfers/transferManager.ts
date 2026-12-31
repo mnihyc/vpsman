@@ -74,6 +74,8 @@ export type LocalTransfer = {
   speed: number | null;
   startedAt: number;
   state: TransferState;
+  /** Servers where the owner could not be set. Only told for several servers. */
+  unownedOn: readonly string[];
 };
 
 type Task = {
@@ -293,6 +295,7 @@ export class TransferManager {
         speed: null,
         startedAt: Date.now(),
         state: "waiting",
+        unownedOn: [],
       },
       ...this.transfers,
     ];
@@ -335,6 +338,7 @@ export class TransferManager {
       finishedAt: null,
       resumable: false,
       state: "waiting",
+      unownedOn: [],
     });
     this.startWaiting();
   }

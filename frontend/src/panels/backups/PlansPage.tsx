@@ -261,8 +261,8 @@ export function PlansPage() {
         {dashboard.operator && !permissions.readSchedules && (
           <div className="pageNotice">
             <Notice tone="info">
-              Your account can see backup plans. Linked job details require
-              schedules:read.
+              Your account can see backup plans. Linked job details need the
+              permission “Schedules”.
             </Notice>
           </div>
         )}

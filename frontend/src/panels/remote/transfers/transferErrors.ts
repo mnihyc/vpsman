@@ -34,7 +34,8 @@ export function describeTransferError(error: unknown): {
   if (/unsupported_command_version|agent_rejected_unsupported/i.test(message)) {
     return { detail: message, text: "The agent does not support these transfer settings. Update the agent and retry." };
   }
-  if (/ownership differs|session metadata does not match start/i.test(message)) {
+  // A download that no longer matches is another matter: its file changed.
+  if (/ownership differs|file transfer session metadata does not match start/i.test(message)) {
     return { detail: message, text: "Use the original transfer settings, including the owner and existing-file policy." };
   }
   if (/metadata (does not|did not) match|identity|source changed/i.test(message)) {
@@ -53,8 +54,8 @@ export function describeTransferError(error: unknown): {
   const known = knownFileError(message);
   if (known) return { detail: message, text: known };
   if (error instanceof TransferStepIncomplete && error.reasons.size > 0) {
-    const missing = [...error.reasons.keys()];
-    const subject = missing.length === 1 ? missing[0] : `${missing.length} servers`;
+    const missing = error.reasons.size;
+    const subject = missing === 1 ? "The server" : `${missing} servers`;
     return {
       detail: message,
       text: `${subject} did not confirm the transfer step. Check the job before resuming.`,

@@ -104,7 +104,7 @@ test("an older review cannot retry a newer job and keeps the failed result", asy
     { status: 409, body: { error: "runtime_config_retry_stale" } },
   );
   await review.getByRole("button", { name: "Retry failed" }).click();
-  await expect(review).toContainText("No retry was queued");
+  await expect(review).toContainText("The failed job or its settings changed");
   await review.getByRole("button", { name: "Cancel" }).click();
   await expect(
     page.getByRole("button", { name: "Retry failed (1)" }),

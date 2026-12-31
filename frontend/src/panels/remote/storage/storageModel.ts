@@ -182,15 +182,16 @@ export function storageLimitsText(
     : "This server does not report how full its filesystems are, its lsblk is too old. Use df in a terminal.";
 }
 
-/** A name can refer to an alias. When reported, the kernel device number
- * identifies the backing device within this snapshot. */
+/** The same path or the same kernel number. A name can be an alias, and btrfs
+ * mounts report a number of their own that no device has. */
 export function sameDevice(
   device: HostBlockDeviceRecord,
   mount: HostMountRecord,
 ): boolean {
-  return device.major_minor && mount.major_minor
-    ? device.major_minor === mount.major_minor
-    : device.path === mount.source;
+  return (
+    device.path === mount.source ||
+    (!!device.major_minor && device.major_minor === mount.major_minor)
+  );
 }
 
 export function storageCommands(

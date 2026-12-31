@@ -273,7 +273,7 @@ test("backup readers can open an older plan without reading schedule commands", 
     ),
   ).toEqual([null, backupPoliciesOverride[999].schedule_id]);
   await page.keyboard.press("Escape");
-  await expect(page.getByText(/Linked job details require/)).toBeVisible();
+  await expect(page.getByText(/Linked job details need/)).toBeVisible();
 });
 
 test("a timed backup command and a retention plan open different editors", async ({

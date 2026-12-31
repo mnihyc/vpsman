@@ -54,6 +54,17 @@ export function TransferDetails({
           </ul>
         </Notice>
       )}
+      {local && local.unownedOn.length > 0 && (
+        <Notice title="The owner was not set on these servers" tone="info">
+          <ul className="remPaths">
+            {local.unownedOn.map((clientId) => (
+              <li key={clientId}>
+                <ServerLink id={clientId} />
+              </li>
+            ))}
+          </ul>
+        </Notice>
+      )}
       <Facts
         items={[
           {

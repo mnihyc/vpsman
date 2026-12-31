@@ -163,6 +163,14 @@ function TransferForm({
         throw new Error(
           `Use a speed limit from 0 to ${MAX_FILE_TRANSFER_RATE_LIMIT_KBPS} Kbit/s.`,
         );
+      // Each part has to arrive within the time limit of its own job.
+      const slowest = Math.ceil(
+        (chunkSizeBytes * 8) / (1000 * PART_TIMEOUT_SECS),
+      );
+      if (rateLimitKbps > 0 && rateLimitKbps < slowest)
+        throw new Error(
+          `At this speed a part takes longer than its limit of ${PART_TIMEOUT_SECS / 60} minutes. Use at least ${slowest} Kbit/s or smaller parts.`,
+        );
       if (upload && !file?.size)
         throw new Error("Choose a non-empty source file.");
       if (upload && file && file.size > MAX_BROWSER_RESUMABLE_UPLOAD_BYTES)
@@ -263,7 +271,6 @@ function TransferForm({
   );
   const transportFields = (
     <div className="remForm">
-      {" "}
       <Field label="Chunk bytes">
         <TextInput
           inputMode="numeric"

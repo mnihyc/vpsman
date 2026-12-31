@@ -136,11 +136,12 @@ export function TransfersPage() {
   const othersMove = rows.some(
     (row) => !row.local && stageOf(row) === "moving",
   );
+  const watching = othersMove && dashboard.documentVisible;
   useEffect(() => {
-    if (!othersMove) return undefined;
+    if (!watching) return undefined;
     const timer = window.setInterval(() => refresh.current(), WATCH_OTHERS_MS);
     return () => window.clearInterval(timer);
-  }, [othersMove]);
+  }, [watching]);
 
   /* Starting something ----------------------------------------------------------- */
 
@@ -419,7 +420,7 @@ export function TransfersPage() {
             <Empty title="No matching transfer records" />
           ) : !readJobDetails ? (
             <Empty title="No transfers in this tab">
-              Reading earlier transfers requires jobs:read.
+              Your account may not read earlier transfers.
             </Empty>
           ) : dashboard.fileTransfersTruncated ? (
             <Empty

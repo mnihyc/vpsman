@@ -114,7 +114,7 @@ function Breakdown({
       )}
       {record.last_sample_at && (
         <p className="muted">
-          All reporting interfaces have data through ·{" "}
+          All reporting interfaces have data through{" "}
           {formatFullTime(record.last_sample_at)}
         </p>
       )}

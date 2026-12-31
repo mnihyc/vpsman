@@ -103,6 +103,8 @@ export type TransferOutcome = {
   failedOn?: FailedServer[];
   note?: string | null;
   sizeBytes?: number;
+  /** Servers that have the file, but not with the owner that was asked for. */
+  unownedOn?: string[];
   state: "done" | "skipped";
 };
 
@@ -143,9 +145,7 @@ async function runUpload(
     if (wasSkipped(status)) return { state: "skipped" };
     return {
       note:
-        status?.ownership_status === "skipped"
-          ? "The owner was not set, because this user or group does not exist on the server."
-          : null,
+        unownedText(status?.ownership_status === "skipped" ? 1 : 0, 1),
       state: "done",
     };
   }
@@ -197,12 +197,14 @@ async function runUpload(
   );
   const outcome = {
     failedOn: [...failed].map(([server, text]) => ({ clientId: server, text })),
-    note: [
-      keptText(skipped.length, clientIds.length),
-      unowned.length
-        ? `Uploaded without changing ownership. The user or group was missing on ${unowned.join(", ")}.`
-        : null,
-    ].filter(Boolean).join(" ") || null,
+    note:
+      [
+        keptText(skipped.length, clientIds.length),
+        unownedText(unowned.length, clientIds.length),
+      ]
+        .filter(Boolean)
+        .join(" ") || null,
+    unownedOn: clientIds.length > 1 ? unowned : [],
   };
   if (written.length === 0) return { ...outcome, state: "skipped" };
   return { ...outcome, state: "done" };
@@ -211,6 +213,13 @@ async function runUpload(
 function keptText(skipped: number, servers: number): string | null {
   if (skipped === 0 || servers === 1) return null;
   return `${skipped} of ${servers} servers had such a file, which was left as it was.`;
+}
+
+function unownedText(unowned: number, servers: number): string | null {
+  if (unowned === 0) return null;
+  return servers === 1
+    ? "The owner was not set, because this user or group does not exist on the server."
+    : `The owner was not set on ${unowned} of ${servers} servers, because this user or group does not exist there.`;
 }
 
 async function runDownload(

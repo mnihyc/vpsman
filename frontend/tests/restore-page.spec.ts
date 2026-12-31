@@ -61,7 +61,7 @@ test("copies a backup, tests it, restores it and takes it back", async ({
     confirmed: true,
     destructive: false,
     force_unprivileged: false,
-    max_timeout_secs: 60,
+    max_timeout_secs: 900,
     operation: {
       archive_path: copy,
       archive_sha256_hex: savedFile.sha256_hex,

@@ -299,7 +299,7 @@ function SavedFiles({
         </Notice>
       )}
       {!readJobDetails ? (
-        <Empty compact title="Reading saved files requires jobs:read" />
+        <Empty compact title="Your account may not read saved files" />
       ) : loading ? (
         <LoadingRows label="Loading saved files" rows={3} />
       ) : files.length === 0 ? (

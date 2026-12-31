@@ -70,6 +70,15 @@ export function ApplyResult({
           : null,
     };
   });
+  if (rows.length === 0) {
+    return (
+      <Section
+        actions={actions}
+        description="The effective settings are unchanged, so nothing is sent."
+        title={title}
+      />
+    );
+  }
   const targets = (chosen: ResultRow[]) =>
     chosen.flatMap((row) => (row.retry ? [row.retry] : []));
   const retry = (selected: RuntimeRetryTarget[]) =>

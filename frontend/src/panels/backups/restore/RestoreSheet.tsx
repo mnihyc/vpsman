@@ -19,10 +19,12 @@ import {
   useNavigation,
   useServers,
 } from "../../../console/navigation";
+import { errorText } from "../../../errorText";
 import { normalizePath, pathProblem } from "../../remote/files/paths";
 import { automaticJobTimeout, jobTimeoutProblem } from "../../../jobMaxTimeout";
 import { durationText } from "../../../jobLabels";
 import { useBackupRow } from "../../../hooks/useBackupRow";
+import { wasUnanswered } from "../../../runRequest";
 import { agentMay, reachText } from "../../../runTargets";
 import { formatByteCount } from "../../../telemetryMetrics";
 import type {
@@ -397,7 +399,7 @@ function RestoreFlow({
       ),
       confirmLabel: `Restore on ${name(serverId)}`,
       detail: customDestination
-        ? "This plan uses a custom destination. Files already at the listed paths can be replaced."
+        ? "The files go to a chosen destination. Files already at the listed paths can be replaced."
         : `${tested ? `${fileCount(tested.files)} go` : "The files go"} into a folder of their own. Files in use are not touched${afterCommand.trim() ? ", unless your command does that" : ""}.`,
       run: async () => {
         const material = await privilege.ensure("to restore this backup");
@@ -421,10 +423,11 @@ function RestoreFlow({
       toast({ title: "Restore draft saved" });
       go("Backups", "restore", { item: "prepared", replace: true });
     } catch (error) {
+      // The control plane names a draft, so saving twice makes two of them.
       setDraftError(
-        error instanceof Error
-          ? error.message
-          : "The draft could not be saved.",
+        wasUnanswered(error)
+          ? "No answer from the control plane, so the draft may have been saved. Look under Prepared before you save it again."
+          : errorText(error),
       );
     } finally {
       setSavingDraft(false);

@@ -105,9 +105,11 @@ export function TrafficPage() {
   const listed = dashboard.fleetCoreEvidenceAvailable || agents.length > 0;
   const readings = dashboard.fleetListReads["traffic accounting"];
   const settings = dashboard.fleetListReads["VPS rules"];
+  // Traffic is not followed while a server is suspended, so nothing is missing.
   const missing = rows.filter(
-    ({ traffic }) =>
-      traffic.state === "unknown" || traffic.state === "period_ended",
+    ({ id, traffic }) =>
+      (traffic.state === "unknown" || traffic.state === "period_ended") &&
+      byId.get(id)?.status !== "suspended",
   ).length;
   // A clean bill requires every server in scope and a successful current read.
   const counted =

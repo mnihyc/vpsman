@@ -315,7 +315,7 @@ export function RestoreResult({
               <Button
                 onClick={onUndo}
                 disabledReason={
-                  !permissions.runJobs && "Your account cannot undo restores"
+                  !permissions.runJobs && "Your account may not undo restores"
                 }
                 size="sm"
                 variant="quiet-danger"
@@ -360,7 +360,8 @@ export function UndoResult({
   }
   return run.problem ? (
     <span role="alert">
-      The restore was not undone: {run.problem}.{" "}
+      The undo did not finish: {run.problem}. Undo again to put back what is
+      left, without files that were changed since.{" "}
       {includeJobLink && <JobOf run={run} undo />}
     </span>
   ) : (

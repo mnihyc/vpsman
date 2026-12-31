@@ -121,7 +121,7 @@ export function useManagedInventory(clientId: string | null) {
     loading: !operator || (permissions.readJobDetails && (!shown || pending)),
     error:
       operator && !permissions.readJobDetails
-        ? "Reading managed process reports requires jobs:read."
+        ? "Your account may not read the reports about managed processes."
         : (shown?.error ?? null),
   };
 }

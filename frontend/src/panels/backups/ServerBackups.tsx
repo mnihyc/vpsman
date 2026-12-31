@@ -10,6 +10,7 @@ import {
 } from "../../components/ConsoleDataGrid";
 import { useConsole } from "../../console/ConsoleContext";
 import { RouteLink, useNavigation, useServers } from "../../console/navigation";
+import { useBackupRow } from "../../hooks/useBackupRow";
 import { useBackupRows } from "../../hooks/useBackupRows";
 import { useServerProtection } from "../../hooks/useServerBackups";
 import { describeCron } from "../../schedules/cadence";
@@ -37,6 +38,9 @@ export function ServerBackups({ clientId }: { clientId: string }) {
   const { plansError, protection, records } = useServerProtection(clientId);
   const { rows, remote, available, refresh } = useBackupRows(null, clientId);
   const [openId, setOpenId] = useState<string | null>(null);
+  // Newer backups can move an open one off this page of the list.
+  const listed = rows.find((row) => row.id === openId);
+  const lookup = useBackupRow(listed ? null : openId);
   const [planning, setPlanning] = useState(false);
   const backUp = useBackUpNow();
   const itself = useMemo(() => exactServerExpression([clientId]), [clientId]);
@@ -132,13 +136,13 @@ export function ServerBackups({ clientId }: { clientId: string }) {
         />
       </LoadProblem>
       <BackupSheet
-        loading={false}
+        loading={!listed && lookup.loading}
         onClose={() => setOpenId(null)}
         onRunAgain={(backup) =>
           backUp.open({ scope: scopeFromRecord(backup), servers: itself })
         }
         open={openId !== null}
-        row={rows.find((row) => row.id === openId) ?? null}
+        row={listed ?? lookup.row}
       />
       {backUp.sheet}
       {planning && (

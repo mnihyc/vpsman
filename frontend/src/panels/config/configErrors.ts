@@ -36,7 +36,7 @@ const TEXTS: Record<string, string> = {
   invalid_selector_expression: "The server expression has a mistake.",
   operator_scope_insufficient: "Your account may not change this.",
   runtime_config_retry_stale:
-    "The failed job or its settings changed. Close this review and check the latest application report. No retry was queued.",
+    "The failed job or its settings changed, or it is being retried already. Close this review and check the latest application report.",
   runtime_config_bulk_patch_duplicate:
     "The text changes the same setting twice. Keep one of the lines.",
   runtime_config_bulk_patch_field_forbidden:

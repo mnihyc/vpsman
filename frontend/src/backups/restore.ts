@@ -28,8 +28,12 @@ import type { FileTransferSessionRecord } from "../typesFileTransfer";
  * overwritten.
  */
 
-/** Long enough for the default size limit; the after-restore command shares it. */
-export const DEFAULT_RESTORE_SECS = 60;
+/**
+ * A backup holds up to 16,384 files, and the agent waits for the disk twice
+ * per file. This is enough for 25 ms each time, which only slow disks need.
+ * The command after a restore shares it.
+ */
+export const DEFAULT_RESTORE_SECS = 900;
 
 /** The most files one undo can put back. */
 export { MAX_RESTORE_ROLLBACK_FILES as UNDO_MAX_FILES } from "../generated/protocolContracts";
