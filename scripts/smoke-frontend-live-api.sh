@@ -148,7 +148,7 @@ if ! env \
   VPSMAN_LIVE_API_SMOKE=1 \
   VPSMAN_LIVE_API_USERNAME="$operator_username" \
   VPSMAN_LIVE_API_PASSWORD="$operator_password" \
-  bash -c 'cd "$VPSMAN_FRONTEND_SMOKE_ROOT/frontend" && npm run test:ui -- tests/live-api-console.spec.ts --project desktop-chrome --output="$VPSMAN_FRONTEND_SMOKE_OUTPUT"'; then
+  bash -ic 'cd "$VPSMAN_FRONTEND_SMOKE_ROOT/frontend" && npm run test:ui -- tests/live-api-console.spec.ts --project desktop-chrome --output="$VPSMAN_FRONTEND_SMOKE_OUTPUT"'; then
   smoke_dump_logs "frontend live API smoke failed" "$api_log"
   exit 1
 fi

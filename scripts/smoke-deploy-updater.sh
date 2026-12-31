@@ -324,6 +324,12 @@ with zipfile.ZipFile(sys.argv[1], "a") as archive:
         "version-specific updater smoke fixture\n",
     )
 PY
+# This console names its build, so the updater can check what is served.
+FRONTEND_V988_STAGE="$SMOKE_ROOT/frontend-stage-v9.8.8"
+cp -a "$FRONTEND_STAGE" "$FRONTEND_V988_STAGE"
+printf '%s\n' '{"component":"frontend","release_tag":"v9.8.8","build_number":"2"}' \
+  >"$FRONTEND_V988_STAGE/dist/build-info.json"
+tar -C "$FRONTEND_V988_STAGE" -czf "$RELEASE_V988_DIR/vpsman-frontend-dist.tar.gz" dist
 cat >"$RELEASE_V988_DIR/vpsctl-linux-x86_64-musl" <<'SH'
 #!/bin/sh
 if [ "${1:-}" = "--version" ]; then
@@ -665,6 +671,8 @@ grep -Fq '"tag": "v9.8.7"' \
   fail "successful update did not retain v9.8.7 for rollback"
 grep -Fq 'updated vpsman deployment to v9.8.8' "$VERSION_FLOW/update.log" ||
   fail "successful update did not report its activated release"
+grep -Fq 'http://127.0.0.1/build-info.json' "$VERSION_FLOW/docker.log" ||
+  fail "successful update did not check the served console"
 assert_backup_mode_0600 \
   "$VERSION_FLOW/runtime/update-backups/pre-update-20260726T010101Z-v9.8.8.dump" \
   "successful update"
@@ -691,6 +699,28 @@ assert_backup_mode_0600 \
   "$VERSION_FLOW/runtime/update-backups/pre-update-20260726T010102Z-v9.8.7.dump" \
   "successful rollback"
 assert_no_active_transaction "$VERSION_FLOW" "successful rollback"
+
+STALE_CONSOLE="$SMOKE_ROOT/stale-console"
+cp -a "$FIRST_START" "$STALE_CONSOLE"
+: >"$STALE_CONSOLE/docker.log"
+if RELEASE_DIR="$RELEASE_V988_DIR" \
+  VPSMAN_SMOKE_BUILD_TAG=v9.8.8 \
+  VPSMAN_SMOKE_CONSOLE_TAG=v9.8.7 \
+  run_updater "$STALE_CONSOLE" v9.8.8 \
+  >"$STALE_CONSOLE/update.log" 2>&1; then
+  fail "update succeeded while the earlier console was still served"
+fi
+grep -Fq 'release v9.8.8 failed readiness; the previous deployment was restored' \
+  "$STALE_CONSOLE/update.log" ||
+  fail "update with a stale console was not refused explicitly"
+[[ "$(<"$STALE_CONSOLE/RELEASE_TAG")" == "v9.8.7" ]] ||
+  fail "update with a stale console committed v9.8.8"
+grep -Fq '"tag": "v9.8.7"' \
+  "$STALE_CONSOLE/runtime/frontend/current/.vpsman-release.json" ||
+  fail "update with a stale console did not restore v9.8.7"
+grep -Fq 'database restore' "$STALE_CONSOLE/docker.log" ||
+  fail "update with a stale console did not restore the database"
+assert_no_active_transaction "$STALE_CONSOLE" "update with a stale console"
 
 : >"$MUTATION_FAILURE/docker.log"
 if RELEASE_DIR="$RELEASE_V988_DIR" \
@@ -1197,4 +1227,4 @@ grep -Fq 'unsafe server archive path' "$MALICIOUS/update.log" ||
   fail "path-traversal archive escaped its transaction directory"
 
 printf '%s\n' \
-  '{"deploy_updater_smoke":"ok","checks":["status","console_version_drift","targeted_restart","first_start","first_start_gateway_public_key_output","first_start_privilege_salt_output","manual_database_backup","version_manifest_asset_selection","atomic_validated_backup","successful_version_update","successful_rollback","finalization_mutation_failure_guard","finalization_mutation_failure_recovery","same_release_recovery_guard","same_tag_payload_drift_guard","same_tag_missing_payload_guard","same_tag_stopped_service_guard","same_tag_unready_service_guard","exact_same_release_noop","latest_same_release_noop","failed_first_start_database_restore","pg_dump_partial_cleanup","backup_validation_failure_cleanup","backup_collision_refusal","abandoned_backup_partial_cleanup","suspicious_backup_partial_refusal","missing_backup_recovery_guard","recovery_stop_failure_guard","interrupted_activation_recovery","healthy_finalize_recovery","finalized_journal_cleanup","abandoned_staging_cleanup","placeholder_password_refusal","invalid_tag_refusal","zero_padded_core_tag_refusal","noncanonical_health_timeout_refusal","unsafe_asset_refusal","archive_path_traversal_refusal"]}'
+  '{"deploy_updater_smoke":"ok","checks":["status","console_version_drift","targeted_restart","first_start","first_start_gateway_public_key_output","first_start_privilege_salt_output","manual_database_backup","version_manifest_asset_selection","atomic_validated_backup","successful_version_update","successful_rollback","stale_console_update_restore","finalization_mutation_failure_guard","finalization_mutation_failure_recovery","same_release_recovery_guard","same_tag_payload_drift_guard","same_tag_missing_payload_guard","same_tag_stopped_service_guard","same_tag_unready_service_guard","exact_same_release_noop","latest_same_release_noop","failed_first_start_database_restore","pg_dump_partial_cleanup","backup_validation_failure_cleanup","backup_collision_refusal","abandoned_backup_partial_cleanup","suspicious_backup_partial_refusal","missing_backup_recovery_guard","recovery_stop_failure_guard","interrupted_activation_recovery","healthy_finalize_recovery","finalized_journal_cleanup","abandoned_staging_cleanup","placeholder_password_refusal","invalid_tag_refusal","zero_padded_core_tag_refusal","noncanonical_health_timeout_refusal","unsafe_asset_refusal","archive_path_traversal_refusal"]}'

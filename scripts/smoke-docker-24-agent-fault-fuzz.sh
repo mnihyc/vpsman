@@ -51,7 +51,7 @@ api_container="vpsman-$run_id-api"
 gateway_container="vpsman-$run_id-gateway"
 
 cleanup_fault_fuzz_smoke() {
-  docker ps -aq --filter "label=$label_key=$run_id" | xargs -r docker rm -f >/dev/null 2>&1 || true
+  docker ps -aq --filter "label=$label_key=$run_id" | xargs -r docker rm -fv >/dev/null 2>&1 || true
   if [[ -n "${SMOKE_TMPDIR:-}" && -d "$SMOKE_TMPDIR/object-store" ]]; then
     docker run --rm \
       -v "$SMOKE_TMPDIR:$SMOKE_TMPDIR" \
@@ -190,19 +190,22 @@ wait_active_gateway_sessions() {
   done
 }
 
+telemetry_rollups() {
+  api_get "/api/v1/telemetry/rollups?limit=5000&bucket_secs=$rollup_bucket_secs"
+}
+
 wait_telemetry_ready() {
   local expected="$1"
   local max_timeout_secs="$2"
   local deadline=$((SECONDS + max_timeout_secs))
-  local ready
-  until (( ${ready:-0} >= expected )); do
+  local rollups='[]' ready=0
+  until ((ready >= expected)); do
     if ((SECONDS >= deadline)); then
-      docker exec "$pg_container" psql -U vpsman -d vpsman -c \
-        "SELECT client_id, bucket_start, sample_count FROM telemetry_rollups ORDER BY client_id, bucket_start DESC" >&2 || true
+      jq '[.[] | {client_id, bucket_start, sample_count}]' <<<"$rollups" >&2
       smoke_fail "timed out waiting for telemetry from at least $expected agents"
     fi
-    ready="$(docker exec "$pg_container" psql -U vpsman -d vpsman -tAc \
-      "SELECT count(DISTINCT client_id) FROM telemetry_rollups WHERE bucket_secs = $rollup_bucket_secs AND sample_count >= 2")"
+    rollups="$(telemetry_rollups)"
+    ready="$(jq '[.[] | select(.sample_count >= 2) | .client_id] | unique | length' <<<"$rollups")"
     sleep 1
   done
 }
@@ -508,6 +511,16 @@ wait_online_count "$agent_count" 150 "initial 24-agent fault-fuzz fleet"
 wait_active_gateway_sessions "$agent_count" 60
 wait_telemetry_ready 20 90
 
+# Every real CPU reading satisfies this fixture rule, so the notification checks
+# below do not need a busy host.
+fixture_policy_json="$(vpsctl_json alert-policy upsert \
+  --name docker-telemetry-fixture \
+  --selector "id:$(agent_id 1)" \
+  --rule-json '{"name":"cpu","enabled":true,"rule_kind":"metric","evidence_source":"telemetry.combined","correlation_mode":"natural_key","trigger_condition_expression":"cpu.utilization_ratio >= 0","severity":"warning","category":"resource","title_template":"CPU sample received","detail_template":"CPU telemetry test"}' \
+  --notes docker-fault-fuzz-live-review \
+  --confirmed)"
+jq -e '.enabled == true' <<<"$fixture_policy_json" >/dev/null
+
 disconnect_indexes=(2 6)
 disconnect_clients=()
 for index in "${disconnect_indexes[@]}"; do
@@ -545,7 +558,7 @@ for index in 9 10 11 12; do
   docker restart "$(agent_name "$index")" >/dev/null
 done
 for index in 13 14; do
-  docker rm -f "$(agent_name "$index")" >/dev/null
+  docker rm -fv "$(agent_name "$index")" >/dev/null
   start_agent_container "$index"
 done
 for index in "${disconnect_indexes[@]}"; do
@@ -740,7 +753,7 @@ if ! env \
   exit 1
 fi
 
-telemetry_rollup_count="$(docker exec "$pg_container" psql -U vpsman -d vpsman -tAc "SELECT count(*) FROM telemetry_rollups WHERE bucket_secs = $rollup_bucket_secs")"
+telemetry_rollup_count="$(telemetry_rollups | jq length)"
 jq -n \
   --arg api_url "$api_url" \
   --arg runtime_image "$runtime_image" \

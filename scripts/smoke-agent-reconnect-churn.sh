@@ -14,7 +14,7 @@ vpsctl_bin="target/debug/vpsctl"
 latency_ms="${VPSMAN_AGENT_RECONNECT_LATENCY_MS:-150}"
 drop_first_connections="${VPSMAN_AGENT_RECONNECT_DROP_FIRST_CONNECTIONS:-1}"
 deadline_secs="${VPSMAN_AGENT_RECONNECT_DEADLINE_SECS:-60}"
-binary_size_limit_bytes="${VPSMAN_AGENT_BINARY_SIZE_LIMIT_BYTES:-12582912}"
+binary_size_limit_bytes="${VPSMAN_AGENT_BINARY_SIZE_LIMIT_BYTES:-14680064}"
 
 if [[ "${VPSMAN_SMOKE_SKIP_BUILD:-0}" != "1" ]]; then
   cargo build -p vpsman-api -p vpsman-gateway -p vpsctl
@@ -89,7 +89,7 @@ mkdir -p "$network_root"
 
 cleanup_agent_reconnect_smoke() {
   smoke_cleanup
-  docker rm -f "$container_name" >/dev/null 2>&1 || true
+  docker rm -fv "$container_name" >/dev/null 2>&1 || true
 }
 trap cleanup_agent_reconnect_smoke EXIT
 

@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 
+# The tests read the logs of the services, so these must be plain text.
+export NO_COLOR=1
+
 SMOKE_ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SMOKE_TMPDIR=""
 SMOKE_PIDS=()
@@ -274,7 +277,7 @@ smoke_cleanup() {
   done
   local container
   for container in "${SMOKE_CONTAINERS[@]:-}"; do
-    docker rm -f "$container" >/dev/null 2>&1 || true
+    docker rm -fv "$container" >/dev/null 2>&1 || true
   done
   if [[ -n "${SMOKE_TMPDIR:-}" ]]; then
     if [[ "${VPSMAN_SMOKE_KEEP_TMP:-0}" == "1" ]]; then

@@ -67,7 +67,7 @@ stop_history_worker() {
 
 cleanup_docker_fleet_smoke() {
   stop_history_worker
-  docker ps -aq --filter "label=$label_key=$run_id" | xargs -r docker rm -f >/dev/null 2>&1 || true
+  docker ps -aq --filter "label=$label_key=$run_id" | xargs -r docker rm -fv >/dev/null 2>&1 || true
   if [[ -n "${SMOKE_TMPDIR:-}" && -d "$SMOKE_TMPDIR/object-store" ]]; then
     docker run --rm \
       -v "$SMOKE_TMPDIR:$SMOKE_TMPDIR" \
@@ -140,6 +140,23 @@ vpsctl_json() {
   VPSMAN_SUPER_PASSWORD="$super_password" \
   VPSMAN_SUPER_SALT_HEX="$super_salt_hex" \
     target/debug/vpsctl "$@"
+}
+
+# job-follow must show everything the servers wrote, each part exactly once.
+assert_follow_complete() {
+  local followed_job_id="$1"
+  local follow_file="$2"
+  if api_get "/api/v1/jobs/$followed_job_id/outputs?limit=1000" | jq -e --slurpfile followed "$follow_file" '
+    def part: {client_id, seq, stream, data_base64};
+    (.items | map(part) | sort) == ($followed | map(select(.event == "job_output") | part) | sort) and
+    (.items | length) == ($followed | last | select(.event == "job_follow_complete") | .outputs)
+  ' >/dev/null; then
+    return
+  fi
+  echo "job-follow did not show all output of job $followed_job_id. Parts shown per server:" >&2
+  jq -r 'select(.event == "job_output") | .client_id' "$follow_file" | sort | uniq -c >&2 || true
+  tail -n 1 "$follow_file" >&2 || true
+  exit 1
 }
 
 docker run -d \
@@ -720,8 +737,10 @@ api_put "/api/v1/auth/preferences" '{
 smoke_fleet_log "pre-job workflow validation passed"
 
 smoke_fleet_log "dispatching provider:alpha bulk job ($provider_alpha_count targets)"
+# Output is listed by server, not by time. The first server of that list answers
+# last here, several polls after job-follow has read what the others wrote.
 job_json="$(vpsctl_json job-shell \
-  --script 'printf "docker-bulk-ok\n"' \
+  --script "case \"\$VPSMAN_AGENT_STATE_DIR\" in */$first_client_id/*) sleep 2 ;; esac; printf 'docker-bulk-ok\n'" \
   --tags provider:alpha \
   --max-timeout-secs "$bulk_max_timeout_secs" \
   --confirmed)"
@@ -789,6 +808,7 @@ if ! api_get "/api/v1/jobs/$job_id/outputs" | jq -e \
   dump_docker_logs "bulk job outputs were incomplete"
   exit 1
 fi
+assert_follow_complete "$job_id" "$SMOKE_TMPDIR/job-follow.jsonl"
 smoke_fleet_log "bulk job $job_id completed with all $provider_alpha_count targets"
 
 long_job_id=""
@@ -864,6 +884,7 @@ if ((long_running_secs > 0)); then
   api_get "/api/v1/jobs/$long_job_id/outputs" | jq -e --argjson expected "$agent_count" '
     ([.items[] | select(.stream == "stdout") | .data_base64 | @base64d] | map(select(. == "docker-long-done\n")) | length) == $expected
   ' >/dev/null
+  assert_follow_complete "$long_job_id" "$SMOKE_TMPDIR/long-job-follow.jsonl"
   api_get "/api/v1/system/dashboard?window=1h&chart_points=120" | jq -e --argjson expected "$agent_count" '
     .current.dispatch.total_dispatch_attempts >= $expected and
     .current.targets.deadline_expired_active == 0 and

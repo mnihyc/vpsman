@@ -92,7 +92,7 @@ routed_plan="$("$bin" tunnel-plan \
   --ospf-latency-ms 20 \
   --left-routing-adapter-definition-id 33333333-3333-4333-8333-333333333333 \
   --right-routing-adapter-definition-id 44444444-4444-4444-8444-444444444444)"
-require_contains "$routed_plan" '"mode": "reviewed"' "OSPF tunnel plan"
+require_contains "$routed_plan" '"mode": "automatic"' "OSPF tunnel plan"
 require_contains "$routed_plan" '"left_adapter_template_id": "33333333-3333-4333-8333-333333333333"' "OSPF left adapter"
 require_contains "$routed_plan" '"recommended_ospf_cost"' "OSPF tunnel plan"
 

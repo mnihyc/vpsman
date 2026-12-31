@@ -46,7 +46,7 @@ agent_config="$SMOKE_TMPDIR/agent.toml"
 
 cleanup_live_configuration_presets_smoke() {
   smoke_cleanup
-  docker rm -f "$container_name" >/dev/null 2>&1 || true
+  docker rm -fv "$container_name" >/dev/null 2>&1 || true
 }
 trap cleanup_live_configuration_presets_smoke EXIT
 

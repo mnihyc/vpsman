@@ -42,7 +42,7 @@ runtime_patch="$SMOKE_TMPDIR/runtime-config-patch.toml"
 
 cleanup_live_runtime_config_smoke() {
   smoke_cleanup
-  docker rm -f "$container_name" >/dev/null 2>&1 || true
+  docker rm -fv "$container_name" >/dev/null 2>&1 || true
 }
 trap cleanup_live_runtime_config_smoke EXIT
 
@@ -134,6 +134,25 @@ wait_agent_online() {
       | jq -r --arg id "$client_id" '.[] | select(.id == $id) | .status // empty')"
     sleep 0.25
   done
+}
+
+# Saving returns the new revision. The job that applies it is created afterwards.
+wait_runtime_config_job() {
+  local revision="$1" found=""
+  local deadline=$((SECONDS + 35))
+  until [[ -n "$found" ]]; do
+    if (( SECONDS >= deadline )); then
+      smoke_dump_logs "no job was created for the saved runtime config" \
+        "$SMOKE_TMPDIR"/api-*.log "$gateway_log" "$agent_log"
+      exit 1
+    fi
+    found="$(api_get "/api/v1/runtime-config/apply-state" \
+      | jq -r --arg id "$client_id" --arg revision "$revision" '
+        .[] | select(.client_id == $id and .reconciled_revision == $revision)
+        | .pending_job_id // .applied_job_id // empty')"
+    sleep 0.25
+  done
+  printf '%s\n' "$found"
 }
 
 assert_runtime_config_sync_persisted() {
@@ -387,12 +406,14 @@ VPSMAN_API_TOKEN="$access_token" \
     --super-salt-hex "$super_salt_hex" \
     --preview-hash "$cli_preview_hash" \
     --confirmed)"
-job_id="$(jq -r '.sync_job_ids[0]' <<<"$push_json")"
-jq -e '
+jq -e --arg client "$client_id" '
   .preview.changed_target_count == 1
     and (.preview.target_client_ids | length == 1)
-    and (.sync_job_ids | length == 1)
+    and (.sync | length == 1)
+    and .sync[0].client_id == $client
+    and .sync[0].status == "queued"
 ' <<<"$push_json" >/dev/null
+job_id="$(wait_runtime_config_job "$(jq -er '.sync[0].desired_revision' <<<"$push_json")")"
 smoke_wait_api_job_status "$api_url" "$job_id" completed 45 >/dev/null
 
 if grep -Fq "status_probe_timeout_secs = $runtime_status_probe_timeout_secs" "$agent_config"; then

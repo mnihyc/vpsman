@@ -49,7 +49,7 @@ plan_revision=""
 
 cleanup_runtime_tunnel_sync_smoke() {
   smoke_cleanup
-  docker rm -f "$container_name" >/dev/null 2>&1 || true
+  docker rm -fv "$container_name" >/dev/null 2>&1 || true
 }
 trap cleanup_runtime_tunnel_sync_smoke EXIT
 
