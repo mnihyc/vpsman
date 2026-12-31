@@ -382,8 +382,9 @@ smoke_start_postgres() {
     postgres:16-alpine >/dev/null
   smoke_track_container "$container_name"
 
+  # Over TCP: while the image prepares the database, only its socket answers.
   local deadline=$((SECONDS + 45))
-  until docker exec "$container_name" pg_isready -U vpsman -d vpsman >/dev/null 2>&1; do
+  until docker exec "$container_name" pg_isready -h 127.0.0.1 -U vpsman -d vpsman >/dev/null 2>&1; do
     if (( SECONDS >= deadline )); then
       docker logs "$container_name" >&2 || true
       smoke_fail "timed out waiting for Postgres container"

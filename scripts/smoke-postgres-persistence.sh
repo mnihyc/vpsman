@@ -49,7 +49,7 @@ docker run --rm -d \
   postgres:16-alpine >/dev/null
 
 deadline=$((SECONDS + 45))
-until docker exec "$container_name" pg_isready -U vpsman -d vpsman >/dev/null 2>&1; do
+until docker exec "$container_name" pg_isready -h 127.0.0.1 -U vpsman -d vpsman >/dev/null 2>&1; do
   if (( SECONDS >= deadline )); then
     echo "timed out waiting for postgres container" >&2
     docker logs "$container_name" >&2 || true
