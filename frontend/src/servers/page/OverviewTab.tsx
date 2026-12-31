@@ -28,13 +28,13 @@ export function OverviewTab({
   row: ServerRow;
   tabs: ServerTabs;
 }) {
-  const { apiError } = useConsole().dashboard;
+  const { refreshError } = useConsole().dashboard;
   const measured = row.state.key !== "suspended";
   return (
     <div className="srvOverviewPage">
       <RefreshProblem />
       {/* When everything failed for one reason, it is told once. */}
-      {cardError && !apiError?.includes(cardError) && (
+      {cardError && !refreshError?.includes(cardError) && (
         <div className="pageNotice">
           <Notice
             title="Ping, billing and system facts could not be refreshed"

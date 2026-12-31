@@ -7139,6 +7139,18 @@ export async function installConsoleApiMock(
         data: null,
         error,
       });
+      /** A list the account may not read is answered with a code, not data. */
+      const readableSnapshotSource = (
+        needed: string[],
+        source: unknown,
+        code = "operator_scope_insufficient",
+      ) => {
+        const scopes = operatorScopesOverrideFixture ?? ["*"];
+        return scopes.includes("*") ||
+          needed.every((scope) => scopes.includes(scope))
+          ? source
+          : unavailableSnapshotSource(code);
+      };
       const fleetSummaryPayload = () => {
         const currentAgents = visibleAgents();
         const online = currentAgents.filter(
@@ -7685,7 +7697,11 @@ export async function installConsoleApiMock(
             agents: fleetAgents,
             telemetry_rollups: telemetryRollups,
             telemetry_network_rates: telemetryNetworkRates,
-            fleet_alerts: fleetAlerts,
+            fleet_alerts: readableSnapshotSource(
+              ["fleet:read", "backups:read"],
+              fleetAlerts,
+              "forbidden",
+            ),
             fleet_alerts_truncated: fleetAlertsTruncatedFixture,
             monitoring_cards: homeMonitoringCards,
             jobs: availableSnapshotSource(jobsFixture),
@@ -7743,9 +7759,8 @@ export async function installConsoleApiMock(
             };
             requests.suiteConfigs.push(body);
             if (
-              body.expected_revision !== undefined &&
               body.expected_revision !==
-                String(suiteConfigVersion).padStart(64, "0")
+              String(suiteConfigVersion).padStart(64, "0")
             ) {
               return jsonResponse({ error: "suite_config_review_stale" }, 409);
             }
@@ -7859,32 +7874,49 @@ export async function installConsoleApiMock(
               ),
               current_policy_alerts_truncated:
                 currentPolicyAlertsTruncatedFixture,
-              fleet_alert_notification_channels: availableSnapshotSource(
-                fleetAlertNotificationChannelsFixture,
+              fleet_alert_notification_channels: readableSnapshotSource(
+                ["integrations:read"],
+                availableSnapshotSource(fleetAlertNotificationChannelsFixture),
               ),
-              fleet_alert_notifications: availableSnapshotSource(
-                fleetAlertNotificationsFixture,
+              fleet_alert_notifications: readableSnapshotSource(
+                ["integrations:read"],
+                availableSnapshotSource(fleetAlertNotificationsFixture),
               ),
               fleet_alert_notifications_truncated:
                 fleetAlertNotificationsTruncatedFixture,
               fleet_alert_policies: availableSnapshotSource(
                 fleetAlertPoliciesFixture,
               ),
-              fleet_alert_history: fleetAlertHistory,
+              fleet_alert_history: readableSnapshotSource(
+                ["fleet:read", "backups:read"],
+                fleetAlertHistory,
+                "forbidden",
+              ),
               fleet_alert_history_truncated: fleetAlertHistoryTruncatedFixture,
-              fleet_alerts: fleetAlerts,
+              fleet_alerts: readableSnapshotSource(
+                ["fleet:read", "backups:read"],
+                fleetAlerts,
+                "forbidden",
+              ),
               fleet_alerts_truncated: fleetAlertsTruncatedFixture,
               policy_alerts: availableSnapshotSource(policyAlertsFixture),
               policy_alerts_truncated: policyAlertsTruncatedFixture,
               traffic_accounting: availableSnapshotSource(
                 trafficAccountingFixture,
               ),
-              vps_rule_values: availableSnapshotSource(vpsRuleValuesFixture),
-              webhook_rule_deliveries: availableSnapshotSource(
-                webhookDeliveriesFixture,
+              vps_rule_values: readableSnapshotSource(
+                ["config:read"],
+                availableSnapshotSource(vpsRuleValuesFixture),
+              ),
+              webhook_rule_deliveries: readableSnapshotSource(
+                ["integrations:read", "jobs:read"],
+                availableSnapshotSource(webhookDeliveriesFixture),
               ),
               webhook_rule_deliveries_truncated: false,
-              webhook_rules: availableSnapshotSource(webhookRulesFixture),
+              webhook_rules: readableSnapshotSource(
+                ["integrations:read", "jobs:read"],
+                availableSnapshotSource(webhookRulesFixture),
+              ),
             });
           }
           return jsonResponse(snapshot);

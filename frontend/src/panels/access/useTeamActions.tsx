@@ -214,8 +214,13 @@ export function useTeamActions() {
   }
 
   /** The session of this browser is never ended here; that is signing out. */
-  function endSessions(rows: readonly OperatorSessionRecord[]) {
+  async function endSessions(rows: readonly OperatorSessionRecord[]) {
     const sessions = rows.filter((session) => !session.current);
+    // The session history also lists those that began after this was read.
+    const known = new Set(operatorSessions.map((session) => session.id));
+    if (sessions.some((session) => !known.has(session.id))) {
+      await dashboard.loadTeam();
+    }
     const who = nameList([
       ...new Set(sessions.map((session) => session.operator_username)),
     ]);

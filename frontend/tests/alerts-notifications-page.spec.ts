@@ -651,7 +651,7 @@ test("without access to jobs, webhooks and their messages stay closed", async ({
     ],
   });
   await expect(page.locator(".main")).toContainText(
-    "Your account cannot see webhooks",
+    "Your account may not see webhooks",
   );
   await expect(button(page, "Add webhook")).toHaveCount(0);
   await button(page, "Log").click();
@@ -739,6 +739,7 @@ test("retrying from a destination binds only the selected message through confir
 });
 
 test("filtered retry and explicit manual selection never use the entire log", async ({
+  isMobile,
   page,
 }) => {
   await openConsole(page, "#/alerts/notifications/log");
@@ -753,10 +754,16 @@ test("filtered retry and explicit manual selection never use the entire log", as
   await confirmation.getByRole("button", { name: "Cancel" }).click();
   await searchFor(page, LOG, "");
   await row(page, LOG, MESSAGE.manualFailed).getByRole("checkbox").check();
-  await page
+  const retry = page
     .getByRole("toolbar", { name: "Selection" })
-    .getByRole("button", { name: "Retry selected…" })
-    .click();
+    .getByRole("button", { name: "Retry selected…" });
+  if (!isMobile) {
+    await retry.hover();
+    await expect(page.locator(".tooltip")).toHaveText(
+      "Review 1 eligible message",
+    );
+  }
+  await retry.click();
   await expect(confirmation).toContainText("edge-webhook-channel");
   expect(await sent(page, "webhookRuleProcesses")).toHaveLength(1);
   expect(await sent(page, "fleetAlertNotificationProcesses")).toMatchObject([
@@ -817,8 +824,11 @@ test("no integration read access never opens a delivery from an old link", async
     },
   );
   await expect(
-    page.getByText("Your account cannot see notifications"),
+    page.getByText("Your account may not see notifications"),
   ).toBeVisible();
+  await expect(page.getByRole("main")).toContainText(
+    "needs the permission “Alert rules and notifications”",
+  );
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(await readsOf(page, "/api/v1/webhook-deliveries")).toEqual([]);
 });

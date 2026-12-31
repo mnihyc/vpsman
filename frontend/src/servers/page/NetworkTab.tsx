@@ -93,7 +93,7 @@ function Interfaces({ row, tabs }: { row: ServerRow; tabs: ServerTabs }) {
           disabledReason={
             runReason ??
             (!permissions.readJobDetails
-              ? "Reading interface addresses requires permission to view job output"
+              ? "Your account needs the permission “Jobs, output and files”"
               : offline)
           }
           onClick={() => void ask()}

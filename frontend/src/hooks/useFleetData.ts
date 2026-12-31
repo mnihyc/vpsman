@@ -5,7 +5,11 @@ import { apiGet, apiPost, apiPostPreview, isApiUnauthorized } from "../api";
 import { emptySummary } from "../constants";
 import { errorText } from "../errorText";
 import type { SnapshotSource } from "../homeSnapshot";
-import { sourceProblemText, type SourceProblem } from "../sourceProblems";
+import {
+  NO_ACCESS,
+  sourceProblemText,
+  type SourceProblem,
+} from "../sourceProblems";
 import type {
   AlertConfigurationBulkRequest,
   AlertConfigurationBulkResponse,
@@ -316,7 +320,10 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
   const [telemetryUptimes, setTelemetryUptimes] = useState<
     TelemetryUptimeRecord[]
   >([]);
+  /** Why something that belongs on the screen is not there. */
   const [apiError, setApiError] = useState<string | null>(null);
+  /** Set only while what is shown may be older than it should be. */
+  const [refreshError, setRefreshError] = useState<string | null>(null);
   const [registeredUpdatesRequired, setRegisteredUpdatesRequired] = useState<boolean>();
   const [fleetCoreEvidenceAvailable, setFleetCoreEvidenceAvailable] =
     useState(false);
@@ -332,12 +339,12 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
   const publishFleetError = useCallback(
     (source: FleetErrorSource, problems: SourceProblem[]) => {
       fleetSourceErrors.current[source] = problems;
-      setApiError(
-        sourceProblemText(
-          FLEET_ERROR_SOURCE_ORDER.flatMap(
-            (key) => fleetSourceErrors.current[key] ?? [],
-          ),
-        ),
+      const all = FLEET_ERROR_SOURCE_ORDER.flatMap(
+        (key) => fleetSourceErrors.current[key] ?? [],
+      );
+      setApiError(sourceProblemText(all));
+      setRefreshError(
+        sourceProblemText(all.filter(({ reason }) => reason !== NO_ACCESS)),
       );
     },
     [],
@@ -347,7 +354,7 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
     (source: FleetDetailListErrorSource, error: string | null) => {
       const before = listReads.current[source];
       if (before?.error !== error) {
-        const known = error === null || (error !== "forbidden" && !!before?.known);
+        const known = error === null || (error !== NO_ACCESS && !!before?.known);
         listReads.current = { ...listReads.current, [source]: { known, error } };
         setFleetListReads(listReads.current);
       }
@@ -2210,6 +2217,7 @@ export function useFleetData(apiToken: AuthSession | null, onUnauthorized: () =>
   return {
     agents,
     apiError,
+    refreshError,
     beginHomeFleetHydration,
     clearFleet,
     vpsRuleEvidenceAvailable,
@@ -2482,13 +2490,20 @@ function sourceAvailable(source: FleetSnapshotSource<unknown>): boolean {
   return source.data !== null && source.error === null;
 }
 
+/** How the API marks a list that the account may not see. */
+const NO_ACCESS_CODES: ReadonlySet<string | null> = new Set([
+  "forbidden",
+  "operator_scope_insufficient",
+]);
+
 function snapshotSourceFailure(
   source: FleetSnapshotSource<unknown>,
 ): string | null {
   if (sourceAvailable(source)) {
     return null;
   }
-  return source.error ?? "Snapshot source unavailable";
+  if (NO_ACCESS_CODES.has(source.error)) return NO_ACCESS;
+  return source.error ?? "Not part of the answer";
 }
 
 function requiredSnapshotSource<T>(
@@ -2650,11 +2665,10 @@ function latestFleetAlertStateById(
 function snapshotProblems(
   sources: ReadonlyArray<readonly [string, FleetSnapshotSource<unknown>]>,
 ): SourceProblem[] {
-  return sources.flatMap(([what, source]) =>
-    sourceAvailable(source)
-      ? []
-      : [{ reason: source.error ?? "Not part of the answer", what }],
-  );
+  return sources.flatMap(([what, source]) => {
+    const reason = snapshotSourceFailure(source);
+    return reason ? [{ reason, what }] : [];
+  });
 }
 
 /** The whole request failed, so there is no need to name its lists. */

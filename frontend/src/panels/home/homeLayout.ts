@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-/** What Home shows and in which order; kept in this browser. */
+/** What Home shows, in which order and how often; kept in this browser. */
 
 export const HOME_BLOCKS = [
   { id: "board", label: "Fleet board" },
@@ -16,11 +16,15 @@ export type HomeBlockId = (typeof HOME_BLOCKS)[number]["id"];
 export type BoardGroup = "country" | "none" | "provider" | "state";
 export type BoardColor = "cpu" | "disk" | "memory" | "state" | "traffic";
 
+/** Seconds between two reads of the server metrics. */
+export const HOME_REFRESH_SECS = [5, 15, 30, 60] as const;
+
 export type HomeLayout = {
   boardColor: BoardColor;
   boardGroup: BoardGroup;
   hidden: HomeBlockId[];
   order: HomeBlockId[];
+  refreshSecs: (typeof HOME_REFRESH_SECS)[number];
 };
 
 const STORAGE_KEY = "vpsman.home";
@@ -29,6 +33,7 @@ const DEFAULT_LAYOUT: HomeLayout = {
   boardGroup: "country",
   hidden: [],
   order: HOME_BLOCKS.map((block) => block.id),
+  refreshSecs: 15,
 };
 
 const listeners = new Set<() => void>();
@@ -55,6 +60,7 @@ export function resetHomeLayout(): void {
 export function isDefaultHomeLayout(layout: HomeLayout): boolean {
   return (
     layout.hidden.length === 0 &&
+    layout.refreshSecs === DEFAULT_LAYOUT.refreshSecs &&
     layout.order.every((id, index) => id === DEFAULT_LAYOUT.order[index])
   );
 }
@@ -91,13 +97,18 @@ function read(): HomeLayout {
       order: [
         ...new Set([...kept, ...DEFAULT_LAYOUT.order]),
       ],
+      refreshSecs: oneOf(
+        HOME_REFRESH_SECS,
+        stored.refreshSecs,
+        DEFAULT_LAYOUT.refreshSecs,
+      ),
     };
   } catch {
     return DEFAULT_LAYOUT;
   }
 }
 
-function oneOf<T extends string>(
+function oneOf<T extends number | string>(
   options: readonly T[],
   value: unknown,
   fallback: T,

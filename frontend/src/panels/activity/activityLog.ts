@@ -16,6 +16,7 @@ import {
   type AuditOutcome,
 } from "../../auditPresentation";
 import {
+  jobIsFinal,
   jobStatusLook,
   targetIsFinal,
   targetStatusLook,
@@ -502,7 +503,9 @@ function jobOutcome(
   if (results.length === 1 && (singleServer || total === 1))
     return recordedResult(results[0]);
   if (singleServer && total !== 1)
-    return { label: "No result recorded", tone: "off" };
+    return job && !jobIsFinal(job.status)
+      ? jobStatusLook(job.status)
+      : { label: "No result recorded", tone: "off" };
   let failed = 0,
     stopped = 0,
     skipped = 0,

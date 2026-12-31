@@ -237,8 +237,8 @@ function Told({ rule }: { rule: FleetAlertPolicyRecord }) {
     >
       {!mayReadWebhooks ? (
         <p className="muted">
-          Your account cannot see webhooks. Viewing them requires both
-          integrations:read and jobs:read.
+          Your account may not see webhooks. That needs the permissions “Alert
+          rules and notifications” and “Jobs, output and files”.
         </p>
       ) : dashboard.fleetListReads["webhook rules"]?.error !== null ? (
         <p>Webhook coverage is unavailable.</p>

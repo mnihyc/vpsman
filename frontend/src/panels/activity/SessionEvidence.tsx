@@ -30,7 +30,10 @@ import {
 } from "../../ui/display";
 import { PageActions, PageSummary } from "../../ui/page";
 import { hasPermission } from "../access/permissions";
-import { terminalStateLook } from "../remote/terminal/sessionModel";
+import {
+  terminalEndText,
+  terminalStateLook,
+} from "../remote/terminal/sessionModel";
 
 export function SessionEvidence() {
   const { dashboard, permissions } = useConsole();
@@ -177,6 +180,7 @@ function SessionDetails({ row }: { row: Row }) {
     login_id,
   } = row;
   const id = record.session_id;
+  const ended = terminalEndText(record);
   const readJobs = hasPermission(
     dashboard.operator?.scopes ?? [],
     "fleet:read",
@@ -208,9 +212,7 @@ function SessionDetails({ row }: { row: Row }) {
             ),
           },
           { label: "Program", value: <code>{commandLine(record.argv)}</code> },
-          record.close_reason
-            ? { label: "Close reason", value: record.close_reason }
-            : null,
+          ended ? { label: "How it ended", value: ended } : null,
           !!opening_id && {
             label: "Opening event",
             value: (

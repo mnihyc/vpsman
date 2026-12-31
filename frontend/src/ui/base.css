@@ -141,8 +141,7 @@ hr {
   scrollbar-color: var(--line-strong) transparent;
 }
 
-.srOnly,
-.visuallyHidden {
+.srOnly {
   position: absolute;
   width: 1px;
   height: 1px;

@@ -172,7 +172,7 @@ export function RetentionSheet({
       >
         {!mayChange && (
           <Notice>
-            Your account cannot change this. It needs the permission “Retention
+            Your account may not change this. It needs the permission “Retention
             and cleanup” and the right to change this area.
           </Notice>
         )}
@@ -265,7 +265,6 @@ export function RetentionSheet({
         {!policy.built_in_default && (
           <p className="fieldHint">
             Last changed <Time value={policy.updated_at} />
-            {policy.notes && ` · ${policy.notes}`}
           </p>
         )}
       </form>
@@ -282,6 +281,7 @@ function advancedSummary(draft: RetentionDraft, kind: HistoryKind): string {
       : null,
     draft.exportAllowed ? "export allowed" : "export not allowed",
     !draft.enabled && "cleanup off",
+    draft.note.trim() && "with a note",
   ]
     .filter(Boolean)
     .join(", ");
@@ -316,7 +316,7 @@ export function exportRefusal(
   policy: HistoryRetentionPolicyRecord | undefined,
 ): string | null {
   if (!account || !hasPermission(account.scopes, kind.readScope)) {
-    return "Your account cannot read this.";
+    return "Your account may not read this.";
   }
   return policy && !policy.export_enabled
     ? "Export is not allowed. It can be allowed under Advanced."

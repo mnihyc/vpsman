@@ -51,6 +51,8 @@ test("only edited policy fields change when manual cleanup is suspended", async 
   await expect(sheet.getByLabel("Policy note")).toHaveValue(
     "Keep until reconciliation",
   );
+  await expect(sheet).toContainText("cleanup off, with a note");
+  await expect(sheet.getByText("Keep until reconciliation")).toHaveCount(0);
   expect(await pageProblems(page)).toEqual([]);
 });
 

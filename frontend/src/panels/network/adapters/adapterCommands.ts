@@ -2,8 +2,6 @@ import type {
   JsonValue,
   NetworkAdapterDefinitionRecord,
   NetworkAdapterKind,
-  PortForwardRuleListItem,
-  PortForwardRuleRecord,
   TunnelPlanRecord,
 } from "../../../types";
 
@@ -358,17 +356,6 @@ export function tunnelsUsing(
       plan.plan.ospf?.left_adapter_template_id,
       plan.plan.ospf?.right_adapter_template_id,
     ].includes(adapterId),
-  );
-}
-
-export function rulesUsing(
-  adapterId: string,
-  rules: readonly PortForwardRuleListItem[],
-): PortForwardRuleRecord[] {
-  return rules.filter(
-    (rule): rule is PortForwardRuleRecord =>
-      !("configuration_error" in rule) &&
-      rule.adapter_definition_id === adapterId,
   );
 }
 

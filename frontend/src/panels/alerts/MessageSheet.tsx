@@ -78,7 +78,7 @@ export function MessageSheet({
           title="This message is no longer available"
         >
           {id?.startsWith("webhook:") && !history.hooks
-            ? "Your account cannot read webhook deliveries."
+            ? "Your account may not read webhook deliveries."
             : "The link may be incorrect or the message was removed."}
         </Empty>
       ) : (

@@ -34,9 +34,12 @@ async function open(
   page: Page,
   address: string,
   options: Parameters<typeof installConsoleApiMock>[1] = {},
+  /** Runs after the mock is installed and before the page is opened. */
+  prepare?: () => Promise<unknown>,
 ) {
   await page.clock.setFixedTime(new Date("2026-01-03T00:00:00Z"));
   await installConsoleApiMock(page, { storedAuthSession: true, ...options });
+  await prepare?.();
   await page.goto(`/${address}`);
   await waitForConsoleShell(page);
   await waitForPageReady(page);
@@ -407,6 +410,48 @@ test("sessions are ended in one request, but never the one in use", async ({
     SESSIONS[2],
   ]);
   items.forEach((item) => expectPrivilegeAssertion(item));
+});
+
+test("a session that began after the page was opened can be ended", async ({
+  isMobile,
+  page,
+}) => {
+  test.skip(isMobile, "the request does not depend on the width");
+  await open(page, `${TEAM}/sessions`, { accessBulkCoverage: true }, () =>
+    // The open sessions as they are before the third one begins.
+    page.addInitScript((late) => {
+      const mocked = window.fetch;
+      window.fetch = async (input, init) => {
+        const answer = await mocked(input, init);
+        const { pathname } = new URL(
+          input instanceof Request ? input.url : String(input),
+          window.location.href,
+        );
+        if (pathname !== "/api/v1/operator-sessions" || "began" in window) {
+          return answer;
+        }
+        const rows = (await answer.json()) as Array<{ id: string }>;
+        return Response.json(rows.filter((row) => row.id !== late));
+      };
+    }, SESSIONS[2]),
+  );
+  await expect(main(page)).toContainText("2 open");
+  await page.evaluate(() => Object.assign(window, { began: true }));
+  await main(page).getByLabel("Show ended").check();
+  const late = main(page).locator(`[data-row-id="${SESSIONS[2]}"]`);
+  await late.hover();
+  await late.getByRole("button", { name: /^Actions for/ }).click();
+  await page.getByRole("menuitem", { name: /^End session/ }).click();
+  await dialog(page, "End the session of noc-operator?")
+    .getByRole("button", { name: "End session" })
+    .click();
+  await fillUnlockDialog(page);
+  await expect(late).toContainText("Ended");
+  const sent = await actions(page);
+  expect(sent.map(({ action }) => action)).toEqual(["session-revoke-bulk"]);
+  expect(sent[0].body.items?.map((item) => item.session_id)).toEqual([
+    SESSIONS[2],
+  ]);
 });
 
 test("a cut-off sign-in history is not taken for the whole truth", async ({

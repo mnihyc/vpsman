@@ -41,8 +41,9 @@ export function NotificationsPage() {
   );
   if (!permissions.readNotifications)
     return (
-      <Empty title="Your account cannot see notifications">
-        This page needs permission to read integrations.
+      <Empty title="Your account may not see notifications">
+        That needs the permission “Alert rules and notifications”. Someone who
+        manages the team can add it.
       </Empty>
     );
   if (part === "webhooks") {
@@ -53,9 +54,10 @@ export function NotificationsPage() {
     ) : (
       <>
         <div className="toolbar">{parts}</div>
-        <Empty title="Your account cannot see webhooks">
+        <Empty title="Your account may not see webhooks">
           Their messages can contain job output, so this also needs the
-          permission jobs:read. Someone who manages the team can add it.
+          permission “Jobs, output and files”. Someone who manages the team can
+          add it.
         </Empty>
       </>
     );

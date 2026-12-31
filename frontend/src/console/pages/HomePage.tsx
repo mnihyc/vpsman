@@ -6,6 +6,7 @@ import { FleetBoard } from "../../panels/home/FleetBoard";
 import {
   changeHomeLayout,
   HOME_BLOCKS,
+  HOME_REFRESH_SECS,
   isDefaultHomeLayout,
   resetHomeLayout,
   useHomeLayout,
@@ -29,10 +30,9 @@ import "../../ui/pages/home.css";
 export default function HomePage() {
   const { addServer, dashboard, openRun, permissions, scope } = useConsole();
   const layout = useHomeLayout();
-  const [refresh, setRefresh] = useState(homeRefresh);
   const [highlight, setHighlight] = useState<string | null>(null);
   const { attention, complete, counts, limitsKnown, rows } = useServerRows({
-    refreshMs: refresh * 1000,
+    refreshMs: layout.refreshSecs * 1000,
     seed: dashboard.initialHomeMonitoringCards,
     refreshSeed: dashboard.refreshInitialHomeCards,
   });
@@ -77,25 +77,17 @@ export default function HomePage() {
         </PageSummary>
       )}
       <PageActions>
-        <CustomizeHome
-          refresh={refresh}
-          onChange={(value) => {
-            setRefresh(value);
-            try {
-              localStorage.setItem("vpsman.home.refresh", String(value));
-            } catch {
-              /* Browser storage is optional. */
-            }
-          }}
-        />
+        <CustomizeHome />
         {permissions.admin && (
           <Button icon={Plus} onClick={addServer}>
             Add server
           </Button>
         )}
-        <Button icon={Play} onClick={() => openRun()} variant="primary">
-          Run command
-        </Button>
+        {permissions.runJobs && (
+          <Button icon={Play} onClick={() => openRun()} variant="primary">
+            Run command
+          </Button>
+        )}
       </PageActions>
       {!known && dashboard.apiError && (
         <div className="pageNotice">
@@ -143,29 +135,8 @@ function Block({ render }: { render: () => React.ReactNode }) {
   return <>{render()}</>;
 }
 
-/** Which blocks Home shows and in which order. */
-const INTERVALS = [5, 15, 30, 60];
-function homeRefresh(): number {
-  try {
-    const seconds = Number(
-      localStorage.getItem("vpsman.home.refresh") ??
-        JSON.parse(localStorage.getItem("vpsman.dashboardPreferences") ?? "{}")
-          .refreshIntervalSecs,
-    );
-    if (INTERVALS.includes(seconds)) return seconds;
-  } catch {
-    /* An unreadable preference falls back to the standard interval. */
-  }
-  return 15;
-}
-
-function CustomizeHome({
-  refresh,
-  onChange,
-}: {
-  refresh: number;
-  onChange: (seconds: number) => void;
-}) {
+/** Which blocks Home shows, in which order, and how often it is read. */
+function CustomizeHome() {
   const layout = useHomeLayout();
   const { dashboard } = useConsole();
   function move(id: HomeBlockId, step: -1 | 1) {
@@ -190,9 +161,15 @@ function CustomizeHome({
       <div className="columnChooser">
         <Field label="Refresh server metrics">
           <Select
-            value={String(refresh)}
-            onChange={(event) => onChange(Number(event.target.value))}
-            options={INTERVALS.map((value) => ({
+            value={String(layout.refreshSecs)}
+            onChange={(event) =>
+              changeHomeLayout({
+                refreshSecs: HOME_REFRESH_SECS.find(
+                  (value) => String(value) === event.target.value,
+                ),
+              })
+            }
+            options={HOME_REFRESH_SECS.map((value) => ({
               label: value === 60 ? "Every minute" : `Every ${value} seconds`,
               value: String(value),
             }))}
@@ -245,11 +222,8 @@ function CustomizeHome({
           })}
         </ul>
         <Button
-          disabled={isDefaultHomeLayout(layout) && refresh === 15}
-          onClick={() => {
-            resetHomeLayout();
-            onChange(15);
-          }}
+          disabled={isDefaultHomeLayout(layout)}
+          onClick={resetHomeLayout}
           size="sm"
           variant="quiet"
         >

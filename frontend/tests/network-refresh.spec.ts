@@ -72,7 +72,7 @@ test("a page reads what it shows, once", async ({ page }) => {
     ["#/network", [TUNNELS, STATE, COSTS]],
     ["#/network/tunnels", [TUNNELS, STATE, COSTS, ADAPTERS]],
     ["#/network/port-forwarding", [RULES, ADAPTERS]],
-    ["#/network/adapters", [ADAPTERS, TUNNELS, RULES]],
+    ["#/network/adapters", [ADAPTERS, TUNNELS]],
   ] as const) {
     await forgetRequests(page);
     await goTo(page, address);
@@ -97,7 +97,7 @@ test("nothing is read behind another window, and once when it is back", async ({
 for (const [visit, queued, returnTo, expected] of [
   ["tunnels", 4, "tunnels", once(TUNNELS, STATE, COSTS, ADAPTERS)],
   ["tunnels", 4, "port-forwarding", once(RULES, ADAPTERS)],
-  ["port-forwarding", 2, "adapters", once(ADAPTERS, TUNNELS, RULES)],
+  ["port-forwarding", 2, "adapters", once(ADAPTERS, TUNNELS)],
 ] as const) {
   test(`hide a queued ${visit} visit and return to ${returnTo} without reading behind the tab`, async ({
     page,

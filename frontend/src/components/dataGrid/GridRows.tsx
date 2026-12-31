@@ -19,7 +19,8 @@ export type GridRowModel<T> = {
   collapsed: ReadonlySet<string>;
   columnOf: (id: string) => ConsoleDataGridColumn<T> | undefined;
   controlId: string;
-  focusedId: string | null;
+  /** The one row the Tab key reaches. Arrow keys move on from there. */
+  tabStopId: string | null;
   groupOf: (row: Row<T>) => GridGroup<T> | null;
   hasMenu: boolean;
   menuItems: (row: Row<T>) => MenuItem[];
@@ -84,7 +85,7 @@ function GroupHeading<T>({
         {model.selectable && (
           <label className="gridGroupSelect">
             <input
-              aria-label={`Select group ${group.id}`}
+              aria-label={`Select group ${typeof group.label === "string" ? group.label : group.id}`}
               checked={selected > 0 && selected === group.rows.length}
               onChange={(event) =>
                 model.onSelectGroup(group, event.target.checked)
@@ -116,7 +117,6 @@ function GroupHeading<T>({
 }
 
 export function GridTableRows<T>({ model }: { model: GridRowModel<T> }) {
-  const focusable = model.rows.some((row) => row.id === model.focusedId);
   return (
     <div className="gridBody" role="rowgroup">
       <GroupedRows
@@ -137,11 +137,7 @@ export function GridTableRows<T>({ model }: { model: GridRowModel<T> }) {
               tabIndex={
                 !model.actionable && !model.selectable
                   ? undefined
-                  : (
-                        focusable
-                          ? row.id === model.focusedId
-                          : row === model.rows[0]
-                      )
+                  : row.id === model.tabStopId
                     ? 0
                     : -1
               }

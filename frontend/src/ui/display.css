@@ -509,13 +509,6 @@ button.stat:hover > strong {
   color: var(--ink-3);
 }
 
-.truncate {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .codeBlock {
   border: 1px solid var(--line);
   border-radius: var(--r);
@@ -821,6 +814,10 @@ button.stat:hover > strong {
 .confirmDetail {
   color: var(--ink-2);
   text-wrap: pretty;
+}
+
+.confirmDetail > p + :is(p, .facts, .codeBlock) {
+  margin-top: var(--s2);
 }
 
 /* Toasts -------------------------------------------------------------------- */

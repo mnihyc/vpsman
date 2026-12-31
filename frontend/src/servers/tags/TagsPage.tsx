@@ -348,7 +348,7 @@ export function TagsPage() {
               <DndContext
                 accessibility={{
                   announcements: {
-                    onDragCancel: () => "Moving was cancelled.",
+                    onDragCancel: () => "Moving was canceled.",
                     onDragEnd: ({ active, over }) =>
                       over && over.id !== active.id
                         ? `${labelOf(String(active.id))} was moved. Save the order to keep it.`

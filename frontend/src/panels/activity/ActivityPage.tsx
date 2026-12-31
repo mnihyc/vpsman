@@ -38,7 +38,7 @@ export function ActivityPage() {
   const {route} = useNavigation();
   if (operator && !hasPermission(operator.scopes, "audit:read")) {
     return (
-      <Empty title="Your account cannot open the activity log">
+      <Empty title="Your account may not open the activity log">
         Ask an admin for the permission “Activity log: view”.
       </Empty>
     );
@@ -121,7 +121,9 @@ function ActivityLog() {
           }`}
       </PageSummary>
       <PageActions>
-        <Button onClick={() => setTab("sessions")}>Sessions</Button>
+        {hasPermission(dashboard.operator?.scopes ?? [], "terminal:read") && (
+          <Button onClick={() => setTab("sessions")}>Sessions</Button>
+        )}
         <Menu
           header={
             hidden > 0 &&

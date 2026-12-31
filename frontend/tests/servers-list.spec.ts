@@ -11,6 +11,7 @@ import {
   goTo,
   openConsole,
   openSelectionMenu,
+  readsOf,
   reload,
   selectServers,
   sendEvent,
@@ -122,9 +123,79 @@ test("no servers at all lead to adding one", async ({ page }) => {
   await expect(page.getByRole("dialog", { name: "Add server" })).toBeVisible();
 });
 
+test("an account that may only see servers is not told that something failed", async ({
+  page,
+}) => {
+  await openConsole(page, "#/servers", {
+    operatorRoleOverride: "viewer",
+    operatorScopesOverride: ["fleet:read"],
+  });
+  await expect(serverRow(page, SFO)).toContainText("Online");
+  await expect(page.locator(".pageNotice")).toHaveCount(0);
+  await goTo(page, `#/server/${SFO}`);
+  const upkeep = page.getByRole("region", { name: "Backups and updates" });
+  await expect(upkeep).toContainText("Agent");
+  await expect(upkeep).not.toContainText("Backup:");
+  await expect(upkeep).not.toContainText("OS updates");
+  await expect(page.locator(".pageNotice")).toHaveCount(0);
+  await expect(page.locator(".main")).not.toContainText(
+    /could not be (loaded|refreshed)|operator_scope|forbidden/i,
+  );
+  // Nothing is asked that the control plane would only refuse.
+  expect(await readsOf(page, `/api/v1/os-updates/${SFO}`)).toEqual([]);
+  expect(
+    await page.evaluate(() =>
+      (
+        window as unknown as { __vpsmanFetchRequests: Array<{ url: string }> }
+      ).__vpsmanFetchRequests.filter(({ url }) =>
+        url.includes("/backups/coverage"),
+      ).length,
+    ),
+  ).toBe(0);
+});
+
 test.describe("on a wide screen", () => {
   test.beforeEach(({ isMobile }) => {
     test.skip(isMobile, "the behavior does not depend on the width");
+  });
+
+  test("a collapsed group is left out of Select all and does not hold the keyboard", async ({
+    page,
+  }) => {
+    await openConsole(page, "#/servers", {
+      agentListOverride: online(6).map((agent, index) => ({
+        ...agent,
+        status: index < 2 ? "offline" : "online",
+      })) as never,
+    });
+    await chooseView(page, (view) =>
+      view.getByLabel("Group", { exact: true }).selectOption("state"),
+    );
+    const grid = serverGrid(page);
+    const offline = grid.getByRole("button", { name: /^Offline/, expanded: true });
+    await expect(offline).toBeVisible();
+    // The group on top is the one whose hidden row used to be counted.
+    const first = grid.locator(".gridGroupRow").first();
+    await expect(first).toContainText("Offline");
+    await first.getByRole("button", { expanded: true }).click();
+    await expect.poll(() => shownServers(page)).toHaveLength(4);
+    await expect(
+      first.getByRole("checkbox", { name: "Select group Offline" }),
+    ).toBeVisible();
+
+    await grid.getByRole("checkbox", { name: "Select all Servers" }).check();
+    await expect(
+      grid.getByRole("toolbar", { name: "Selection" }),
+    ).toContainText("4 selected");
+
+    // One row can be reached with Tab, and the arrows stay on visible rows.
+    const stops = grid.locator('[data-row-id][tabindex="0"]');
+    await expect(stops).toHaveCount(1);
+    await stops.focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(grid.locator("[data-row-id]").nth(1)).toBeFocused();
+    await page.keyboard.press("Home");
+    await expect(grid.locator("[data-row-id]").first()).toBeFocused();
   });
 
   test("problems come first, then names; equal names by ID", async ({

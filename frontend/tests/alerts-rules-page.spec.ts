@@ -647,7 +647,7 @@ test("an account that may not change rules can still read them", async ({
   const sheet = dialog(page, "edge-resource-policy");
   await expect(sheet).toContainText("Total quota used is at least 80%");
   await expect(button(sheet, "Edit rule")).toHaveCount(0);
-  await expect(sheet).toContainText("Your account cannot see webhooks.");
+  await expect(sheet).toContainText("Your account may not see webhooks.");
   // Their addresses do not open an editor either.
   await goTo(page, `#/alerts/rule/${RULE.traffic}/edit`);
   await expect(button(page, "Save rule")).toHaveCount(0);

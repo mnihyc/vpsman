@@ -1,4 +1,5 @@
 import { RouteLink, useServers } from "../../../console/navigation";
+import { endCostLabel } from "../../../tunnelRouting";
 import type {
   NetworkAdapterKind,
   NetworkAdapterPreviewResponse,
@@ -113,7 +114,7 @@ export function AdapterImpact({
                 · Peer {name(end.peer_id)}
                 {routing &&
                   end.verification &&
-                  ` · ${end.verification.replace(/_/g, " ")}`}
+                  ` · ${endCostLabel(end.verification).label}`}
                 {routing &&
                   end.observed_cost != null &&
                   ` · Last cost ${end.observed_cost}`}

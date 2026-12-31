@@ -559,13 +559,32 @@ test("the log of one server knows its jobs and what only names it inside", async
   await expect(page.getByRole("link",{name:"Open job"})).toHaveAttribute("href",new RegExp(`#/job/${JOB}/${FRA}$`));
 });
 
+for (const scopes of [
+  ["audit:read", "fleet:read", "terminal:read"],
+  ["audit:read", "fleet:read"],
+]) {
+  const may = scopes.includes("terminal:read");
+  test(`terminal sessions are ${may ? "" : "not "}offered to an account that ${may ? "may" : "may not"} read them`, async ({
+    page,
+  }) => {
+    await openActivity(page, "#/activity", {
+      operatorRoleOverride: "viewer",
+      operatorScopesOverride: scopes,
+    });
+    await expect(line(page, /^Revoked the key/).first()).toBeVisible();
+    await expect(
+      page.getByRole("button", { exact: true, name: "Sessions" }),
+    ).toHaveCount(may ? 1 : 0);
+  });
+}
+
 test("without the permission the log stays closed", async ({ page }) => {
   await openActivity(page, "#/activity", {
     operatorRoleOverride: "viewer",
     operatorScopesOverride: ["fleet:read"],
   });
   await expect(main(page)).toContainText(
-    "Your account cannot open the activity log",
+    "Your account may not open the activity log",
   );
   await expect(line(page, /^Revoked the key/)).toHaveCount(0);
 });
@@ -851,7 +870,7 @@ test("an account without the permission can look but not change", async ({
     operatorScopesOverride: ["fleet:read", "jobs:read", "jobs:write"],
   });
   const sheet = page.getByRole("dialog", { name: "Job output" });
-  await expect(sheet).toContainText("Your account cannot change this.");
+  await expect(sheet).toContainText("Your account may not change this.");
   await expect(sheet.getByLabel("Keep for")).toBeDisabled();
   await expect(sheet.getByRole("button", { name: "Save changes" })).toHaveCount(0);
   await expect(

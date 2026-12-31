@@ -69,17 +69,18 @@ export function LogPart({ parts, sheet }: NotificationPartProps) {
           label: status === "failed" ? "Retry selected…" : "Send selected now…",
           hidden: (rows: Message[]) => !candidates(rows).length,
           disabled: (rows: Message[]) => candidates(rows).length > 200,
-          description: (rows: Message[]) =>
-            candidates(rows).length > 200
+          description: (rows: Message[]) => {
+            const { length } = candidates(rows);
+            return length > 200
               ? "Select up to 200 messages per review."
-              : `Review ${candidates(rows).length} eligible messages`,
+              : `Review ${length} eligible ${length === 1 ? "message" : "messages"}`;
+          },
           onSelect: (rows: Message[]) =>
             setResending({ status, selected: candidates(rows) }),
         };
       })
     : [];
   const failed = messagesInView(log.messages, "failed").length;
-  // A message that was given up is not tried again, whoever asks for it.
 
   const columns = useMemo<ConsoleDataGridColumn<Message>[]>(
     () => [
@@ -281,7 +282,7 @@ export function LogPart({ parts, sheet }: NotificationPartProps) {
           {!mayReadWebhooks && (
             <Notice tone="info">
               Messages of webhooks are not listed. They can contain job output,
-              so they need the permission jobs:read.
+              so they need the permission “Jobs, output and files”.
             </Notice>
           )}
         </div>

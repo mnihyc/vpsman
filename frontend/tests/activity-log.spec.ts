@@ -189,6 +189,15 @@ test("the log of one server gives the result there", () => {
   });
   // The outcome of the job does not say how the third server fared.
   expect(on("v-3").outcome?.label).toBe("No result recorded");
+  // Until the job is over, its result there is only still to come.
+  for (const [status, label] of [
+    ["queued", "Waiting"],
+    ["running", "Running"],
+  ] as const) {
+    job.set("job-1", { ...job.get("job-1")!, status });
+    expect(on("v-3").outcome).toMatchObject({ label, tone: "info" });
+    expect(on("v-2").outcome?.label).toBe("Failed");
+  }
 
   // Jobs are looked up as far back as there are results, and no further.
   const terminal = row(

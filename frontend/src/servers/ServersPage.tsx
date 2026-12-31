@@ -374,7 +374,7 @@ function ListSummary({
           ? `, ${counts.attention} ${counts.attention === 1 ? "needs" : "need"} attention`
           : complete && ", all fine"}
       </span>
-      {dashboard.apiError === null && speed.reporting > 0 && (
+      {dashboard.refreshError === null && speed.reporting > 0 && (
         <span
           className="srvTwoWays num"
           title={`Speed right now, added up over ${serverCount(speed.reporting)}`}

@@ -7,13 +7,8 @@ const NEEDS_WRITE = "Your account may look at the network but not change it";
  * instead of leading into a rejected request.
  */
 export function useNetworkAccess() {
-  const { dashboard, permissions } = useConsole();
-  const operator = dashboard.operator;
-  const scopes = operator?.scopes ?? [];
-  const operates = operator?.role === "operator" || operator?.role === "admin";
-  const may = (scope: string) =>
-    operates && (scopes.includes("*") || scopes.includes(scope));
-  const mayChange = may("network:write");
+  const { permissions } = useConsole();
+  const mayChange = permissions.manageNetwork;
   return {
     /** Dropping a rule without proof that the server cleaned up. */
     forgetReason: !mayChange
@@ -22,7 +17,7 @@ export function useNetworkAccess() {
         ? null
         : "Only an admin can forget a rule",
     /** Tests are jobs, so they need the right to run jobs. */
-    testReason: may("jobs:write") ? null : "Your account may not run jobs",
+    testReason: permissions.runJobs ? null : "Your account may not run jobs",
     /** Null when changes are allowed. */
     writeReason: mayChange ? null : NEEDS_WRITE,
   };

@@ -25,7 +25,7 @@ const SAID_ELSEWHERE: ReadonlySet<ServerReasonCode> = new Set([
 
 /** Everything that needs a person on this server, each with its own way in. */
 export function Problems({ row, tabs }: { row: ServerRow; tabs: ServerTabs }) {
-  const { dashboard } = useConsole();
+  const { dashboard, permissions } = useConsole();
   const [openAlert, setOpenAlert] = useState<string | null>(null);
   const connected = row.state.key === "online";
   const alerts = useMemo(
@@ -40,13 +40,21 @@ export function Problems({ row, tabs }: { row: ServerRow; tabs: ServerTabs }) {
   const suspended = row.state.key === "suspended";
   const alertsMissing =
     !suspended && !row.alerts.known && dashboard.apiError !== null;
-  if (alerts.length + reasons.length === 0 && !alertsMissing) return null;
+  if (
+    alerts.length + reasons.length === 0 &&
+    !(alertsMissing && permissions.readAlerts)
+  ) {
+    return null;
+  }
   return (
     <>
       <Section title="Needs attention">
         {alertsMissing && (
           <p className="muted">
-            Alerts could not be loaded, so something may be missing here.
+            {permissions.readAlerts
+              ? "Alerts could not be loaded"
+              : "Your account may not see alerts"}
+            , so something may be missing here.
           </p>
         )}
         <AlertRows alerts={alerts} onOpen={setOpenAlert} showServer={false} />

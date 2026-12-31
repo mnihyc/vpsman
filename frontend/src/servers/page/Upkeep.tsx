@@ -21,15 +21,16 @@ export function Upkeep({
   server: AgentView;
   tabs: ServerTabs;
 }) {
+  const { permissions } = useConsole();
   return (
     <Section title="Backups and updates">
       <Facts
         items={[
-          {
+          permissions.readBackups && {
             label: "Backup",
             value: <BackupState serverId={server.id} tabs={tabs} />,
           },
-          {
+          permissions.readJobDetails && {
             label: "OS updates",
             value: <PackageState serverId={server.id} />,
           },

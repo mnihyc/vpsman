@@ -102,7 +102,13 @@ test("old sessions have exact dispatch evidence with IP restricted to administra
               fields: [],
               rows: [
                 {
-                  session: { ...session, output_dropped_bytes: null },
+                  session: {
+                    ...session,
+                    close_reason: "gateway_disconnected_timeout",
+                    last_status: "closed",
+                    output_dropped_bytes: null,
+                    state: "closed",
+                  },
                   actor: "night-operator",
                   events: 1,
                   opening_id: opening,
@@ -161,6 +167,9 @@ test("old sessions have exact dispatch evidence with IP restricted to administra
   const sheet = page.getByRole("dialog", { name: "Terminal session" });
   await expect(sheet).toContainText("192.0.2.19");
   await expect(sheet).toContainText("Unknown");
+  await expect(sheet).toContainText(
+    "Closed because the server was offline for too long.",
+  );
   await expect(
     sheet.getByRole("link", { name: "View dispatch" }),
   ).toHaveAttribute("href", new RegExp(opening));

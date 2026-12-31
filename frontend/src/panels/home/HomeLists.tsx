@@ -267,7 +267,10 @@ export function TrafficBlock({
   const empty =
     rows.length === 0
       ? "No servers in this selection"
-      : rows.some(({ traffic }) => traffic.state === "unknown")
+      : rows.some(
+            ({ state, traffic }) =>
+              traffic.state === "unknown" && state.key !== "suspended",
+          )
         ? "No quota readings available"
         : rows.some(
               ({ traffic }) =>

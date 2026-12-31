@@ -106,7 +106,7 @@ const KNOWN: Record<string, KnownError> = {
   fleet_alert_state_snapshot_stale: { text: ALERT_CHANGED },
   vps_rule_selector_scope_required: {
     field: "servers",
-    text: "Choosing servers by traffic or billing settings needs the permission config:read",
+    text: "Choosing servers by traffic or billing settings needs the permission “Configuration”",
   },
   webhook_delivery_rotation_changed_during_confirmation: { text: LOG_CHANGED },
   webhook_delivery_rotation_confirmation_stale: { text: LOG_CHANGED },

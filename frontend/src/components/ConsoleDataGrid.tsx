@@ -456,7 +456,16 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
   }, [selectionKey]);
 
   /* Rows on this page -------------------------------------------------------------- */
-  const pageRows = table.getRowModel().rows;
+  const placedRows = table.getRowModel().rows;
+  // The row that carries the heading of a collapsed group is not drawn. It
+  // can neither be selected with the page nor reached with the keyboard.
+  const pageRows =
+    groups && collapsed.size > 0
+      ? placedRows.filter((row) => {
+          const group = groups.get(row.original);
+          return !group || !collapsed.has(group.id);
+        })
+      : placedRows;
   const total = remote ? remote.total : tableRows.length;
   const pageIndex = remote?.pageIndex ?? table.getState().pagination.pageIndex;
   const remoteIdle = !remote || (!remote.loading && !remote.error);
@@ -578,7 +587,6 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
     collapsed,
     columnOf: (id) => columnById.get(id),
     controlId,
-    focusedId,
     groupOf: (row) => groups?.get(row.original) ?? null,
     hasMenu,
     menuItems: (row) => menuItems(ownActions, [row.original]),
@@ -596,10 +604,12 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
     openId: detailId,
     primaryId,
     rowHref,
-    rows: pageRows,
+    rows: placedRows,
     selectable,
     selectedInGroup: (group: GridGroup<T>) =>
       group.rows.filter((row) => selectedSet.has(getRowId(row))).length,
+    tabStopId:
+      (pageRows.find((row) => row.id === focusedId) ?? pageRows[0])?.id ?? null,
     title,
   };
 
@@ -627,7 +637,7 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
       Clear search
     </Button>
   );
-  const showsRows = pageRows.length > 0;
+  const showsRows = placedRows.length > 0;
   return (
     <div
       aria-label={`${title} data grid`}
@@ -865,7 +875,7 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
           onPageSizeChange={setPageSize}
           pageIndex={pageIndex}
           pageSize={pageSize}
-          shown={pageRows.length}
+          shown={placedRows.length}
           title={title}
           total={total}
         />

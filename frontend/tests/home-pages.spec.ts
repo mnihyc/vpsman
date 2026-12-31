@@ -116,7 +116,8 @@ test("choosing servers narrows Home including jobs and keeps the board reachable
   test.skip(isMobile, "servers are chosen from the menu on a phone");
   await openHome(page, {
     operatorRoleOverride: "viewer",
-    operatorScopesOverride: ["fleet:read"],
+    // Alerts may tell about backups, so they need both.
+    operatorScopesOverride: ["fleet:read", "backups:read"],
   });
   const board = block(page, "Fleet");
   await board.getByRole("link", { name: /core-fra/ }).focus();
@@ -367,6 +368,25 @@ test("a layout with no visible sections can be restored in one step", async ({
     .click();
   await expect(page).toHaveURL(/#\/server\/agent-sfo-01$/);
 });
+
+for (const scopes of [
+  ["fleet:read", "jobs:write"],
+  ["fleet:read", "jobs:read"],
+]) {
+  const may = scopes.includes("jobs:write");
+  test(`an account that ${may ? "may" : "may not"} run jobs ${may ? "is" : "is not"} offered a command`, async ({
+    page,
+  }) => {
+    await openHome(page, {
+      operatorRoleOverride: "operator",
+      operatorScopesOverride: scopes,
+    });
+    await expect(block(page, "Needs attention")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Run command" })).toHaveCount(
+      may ? 1 : 0,
+    );
+  });
+}
 
 test("blocks can be hidden, moved and put back", async ({ page }) => {
   await openHome(page);

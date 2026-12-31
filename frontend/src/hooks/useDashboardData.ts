@@ -1253,7 +1253,6 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
       } else if (activeSubpage === "adapters") {
         pending.push(topology.loadNetworkAdapterDefinitions(visit.signal));
         pending.push(topology.loadTunnelPlans(visit.signal));
-        pending.push(portForwarding.loadPortForwardRules(visit.signal));
       }
       void Promise.allSettled(pending).then(() => {
         if (networkVisit.current === visit) networkVisit.current = null;
@@ -1667,6 +1666,7 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     accessLoading: activeAccessLoading,
     agents: fleet.agents,
     apiError: fleet.apiError,
+    refreshError: fleet.refreshError,
     apiToken,
     applyConfigurationSourceOverride:
       inventory.applyConfigurationSourceOverride,

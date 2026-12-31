@@ -276,10 +276,12 @@ function usePaletteItems(): PaletteItem[] {
     }
     if (loadingAccount || app.permissions.manageSchedules) act("schedule", CalendarClock, "New schedule", () =>
       go("Automation", "schedules", { tab: "new" }), "create cron automation");
-    act("tunnel", Waypoints, "New tunnel", () =>
-      go("Network", "tunnel_plans", { tab: "new" }), "create wireguard gre connect");
-    act("forward", Waypoints, "New port forward", () =>
-      go("Network", "port_forwards", { tab: "new" }), "create nat");
+    if (loadingAccount || app.permissions.manageNetwork) {
+      act("tunnel", Waypoints, "New tunnel", () =>
+        go("Network", "tunnel_plans", { tab: "new" }), "create wireguard gre connect");
+      act("forward", Waypoints, "New port forward", () =>
+        go("Network", "port_forwards", { tab: "new" }), "create nat");
+    }
     if (loadingAccount || app.permissions.manageBackupPlans) act("plan", CalendarClock, "New backup plan", () =>
       go("Backups", "policies", { tab: "new" }), "create backup policy");
     if (loadingAccount || app.permissions.manageAlerts) act("rule", Plus, "New alert rule", () =>

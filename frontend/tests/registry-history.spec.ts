@@ -144,7 +144,7 @@ test("a job issuer without a registry grant never attempts to read it", async ({
     () => inventory(page),
   );
   await expect(page.getByRole("main")).toContainText(
-    "Your account cannot read registered builds",
+    "Your account may not read registered builds",
   );
   await goTo(page, "#/automation/agent-updates");
   await expect(

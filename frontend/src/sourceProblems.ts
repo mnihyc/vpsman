@@ -5,6 +5,9 @@ export type SourceProblem = {
   what: string | null;
 };
 
+/** Said about what the account may not see. That is an answer, not a failure. */
+export const NO_ACCESS = "Your account may not see this";
+
 /** Names that fit into one line; the rest is counted. */
 const NAMED = 3;
 

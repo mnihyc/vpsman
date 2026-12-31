@@ -456,12 +456,13 @@ function Happened({ alert }: { alert: FleetAlertRecord }) {
       )}
       {!history.permitted ? (
         <p className="muted">
-          Delivery history needs permission to read integrations.
+          Your account may not see messages. That needs the permission “Alert
+          rules and notifications”.
         </p>
       ) : !history.hooks ? (
         <p className="muted">
-          Only manual sends are visible. Webhook history needs permission to
-          read jobs.
+          Only manual sends are listed. Messages of webhooks also need the
+          permission “Jobs, output and files”.
         </p>
       ) : (
         !told &&
