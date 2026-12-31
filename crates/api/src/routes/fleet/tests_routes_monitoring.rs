@@ -160,6 +160,7 @@ fn public_read_cache_keys_are_fenced_by_the_monotonic_share_revision() {
         last_ip: None,
         last_seen_at: None,
         arch: None,
+        agent_version: None,
         internal_build_number: 1,
         process_incarnation_id: None,
         stale_since: None,

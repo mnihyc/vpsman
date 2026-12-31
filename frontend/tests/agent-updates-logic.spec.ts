@@ -21,42 +21,61 @@ import type {
 
 const HASH = "Ab".repeat(32);
 
-const server = (id: string, build: number | null) =>
-  ({ id, internal_build_number: build }) as AgentView;
+/** Published agents have all had this build number since 0.5.12. */
+const server = (id: string, version: string | null, build = 1779) =>
+  ({ agent_version: version, id, internal_build_number: build }) as AgentView;
 
-test.describe("servers by agent build", () => {
-  const fleet = [
-    server("a", 18),
-    server("b", 17),
-    server("c", null),
-    server("d", 18),
-  ];
-
-  test("lists the oldest build first and the unknown ones last", () => {
-    const groups = buildGroups(fleet);
+test.describe("servers by agent version", () => {
+  test("tells published agents apart, the oldest first and the unknown ones last", () => {
+    const groups = buildGroups([
+      server("a", "0.10.0"),
+      server("b", "0.9.2"),
+      server("c", null),
+      server("d", "0.10.0"),
+    ]);
     expect(groups.map(buildLabel)).toEqual([
-      "Build 17",
-      "Build 18, the newest here",
-      "Build not reported",
+      "Version 0.9.2",
+      "Version 0.10.0, the newest here",
+      "Version not reported",
     ]);
     expect(groups[1].servers.map(({ id }) => id)).toEqual(["a", "d"]);
     expect(buildSummary(groups)).toBe(
-      "2 of 4 servers run build 18, the newest here, 1 has not reported its build",
+      "2 of 4 servers run agent 0.10.0, the newest here, 1 has not reported its version",
+    );
+  });
+
+  test("names the build only where local builds share a version", () => {
+    const groups = buildGroups([
+      server("a", "0.6.0", 1800),
+      server("b", "0.6.0", 1792),
+      server("c", "0.5.44"),
+    ]);
+    expect(groups.map(buildLabel)).toEqual([
+      "Version 0.5.44",
+      "Version 0.6.0 build 1792",
+      "Version 0.6.0 build 1800, the newest here",
+    ]);
+    expect(buildSummary(groups)).toBe(
+      "1 of 3 servers runs agent 0.6.0 build 1800, the newest here",
     );
   });
 
   test("adds up the simple cases in fewer words", () => {
-    const summary = (...builds: Array<number | null>) =>
+    const summary = (...versions: Array<string | null>) =>
       buildSummary(
-        buildGroups(builds.map((build, index) => server(`s${index}`, build))),
+        buildGroups(
+          versions.map((version, index) => server(`s${index}`, version)),
+        ),
       );
     expect(summary()).toBeNull();
-    expect(summary(18)).toBe("The server runs build 18");
-    expect(summary(18, 18)).toBe("All 2 servers run build 18");
-    expect(summary(17, 18)).toBe(
-      "1 of 2 servers runs build 18, the newest here",
+    expect(summary("0.6.0")).toBe("The server runs agent 0.6.0");
+    expect(summary("0.6.0", "0.6.0")).toBe("All 2 servers run agent 0.6.0");
+    expect(summary("0.5.44", "0.6.0")).toBe(
+      "1 of 2 servers runs agent 0.6.0, the newest here",
     );
-    expect(summary(null, null)).toBe("No server has reported its agent build");
+    expect(summary(null, null)).toBe(
+      "No server has reported its agent version",
+    );
   });
 });
 
@@ -76,7 +95,8 @@ test.describe("what is run", () => {
       expect(run.stages).toBe(false);
     }
     expect(
-      updateAgentsRun([server("a", 1), server("b", 1)]).selectorExpression,
+      updateAgentsRun([server("a", null), server("b", null)])
+        .selectorExpression,
     ).toBe("id:a || id:b");
   });
 
@@ -84,7 +104,7 @@ test.describe("what is run", () => {
     const previous = newRun();
     previous.staged = true;
     previous.stages = { ...previous.stages, firstServer: "old" };
-    const selected = [server("a", 1), server("b", 1)];
+    const selected = [server("a", null), server("b", null)];
     for (const preset of [
       updateAgentsRun(selected),
       rollBackRun(selected, HASH),

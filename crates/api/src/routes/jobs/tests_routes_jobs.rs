@@ -1020,6 +1020,7 @@ fn test_agent(id: &str, capabilities: AgentCapabilitySnapshot) -> AgentView {
         last_ip: None,
         last_seen_at: None,
         arch: Some("x86_64".to_string()),
+        agent_version: None,
         internal_build_number: 1,
         process_incarnation_id: None,
         stale_since: None,

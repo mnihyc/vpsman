@@ -1101,6 +1101,7 @@ const unprivilegedCapabilities = {
 
 export const agents = [
   {
+    agent_version: "0.5.44",
     capabilities: rootCapabilities,
     display_name: "edge-sfo-01",
     id: "agent-sfo-01",
@@ -1110,6 +1111,7 @@ export const agents = [
     tags: ["country:US", "provider:alpha", "role:edge"],
   },
   {
+    agent_version: "0.5.44",
     capabilities: rootCapabilities,
     display_name: "core-fra-02",
     id: "agent-fra-02",
@@ -1119,6 +1121,7 @@ export const agents = [
     tags: ["bgp", "routing", "country:DE"],
   },
   {
+    agent_version: "0.5.44",
     capabilities: unprivilegedCapabilities,
     display_name: "backup-nyc-03",
     id: "agent-nyc-03",

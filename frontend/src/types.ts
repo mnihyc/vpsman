@@ -868,6 +868,8 @@ export type AgentView = {
   last_ip?: string | null;
   last_seen_at?: string | null;
   arch?: string | null;
+  /** Missing until the agent has connected once. */
+  agent_version?: string | null;
   internal_build_number?: number;
   process_incarnation_id?: string | null;
   stale_since?: string | null;

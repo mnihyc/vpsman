@@ -2740,6 +2740,7 @@ async fn postgres_ping_target_detail(
             host(client.last_ip) AS client_last_ip,
             client.last_seen_at::text AS client_last_seen_at,
             client.arch AS client_arch,
+            client.agent_version AS client_agent_version,
             client.internal_build_number AS client_internal_build_number,
             client.process_incarnation_id AS client_process_incarnation_id,
             client.stale_since::text AS client_stale_since,
@@ -2777,6 +2778,7 @@ async fn postgres_ping_target_detail(
             client.last_ip,
             client.last_seen_at,
             client.arch,
+            client.agent_version,
             client.internal_build_number,
             client.process_incarnation_id,
             client.stale_since,
@@ -2808,6 +2810,7 @@ async fn postgres_ping_target_detail(
             last_ip: row.try_get("client_last_ip")?,
             last_seen_at: row.try_get("client_last_seen_at")?,
             arch: row.try_get("client_arch")?,
+            agent_version: row.try_get("client_agent_version")?,
             internal_build_number: row
                 .try_get::<i64, _>("client_internal_build_number")?
                 .max(1) as u64,

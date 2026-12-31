@@ -6,68 +6,80 @@ import { serverCount } from "../runTargets";
 import { selectorExpressionForClientIds } from "../searchExpression";
 import type { AgentUpdateReleaseRecord, AgentView } from "../types";
 
-/** Servers whose agents run the same build. */
+/** Servers whose agents run the same program. */
 type BuildGroup = {
-  /** Null: these agents have not reported a build. */
-  build: number | null;
-  /** The highest build that any of these servers runs. */
+  /** "0.6.0", or null: these agents have not reported a version. */
+  name: string | null;
+  /** The highest version that any of these servers runs. */
   newest: boolean;
   servers: AgentView[];
 };
 
+const inOrder = new Intl.Collator("en", { numeric: true }).compare;
+
 /**
- * Oldest builds first, because those are the ones to update. Which build is
- * the newest release is not known here; every agent finds out for itself.
+ * Oldest versions first, because those are the ones to update. Which version
+ * is the newest release is not known here; every agent finds out for itself.
+ * The build number only tells apart what was built locally: published agents
+ * of different versions share one.
  */
 export function buildGroups(servers: readonly AgentView[]): BuildGroup[] {
-  const byBuild = new Map<number | null, AgentView[]>();
+  const byBuild = new Map<string, AgentView[]>();
   for (const server of servers) {
     const build = buildOf(server);
     byBuild.set(build, [...(byBuild.get(build) ?? []), server]);
   }
-  const newest = Math.max(...[...byBuild.keys()].map((build) => build ?? -1));
-  return [...byBuild]
-    .map(([build, members]) => ({
-      build,
-      newest: build !== null && build === newest,
-      servers: members,
-    }))
-    .sort(
-      (left, right) =>
-        (left.build ?? Number.MAX_VALUE) - (right.build ?? Number.MAX_VALUE),
-    );
+  const known = [...byBuild]
+    .filter(([build]) => build)
+    .sort(([left], [right]) => inOrder(left, right));
+  const version = (build: string) => build.split(" ")[0];
+  const groups: BuildGroup[] = known.map(([build, members], index) => ({
+    name:
+      known.filter(([other]) => version(other) === version(build)).length > 1
+        ? build
+        : version(build),
+    newest: index === known.length - 1,
+    servers: members,
+  }));
+  const silent = byBuild.get("");
+  return silent
+    ? [...groups, { name: null, newest: false, servers: silent }]
+    : groups;
 }
 
-export function buildOf(server: AgentView): number | null {
-  return Number.isSafeInteger(server.internal_build_number)
-    ? (server.internal_build_number as number)
-    : null;
+/** "0.6.0 build 1779", or "" for an agent that has not reported a version. */
+export function buildOf({
+  agent_version: version,
+  internal_build_number: build,
+}: AgentView): string {
+  if (!version) return "";
+  return build ? `${version} build ${build}` : version;
 }
 
-export function buildLabel({ build, newest }: BuildGroup): string {
-  if (build === null) return "Build not reported";
-  return newest ? `Build ${build}, the newest here` : `Build ${build}`;
+export function buildLabel({ name, newest }: BuildGroup): string {
+  if (name === null) return "Version not reported";
+  return newest ? `Version ${name}, the newest here` : `Version ${name}`;
 }
 
-/** "96 of 104 servers run build 18, 5 have not reported theirs", or null. */
+/** "96 of 104 servers run agent 0.6.0, 5 have not reported theirs", or null. */
 export function buildSummary(groups: readonly BuildGroup[]): string | null {
   const total = groups.reduce((sum, group) => sum + group.servers.length, 0);
   if (total === 0) return null;
   const newest = groups.find((group) => group.newest);
-  if (!newest) return "No server has reported its agent build";
+  if (!newest) return "No server has reported its agent version";
   const count = newest.servers.length;
   const silent =
-    groups.find((group) => group.build === null)?.servers.length ?? 0;
-  const build = `build ${newest.build}`;
+    groups.find((group) => group.name === null)?.servers.length ?? 0;
+  const agent = `agent ${newest.name}`;
   if (count === total) {
     return total === 1
-      ? `The server runs ${build}`
-      : `All ${serverCount(total)} run ${build}`;
+      ? `The server runs ${agent}`
+      : `All ${serverCount(total)} run ${agent}`;
   }
   return [
-    `${count} of ${serverCount(total)} ${count === 1 ? "runs" : "run"} ${build}, the newest here`,
+    `${count} of ${serverCount(total)} ${count === 1 ? "runs" : "run"} ${agent}, the newest here`,
     silent > 0 &&
-      `${silent} ${silent === 1 ? "has not reported its build" : "have not reported theirs"}`,
+      `${silent} ${silent === 1 ? "has not reported its version" : "have not reported theirs"}`,
   ]
     .filter(Boolean)
     .join(", ");

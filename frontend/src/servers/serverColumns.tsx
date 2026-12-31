@@ -547,12 +547,7 @@ export function serverColumns({
           : null,
       width: "fit",
     },
-    amount(
-      "build",
-      "Agent build",
-      (row) => row.server.internal_build_number,
-      (row) => row.server.internal_build_number,
-    ),
+    text("build", "Agent version", (row) => row.server.agent_version),
     text(
       "arch",
       "Architecture",

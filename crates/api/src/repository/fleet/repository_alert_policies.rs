@@ -4001,6 +4001,7 @@ async fn postgres_vps_rule_snapshot_in_tx(
             host(c.last_ip) AS last_ip,
             c.last_seen_at::text AS last_seen_at,
             c.arch,
+            c.agent_version,
             c.internal_build_number,
             c.process_incarnation_id,
             c.stale_since::text AS stale_since,
@@ -4024,6 +4025,7 @@ async fn postgres_vps_rule_snapshot_in_tx(
             c.last_ip,
             c.last_seen_at,
             c.arch,
+            c.agent_version,
             c.internal_build_number,
             c.process_incarnation_id,
             c.stale_since,
@@ -4046,6 +4048,7 @@ async fn postgres_vps_rule_snapshot_in_tx(
                 last_ip: row.try_get("last_ip")?,
                 last_seen_at: row.try_get("last_seen_at")?,
                 arch: row.try_get("arch")?,
+                agent_version: row.try_get("agent_version")?,
                 internal_build_number: row.try_get::<i64, _>("internal_build_number")?.max(1)
                     as u64,
                 process_incarnation_id: row.try_get("process_incarnation_id")?,

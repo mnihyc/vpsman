@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { buildGroups, buildOf } from "../../agentUpdates/agentBuilds";
+import { buildGroups } from "../../agentUpdates/agentBuilds";
 import { backupTime, fileOf } from "../../backups/protection";
 import { PendingValue } from "../../components/monitoring/VitalsCard";
 import { useConsole } from "../../console/ConsoleContext";
@@ -134,15 +134,18 @@ function PackageState({ serverId }: { serverId: string }) {
 
 function AgentBuild({ server }: { server: AgentView }) {
   const { agents } = useConsole();
-  const build = buildOf(server);
-  const newest = buildGroups(agents).find((group) => group.newest)?.build;
+  const groups = buildGroups(agents);
+  const own = groups.find((group) =>
+    group.servers.some(({ id }) => id === server.id),
+  );
+  const newest = groups.find((group) => group.newest);
   return (
     <span className="srvFact">
       <RouteLink subpage="agent_updates" view="Automation">
-        {build === null ? "Not reported" : `Build ${build}`}
+        {own?.name ?? "Not reported"}
       </RouteLink>
-      {build !== null && newest != null && build < newest && (
-        <span className="muted">others run {newest}</span>
+      {own?.name && newest && !own.newest && (
+        <span className="muted">others run {newest.name}</span>
       )}
     </span>
   );

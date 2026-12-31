@@ -388,6 +388,7 @@ fn chart_row_overrides_preserve_prefix_rules_and_other_servers() {
         last_ip: None,
         last_seen_at: None,
         arch: None,
+        agent_version: None,
         internal_build_number: 1,
         process_incarnation_id: None,
         stale_since: None,

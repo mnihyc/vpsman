@@ -6,6 +6,34 @@ use crate::{
 };
 
 #[tokio::test]
+async fn postgres_servers_carry_the_version_of_their_agent_once_it_has_connected() {
+    let Some(db) = PgReliabilityTestDb::maybe_new().await else {
+        return;
+    };
+    let process = Uuid::new_v4();
+    insert_client(&db.pool, "edge", Some(process)).await;
+    insert_client(&db.pool, "new", None).await;
+    let mut hello = hello_event("edge", process, None);
+    hello.hello.agent_version = "0.6.0".into();
+    assert!(db.repo.upsert_agent_hello(&hello).await.unwrap());
+    let versions = db
+        .repo
+        .list_agents()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|server| (server.id, server.agent_version))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        versions,
+        [("edge".into(), Some("0.6.0".into())), ("new".into(), None)]
+    );
+    let edge = db.repo.agent_by_id("edge").await.unwrap();
+    assert_eq!(edge.agent_version.as_deref(), Some("0.6.0"));
+    db.cleanup().await;
+}
+
+#[tokio::test]
 async fn postgres_access_history_reports_the_version_of_that_connection_and_keeps_quiet_hosts() {
     let Some(db) = PgReliabilityTestDb::maybe_new().await else {
         return;

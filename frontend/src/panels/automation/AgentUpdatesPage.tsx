@@ -41,7 +41,7 @@ import { ReleaseSheet } from "./ReleaseSheet";
 
 const NO_RUN = "Your account may not run jobs";
 
-/** Which agent builds are running, and the builds that are registered. */
+/** Which agent versions are running, and the builds that are registered. */
 export function AgentUpdatesPage() {
   const { route } = useNavigation();
   return route.tab === null || route.tab === "jobs" ? (
@@ -66,7 +66,7 @@ function ViewSwitch({ value }: { value: "releases" | "servers" }) {
   );
 }
 
-/* Servers by build ------------------------------------------------------------- */
+/* Servers by version ----------------------------------------------------------- */
 
 function AgentBuilds() {
   const { dashboard, openRun, permissions, scope } = useConsole();
@@ -212,7 +212,7 @@ function AgentBuilds() {
           ...action,
           hidden: (servers) => servers.length === 1,
         }))}
-        columns={serverColumns(name)}
+        columns={serverColumns(name, (server) => groupOf.get(server.id)?.name)}
         defaultSorting={[{ desc: false, id: "server" }]}
         empty={<NoServers />}
         fill
@@ -223,7 +223,7 @@ function AgentBuilds() {
                 const group = groupOf.get(server.id);
                 return group
                   ? {
-                      id: String(group.build),
+                      id: group.name ?? "",
                       label: buildLabel(group),
                       order: groups.indexOf(group),
                     }
@@ -238,9 +238,9 @@ function AgentBuilds() {
         rowActions={rowActions}
         rowHref={(server) => serverHref(server.id)}
         rows={groups.flatMap((group) => group.servers)}
-        searchPlaceholder="Filter by server or build"
+        searchPlaceholder="Filter by server or version"
         storageKey="vpsman.automation.agentBuilds"
-        title="Agent builds"
+        title="Agent versions"
         toolbarActions={<ViewSwitch value="servers" />}
       />
     </>
@@ -249,6 +249,7 @@ function AgentBuilds() {
 
 function serverColumns(
   name: (clientId: string) => string,
+  version: (server: AgentView) => string | null | undefined,
 ): ConsoleDataGridColumn<AgentView>[] {
   return [
     {
@@ -261,13 +262,12 @@ function serverColumns(
       width: "fit",
     },
     {
-      align: "end",
       cell: (server) =>
-        buildOf(server) ?? <span className="muted">Not reported</span>,
-      header: "Build",
-      id: "build",
-      searchValue: (server) => `build ${buildOf(server) ?? "not reported"}`,
-      sortValue: (server) => buildOf(server) ?? -1,
+        version(server) ?? <span className="muted">Not reported</span>,
+      header: "Version",
+      id: "version",
+      searchValue: (server) => buildOf(server) || "not reported",
+      sortValue: buildOf,
       width: "fit",
     },
     {

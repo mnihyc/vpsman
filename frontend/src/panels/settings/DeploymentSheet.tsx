@@ -142,7 +142,7 @@ export function DeploymentSheet({
                 label: scope.active ? "Filtered agents" : "Agents",
                 value: (
                   <div>
-                    {buildSummary(groups) ?? "No known builds"} ·{" "}
+                    {buildSummary(groups) ?? "No servers"} ·{" "}
                     <RouteLink view="Automation" subpage="agent_updates">
                       Agent updates
                     </RouteLink>

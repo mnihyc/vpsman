@@ -12,10 +12,11 @@ import {
   submittedJobs,
 } from "./support/runHelpers";
 
-/** Four servers on the newest build, two behind, one that says nothing. */
+/** Four servers on the newest version, two behind, one that says nothing. */
 const FLEET = fleetOf(7).map((server, index) => ({
   ...server,
-  internal_build_number: index < 4 ? 18 : index < 6 ? 17 : null,
+  agent_version: index < 4 ? "0.6.0" : index < 6 ? "0.5.44" : null,
+  internal_build_number: 1779,
 }));
 
 test("updates the agents that are behind, and never all by itself", async ({
@@ -27,14 +28,14 @@ test("updates the agents that are behind, and never all by itself", async ({
   });
   await expect(
     page.getByText(
-      "4 of 7 servers run build 18, the newest here, 1 has not reported its build",
+      "4 of 7 servers run agent 0.6.0, the newest here, 1 has not reported its version",
     ),
   ).toBeVisible();
-  const list = page.getByRole("group", { name: "Agent builds data grid" });
+  const list = page.getByRole("group", { name: "Agent versions data grid" });
   for (const group of [
-    "Build 17",
-    "Build 18, the newest here",
-    "Build not reported",
+    "Version 0.5.44",
+    "Version 0.6.0, the newest here",
+    "Version not reported",
   ]) {
     await expect(list.getByText(group, { exact: true })).toBeVisible();
   }
@@ -53,7 +54,7 @@ test("updates the agents that are behind, and never all by itself", async ({
 
   test.skip(isMobile, "choosing servers does not depend on the width");
   for (const id of ["v-105", "v-106"]) {
-    await list.getByLabel(`Select Agent builds row ${id}`).check();
+    await list.getByLabel(`Select Agent versions row ${id}`).check();
   }
   await page
     .getByRole("toolbar", { name: "Selection" })
@@ -86,23 +87,33 @@ test("updates the agents that are behind, and never all by itself", async ({
   });
 });
 
+test("a server page names its agent version and a newer one of the others", async ({
+  page,
+}) => {
+  await openAt(page, "#/server/v-105", { agentListOverride: FLEET as never });
+  const upkeep = page.getByRole("region", { name: "Backups and updates" });
+  await expect(upkeep.getByRole("link", { name: "0.5.44" })).toBeVisible();
+  await expect(upkeep).toContainText("others run 0.6.0");
+});
+
 test("all search matches go straight to review, including other pages", async ({
   page,
 }) => {
   const fleet = fleetOf(42).map((server, index) => ({
     ...server,
-    internal_build_number: index < 38 ? 7312 : 9000,
+    agent_version: index < 38 ? "0.5.44" : "0.6.0",
+    internal_build_number: 1779,
   }));
   await openAt(page, "#/automation/agent-updates", {
     agentListOverride: fleet as never,
   });
   await unlockPrivilegeFromTop(page);
-  const search = page.getByPlaceholder("Filter by server or build");
+  const search = page.getByPlaceholder("Filter by server or version");
   await search.fill("unknown-does-not-exist");
   await expect(
     page.getByRole("button", { name: "Update agents (0 matches)" }),
   ).toBeDisabled();
-  await search.fill("7312");
+  await search.fill("0.5.44");
   await page
     .getByRole("button", { name: "Update agents (38 matches)" })
     .click();
@@ -136,7 +147,7 @@ test("recent updates and the options menu follow the selection before the search
     agentListOverride: FLEET as never,
   });
   await page
-    .getByLabel("Select Agent builds row v-105", { exact: true })
+    .getByLabel("Select Agent versions row v-105", { exact: true })
     .check();
   await answerWith(
     page,
@@ -187,7 +198,7 @@ test("one selected server updates directly, even with a case variant in the flee
   });
   await unlockPrivilegeFromTop(page);
   await page
-    .getByLabel("Select Agent builds row v-101", { exact: true })
+    .getByLabel("Select Agent versions row v-101", { exact: true })
     .check();
   await page.getByRole("button", { name: "Update selected" }).click();
   const review = page.getByRole("dialog", {
@@ -215,7 +226,7 @@ test("stages are optional and can be set up from a multi-server review", async (
   });
   await unlockPrivilegeFromTop(page);
   for (const id of ["v-105", "v-106"]) {
-    await page.getByLabel(`Select Agent builds row ${id}`).check();
+    await page.getByLabel(`Select Agent versions row ${id}`).check();
   }
   await page.getByRole("button", { name: "Update selected" }).click();
   await page.getByRole("button", { name: "Set up stages" }).click();
@@ -248,7 +259,7 @@ test("a single server can change its source without having to change the order",
 }) => {
   await openAt(page, "#/automation/agent-updates");
   await unlockPrivilegeFromTop(page);
-  await page.getByLabel("Select Agent builds row agent-sfo-01").check();
+  await page.getByLabel("Select Agent versions row agent-sfo-01").check();
   await page.getByRole("button", { name: "Update selected" }).click();
   const first = page.getByRole("dialog", {
     name: "Update the agent on 1 server?",
@@ -279,7 +290,7 @@ test("the shortcut never forces an unprivileged agent without an explicit choice
 }) => {
   await openAt(page, "#/automation/agent-updates");
   await unlockPrivilegeFromTop(page);
-  await page.getByLabel("Select Agent builds row agent-nyc-03").check();
+  await page.getByLabel("Select Agent versions row agent-nyc-03").check();
   await page.getByRole("button", { name: "Update selected" }).click();
   const review = page.getByRole("dialog", {
     name: "Update the agent on 1 server?",
@@ -557,12 +568,12 @@ test("a downloaded build is pinned to the original server and file for activatio
   expect(await submittedJobs(page)).toEqual([]);
 });
 
-test("the build filter keeps its suggestions in the page for keyboard and touch", async ({
+test("the filter keeps its suggestions in the page for keyboard and touch", async ({
   page,
 }) => {
   await openAt(page, "#/automation/agent-updates");
   const main = page.getByRole("main");
-  const input = main.getByPlaceholder("Filter by server or build");
+  const input = main.getByPlaceholder("Filter by server or version");
   await input.fill("edge-sfo-01");
   const suggestions = main.getByRole("listbox", {
     name: "Search servers suggestions",

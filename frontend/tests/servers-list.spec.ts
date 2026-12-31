@@ -527,7 +527,7 @@ test.describe("on a wide screen", () => {
     await expect(contact.locator("time")).toHaveAttribute("datetime", "2026-06-05T20:35:00Z");
     // What depends on the day is left out: "Renews", "Resets" and "Ping".
     expect(shown).toMatchObject({
-      "Agent build": "–",
+      "Agent version": "0.5.44",
       "Agent rights": "Root",
       Alerts: "1 warning",
       Connections: "41",

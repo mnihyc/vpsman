@@ -45,6 +45,7 @@ fn agent(id: &str, tags: &[&str]) -> AgentView {
         last_ip: None,
         last_seen_at: None,
         arch: None,
+        agent_version: None,
         internal_build_number: 1,
         process_incarnation_id: None,
         stale_since: None,

@@ -159,7 +159,8 @@ An unprivileged agent can be skipped. If its service account owns the
 installation, use **Try anyway** in the review to request an attempt with
 that account’s existing permissions.
 
-On **Agent updates** you can also search by server or build. With no checked
+**Agent updates** groups the servers by the version of their agent, oldest
+first. Search for a version or a server to narrow the list. With no checked
 rows, **Update agents** names the number of matches across all pages.
 The review lists eligible servers, offline servers that will wait, and any
 exclusions. An explicit selection takes precedence over search. **Recent

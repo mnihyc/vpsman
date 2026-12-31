@@ -217,6 +217,9 @@ pub(crate) struct AgentView {
     pub(crate) last_seen_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) arch: Option<String>,
+    /// Published agents share one build number, so only this tells releases apart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) agent_version: Option<String>,
     pub(crate) internal_build_number: u64,
     pub(crate) process_incarnation_id: Option<Uuid>,
     pub(crate) stale_since: Option<String>,

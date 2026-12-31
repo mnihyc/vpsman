@@ -378,8 +378,8 @@ test("registered-only policy blocks an unpinned rollback without blocking update
   await openAt(page, "#/automation/agent-updates", {
     requireRegisteredUpdates: true,
   });
-  const grid = page.getByRole("group", { name: "Agent builds data grid" });
-  await grid.getByLabel("Select Agent builds row agent-sfo-01").check();
+  const grid = page.getByRole("group", { name: "Agent versions data grid" });
+  await grid.getByLabel("Select Agent versions row agent-sfo-01").check();
   const toolbar = page.getByRole("toolbar", { name: "Selection" });
   await expect(
     toolbar.getByRole("button", { name: /Roll back/ }),
