@@ -193,6 +193,33 @@ fn schedule_validation_rejects_agent_lifecycle_commands() {
 }
 
 #[test]
+fn a_reviewed_package_batch_can_neither_be_scheduled_nor_saved() {
+    let operation = JobCommand::PackageUpdateBatch {
+        plans: vec![vpsman_common::HostPackageUpdateTarget {
+            client_id: "client-a".to_string(),
+            provider: vpsman_common::HostPackageProvider::Apt,
+            plan_hash: "a".repeat(64),
+        }],
+    };
+    let template = serde_json::from_value(serde_json::json!({
+        "name": "updates",
+        "scope_kind": "global",
+        "operation": operation.clone(),
+    }))
+    .unwrap();
+    let error = crate::repository_command_templates::validate_command_template_request(&template)
+        .unwrap_err();
+    assert!(error.to_string().contains("belongs to one review"));
+
+    let mut request = shell_schedule_request("package-batch", true);
+    request.operation = Some(operation);
+    assert_eq!(
+        validate_schedule_request(&request).unwrap_err().code,
+        "package_update_batch_not_reusable"
+    );
+}
+
+#[test]
 fn schedule_run_on_defaults_are_trigger_specific_and_cron_rejects_subject_mode() {
     let mut request = shell_schedule_request("run-on", true);
     assert_eq!(

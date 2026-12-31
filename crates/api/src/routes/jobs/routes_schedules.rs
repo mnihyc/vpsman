@@ -1190,6 +1190,11 @@ fn validate_schedulable_job_command(command: &JobCommand) -> Result<(), ApiError
     if matches!(command, JobCommand::AgentStop | JobCommand::AgentRestart) {
         return Err(ApiError::bad_request("agent_lifecycle_not_schedulable"));
     }
+    // The lists are reviewed for exact servers at one moment. A later run
+    // would find them outdated, and other targets would have none.
+    if matches!(command, JobCommand::PackageUpdateBatch { .. }) {
+        return Err(ApiError::bad_request("package_update_batch_not_reusable"));
+    }
     Ok(())
 }
 

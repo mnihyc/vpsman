@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use axum::{
     extract::{Path, Query, State},
     http::HeaderMap,
@@ -13,7 +15,7 @@ use vpsman_common::{
 use crate::{
     error::ApiError,
     model_host_management::{
-        HostJobAttemptView, HostPackageInstallView, HostPackageUpdatePlanView,
+        HostJobAttemptView, HostJobEvidence, HostPackageInstallView, HostPackageUpdatePlanView,
         HostProcessInventoryView, HostServiceInventoryView, HostStorageInventoryView,
     },
     routes_job_history::materialize_output_bytes,
@@ -235,13 +237,11 @@ pub(crate) async fn get_host_package_update_plan(
             )
         }
     })?;
-    let mut installs = state
-        .repo
-        .package_installs_since_check(&[client_id])
-        .await?;
+    let (mut checks, mut installs) = package_evidence(&state, &[client_id]).await?;
     let install = latest_install(&state, client_id, installs.remove(client_id)).await;
+    let checked = checks.remove(client_id).unwrap_or_default();
     Ok(Json(
-        package_update_plan_view(&state, client_id, install).await?,
+        package_update_plan_view(&state, client_id, checked, install).await?,
     ))
 }
 
@@ -269,11 +269,12 @@ pub(crate) async fn list_host_package_update_plans(
         .iter()
         .map(|agent| agent.id.as_str())
         .collect::<Vec<_>>();
-    let mut installs = state.repo.package_installs_since_check(&ids).await?;
+    let (mut checks, mut installs) = package_evidence(&state, &ids).await?;
     let mut views = Vec::with_capacity(agents.len());
     for agent in agents {
         let install = latest_install(&state, &agent.id, installs.remove(&agent.id)).await;
-        match package_update_plan_view(&state, &agent.id, install.clone()).await {
+        let checked = checks.remove(&agent.id).unwrap_or_default();
+        match package_update_plan_view(&state, &agent.id, checked, install.clone()).await {
             Ok(view) => views.push(view),
             Err(error) => views.push(HostPackageUpdatePlanView {
                 install_since_check: install,
@@ -293,6 +294,36 @@ pub(crate) async fn list_host_package_update_plans(
         }
     }
     Ok(Json(views))
+}
+
+/// The stored checks of these servers and the installs that came after them.
+async fn package_evidence(
+    state: &AppState,
+    client_ids: &[&str],
+) -> Result<
+    (
+        HashMap<String, HostJobEvidence>,
+        HashMap<String, HostJobAttemptView>,
+    ),
+    ApiError,
+> {
+    let unavailable = || {
+        ApiError::internal_mapper(
+            "host_package_plan_evidence_unavailable",
+            "Host package-plan evidence could not be loaded.",
+        )
+    };
+    let checks = state
+        .repo
+        .host_package_plan_job_evidence(client_ids)
+        .await
+        .map_err(unavailable())?;
+    let installs = state
+        .repo
+        .package_installs_since_check(client_ids)
+        .await
+        .map_err(unavailable())?;
+    Ok((checks, installs))
 }
 
 async fn latest_install(
@@ -323,16 +354,9 @@ async fn latest_install(
 async fn package_update_plan_view(
     state: &AppState,
     client_id: &str,
+    evidence: HostJobEvidence,
     install_since_check: Option<HostPackageInstallView>,
 ) -> Result<HostPackageUpdatePlanView, ApiError> {
-    let evidence = state
-        .repo
-        .host_package_plan_job_evidence(client_id)
-        .await
-        .map_err(ApiError::internal_mapper(
-            "host_package_plan_evidence_unavailable",
-            "Host package-plan evidence could not be loaded.",
-        ))?;
     let Some(job_id) = evidence.latest_success_job_id else {
         return Ok(HostPackageUpdatePlanView {
             install_since_check,

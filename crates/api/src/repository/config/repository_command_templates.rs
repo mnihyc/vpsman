@@ -1100,6 +1100,10 @@ pub(crate) fn validate_command_template_request(
         "runtime_config_sync templates are server-issued"
     );
     ensure!(
+        !matches!(command, JobCommand::PackageUpdateBatch { .. }),
+        "package_update_batch belongs to one review and cannot be saved"
+    );
+    ensure!(
         request.defaults.is_null() || request.defaults.is_object(),
         "command template defaults must be a JSON object"
     );

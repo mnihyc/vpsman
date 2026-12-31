@@ -21,7 +21,7 @@ pub(crate) struct HostProcessInventoryView {
     pub(crate) last_attempt: Option<HostJobAttemptView>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct HostJobEvidence {
     pub(crate) latest_attempt: Option<HostJobAttemptView>,
     pub(crate) latest_success_job_id: Option<Uuid>,

@@ -122,3 +122,136 @@ async fn postgres_package_update_batch_preserves_host_plans_and_replay_identity(
     assert!(refreshed.contains_key(hosts[0]));
     db.cleanup().await;
 }
+
+/// Stopping a staged install, or suspending a server that waits in it, leaves
+/// servers untouched. Their lists must stay ready to install.
+#[tokio::test]
+async fn postgres_servers_an_install_never_reached_keep_their_update_list() {
+    let Some(db) = PgReliabilityTestDb::maybe_new().await else {
+        return;
+    };
+    let operator = postgres_network_operator(&db.repo).await;
+    let hosts = ["pkg-installed", "pkg-stopped", "pkg-suspended"];
+    for host in hosts {
+        insert_client(&db.pool, host, Some(Uuid::new_v4())).await;
+    }
+    let check = |targets: &[&str]| {
+        crate::tests::operation_job_request(
+            JobCommand::PackageUpdatePlan {
+                expected_provider: None,
+                refresh_metadata: false,
+            },
+            targets,
+        )
+    };
+    let record = |id: Uuid, request: crate::model::CreateJobRequest| {
+        let (repo, operator) = (&db.repo, &operator);
+        async move {
+            repo.record_dispatching_job(
+                id,
+                &request,
+                "command-hash",
+                &id.to_string(),
+                operator,
+                &request.target_client_ids,
+            )
+            .await
+            .unwrap();
+        }
+    };
+    let checked = Uuid::new_v4();
+    record(checked, check(&hosts)).await;
+    for host in hosts {
+        set_postgres_rollout_target_terminal(&db.pool, checked, host, TARGET_STATUS_COMPLETED)
+            .await;
+    }
+
+    let mut install = crate::tests::operation_job_request(
+        JobCommand::PackageUpdateBatch {
+            plans: hosts
+                .map(|host| HostPackageUpdateTarget {
+                    client_id: host.to_string(),
+                    provider: HostPackageProvider::Apt,
+                    plan_hash: payload_hash(host.as_bytes()),
+                })
+                .to_vec(),
+        },
+        &hosts,
+    );
+    install.rollout = Some(JobRolloutPolicy {
+        canary_client_ids: vec![hosts[0].to_string()],
+        batch_size: 2,
+        max_failures: 0,
+        pause_after_canary: true,
+        batch_delay_secs: 0,
+    });
+    let installed = Uuid::new_v4();
+    record(installed, install).await;
+    assert_eq!(
+        db.repo
+            .claim_due_job_targets(32, 30, 0)
+            .await
+            .unwrap()
+            .iter()
+            .map(|claim| claim.client_id.as_str())
+            .collect::<Vec<_>>(),
+        [hosts[0]]
+    );
+    // The waiting servers belong to the install until it has ended for them.
+    let waiting = db.repo.package_installs_since_check(&hosts).await.unwrap();
+    assert_eq!(waiting.len(), 3);
+    set_postgres_rollout_target_terminal(&db.pool, installed, hosts[0], TARGET_STATUS_COMPLETED)
+        .await;
+    sqlx::query("UPDATE clients SET status = 'offline' WHERE id = $1")
+        .bind(hosts[2])
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    db.repo
+        .suspend_agent_with_protected_dispatches(hosts[2], None, &operator, &[])
+        .await
+        .unwrap();
+    db.repo
+        .request_job_cancel(installed, &operator, None)
+        .await
+        .unwrap();
+    let states: HashMap<String, String> =
+        sqlx::query_as("SELECT client_id, status FROM job_targets WHERE job_id = $1")
+            .bind(installed)
+            .fetch_all(&db.pool)
+            .await
+            .unwrap()
+            .into_iter()
+            .collect();
+    assert_eq!(states[hosts[1]], "canceled");
+    assert_eq!(states[hosts[2]], "skipped");
+    let installs = db.repo.package_installs_since_check(&hosts).await.unwrap();
+    assert_eq!(installs.keys().collect::<Vec<_>>(), [hosts[0]]);
+
+    // One read answers for every server: the newest attempt of each, and the
+    // success behind it.
+    let failed = Uuid::new_v4();
+    record(failed, check(&hosts[1..2])).await;
+    set_postgres_rollout_target_terminal(&db.pool, failed, hosts[1], TARGET_STATUS_FAILED).await;
+    let checks = db
+        .repo
+        .host_package_plan_job_evidence(&hosts)
+        .await
+        .unwrap();
+    let newest = |host: &str| checks[host].latest_attempt.as_ref().unwrap().job_id;
+    assert_eq!(
+        hosts.map(newest),
+        [checked, failed, checked],
+        "newest attempts"
+    );
+    assert!(checks
+        .values()
+        .all(|check| check.latest_success_job_id == Some(checked)));
+    assert!(db
+        .repo
+        .host_package_plan_job_evidence(&["pkg-unknown"])
+        .await
+        .unwrap()
+        .is_empty());
+    db.cleanup().await;
+}

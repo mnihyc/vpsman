@@ -307,6 +307,7 @@ pub(crate) async fn create_job_with_operator(
     operator: &AuthContext,
     request: CreateJobRequest,
 ) -> Result<(StatusCode, Json<CreateJobResponse>), ApiError> {
+    validate_job_audit_selector(&request.selector_expression)?;
     create_job_inner(
         state,
         operator,
@@ -514,7 +515,6 @@ async fn create_job_inner(
     mut request: CreateJobRequest,
     privilege_source: JobPrivilegeSource,
 ) -> Result<(StatusCode, Json<CreateJobResponse>), ApiError> {
-    validate_job_audit_selector(&request.selector_expression)?;
     let job_id = request
         .job_id
         .ok_or_else(|| ApiError::conflict("job_id_required"))?;
@@ -1971,6 +1971,8 @@ async fn reject_job(
     ))
 }
 
+/// The note a request carries about its servers. A saved schedule brings its
+/// own selector, which was checked when it was saved and may be longer.
 fn validate_job_audit_selector(selector_expression: &str) -> Result<(), ApiError> {
     let selector_expression = selector_expression.trim();
     if selector_expression.len() > 2048 || selector_expression.chars().any(char::is_control) {

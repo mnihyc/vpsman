@@ -302,3 +302,58 @@ async fn postgres_schedule_timeout_round_trips_create_update_and_default() {
     }
     db.cleanup().await;
 }
+
+/// A schedule for many servers keeps a longer selector than the note a direct
+/// job may carry. Running it now must work like its next planned run.
+#[tokio::test]
+async fn postgres_schedule_with_a_long_server_list_can_run_now() {
+    let Some(db) = PgReliabilityTestDb::maybe_new().await else {
+        return;
+    };
+    insert_client(&db.pool, "long-list", None).await;
+    let (_, headers) = postgres_operator_session(&db.repo, "long-list-operator").await;
+    let mut state = postgres_app_state(&db);
+    state.gateway = GatewayDispatchClient::default().with_test_privilege_auto_approve();
+    let selector = std::iter::once("id:long-list".to_string())
+        .chain((0..120).map(|index| format!("id:retired-server-{index}")))
+        .collect::<Vec<_>>()
+        .join("\n|| ");
+    assert!(selector.len() > 2048);
+
+    let mut request = postgres_shell_schedule_request("long-list", "long-list");
+    request.selector_expression = selector.clone();
+    let (_, Json(schedule)) = crate::routes_schedules::create_schedule(
+        State(state.clone()),
+        headers.clone(),
+        Json(request),
+    )
+    .await
+    .unwrap();
+    let (_, Json(started)) = crate::routes_schedules::apply_schedule_now(
+        State(state.clone()),
+        headers.clone(),
+        axum::extract::Path(schedule.id),
+        Json(crate::model::SchedulePrivilegeMutationRequest {
+            expected_definition_revision: schedule.definition_revision,
+            privilege_assertion: None,
+            confirmed: true,
+        }),
+    )
+    .await
+    .unwrap();
+    let targets: Vec<String> =
+        sqlx::query_scalar("SELECT client_id FROM job_targets WHERE job_id = $1")
+            .bind(started.job_id)
+            .fetch_all(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(targets, ["long-list"]);
+
+    let mut direct = postgres_approval_job_request(Uuid::new_v4(), "long-list");
+    direct.selector_expression = selector;
+    let refused = crate::routes_jobs::create_job(State(state), headers, Json(direct))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, "invalid_selector_expression");
+    db.cleanup().await;
+}
