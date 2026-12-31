@@ -215,3 +215,28 @@ fn ingest_timeout_output_reports_operation_and_duration() {
         )
     );
 }
+
+#[test]
+fn a_crafted_status_message_does_not_exhaust_the_stack() {
+    // Each level hides the next one in a text of its own, where the usual
+    // limit for nested documents starts again.
+    let mut nested = "1".to_string();
+    for _ in 0..60 {
+        let text = format!("{}{nested}{}", "[".repeat(120), "]".repeat(120))
+            .replace('\\', "\\u005c")
+            .replace('"', "\\u0022");
+        nested = format!(r#"{{"$serde_json::private::RawValue":"{text}"}}"#);
+    }
+    // One part of the output of a server.
+    assert!(nested.len() < 64 * 1024);
+
+    let output = CommandOutput {
+        job_id: uuid::Uuid::new_v4(),
+        stream: OutputStream::Status,
+        data: nested.into_bytes(),
+        exit_code: Some(0),
+        done: true,
+    };
+
+    assert!(status_output_message(&output).is_some());
+}
