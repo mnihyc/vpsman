@@ -80,6 +80,8 @@ pub(crate) struct ArtifactAccess {
     pub(crate) backups: bool,
     pub(crate) transfers: bool,
     pub(crate) releases: bool,
+    /// Server names belong to the fleet inventory.
+    pub(crate) names: bool,
 }
 
 pub(super) fn fields(scope: Scope) -> Vec<SearchField> {
@@ -869,13 +871,13 @@ impl Repository {
         &self,
         request: EvidenceRequest,
         admin: bool,
-        read_jobs: bool,
+        read_fleet: bool,
     ) -> Result<EvidencePage<TerminalEvidence>, ApiError> {
         let mut sql = QueryBuilder::new("WITH access AS (SELECT ");
         sql.push_bind(admin)
             .push(" AS can_identify, ")
-            .push_bind(read_jobs)
-            .push(" AS read_jobs), ");
+            .push_bind(read_fleet)
+            .push(" AS read_fleet), ");
         // A later control or viewing event does not identify the original
         // operator. A login must have both the same actor and session.
         sql.push(r#"
@@ -885,16 +887,17 @@ impl Repository {
                 t.output_retained_first_seq,t.output_retained_bytes,t.output_dropped_bytes,
                 t.output_dropped_chunks,t.output_replay_truncated,t.last_input_seq,t.close_reason,t.last_event,
                 t.opened_at::text AS opened_at,t.observed_at::text AS observed_at,
-                t.opened_at AS opened_stamp,t.observed_at AS observed_stamp,c.display_name,
+                t.opened_at AS opened_stamp,t.observed_at AS observed_stamp,
+                CASE WHEN a.read_fleet THEN c.display_name END AS display_name,
                 (SELECT string_agg(arg,' ' ORDER BY n) FROM jsonb_array_elements_text(t.argv) WITH ORDINALITY p(arg,n)) AS program,
                 dispatch.id AS opening_id,
-                CASE WHEN a.read_jobs THEN j.actor_id ELSE dispatch.actor_id END AS actor_id,
+                CASE WHEN a.read_fleet THEN j.actor_id ELSE dispatch.actor_id END AS actor_id,
                 COALESCE(dispatch.metadata->>'operator_username',
                     CASE WHEN a.can_identify THEN op.username END,
-                    CASE WHEN a.read_jobs THEN j.actor_id::text ELSE dispatch.actor_id::text END) AS actor,
+                    CASE WHEN a.read_fleet THEN j.actor_id::text ELSE dispatch.actor_id::text END) AS actor,
                 CASE WHEN a.can_identify THEN dispatch.metadata->>'operator_session_id' END AS login_id,
                 signin.created_at::text AS sign_in_at, signin.remote_ip,
-                (SELECT count(*) FROM job_audit_references linked WHERE linked.job_reference=t.job_id::text) AS events
+                (SELECT count(*) FROM audit_logs linked WHERE linked.metadata->>'job_id'=t.job_id::text) AS events
             FROM terminal_sessions t
             JOIN clients c ON c.id=t.client_id
             JOIN jobs j ON j.id=t.job_id
@@ -941,10 +944,16 @@ impl Repository {
         limit: i64,
     ) -> anyhow::Result<Vec<AuditLogView>> {
         let Self::Postgres(pool) = self;
-        let rows=sqlx::query("SELECT a.id,a.actor_id,a.action,a.target,a.command_hash,a.metadata,a.created_at::text AS created_at
-            FROM job_audit_references event JOIN audit_logs a ON a.id=event.id
-            WHERE event.job_reference=$1 ORDER BY event.created_at DESC,event.id DESC LIMIT $2 OFFSET $3")
-            .bind(job_id.to_string()).bind(limit).bind(offset).fetch_all(pool).await?;
+        let rows = sqlx::query(
+            "SELECT id,actor_id,action,target,command_hash,metadata,created_at::text AS created_at
+            FROM audit_logs event WHERE metadata->>'job_id'=$1
+            ORDER BY event.created_at DESC,id DESC LIMIT $2 OFFSET $3",
+        )
+        .bind(job_id.to_string())
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(pool)
+        .await?;
         rows.into_iter().map(audit_log_from_row).collect()
     }
 }
@@ -961,11 +970,13 @@ impl Repository {
             .push_bind(access.transfers)
             .push(" AS transfers, ")
             .push_bind(access.releases)
-            .push(" AS releases), ");
+            .push(" AS releases, ")
+            .push_bind(access.names)
+            .push(" AS names), ");
         sql.push(r#"
         authorized AS (
             SELECT b.id, 'Backup'::text AS kind,b.client_id, owner.id AS backup_id,
-                COALESCE(c.display_name,b.client_id) AS name,
+                COALESCE(CASE WHEN a.names THEN c.display_name END,b.client_id) AS name,
                 COALESCE(file.status,'missing') AS state,
                 b.sha256_hex,b.object_key,NULL::text AS url_hash,b.size_bytes,b.created_at
             FROM backup_artifacts b CROSS JOIN access a

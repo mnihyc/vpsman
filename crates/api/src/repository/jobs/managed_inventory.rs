@@ -1,6 +1,5 @@
 //! An agent's full report replaces older process names, including when empty.
-//! A named report replaces only that name. Legacy rows without an operation
-//! remain individual observations because their coverage cannot be inferred.
+//! A named report replaces only that name.
 use super::{
     append_process_supervisor_inventory, ensure_process_supervisor_inventory_complete,
     ProcessSupervisorInventoryView, SupervisorInventoryOutput,
@@ -73,7 +72,6 @@ impl ManagedInventory {
         let output = SupervisorInventoryOutput {
             job_id: report.job_id,
             client_id: report.client_id,
-            stream: "stdout".into(),
             data,
             created_at: report.observed_at,
             command_type: report.command_type,
@@ -121,8 +119,8 @@ impl Repository {
             // the stored prefix of an external object as a complete report.
             let rows = sqlx::query(
                 r#"
-                SELECT o.job_id, o.client_id, o.seq, o.stream, o.data, o.created_at::text AS created_at,
-                       j.command_type, (j.operation->>'type' = 'process_status') IS TRUE AS report,
+                SELECT o.job_id, o.client_id, o.seq, o.data, o.created_at::text AS created_at,
+                       j.command_type, j.operation->>'type' = 'process_status' AS report,
                        j.operation->>'name' AS name,
                        CASE WHEN o.seq = 1 AND first.storage = 'inline'
                             THEN first.data END AS inline_report
@@ -140,13 +138,11 @@ impl Repository {
                 )
                   AND ($1::text[] IS NULL OR o.client_id = ANY($1))
                   AND o.client_id <> ALL($2::text[])
-                  AND CASE
-                      WHEN j.operation->>'type' = 'process_status'
-                          THEN o.stream = 'status' AND o.done AND o.exit_code = 0 AND target.status = 'completed'
-                      WHEN j.command_type IN ('process_status', 'scheduled_process_status')
-                          THEN o.stream = 'stdout'
-                      ELSE o.stream = 'status'
-                  END
+                  AND o.stream = 'status'
+                  AND (
+                      j.operation->>'type' <> 'process_status'
+                      OR (o.done AND o.exit_code = 0 AND target.status = 'completed')
+                  )
                   AND ($3::text IS NULL OR (o.created_at, o.job_id, o.client_id, o.seq)
                        < ($3::timestamptz, $4, $5, $6))
                 ORDER BY o.created_at DESC, o.job_id DESC, o.client_id DESC, o.seq DESC
@@ -180,7 +176,6 @@ impl Repository {
                 let output = SupervisorInventoryOutput {
                     job_id,
                     client_id: client_id.clone(),
-                    stream: row.try_get("stream")?,
                     data: row.try_get("data")?,
                     created_at: created_at.clone(),
                     command_type: row.try_get("command_type")?,
@@ -198,11 +193,7 @@ impl Repository {
                             .insert(client_id.clone(), created_at.clone());
                     }
                     if let Some(data) = row.try_get::<Option<Vec<u8>>, _>("inline_report")? {
-                        let report = SupervisorInventoryOutput {
-                            stream: "stdout".into(),
-                            data,
-                            ..output
-                        };
+                        let report = SupervisorInventoryOutput { data, ..output };
                         match read_report(&report, name.as_deref()) {
                             Ok(items) => {
                                 for item in items {

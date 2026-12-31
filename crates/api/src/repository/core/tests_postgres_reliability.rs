@@ -12350,12 +12350,12 @@ async fn postgres_process_inventory_bounds_only_relevant_history_and_fails_expli
         None,
     )
     .await;
-    sqlx::query("UPDATE jobs SET command_type = 'process_status' WHERE id = $1")
+    sqlx::query("UPDATE jobs SET command_type = 'process_start', operation = '{\"type\":\"process_start\"}' WHERE id = $1")
         .bind(process_job_id)
         .execute(&db.pool)
         .await
         .unwrap();
-    sqlx::query("UPDATE jobs SET command_type = 'process_status' WHERE id = $1")
+    sqlx::query("UPDATE jobs SET command_type = 'process_start', operation = '{\"type\":\"process_start\"}' WHERE id = $1")
         .bind(hidden_process_job_id)
         .execute(&db.pool)
         .await
@@ -12368,9 +12368,9 @@ async fn postgres_process_inventory_bounds_only_relevant_history_and_fails_expli
             $1,
             'process-hidden-client',
             0,
-            'stdout',
+            'status',
             convert_to(
-                '{"type":"process_status","processes":[{"name":"hidden-worker","status":"running"}]}',
+                '{"type":"process_start","name":"hidden-worker","status":"running"}',
                 'UTF8'
             ),
             FALSE,
@@ -12417,9 +12417,9 @@ async fn postgres_process_inventory_bounds_only_relevant_history_and_fails_expli
             $1,
             'process-bound-client',
             0,
-            'stdout',
+            'status',
             convert_to(
-                '{"type":"process_status","processes":[{"name":"worker","status":"running"}]}',
+                '{"type":"process_start","name":"worker","status":"running"}',
                 'UTF8'
             ),
             FALSE,
@@ -12451,9 +12451,9 @@ async fn postgres_process_inventory_bounds_only_relevant_history_and_fails_expli
             $1,
             'process-bound-client',
             series,
-            'stdout',
+            'status',
             convert_to(
-                '{"type":"process_status","processes":[{"name":"worker","status":"running"}]}',
+                '{"type":"process_start","name":"worker","status":"running"}',
                 'UTF8'
             ),
             FALSE,
@@ -39763,7 +39763,7 @@ async fn postgres_tunnel_plan_bulk_lifecycle_is_ordered_partial_and_set_owned() 
     assert!(
         matches!(&result[0], TunnelPlanLifecycleUpdateResult::Unchanged(plan) if plan.revision == second.revision)
     );
-    let queued = sqlx::query_scalar::<_, String>("SELECT client_id FROM client_runtime_config_reconcile_work WHERE reason = 'tunnel_plan_reapply' ORDER BY client_id").fetch_all(&db.pool).await.unwrap();
+    let queued = sqlx::query_scalar::<_, String>("SELECT client_id FROM client_runtime_config_reconcile_work WHERE reason = 'agent_reconnect_runtime_tunnels_sync' ORDER BY client_id").fetch_all(&db.pool).await.unwrap();
     assert_eq!(queued, ["client-a", "client-b"]);
     db.cleanup().await;
 }

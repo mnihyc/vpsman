@@ -91,6 +91,8 @@ impl Repository {
         request: EvidenceRequest,
         read_outputs: bool,
     ) -> Result<EvidencePage<RestoreEvidence>, ApiError> {
+        // The index on the job type holds it folded. Restores are few, and
+        // this list is read again and again while one of them runs.
         let sql = QueryBuilder::new(
             r#"
         WITH operations AS (
@@ -103,7 +105,7 @@ impl Repository {
                      WHEN j.operation->>'dry_run'='true' THEN 'test' ELSE 'restore' END AS kind
             FROM jobs j JOIN job_targets t ON t.job_id=j.id
             LEFT JOIN clients c ON c.id=t.client_id
-            WHERE j.command_type IN ('restore','restore_rollback','scheduled_restore','scheduled_restore_rollback')
+            WHERE lower(j.command_type) IN ('restore','restore_rollback','scheduled_restore','scheduled_restore_rollback')
         ), records AS (
             SELECT operations.*,concat_ws(' ',id,name,client_id,kind,state,
                 replace(state,'_',' '),message,backup_id,source_restore_job_id) AS search_text

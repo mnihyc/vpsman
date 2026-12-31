@@ -35,6 +35,10 @@ async fn postgres_retained_evidence_uses_the_opening_job_and_the_matching_login(
     let (operator, headers) = postgres_operator_session(&db.repo, "evidence-owner").await;
     let actor = operator.operator.id;
     insert_client(&db.pool, "terminal-report", None).await;
+    sqlx::query("UPDATE clients SET display_name='fleet-name' WHERE id='terminal-report'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
     sqlx::query("WITH jobs AS (
      INSERT INTO jobs(id,actor_id,command_type,status,target_count,payload_hash,request_fingerprint,created_at)
      SELECT md5('evidence-'||i)::uuid,$1,'terminal_open','completed',1,'hash','request-'||i,now()-i*interval '1 minute'
@@ -66,13 +70,13 @@ async fn postgres_retained_evidence_uses_the_opening_job_and_the_matching_login(
         (
             Uuid::new_v4(),
             "terminal.resize",
-            json!({"terminal_session_id":job,"client_id":"somewhere-else"}),
+            json!({"job_id":Uuid::new_v4(),"client_id":"terminal-report"}),
             220,
         ),
         (
             Uuid::new_v4(),
             "terminal.input",
-            json!({"terminal_session_id":job,"client_id":"terminal-report"}),
+            json!({"job_id":job,"terminal_session_id":job,"client_id":"terminal-report"}),
             210,
         ),
         (
@@ -109,6 +113,7 @@ async fn postgres_retained_evidence_uses_the_opening_job_and_the_matching_login(
         "terminal.input".into(),
         "actor = original-account && state = closed".into(),
         "192.0.2.1".into(),
+        "fleet-name && state = closed && opened <= now-240m".into(),
     ] {
         let found = request(&db, &headers, path, Some(json!({"q":q})), StatusCode::OK).await;
         assert_eq!(found["total"], 1, "{q}");
@@ -129,17 +134,11 @@ async fn postgres_retained_evidence_uses_the_opening_job_and_the_matching_login(
     assert_eq!(limited["rows"][0]["actor"], "original-account");
     assert!(limited["rows"][0]["login_id"].is_null());
     assert!(limited["rows"][0]["remote_ip"].is_null());
-    assert_eq!(
-        request(
-            &db,
-            &headers,
-            path,
-            Some(json!({"q":"192.0.2.1"})),
-            StatusCode::OK
-        )
-        .await["total"],
-        0
-    );
+    for hidden in ["192.0.2.1", "fleet-name"] {
+        let found = json!({"q":hidden});
+        let found = request(&db, &headers, path, Some(found), StatusCode::OK).await;
+        assert_eq!(found["total"], 0, "{hidden}");
+    }
     sqlx::query("DELETE FROM audit_logs WHERE id=$1")
         .bind(opened)
         .execute(&db.pool)
@@ -166,6 +165,10 @@ async fn postgres_retained_evidence_matches_all_artifact_sources_with_independen
     };
     let (operator, headers) = postgres_operator_session(&db.repo, "artifact-owner").await;
     insert_client(&db.pool, "artifact-host", None).await;
+    sqlx::query("UPDATE clients SET display_name='fleet-name' WHERE id='artifact-host'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
     let id = Uuid::new_v4();
     let backup = Uuid::new_v4();
     let release = Uuid::new_v4();
@@ -211,6 +214,7 @@ async fn postgres_retained_evidence_matches_all_artifact_sources_with_independen
     assert_eq!(result["total"], 3);
     assert_eq!(result["rows"][0]["backup_id"], json!(backup));
     assert_eq!(result["rows"][0]["state"], "missing");
+    assert_eq!(result["rows"][0]["name"], "fleet-name");
     let unseen = request(
         &db,
         &headers,
@@ -254,6 +258,11 @@ async fn postgres_retained_evidence_matches_all_artifact_sources_with_independen
             .iter()
             .any(|row| row["kind"] == expected));
         request(&db, &headers, &uri, None, StatusCode::OK).await;
+        // The name of a server is not part of any of these three grants.
+        let named = json!({"q":"fleet-name"});
+        let named = request(&db, &headers, path, Some(named), StatusCode::OK).await;
+        assert_eq!(named["total"], 0, "{scope}");
+        assert!(!result.to_string().contains("fleet-name"), "{scope}");
     }
     let rollback = request(
         &db,
@@ -326,6 +335,67 @@ async fn postgres_retention_rejects_a_replacement_batch_even_at_the_same_count()
     assert_ne!(first["preview_hash"], second["preview_hash"]);
     let done = request(&db, &headers, path, Some(commit(&second)), StatusCode::OK).await;
     assert_eq!(done["domains"][0]["pruned_rows"], 2);
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn postgres_retention_records_what_was_cleaned_before_a_later_part_failed() {
+    let Some(db) = PgReliabilityTestDb::maybe_new().await else {
+        return;
+    };
+    let (_, headers) = postgres_operator_session(&db.repo, "retention-half").await;
+    insert_client(&db.pool, "half-host", None).await;
+    sqlx::query(
+        "INSERT INTO audit_logs(id,action,target,metadata,created_at)
+         VALUES(gen_random_uuid(),'example.old','test',
+            '{\"result\":\"success\",\"origin_kind\":\"operator_request\",\"component\":\"test\"}',
+            now()-interval '4000 days')",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO client_status_history(id,client_id,to_status,created_at)
+         VALUES(gen_random_uuid(),'half-host','online',now()-interval '4000 days')",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    // The second kind of record cannot be deleted.
+    sqlx::raw_sql(
+        "CREATE FUNCTION keep_status_history() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN RAISE EXCEPTION 'kept'; END $$;
+         CREATE TRIGGER keep_status_history BEFORE DELETE ON client_status_history
+         FOR EACH ROW EXECUTE FUNCTION keep_status_history();",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let path = "/api/v1/history/retention-prune";
+    let preview = json!({"dry_run":true,"confirmed":false});
+    let reviewed = request(&db, &headers, path, Some(preview), StatusCode::OK).await;
+    request(
+        &db,
+        &headers,
+        path,
+        Some(json!({"dry_run":false,"confirmed":true,"preview_hash":reviewed["preview_hash"]})),
+        StatusCode::INTERNAL_SERVER_ERROR,
+    )
+    .await;
+    let cleaned: Vec<String> = sqlx::query_scalar(
+        "SELECT domain->>'domain' FROM audit_logs, jsonb_array_elements(metadata->'domains') domain
+         WHERE metadata->>'component'='history-retention-controller'
+           AND (domain->>'pruned_rows')::int > 0",
+    )
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(cleaned, ["audit_logs"]);
+    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM client_status_history")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(kept, 1);
     db.cleanup().await;
 }
 

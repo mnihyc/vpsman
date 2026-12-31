@@ -751,7 +751,7 @@ impl Filter {
                     .push_bind(like_pattern(raw, !raw.contains(['*', '?'])))
                     .push(" ESCAPE '\\'");
                 if *scope == Scope::Terminal {
-                    sql.push(" OR EXISTS (SELECT 1 FROM job_audit_references linked WHERE linked.job_reference=r.job_id::text AND concat_ws(' ',linked.id,linked.action) ILIKE ")
+                    sql.push(" OR EXISTS (SELECT 1 FROM audit_logs linked WHERE linked.metadata->>'job_id'=r.job_id::text AND concat_ws(' ',linked.id,linked.action) ILIKE ")
                         .push_bind(like_pattern(raw, !raw.contains(['*', '?'])))
                         .push(" ESCAPE '\\')");
                 }

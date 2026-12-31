@@ -188,10 +188,10 @@ pub(crate) async fn search_terminals(
         return Err(ApiError::forbidden("operator_scope_insufficient"));
     }
     let admin = role_allows(&access.operator.role, "admin");
-    let jobs = operator_has_scope(&access.operator.scopes, SCOPE_FLEET_READ);
+    let read_fleet = operator_has_scope(&access.operator.scopes, SCOPE_FLEET_READ);
     state
         .repo
-        .terminal_evidence(request, admin, jobs)
+        .terminal_evidence(request, admin, read_fleet)
         .await
         .map(Json)
 }
@@ -284,6 +284,7 @@ pub(crate) async fn search_artifacts(
         backups: operator_has_scope(scopes, SCOPE_BACKUPS_READ),
         transfers: operator_has_scope(scopes, SCOPE_JOBS_READ),
         releases: operator_has_scope(scopes, SCOPE_CONFIG_READ),
+        names: operator_has_scope(scopes, SCOPE_FLEET_READ),
     };
     if !allowed.backups && !allowed.transfers && !allowed.releases {
         return Err(ApiError::forbidden("operator_scope_insufficient"));

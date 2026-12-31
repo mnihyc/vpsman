@@ -2299,7 +2299,6 @@ pub(crate) fn append_lock_keys(job_id: Uuid, client_id: &str) -> (i32, i32) {
 struct SupervisorInventoryOutput {
     job_id: Uuid,
     client_id: String,
-    stream: String,
     data: Vec<u8>,
     created_at: String,
     command_type: String,
@@ -2334,40 +2333,31 @@ fn append_process_supervisor_inventory(
     inventory: &mut Vec<ProcessSupervisorInventoryView>,
     limit: usize,
 ) -> bool {
-    for output in outputs {
-        for item in parse_process_supervisor_inventory_output(&output) {
-            let key = (item.client_id.clone(), item.name.clone());
-            if seen.insert(key) {
-                inventory.push(item);
-                if inventory.len() >= limit {
-                    return true;
-                }
+    for item in outputs
+        .into_iter()
+        .filter_map(|output| parse_process_supervisor_inventory_output(&output))
+    {
+        if seen.insert((item.client_id.clone(), item.name.clone())) {
+            inventory.push(item);
+            if inventory.len() >= limit {
+                return true;
             }
         }
     }
     false
 }
 
+/// What an action on one process left behind. Reports about several of them
+/// are read by the managed inventory itself.
 fn parse_process_supervisor_inventory_output(
     output: &SupervisorInventoryOutput,
-) -> Vec<ProcessSupervisorInventoryView> {
-    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&output.data) else {
-        return Vec::new();
-    };
+) -> Option<ProcessSupervisorInventoryView> {
+    let value = serde_json::from_slice::<serde_json::Value>(&output.data).ok()?;
     match value.get("type").and_then(serde_json::Value::as_str) {
-        Some("process_status") if output.stream == "stdout" => value
-            .get("processes")
-            .and_then(serde_json::Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|process| process_inventory_item(output, process))
-            .collect(),
-        Some("process_start" | "process_stop" | "process_restart" | "process_logs")
-            if output.stream == "status" =>
-        {
-            process_inventory_item(output, &value).into_iter().collect()
+        Some("process_start" | "process_stop" | "process_restart" | "process_logs") => {
+            process_inventory_item(output, &value)
         }
-        _ => Vec::new(),
+        _ => None,
     }
 }
 
