@@ -1078,8 +1078,7 @@ pub fn runtime_config_reconcile_scope_from_reason(reason: &str) -> RuntimeConfig
                 .resources
                 .insert(RuntimeConfigReconcileResource::PortForwarding);
         }
-        "tunnel_plan_reapply"
-        | "tunnel_plan_saved_enabled"
+        "tunnel_plan_saved_enabled"
         | "tunnel_plan_updated"
         | "tunnel_plan_enabled"
         | "tunnel_plan_disabled"

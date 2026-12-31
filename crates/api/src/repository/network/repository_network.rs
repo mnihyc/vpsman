@@ -1157,10 +1157,12 @@ impl Repository {
                         .into_iter()
                         .collect::<Vec<_>>();
                     if !clients.is_empty() {
-                        sqlx::query("SELECT enqueue_runtime_config_reconcile($1, 'tunnel_plan_reapply', $2)")
+                        sqlx::query("SELECT enqueue_runtime_config_reconcile($1, $2, $3)")
                             .bind(&clients)
+                            .bind(crate::runtime_config::RUNTIME_TUNNELS_RECONNECT_SYNC_REASON)
                             .bind(persisted_actor_id(operator))
-                            .execute(&mut *tx).await?;
+                            .execute(&mut *tx)
+                            .await?;
                     }
                 }
                 tx.commit().await?;

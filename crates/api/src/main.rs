@@ -303,7 +303,7 @@ use model::*;
 use security::{role_allows, validate_operator_role};
 use uuid::Uuid;
 
-#[derive(Debug, Parser)]
+#[derive(Clone, Debug, Parser)]
 #[command(name = "vpsman-api", about = "VPS control-plane API")]
 struct Args {
     #[arg(
@@ -591,6 +591,26 @@ fn apply_usize_default(target: &mut usize, env_name: &str, value: Option<usize>)
     }
 }
 
+impl Args {
+    /// What the dispatcher uses without the file. Only the connect and write
+    /// limits come from `started`: they change with a restart, not live.
+    fn dispatcher_config(&self, started: &Args) -> state::DispatcherRuntimeConfig {
+        state::DispatcherRuntimeConfig {
+            batch_limit: self.dispatcher_batch.clamp(1, 500),
+            in_flight: self.dispatcher_in_flight.clamp(1, 512),
+            dispatch_ack_secs: self.dispatch_ack_secs.clamp(1, 3600),
+            event_post_secs: self.event_post_secs.clamp(1, 3600),
+            internal_http_connect_secs: started.internal_http_connect_secs.clamp(1, 300),
+            internal_http_write_secs: started.internal_http_write_secs.clamp(1, 300),
+            internal_http_read_secs: self.internal_http_read_secs.clamp(1, 3600),
+            control_deadline_grace_secs: self.control_deadline_grace_secs.clamp(0, 3600),
+            max_job_timeout_secs: self
+                .max_job_timeout_secs
+                .clamp(1, MAX_CONFIGURABLE_JOB_TIMEOUT_SECS),
+        }
+    }
+}
+
 struct LongLivedConsumer {
     name: &'static str,
     handle: Option<tokio::task::JoinHandle<()>>,
@@ -674,7 +694,8 @@ async fn main() -> Result<()> {
         )
         .init();
 
-    let mut args = Args::parse();
+    let own_args = Args::parse();
+    let mut args = own_args.clone();
     let suite_config =
         SuiteConfig::load_optional(&args.suite_config).map_err(anyhow::Error::msg)?;
     let suite_activation = state::SuiteActivation::capture(&suite_config);
@@ -737,24 +758,14 @@ async fn main() -> Result<()> {
         backup_object_store: Some(backup_object_store.clone()),
         reviewed_artifact_deletions,
         update_release_policy,
-        job_output_artifact_min_bytes: args.job_output_artifact_min_bytes,
-        artifact_max_bytes: args.artifact_max_bytes,
-        require_registered_agent_updates: args.require_registered_agent_updates,
+        // The file is read again for these. They are what applies once it no
+        // longer names them, so they must not hold what it said at the start.
+        job_output_artifact_min_bytes: own_args.job_output_artifact_min_bytes,
+        artifact_max_bytes: own_args.artifact_max_bytes,
+        require_registered_agent_updates: own_args.require_registered_agent_updates,
         suite_config_path: args.suite_config.clone(),
         suite_activation: std::sync::Arc::new(suite_activation),
-        dispatcher_config: state::DispatcherRuntimeConfig {
-            batch_limit: args.dispatcher_batch.clamp(1, 500),
-            in_flight: args.dispatcher_in_flight.clamp(1, 512),
-            dispatch_ack_secs: args.dispatch_ack_secs.clamp(1, 3600),
-            event_post_secs: args.event_post_secs.clamp(1, 3600),
-            internal_http_connect_secs: args.internal_http_connect_secs.clamp(1, 300),
-            internal_http_write_secs: args.internal_http_write_secs.clamp(1, 300),
-            internal_http_read_secs: args.internal_http_read_secs.clamp(1, 3600),
-            control_deadline_grace_secs: args.control_deadline_grace_secs.clamp(0, 3600),
-            max_job_timeout_secs: args
-                .max_job_timeout_secs
-                .clamp(1, MAX_CONFIGURABLE_JOB_TIMEOUT_SECS),
-        },
+        dispatcher_config: own_args.dispatcher_config(&args),
     };
     state
         .repo

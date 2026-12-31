@@ -34,7 +34,9 @@ const AUTHORITATIVE_RUNTIME_CONFIG_SYNC_REASON: &str = "agent_reconnect_authorit
 const AUTHORITATIVE_PORT_FORWARDING_SYNC_REASON: &str =
     "agent_reconnect_authoritative_port_forwarding_sync";
 const PORT_FORWARDING_RECONNECT_SYNC_REASON: &str = "agent_reconnect_port_forwarding_sync";
-const RUNTIME_TUNNELS_RECONNECT_SYNC_REASON: &str = "agent_reconnect_runtime_tunnels_sync";
+/// Also used to send tunnels again on request. Installed agents know it.
+pub(crate) const RUNTIME_TUNNELS_RECONNECT_SYNC_REASON: &str =
+    "agent_reconnect_runtime_tunnels_sync";
 // The lease fences ownership; it never bounds composition or job creation.
 // Renewal at one third leaves two missed-heartbeat margins before takeover.
 const RUNTIME_CONFIG_RECONCILE_LEASE_SECS: i32 = 30;

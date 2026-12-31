@@ -57,6 +57,25 @@ fn retired_resource_alert_cli_flags_are_rejected() {
 }
 
 #[test]
+fn a_setting_taken_out_of_the_file_goes_back_to_the_value_of_the_api_itself() {
+    let own = Args::parse_from(["vpsman-api"]);
+    let mut started = own.clone();
+    let file = SuiteConfig::parse(
+        "version = 1\n[capacity]\ndispatcher_batch = 200\n\
+         [timeout]\nmax_job_timeout_secs = 7200\ninternal_http_connect_secs = 9\n",
+    )
+    .unwrap();
+    started.apply_suite_config(&file).unwrap();
+    assert_eq!(started.dispatcher_batch, 200);
+
+    let live = own.dispatcher_config(&started);
+    assert_eq!(live.batch_limit, own.dispatcher_batch);
+    assert_eq!(live.max_job_timeout_secs, own.max_job_timeout_secs);
+    // Connecting changes with a restart only, so it stays as it was started.
+    assert_eq!(live.internal_http_connect_secs, 9);
+}
+
+#[test]
 fn file_pull_job_command_uses_operation_payload_and_type() {
     let request = CreateJobRequest {
         job_id: None,

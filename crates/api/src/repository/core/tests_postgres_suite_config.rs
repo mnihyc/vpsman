@@ -22,7 +22,7 @@ async fn postgres_suite_config_review_prevents_two_edits_overwriting_the_same_ba
     assert!(start.keys_changed_since_api_start.is_empty());
     let candidate = |connections| {
         Json(UpdateSuiteConfigRequest {
-            expected_revision: Some(start.revision.clone()),
+            expected_revision: start.revision.clone(),
             toml: format!("version = 1\n[capacity]\napi_db_pool = {connections}\n"),
             confirmed: true,
             privilege_assertion: None,
@@ -65,7 +65,7 @@ async fn postgres_suite_config_review_prevents_two_edits_overwriting_the_same_ba
             .unwrap();
     assert_eq!(updates, 1);
     let mut revised = candidate(50);
-    revised.0.expected_revision = Some(current.revision.clone());
+    revised.0.expected_revision = current.revision.clone();
     std::fs::write(
         &state.suite_config_path,
         format!("{}# changed externally\n", current.toml),
@@ -78,6 +78,24 @@ async fn postgres_suite_config_review_prevents_two_edits_overwriting_the_same_ba
     assert!(std::fs::read_to_string(&state.suite_config_path)
         .unwrap()
         .ends_with("# changed externally\n"));
+    std::fs::remove_file(&state.suite_config_path).unwrap();
+    db.cleanup().await;
+}
+
+#[tokio::test]
+async fn postgres_live_settings_follow_the_file_in_both_directions() {
+    let Some(db) = PgReliabilityTestDb::maybe_new().await else {
+        return;
+    };
+    let mut state = postgres_app_state(&db);
+    state.suite_config_path =
+        std::env::temp_dir().join(format!("vpsman-live-{}.toml", Uuid::new_v4()));
+    let own = state.dispatcher_config.batch_limit;
+    assert_ne!(own, 200);
+    for (section, expected) in [("[capacity]\ndispatcher_batch = 200\n", 200), ("", own)] {
+        std::fs::write(&state.suite_config_path, format!("version = 1\n{section}")).unwrap();
+        assert_eq!(state.dispatcher_runtime_config().batch_limit, expected);
+    }
     std::fs::remove_file(&state.suite_config_path).unwrap();
     db.cleanup().await;
 }

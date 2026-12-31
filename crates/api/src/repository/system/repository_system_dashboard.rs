@@ -510,11 +510,11 @@ pub(crate) fn system_metric_samples_from_snapshot(
         ),
     ];
     if matches!(gateway_events.status.as_str(), "live" | "unhealthy") {
-        // Older gateways do not report this counter. Preserve that gap.
-        if let Some(refused) = gateway_events.refused_outputs {
-            samples.push(sample("gateway_events.refused_outputs", refused as f64));
-        }
         samples.extend([
+            sample(
+                "gateway_events.refused_outputs",
+                gateway_events.refused_outputs.unwrap_or_default() as f64,
+            ),
             sample(
                 "gateway_events.queued_events",
                 gateway_events.queued_events.unwrap_or_default() as f64,

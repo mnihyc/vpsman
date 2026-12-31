@@ -201,8 +201,7 @@ impl ClaimedRuntimeConfigReconciliation {
         // changed. A previously applied/queued hash cannot prove that repair.
         if matches!(
             self.reason.as_str(),
-            "tunnel_plan_reapply"
-                | "port_forward_table_reapply"
+            "port_forward_table_reapply"
                 | "port_forward_bulk_reapply"
                 | "agent_reconnect_authoritative_sync"
                 | "agent_reconnect_authoritative_port_forwarding_sync"

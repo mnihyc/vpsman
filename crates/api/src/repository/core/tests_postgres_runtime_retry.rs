@@ -92,7 +92,13 @@ async fn postgres_runtime_retry_is_exact_audited_and_does_not_replace_overrides(
         .execute(&db.pool)
         .await
         .unwrap();
-    let two = failed_application(&db, &state, "retry-a", "tunnel_plan_reapply").await;
+    let two = failed_application(
+        &db,
+        &state,
+        "retry-a",
+        "agent_reconnect_runtime_tunnels_sync",
+    )
+    .await;
     assert_eq!(one.scope, RuntimeRetryScope::Settings);
     assert_eq!(two.scope, RuntimeRetryScope::Tunnels);
     let targets = [one, two];

@@ -668,7 +668,7 @@ pub(crate) async fn bulk_tunnel_plan_lifecycle(
     }
 
     let reason = if request.reapply {
-        "tunnel_plan_reapply"
+        crate::runtime_config::RUNTIME_TUNNELS_RECONNECT_SYNC_REASON
     } else if request.enabled {
         "tunnel_plan_enabled"
     } else {

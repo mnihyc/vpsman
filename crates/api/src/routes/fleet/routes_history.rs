@@ -142,7 +142,8 @@ pub(crate) async fn prune_history_retention(
             "history_retention_prune_preview_hash_mismatch",
         ));
     }
-    let outputs = execute_history_retention_prune_plan(&state, plan).await?;
+    let mut outputs = Vec::new();
+    let finished = execute_history_retention_prune_plan(&state, plan, &mut outputs).await;
     let audit_domains = outputs
         .iter()
         .map(|domain| {
@@ -158,19 +159,24 @@ pub(crate) async fn prune_history_retention(
             })
         })
         .collect::<Vec<_>>();
-    state
-        .repo
-        .record_history_retention_prune_audit(
-            &operator,
-            request.dry_run,
-            request.metadata_only,
-            &audit_domains,
-        )
-        .await
-        .map_err(ApiError::internal_mapper(
-            "history_retention_prune_audit_failed",
-            "History cleanup finished, but its audit evidence could not be recorded.",
-        ))?;
+    // One kind of record is cleaned after another. What is gone goes on
+    // record, even when a later one stops the rest.
+    if !audit_domains.is_empty() {
+        state
+            .repo
+            .record_history_retention_prune_audit(
+                &operator,
+                request.dry_run,
+                request.metadata_only,
+                &audit_domains,
+            )
+            .await
+            .map_err(ApiError::internal_mapper(
+                "history_retention_prune_audit_failed",
+                "History cleanup finished, but its audit evidence could not be recorded.",
+            ))?;
+    }
+    finished?;
     Ok(Json(HistoryRetentionPruneResponse {
         dry_run: false,
         metadata_only_requested: request.metadata_only,
@@ -301,10 +307,13 @@ async fn history_retention_prune_preview_outputs(
     Ok(outputs)
 }
 
+/// Adds a result as soon as a kind of record is done, so that the caller knows
+/// what has been cleaned when this fails half-way.
 async fn execute_history_retention_prune_plan(
     state: &AppState,
     plan: Vec<HistoryRetentionPruneDomainPlan>,
-) -> Result<Vec<HistoryRetentionPruneDomainView>, ApiError> {
+    outputs: &mut Vec<HistoryRetentionPruneDomainView>,
+) -> Result<(), ApiError> {
     // Fail before changing any domain if a reviewed file needs unavailable
     // storage. An inline-only batch has no stored objects to remove.
     if state.backup_object_store.is_none()
@@ -320,7 +329,6 @@ async fn execute_history_retention_prune_plan(
             "history_retention_object_store_required",
         ));
     }
-    let mut outputs = Vec::new();
     for domain_plan in plan {
         let mut object_delete_attempted = false;
         let mut object_delete_errors = Vec::new();
@@ -429,7 +437,7 @@ async fn execute_history_retention_prune_plan(
             status: status.to_string(),
         });
     }
-    Ok(outputs)
+    Ok(())
 }
 
 fn history_retention_prune_preview_hash(

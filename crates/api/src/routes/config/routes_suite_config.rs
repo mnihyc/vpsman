@@ -36,10 +36,8 @@ pub(crate) struct SuiteConfigResponse {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct UpdateSuiteConfigRequest {
-    /// Older file clients sign only the replacement. The console binds
-    /// its comparison to the exact version the operator read as well.
-    #[serde(default)]
-    pub(crate) expected_revision: Option<String>,
+    /// The version the operator read. It is part of what is signed.
+    pub(crate) expected_revision: String,
     pub(crate) toml: String,
     #[serde(default)]
     pub(crate) confirmed: bool,
@@ -117,12 +115,10 @@ pub(crate) async fn update_suite_config(
     let parsed = SuiteConfig::parse(&request.toml)
         .map_err(|_| ApiError::bad_request("suite_config_invalid"))?;
     let toml_payload_hash = payload_hash(request.toml.as_bytes());
-    let signed_hash = match &request.expected_revision {
-        None => toml_payload_hash.clone(),
-        Some(base) => payload_hash(
-            &serde_json::to_vec(&(base, &toml_payload_hash)).map_err(anyhow::Error::from)?,
-        ),
-    };
+    let signed_hash = payload_hash(
+        &serde_json::to_vec(&(&request.expected_revision, &toml_payload_hash))
+            .map_err(anyhow::Error::from)?,
+    );
     verify_privilege_intent(
         &state,
         &DbPrivilegeIntent::new(
@@ -141,11 +137,7 @@ pub(crate) async fn update_suite_config(
     let _locked = state.suite_activation.write_lock.lock().await;
     let (exists, old_text) = read_suite_config_text(&state)?;
     let observed = suite_revision(exists, &old_text);
-    if request
-        .expected_revision
-        .as_ref()
-        .is_some_and(|expected| expected != &observed)
-    {
+    if request.expected_revision != observed {
         return Err(ApiError::conflict("suite_config_review_stale"));
     }
     let old_raw = toml_json(&old_text)?;
