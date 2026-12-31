@@ -1033,7 +1033,8 @@ operate_active_deployment() {
     fail "restart did not complete. Check ./update.sh status and the affected service logs."
   wait_for_deployment "$expected" ||
     fail "services restarted but readiness failed. Check ./update.sh status and the service logs."
-  log "Restart complete. Application services are running and the API reports $expected."
+  log "Restart complete. The API reports $expected."
+  log "A gateway or worker with a wrong setting can still stop again. Check Settings > Health."
 }
 
 cleanup_uncommitted_transaction() {

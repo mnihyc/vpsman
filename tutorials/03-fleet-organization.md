@@ -33,20 +33,20 @@ switched on or off for the server list.
 From a shell:
 
 ```sh
-cargo run -p vpsctl -- tag-create --name provider:provider-a
-cargo run -p vpsctl -- tag-create --name region:sfo
-cargo run -p vpsctl -- tag-create --name edge
-cargo run -p vpsctl -- tag-create --name bgp
-cargo run -p vpsctl -- tag-create --name lab
+cargo run -p vpsctl -- tag-create --name provider:provider-a --confirmed
+cargo run -p vpsctl -- tag-create --name region:sfo --confirmed
+cargo run -p vpsctl -- tag-create --name edge --confirmed
+cargo run -p vpsctl -- tag-create --name bgp --confirmed
+cargo run -p vpsctl -- tag-create --name lab --confirmed
 ```
 
 Add them to servers:
 
 ```sh
-cargo run -p vpsctl -- agent-tag --client-id edge-01 --tag provider:provider-a
-cargo run -p vpsctl -- agent-tag --client-id edge-01 --tag region:sfo
-cargo run -p vpsctl -- agent-tag --client-id edge-01 --tag edge
-cargo run -p vpsctl -- agent-tag --client-id edge-01 --tag bgp
+cargo run -p vpsctl -- agent-tag --client-id edge-01 --tag provider:provider-a --confirmed
+cargo run -p vpsctl -- agent-tag --client-id edge-01 --tag region:sfo --confirmed
+cargo run -p vpsctl -- agent-tag --client-id edge-01 --tag edge --confirmed
+cargo run -p vpsctl -- agent-tag --client-id edge-01 --tag bgp --confirmed
 ```
 
 ## Resolve Before Bulk Operations
@@ -65,8 +65,9 @@ or choose them by tag, by name, or with an expression in the form itself. The
 list of servers is settled when the change is reviewed, and only those are
 changed.
 
-Use `id:<client_id>` or explicit client ids for destructive one-off work, and
-tags for operational groups, provider labels, countries, regions, or optional
+Use `--clients <client_id>` for destructive one-off work. It means exactly that
+server, while `id:<client_id>` is a search that ignores case. Use tags for
+operational groups, provider labels, countries, regions, or optional
 `pool:<name>` labels.
 
 ## Daily Fleet Views

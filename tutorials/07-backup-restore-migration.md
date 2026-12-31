@@ -122,23 +122,18 @@ worker keeps stored bytes unless object deletion is explicitly enabled.
 With deletion enabled, the scan queues eligible files. Activity shows
 the queue receipt and a separate removal event for each completed deletion.
 
-If backups live in a dedicated directory, configure that same directory on
-every worker processing deletion requests. A relative object key can exist
-in more than one store.
-
 ```sh
 VPSMAN_POSTGRES_URL=postgres://... \
+VPSMAN_BACKUP_OBJECT_STORE_DIR=.tmp/objects/backups \
   target/debug/vpsman-worker --once \
   --backup-policy-prune-enabled \
-  --backup-policy-prune-delete-objects \
-  --backup-policy-prune-object-store-dir .tmp/objects/backups
+  --backup-policy-prune-delete-objects
 ```
 
-The worker uses the configured backup-policy folder for policy deletions,
-falling back to the installation’s object store when the field is empty.
-Manual artifact jobs and history cleanup use the general store. For a
-preview or one-off cleanup, use **Clean up old backups** in the console
-or the explicit API, CLI or VTY prune action.
+Backups are deleted from the storage they were written to, a folder or S3.
+Give the worker the same storage settings as the API. For a preview or
+one-off cleanup, use **Clean up old backups** in the console or the
+explicit API, CLI or VTY prune action.
 
 **Settings > Maintenance > Stored files** lists protected archives alongside
 other matches. **To free** counts bytes eligible for deletion. **Download
@@ -226,10 +221,10 @@ scope. A manually created request with no job association uses the newest
 matching job with retained output unless you supply an ID.
 
 Recovery keeps the original request, records the job that supplied the file,
-and uses its capture time for freshness and restore. The plan still uses
-the original request date for retention. **Cleaned up** requires a recorded
-cleanup. Older records with no proof of removal say **No file**. An
-intentional replacement uses a new storage path after cleanup.
+and uses its capture time for freshness and restore. A plan counts the age of
+a file from when it was stored, so a recovered file starts anew. **Cleaned
+up** requires a recorded cleanup. Older records with no proof of removal say
+**No file**. An intentional replacement uses a new storage path after cleanup.
 
 An explicit recovery can be run with
 
@@ -278,16 +273,22 @@ chunks by default), and downloads use binary streaming rather than one large
 JSON request.
 
 For an explicit S3/MinIO-backed deployment, configure the full
-`VPSMAN_OBJECT_*` set before starting the API. The adapter uses path-style
-SigV4 over the configured endpoint, rejects duplicate objects with `HEAD`
-before `PUT`, and streams verified downloads through a temporary spool file
-with configured size and hash validation before responding to the client:
+`VPSMAN_OBJECT_*` set for the API and the worker, or fill in the object storage
+under **Settings > Control plane** and restart both. A folder for backups
+always wins, and the shipped `config/vpsman.toml` names one, so clear
+`storage.backup_object_store_dir` first. Files that are already in the folder
+are not moved. Copy them to the bucket under the same names.
+
+The adapter uses path-style SigV4 over the configured endpoint, rejects
+duplicate objects with `HEAD` before `PUT`, and streams verified downloads
+through a temporary spool file with configured size and hash validation before
+responding to the client:
 Remote object-store endpoints must use `https://`; plaintext `http://` is
 accepted only for loopback/local MinIO endpoints such as `localhost` or
 `127.0.0.1` used by development smoke tests.
 
 ```sh
-bash scripts/smoke-minio-backup-artifact.sh
+bash scripts/smoke-s3-backup-artifact.sh
 ```
 
 ## Plan And Run Restore
@@ -358,6 +359,8 @@ rechecks each destination immediately before replacing or removing it. A change
 during this second phase preserves the edited file, allows independent work to
 continue and reports `partial_failure` with per-file results.
 Inspect that evidence before retrying or applying a manual compensating change.
+An undo that stopped part way can be repeated. Files that are already back are
+left alone.
 
 Unprivileged targets degrade by default for privileged restore paths. Use
 `--force-unprivileged` only when a best-effort attempt is intentional.

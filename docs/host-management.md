@@ -108,12 +108,14 @@ Expand a server to see all candidate versions. A new review starts with
 **All at once**. **Options** sets a per-server time limit and, if needed, a
 first server, pause, failure allowance, delay and batch size. A single
 `package_update_batch` job stores the reviewed list for each exact server ID
-and runs independently of the browser. The dispatcher sends each agent the
+and runs independently of the browser. It belongs to that one review, so it
+cannot be scheduled or saved as a command. The dispatcher sends each agent the
 existing `package_update_apply` command for its provider and list hash. Its
 replay record uses that same command. A changed candidate list prevents
 installation only on the affected server. The job result offers **Recheck**
 for failed servers, which reads their current candidates before a new review.
-A completed installation supersedes the older package list until a fresh check.
+An installation that started uses up the package list until a fresh check, even
+if it failed. A server that was skipped or never reached keeps its list.
 Restart decisions stay separate.
 
 ### Storage

@@ -99,8 +99,7 @@ recent page. Other values are `running`, `completed`, `aborted` and `none`.
 per-page stage counts requires `jobs:read` in addition to `fleet:read`.
 Job details, the recent list and search results include `has_rollout` for
 readers with those grants. Ordinary jobs report `false`. A missing field
-leaves delivery order unknown. A client reading an older API can still
-look up the job's rollout directly.
+leaves delivery order unknown.
 Opening the job fetches the complete plan and its current review hash.
 
 The search box on **Jobs** covers all retained executions on the server. The
@@ -189,22 +188,15 @@ requested page. Search conditions apply before paging. Try
 `opened >= now-7d && dropped > 0` for terminal output gaps and
 `type = Backup && size >= 1048576` for backups of at least one MiB.
 
-`GET /api/v1/jobs/{job_id}/audit` lists the events for one job. Earlier
-terminal events without a job reference are matched by the pair of server ID
-and terminal session ID. The list supports `limit` and `offset`.
+`GET /api/v1/jobs/{job_id}/audit` lists the events for one job. The list
+supports `limit` and `offset`.
 
 ## Rules
 
 - The database `jobs.status` and `job_targets.status` CHECK constraints are the durable truth boundary.
-- Job creation checks availability under each target's lifecycle lock.
-  Concurrent liveness updates can proceed. If PostgreSQL aborts creation
-  because of a deadlock, the API retries the transaction once with the same
-  job ID and rechecks the targets. An uncertain commit is never retried.
-- The final check before sending verifies the claimed attempt, current
-  client and agent process, and any transfer owner. Ordinary heartbeat
-  writes can proceed during that check. A confirmed PostgreSQL deadlock
-  rollback permits one fresh database check under the same claim. This
-  retry does not issue another gateway command or extend the deadline.
+- Job creation checks the availability of each target. The final check before
+  sending verifies the claimed attempt, the current client and agent process,
+  and any transfer owner.
 - UIs use `target_count`, `target_counts.total`, and canonical target records for progress; there is no separate dispatch-admission count.
 - Claiming any queued target promotes the parent job from `queued` to `running`
   before agent ACK, so a dispatching target is never represented by a still
@@ -294,8 +286,7 @@ and terminal session ID. The list supports `limit` and `offset`.
   target or a conflicting result, the gateway counts a protocol conflict
   and continues with the next event. Inactive sessions still go through
   the normal replay check. **Settings > Health > Gateway** reports the number
-  refused separately from the number of repeat attempts. The refusal counter
-  is absent on older gateways.
+  refused separately from the number of repeat attempts.
   **Output delivery** lists the 50 most recently affected command or terminal
   output events in gateway memory. Each repeat failure updates its event.
   A recovered event reached the API, which by itself cannot establish that

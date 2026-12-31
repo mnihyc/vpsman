@@ -156,9 +156,12 @@ no-op only after the version manifest, current payload contents, and live build
 readiness all match. Same-tag manifest drift, corruption, or unready services
 fail closed without replacing the rollback payload.
 Rollback applies the same safeguards before swapping `current` and `previous`
-for server, frontend, and CLI together. Use `update.sh recover` after an
-interrupted transaction. Successful activation updates `RELEASE_TAG`; a rollback
-only accepts a rollback payload with validated release metadata.
+for server, frontend, and CLI together. It does not take back a database
+upgrade. An earlier release may not start on the upgraded database, so read
+"Going back to an earlier release" in the
+[runbook](../docs/production-deployment.md) first. Use `update.sh recover`
+after an interrupted transaction. Successful activation updates `RELEASE_TAG`;
+a rollback only accepts a rollback payload with validated release metadata.
 
 `update.sh backup` immediately creates a validated custom-format PostgreSQL
 snapshot under `runtime/update-backups/` without stopping the application

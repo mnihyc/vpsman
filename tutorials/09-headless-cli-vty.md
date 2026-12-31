@@ -22,8 +22,9 @@ source ./path/to/secrets/operator-privilege.env
 ## Run, update and follow
 
 Use `-y` to send immediately with the usual operator and privilege checks.
-Omit it for a preview. The server IDs before `--` are exact. The program and
-its arguments after `--` preserve spaces and commas.
+Omit it for a preview. The server IDs before `--` are exact, and an unknown ID
+is an error. The program and its arguments after `--` preserve spaces and
+commas.
 
 ```sh
 vpsctl run -yw edge-01 -- uptime
@@ -37,12 +38,15 @@ vpsctl install-updates -y edge-01 edge-02
 All three commands send to eligible servers together. Add `--first edge-01`
 to try one first and pause. An optional `--batch-size`, `--max-failures`
 and `--delay` control later groups. `--continue-after-first` allows them to
-continue automatically. `-w` follows a submitted job through completion or
-a pause. The exit code is zero for a completed job or a planned pause.
-A failed, partial, skipped or canceled job exits nonzero and keeps the job
-receipt and observed output. Without `-w`, success only confirms submission.
-Structured output includes the current rollout on a pause.
-Use [the resume commands](../docs/host-management.md) to continue.
+continue automatically.
+
+`-w` shows the output of every server until the job ends or pauses. The exit
+code is zero if every server completed, or at the planned pause after the
+first group. It is nonzero if the job failed, completed only in part, was
+skipped or canceled, or paused for another reason such as too many failures.
+The job receipt and the output are kept in each case. Without `-w`, success
+only confirms submission. Structured output includes the current rollout on a
+pause. Use [the resume commands](../docs/host-management.md) to continue.
 
 An optional `--review-hash` protects a previous preview. The CLI resolves
 the same arguments again before signing. It refuses to dispatch when the
@@ -56,8 +60,14 @@ vpsctl install-updates --tag edge -y --review-hash "$review_hash"
 ```
 
 Use the `review_hash` value from the first command for `$review_hash`.
-An OS installation uses each eligible host's last checked package list,
-reports exclusions, and leaves reboot to the operator.
+The preview lists selected servers that are offline or suspended under
+`not_online`. They stay part of the job.
+
+An OS installation uses each eligible host's last checked package list and
+leaves reboot to the operator. It leaves out servers that cannot install one,
+such as offline servers. The preview gives the reasons under `skipped`, the
+receipt under `skipped_before_dispatch`. They do not count as failures. If no
+server is left, `install-updates -y` fails, unless all of them are up to date.
 
 ### Save the recovery token for a file transfer
 
@@ -196,6 +206,9 @@ disable
 quit
 ```
 
+`--client=edge-01` names one exact server and can be repeated. A word without
+a prefix is a tag. An unknown option is refused.
+
 `enable` loads local privilege material. It does not send the plaintext super
 password to the API. `show privilege` confirms whether local unlock material is
 loaded without printing the password or salt. `show capabilities` lists
@@ -238,7 +251,7 @@ terminal-poll --session-id <uuid> --replay-from-seq 1 --client-id edge-01
 terminal-replay --client-id edge-01 --session-id <uuid> --output-file ./terminal.log
 host-process-refresh tag:edge --limit 50
 host-processes --client-id edge-01 --limit 50
-process-start edge-worker --argv /usr/bin/sleep --argv 60 tag:edge
+process-start edge-worker --argv /usr/bin/sleep --argv 60 tag:edge --confirmed
 config-presets --behavior host_metrics
 config-sources --client-id edge-01
 config-render --client-id edge-01 --format toml
@@ -296,10 +309,11 @@ is supported only for Agent builtin WireGuard and OpenVPN plans.
 ## Headless Operating Pattern
 
 1. Inspect: `summary`, `agents`, `fleet-alerts`, `gateway-sessions`.
-2. Resolve targets with `bulk-resolve`, exact `--client=<client_id>` in VTY, an `id:<client_id>` search or
-   `name:<display_name>` selectors, explicit `tag:<name>`, or bare tag names.
-   Job and schedule submissions send the resolved VPS IDs as the fixed target
-   set; the selector remains audit context.
+2. Resolve targets with `bulk-resolve`. `--clients` in the CLI and
+   `--client=<client_id>` in VTY name exact servers. An `id:<client_id>` search,
+   `name:<display_name>`, `tag:<name>` and bare tag names work as well.
+   Jobs, schedules and backup plans refuse an unknown exact ID. They send the
+   resolved VPS IDs as the fixed target set; the selector remains audit context.
 3. Dispatch: privilege-gated command with confirmation for destructive work.
 4. Observe: `jobs`, `job-targets`, `job-target-status-download`,
    `job-outputs`, `job-follow`.

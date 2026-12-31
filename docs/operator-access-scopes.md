@@ -163,14 +163,13 @@ and earlier. Preview and deletion use the same fixed cutoff.
 ## Retained evidence
 
 **Settings > Control plane** is admin-only. `GET /api/v1/admin/suite-config`
-includes a revision and API startup evidence. When `expected_revision` is
-sent on update, the `suite_config.update` intent binds the hash of the
-compact JSON array `[expected_revision, replacement_toml_hash]`. Both the
-array and the exact replacement bytes use SHA-256. Older clients that omit
-the revision still sign the replacement alone and cannot detect concurrent
-saves. The API serializes updates within the running process and rechecks the
-file immediately before replacing it. Direct host editors operate outside
-that lock.
+includes a revision and API startup evidence. An update must send that revision
+as `expected_revision`, and the `suite_config.update` intent binds the hash of
+the compact JSON array `[expected_revision, replacement_toml_hash]`. Both the
+array and the exact replacement bytes use SHA-256. A file that changed in the
+meantime is not overwritten. The API serializes updates within the running
+process and rechecks the file immediately before replacing it. Direct host
+editors operate outside that lock.
 
 **Settings > Health** displays gateway delivery counters to fleet readers.
 The recent output list also requires `jobs:read`. It includes visible servers
@@ -181,8 +180,7 @@ Home and historical samples receive counters without job references.
 output. `POST /api/v1/terminal-sessions/history` searches session metadata
 without exposing operator or sign-in records. **Remote > Transfers** uses
 `jobs:read` for `POST /api/v1/file-transfers/search` and saved files.
-Transfers retain the usual per-action permission checks. Server names are
-searchable with `fleet:read`.
+Transfers retain the usual per-action permission checks.
 
 **Activity > Sessions** searches retained terminals with `terminal:read` and
 `audit:read`. Each result follows the opening job. A successful sign-in with
@@ -195,6 +193,9 @@ with `backups:read` sees backup metadata, one with `jobs:read` sees saved files
 and one with `config:read` sees registered builds and rollback files. Each
 direct link checks the same permission again. Fleet filters constrain backups
 and terminals. Saved files and builds are shared across the fleet.
+
+Server names in these lists and in the backup history need `fleet:read`.
+Without it, a record shows the server ID and a search for a name finds nothing.
 
 ## Public Monitoring Share Boundary
 

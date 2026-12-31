@@ -170,14 +170,16 @@ npm run dev -- --port 5173
 
 ## Verify Basic Access
 
-Check API health and CLI wiring:
+Check the API and create the first administrator of an empty control plane:
 
 ```sh
+export VPSMAN_OPERATOR_PASSWORD=<admin_password>
 cargo run -p vpsctl -- --api-url http://127.0.0.1:8080 health
-cargo run -p vpsctl -- --api-url http://127.0.0.1:8080 bootstrap
+cargo run -p vpsctl -- --api-url http://127.0.0.1:8080 bootstrap --username admin
 ```
 
-After creating or obtaining an operator token, export it:
+If an administrator exists already, use `login --username admin` instead. Both
+commands print an `access_token`. Export it:
 
 ```sh
 export VPSMAN_API_TOKEN=<operator_token>

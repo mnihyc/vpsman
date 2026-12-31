@@ -450,7 +450,9 @@ cd /path/to/the/versioned-deployment
 ```
 
 The updater validates the selected version manifest and payload layouts and
-does not delete PostgreSQL or object-store data.
+does not delete PostgreSQL or object-store data. An earlier release does not
+start on a database that a newer one has upgraded.
+[Restore the earlier database first](docs/production-deployment.md#going-back-to-an-earlier-release).
 
 ### Desired state and runtime evidence
 
@@ -561,7 +563,7 @@ project does not maintain a separate rolling changelog.
 - [Host management and Linux support](docs/host-management.md)
 - [Telemetry metric definitions](docs/telemetry-metrics.md)
 - [Port forwarding](docs/port-forwarding.md)
-- [Operator workflow review](docs/operator-workflow-review.md)
+- [Build notes](docs/build.md)
 
 ## Support and Contributing
 

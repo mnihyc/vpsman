@@ -42,14 +42,14 @@ client-generated job ID and cannot silently change targets:
 export VPSMAN_SUPER_PASSWORD=<local_super_password>
 source ./path/to/secrets/operator-privilege.env
 
-cargo run -p vpsctl -- job-create --command uptime --tags edge
-cargo run -p vpsctl -- job-create --command /bin/sh --argv '/bin/sh,-lc,uname -a' --clients edge-01
+cargo run -p vpsctl -- job-create --command uptime --tags edge --confirmed
+cargo run -p vpsctl -- job-create --command /bin/sh --argv '/bin/sh,-lc,uname -a' --clients edge-01 --confirmed
 ```
 
 For PTY-backed noninteractive output:
 
 ```sh
-cargo run -p vpsctl -- job-create --command /bin/sh --argv '/bin/sh,-lc,tty && id' --pty --tags edge
+cargo run -p vpsctl -- job-create --command /bin/sh --argv '/bin/sh,-lc,tty && id' --pty --tags edge --confirmed
 ```
 
 Command execution behavior is selected through the `command_execution`
@@ -91,9 +91,9 @@ speed limit, or choose **Use all at once**.
 
 A row selection keeps the exact server IDs. A typed selector such as
 `id:edge-a` matches IDs regardless of case. In **Servers**, **Share** uses
-all the current filter and search matches across pages. For a subset, select
-the rows and use the selection toolbar. **Copy tag query** copies a filter
-that other servers can match later.
+the checked servers. If none is checked, it uses every match of the current
+filter and search across pages. **Copy tag query** copies a filter that other
+servers can match later.
 
 Schedules also store a fixed target snapshot. Tag changes may show schedules
 that involve the edited VPSs, but this is a maintenance notification, not a
@@ -202,35 +202,23 @@ shutdown defers pending forwarder events to the spool for controlled restart
 replay; a hard process crash before a RAM-resident event is spooled remains a
 residual loss boundary.
 
-## Use Record Tables In The Panel
+## Work With Lists
 
-Traditional management tabs such as Jobs, Schedules, Audit, and configuration
-presets use the same record-table controls. Check the total and filtered row
-counts before acting, use the search-field filter when you know whether you are
-searching by VPS, command, status, operator, domain, or preset, and page
-through the result set instead of relying on an unbounded list.
+Servers, jobs, schedules, activity and most other records use the same kind of
+list:
 
-Create and refresh controls are in the table header. Select one or more rows,
-then use the header **Actions** menu for operations on that selection. On
-desktop, right-clicking a row exposes the same row operations without changing
-the selection. On mobile, select the card and use the same header **Actions**
-menu; tap the card to expand its details. There is intentionally no rightmost
-Action column to chase while horizontally scrolling. Wide desktop tables scroll
-horizontally inside their panel. The **Fields** menu marks every optional column
-as shown or hidden, and saved order, width, visibility, and page-size choices
-remain specific to that table.
-
-For daily 20+ VPS operation, this is the preferred browser pattern:
-
-1. Select the fleet scope, pool, or tag.
-2. Search within the relevant field.
-3. Confirm the filtered count and current page.
-4. Select the intended rows and use **Actions**, or open **Details** for one
-   record.
-5. Follow local progress and the matching audit/job record; status feedback
-   stays with the workflow that produced it. A completed outcome scrolls into
-   view instead of appearing silently outside the viewport; correcting a draft
-   clears the obsolete error from the prior input.
+- Click a row to open it. When its details open at the side, **Previous** and
+  **Next** go through the rows on the page.
+- Click a column title to sort. Drag the title to move the column, or its edge
+  to change the width.
+- **Columns** shows, hides and orders the columns. **Reset to default** undoes
+  this. The browser remembers columns, sorting and rows per page for each list.
+- Check rows to get the actions for them above the list. Hold Shift to check a
+  range. The box in the title row checks the current page. **Select all**, where
+  it is offered, checks every match. Checked rows stay checked while you search
+  or turn pages.
+- The **…** menu of a row, or a right-click on it, acts on that row alone. It
+  leaves the checked rows as they are.
 
 ## History Retention And Export
 
@@ -628,8 +616,8 @@ VPS remains visible and selector-resolvable; it is unavailable for dispatch
 until a new key is assigned.
 
 Manual **Run now** runs use the same schedule job timeout source as the
-worker: `worker.schedule_job_max_timeout_secs`, then the 30 second default. The
-server-issued job timeout is authoritative for both.
+worker: `worker.schedule_job_max_timeout_secs`, then the default of 3,600
+seconds. The server-issued job timeout is authoritative for both.
 
 Submitted and scheduled jobs enter the durable queue first. As soon as the
 dispatcher claims any target and gives it a control deadline, the parent job is

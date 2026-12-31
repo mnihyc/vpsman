@@ -297,6 +297,8 @@ records or restart anything. The gateway and worker lines report container
 state. Their process health still needs **Settings > Health** and service
 logs. After changing a startup setting, run `./update.sh restart` with
 the affected application names, for example `./update.sh restart api worker`.
+It waits until the API answers. A gateway or worker with a wrong setting can
+still stop again after that, so check **Settings > Health**.
 See the deployment README for details.
 
 Before every production upgrade:
@@ -326,6 +328,12 @@ the reviewed retention policy after recovery points are safely stored off-host.
 Successful activation also updates `RELEASE_TAG`; do not hand-edit it to a tag
 that is not actually active.
 
+A release that upgrades the database can need longer than the 180 seconds the
+updater waits if **Activity** holds many millions of entries or the disk is
+slow. The updater would then restore the earlier release. Start such an update
+with `VPSMAN_UPDATE_HEALTH_TIMEOUT_SECS=1800 ./update.sh vX.Y.Z`. The maximum
+is 3600.
+
 `./update.sh rollback` transactionally swaps the server, frontend, and CLI
 payloads with their previous copies after taking another database dump. It does
 not reverse database migrations,
@@ -333,3 +341,37 @@ deployment file changes, configuration changes, or external side effects.
 Restore the matching database and deployment backup whenever those also need
 to be reversed. Keep the gateway blocked until exactly one recovered control
 plane is authoritative.
+
+### Going back to an earlier release
+
+`./update.sh rollback` is enough if the update did not upgrade the database.
+Otherwise the earlier release does not start. For example, v0.5.44 refuses a
+database that v0.6.0 has upgraded. The updater then waits, gives up and
+restores the newer release.
+
+To go back in that case, first restore the database dump the updater saved
+before the update. Its name has the time of the update and the new release,
+such as `pre-update-20261231T010203Z-v0.6.0.dump`. Everything recorded since
+then is lost. `./update.sh backup` below saves the present database in case
+you need it again.
+
+```sh
+set -Eeuo pipefail
+cd /path/to/the/versioned-deployment
+dump=runtime/update-backups/pre-update-20261231T010203Z-v0.6.0.dump
+
+./update.sh backup
+docker compose stop frontend gateway worker api
+docker compose exec -T postgres sh -ceu '
+  dropdb --if-exists -U "$POSTGRES_USER" "$POSTGRES_DB"
+  createdb -U "$POSTGRES_USER" -O "$POSTGRES_USER" "$POSTGRES_DB"
+  exec pg_restore --exit-on-error --no-owner --no-acl \
+    -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+' <"$dump"
+./update.sh rollback
+```
+
+`rollback` returns to the release that was active immediately before the
+current one. Check the result with `./update.sh status`. Close terminals that
+are listed as open again. They ended with the update, and other jobs of those
+servers can wait for them.

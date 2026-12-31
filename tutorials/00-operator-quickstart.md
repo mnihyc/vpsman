@@ -113,18 +113,18 @@ than allowing one agent to impersonate another.
 
 Install the agent with `deploy/install-agent.sh` or follow
 `02-install-agents.md`. Once it connects, it is listed under **Servers** by its
-name. Expressions that must mean exactly this server use its full ID, such as
-`id:v-1`.
+name. Commands that must mean exactly this server name its full ID, such as
+`--clients v-1`. An expression such as `id:v-1` is a search that ignores case.
 
 ## 4. Organize And Inspect
 
 ```sh
-cargo run -p vpsctl -- tag-create --name edge
-cargo run -p vpsctl -- tag-create --name provider:provider-a
-cargo run -p vpsctl -- tag-create --name region:sfo
-cargo run -p vpsctl -- agent-tag --client-id "$EDGE_CLIENT_ID" --tag edge
-cargo run -p vpsctl -- agent-tag --client-id "$EDGE_CLIENT_ID" --tag provider:provider-a
-cargo run -p vpsctl -- agent-tag --client-id "$EDGE_CLIENT_ID" --tag region:sfo
+cargo run -p vpsctl -- tag-create --name edge --confirmed
+cargo run -p vpsctl -- tag-create --name provider:provider-a --confirmed
+cargo run -p vpsctl -- tag-create --name region:sfo --confirmed
+cargo run -p vpsctl -- agent-tag --client-id "$EDGE_CLIENT_ID" --tag edge --confirmed
+cargo run -p vpsctl -- agent-tag --client-id "$EDGE_CLIENT_ID" --tag provider:provider-a --confirmed
+cargo run -p vpsctl -- agent-tag --client-id "$EDGE_CLIENT_ID" --tag region:sfo --confirmed
 cargo run -p vpsctl -- summary
 cargo run -p vpsctl -- fleet-alerts
 ```
@@ -188,10 +188,14 @@ inheritance. See [Tutorial 05](05-configuration-presets.md).
 ## 7. Back Up And Restore
 
 ```sh
-cargo run -p vpsctl -- backup-request --client-id "$EDGE_CLIENT_ID" --paths /etc/hostname --confirmed
 cargo run -p vpsctl -- backup-run --paths /etc/hostname --clients "$EDGE_CLIENT_ID" --confirmed
+cargo run -p vpsctl -- backups
 cargo run -p vpsctl -- backup-artifacts
 ```
+
+`backups` shows the `id` of the new backup, which a restore asks for. The backup
+can be restored once its `status` is `artifact_metadata_recorded`.
+`backup-artifacts` lists the stored files.
 
 Backup selected directories capture regular files recursively under scan,
 file-count, plaintext-byte, and archive-byte bounds. Missing roots fail by
@@ -203,7 +207,7 @@ Create a restore plan before changing a rebuilt VPS:
 
 ```sh
 cargo run -p vpsctl -- restore-plan \
-  --source-backup-request-id <backup_request_uuid> \
+  --source-backup-request-id <id_from_backups> \
   --target-client-id "$EDGE_CLIENT_ID" \
   --confirmed
 ```
