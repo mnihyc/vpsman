@@ -1,5 +1,51 @@
 use super::*;
 
+fn archive_with_manifest(manifest: &[u8]) -> Vec<u8> {
+    let mut archive = tar::Builder::new(Vec::new());
+    let mut header = tar::Header::new_gnu();
+    header.set_size(manifest.len() as u64);
+    header.set_mode(0o600);
+    archive
+        .append_data(&mut header, BACKUP_ARCHIVE_MANIFEST_PATH, manifest)
+        .unwrap();
+    archive.into_inner().unwrap()
+}
+
+#[test]
+fn a_backup_may_list_as_many_files_as_an_agent_can_store() {
+    let files = (0..vpsman_common::MAX_BACKUP_FILES)
+        .map(|index| {
+            serde_json::json!({
+                "path": format!("/srv/app/data/file-{index}"),
+                "tar_path": format!("vpsman-backup/files/{index:04}.bin"),
+                "size_bytes": 1,
+                "sha256_hex": "ab".repeat(32),
+            })
+        })
+        .collect::<Vec<_>>();
+    let manifest = serde_json::to_vec(&serde_json::json!({
+        "format": BACKUP_ARCHIVE_FORMAT,
+        "client_id": "edge-a",
+        "files": files,
+    }))
+    .unwrap();
+    let archive = archive_with_manifest(&manifest);
+    validate_plain_backup_artifact(&archive, "edge-a").unwrap();
+    let error = |archive: &[u8], client: &str| {
+        validate_plain_backup_artifact(archive, client)
+            .unwrap_err()
+            .code
+    };
+    assert_eq!(error(&archive, "edge-b"), "backup_artifact_client_mismatch");
+    assert_eq!(
+        error(
+            &archive_with_manifest(&manifest[..manifest.len() - 1]),
+            "edge-a"
+        ),
+        "backup_artifact_manifest_invalid"
+    );
+}
+
 #[test]
 fn backup_policy_prune_preview_hash_ignores_moving_cutoff() {
     let schedule_id = uuid::Uuid::new_v4();

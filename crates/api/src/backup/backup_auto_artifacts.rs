@@ -246,10 +246,6 @@ fn permanent_backup_auto_artifact_error(
             Some("backup_artifact_manifest_invalid"),
         ),
         (
-            "backup_artifact_manifest_too_large",
-            Some("backup_artifact_manifest_too_large"),
-        ),
-        (
             "backup_artifact_manifest_required",
             Some("backup_artifact_manifest_required"),
         ),

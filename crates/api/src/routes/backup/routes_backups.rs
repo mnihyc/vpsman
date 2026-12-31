@@ -62,7 +62,6 @@ const MAX_BACKUP_ARTIFACT_OBJECT_KEY_BYTES: usize = 1024;
 const MAX_BACKUP_ARTIFACT_SIZE_BYTES: i64 = 1_099_511_627_776;
 const BACKUP_ARCHIVE_FORMAT: &str = "vpsman.backup_tar.v1";
 const BACKUP_ARCHIVE_MANIFEST_PATH: &str = "vpsman-backup/manifest.json";
-const MAX_BACKUP_ARCHIVE_MANIFEST_BYTES: usize = 64 * 1024;
 pub(crate) const MAX_BACKUP_ARTIFACT_UPLOAD_BODY_BYTES: usize = 24 * 1024 * 1024;
 pub(crate) const MAX_BACKUP_ARTIFACT_UPLOAD_BYTES: usize = 16 * 1024 * 1024;
 
@@ -1814,7 +1813,7 @@ fn validate_plain_backup_artifact_reader<R: Read>(
         .map_err(|_| ApiError::bad_request("backup_artifact_tar_invalid"))?;
     let mut manifest = None;
     for entry in entries {
-        let mut entry = entry.map_err(|_| ApiError::bad_request("backup_artifact_tar_invalid"))?;
+        let entry = entry.map_err(|_| ApiError::bad_request("backup_artifact_tar_invalid"))?;
         let is_manifest = entry
             .path()
             .map_err(|_| ApiError::bad_request("backup_artifact_tar_invalid"))?
@@ -1826,15 +1825,9 @@ fn validate_plain_backup_artifact_reader<R: Read>(
         if manifest.is_some() {
             return Err(ApiError::bad_request("backup_artifact_manifest_duplicate"));
         }
-        let mut manifest_bytes = Vec::new();
-        let mut limited = (&mut entry).take((MAX_BACKUP_ARCHIVE_MANIFEST_BYTES + 1) as u64);
-        limited
-            .read_to_end(&mut manifest_bytes)
-            .map_err(|_| ApiError::bad_request("backup_artifact_manifest_invalid"))?;
-        if manifest_bytes.len() > MAX_BACKUP_ARCHIVE_MANIFEST_BYTES {
-            return Err(ApiError::bad_request("backup_artifact_manifest_too_large"));
-        }
-        let parsed = serde_json::from_slice::<BackupArchiveManifest>(&manifest_bytes)
+        // The list grows with the number of files. It is only counted here, so
+        // the size limit of the whole archive is enough.
+        let parsed: BackupArchiveManifest = serde_json::from_reader(BufReader::new(entry))
             .map_err(|_| ApiError::bad_request("backup_artifact_manifest_invalid"))?;
         manifest = Some(parsed);
     }
@@ -1857,7 +1850,7 @@ struct BackupArchiveManifest {
     format: String,
     client_id: String,
     #[serde(default)]
-    files: Vec<serde_json::Value>,
+    files: Vec<serde::de::IgnoredAny>,
 }
 
 fn is_sha256_hex(value: &str) -> bool {

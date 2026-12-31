@@ -44,7 +44,16 @@ export function backupRunState(
             tone: "bad",
           };
     case "execution_failed":
-      return { code: "failed", detail: null, label: "Failed", tone: "bad" };
+      // The server did its part, so the file can still be made from its output.
+      return jobStatus === "completed"
+        ? {
+            code: "no_file",
+            detail:
+              "The server made the backup, but its file could not be stored.",
+            label: "Failed",
+            tone: "bad",
+          }
+        : { code: "failed", detail: null, label: "Failed", tone: "bad" };
     case "execution_canceled":
       return { code: "stopped", detail: null, label: "Stopped", tone: "off" };
     default:

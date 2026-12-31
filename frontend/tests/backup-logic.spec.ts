@@ -525,6 +525,13 @@ test.describe("state of one backup", () => {
       code: "failed",
       label: "Timed out",
     });
+    // The server made it and only storing it went wrong: it can be recovered.
+    const refused = { ...open, status: "execution_failed" };
+    expect(backupRunState(refused, null, "completed")).toMatchObject({
+      code: "no_file",
+      label: "Failed",
+    });
+    expect(backupRunState(refused, null, "failed").code).toBe("failed");
     expect(backupRunState(backup(), file(), "completed").code).toBe("ready");
     expect(
       backupRunState(backup(), file({ content_available: false }), null).code,
