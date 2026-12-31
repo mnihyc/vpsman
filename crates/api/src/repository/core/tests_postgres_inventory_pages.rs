@@ -123,10 +123,12 @@ async fn postgres_process_inventory_respects_named_and_complete_reports_beyond_p
         .unwrap();
     insert_client(&db.pool, "Managed", None).await;
     let mut state = postgres_app_state(&db);
-    let root = std::env::temp_dir();
-    let key = format!("managed-status-{}.json", Uuid::new_v4());
+    // The store makes its folder private, so it must not be the shared one.
+    let root = std::env::temp_dir().join(format!("vpsman-managed-status-{}", Uuid::new_v4()));
+    let key = "status.json";
     let store = crate::object_store::BackupObjectStore::filesystem(root.clone()).unwrap();
-    state.backup_object_store = Some(store.clone());
+    tokio::fs::create_dir(&root).await.unwrap();
+    state.backup_object_store = Some(store);
     let read = |client: &str| {
         selected_process_supervisor_inventory(
             State(state.clone()),
@@ -141,7 +143,7 @@ async fn postgres_process_inventory_respects_named_and_complete_reports_beyond_p
         client: &str,
         name: Option<&str>,
         items: Vec<Value>,
-        file: Option<&str>,
+        file: Option<(&std::path::Path, &str)>,
     ) -> Uuid {
         let job = Uuid::new_v4();
         let data = serde_json::to_vec(&json!({"type":"process_status","processes":items})).unwrap();
@@ -154,18 +156,16 @@ async fn postgres_process_inventory_respects_named_and_complete_reports_beyond_p
             .execute(&db.pool)
             .await
             .unwrap();
-        let bytes = if let Some(key) = file {
+        let bytes = if let Some((root, key)) = file {
             assert!(data.len() > 32768);
-            tokio::fs::write(std::env::temp_dir().join(key), &data)
-                .await
-                .unwrap();
+            tokio::fs::write(root.join(key), &data).await.unwrap();
             &data[..32768]
         } else {
             data.as_slice()
         };
         sqlx::query("INSERT INTO job_outputs(job_id,client_id,seq,stream,data,storage,object_key,data_sha256_hex,data_size_bytes)
            VALUES($1,$2,0,'stdout',$3,$4,$5,$6,$7)")
-           .bind(job).bind(client).bind(bytes).bind(if file.is_some(){"object_store"}else{"inline"}).bind(file)
+           .bind(job).bind(client).bind(bytes).bind(if file.is_some(){"object_store"}else{"inline"}).bind(file.map(|(_, key)| key))
            .bind(payload_hash(&data)).bind(data.len() as i64).execute(&db.pool).await.unwrap();
         sqlx::query(
             r#"INSERT INTO job_outputs(job_id,client_id,seq,stream,data,done,exit_code)
@@ -186,7 +186,7 @@ async fn postgres_process_inventory_respects_named_and_complete_reports_beyond_p
         "managed",
         None,
         (0..240).map(|i| item(&format!("service-{i}"))).collect(),
-        Some(&key),
+        Some((&root, key)),
     )
     .await;
     report(&db, "managed", Some("service-6"), vec![], None).await;
@@ -212,7 +212,7 @@ async fn postgres_process_inventory_respects_named_and_complete_reports_beyond_p
         .iter()
         .any(|item| item.name == "service-6"));
     assert_eq!(snapshot.checked.len(), 1);
-    tokio::fs::write(root.join(&key), b"bad").await.unwrap();
+    tokio::fs::write(root.join(key), b"bad").await.unwrap();
     let Json(unavailable) = read("managed").await.unwrap();
     assert_eq!(unavailable.unavailable.get("managed"), Some(&full));
     assert!(unavailable.checked.is_empty());
@@ -224,7 +224,7 @@ async fn postgres_process_inventory_respects_named_and_complete_reports_beyond_p
     let Json(empty) = read("managed").await.unwrap();
     assert!(empty.processes.is_empty());
     assert!(empty.checked.contains_key("managed"));
-    store.delete_confirmed(&key).await.unwrap();
+    tokio::fs::remove_dir_all(root).await.unwrap();
     db.cleanup().await;
 }
 
