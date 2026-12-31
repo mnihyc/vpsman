@@ -90,12 +90,7 @@ test.describe("what is run", () => {
       rollBackRun(selected, HASH),
       switchBuildRun(release),
     ]) {
-      const state = withPreset(
-        previous,
-        { ...preset, requestId: "new" },
-        [],
-        true,
-      )?.state;
+      const { state } = withPreset(previous, { ...preset, requestId: "new" });
       expect(state?.staged).toBe(false);
       expect(state?.stages.firstServer).toBe("");
       expect(state?.fixedClientIds).toEqual(

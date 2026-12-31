@@ -58,7 +58,7 @@ export function ApprovalSheet({
   const pending = approval.status === "pending";
   const retry =
     approval.status === "approved" && approval.job_recorded === false;
-  const look = approvalStatusLook(approval.status);
+  const look = approvalStatusLook(approval);
 
   async function checkDecision() {
     setChecking(true);
@@ -276,7 +276,7 @@ export function ApprovalSheet({
           </Field>
         )}
         {retry && (
-          <Notice tone="warn" title="Approved, awaiting dispatch">
+          <Notice tone="warn" title="Approved, not started">
             No job has been recorded for this approval. Retrying uses the same
             request and job ID. The decision stays on record.
           </Notice>

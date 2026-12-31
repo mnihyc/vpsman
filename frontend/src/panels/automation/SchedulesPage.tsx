@@ -204,9 +204,7 @@ export function SchedulesPage() {
         {permissions.manageSchedules && (
           <PageActions>{newSchedule}</PageActions>
         )}
-        <Empty title="Your account cannot read schedules">
-          Viewing schedules requires schedules:read.
-        </Empty>
+        <Empty title="Your account may not read schedules" />
         {creating && permissions.manageSchedules && (
           <ScheduleEditor onClose={closeSheet} />
         )}

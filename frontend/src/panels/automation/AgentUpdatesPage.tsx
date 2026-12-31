@@ -352,9 +352,8 @@ function Releases() {
         <div className="toolbar">
           <ViewSwitch value="releases" />
         </div>
-        <Empty title="Your account cannot read registered builds">
-          Viewing the registry requires config:read. You can still enter a known
-          hash in Run.
+        <Empty title="Your account may not read registered builds">
+          You can still enter a known hash in Run.
         </Empty>
         {permissions.manageReleases && registering && (
           <RegisterRelease onClose={() => open(null)} />

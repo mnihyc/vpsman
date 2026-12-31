@@ -1,12 +1,12 @@
 import { useRef, useState, type ReactNode } from "react";
 import { isBackupPlan } from "../../backups/planSchedule";
-import { ApiTransportError } from "../../api";
 import type { ConsoleDataGridAction } from "../../components/ConsoleDataGrid";
 import { useConfirm } from "../../console/confirm";
 import { useConsole } from "../../console/ConsoleContext";
 import { useNavigation } from "../../console/navigation";
 import { errorText } from "../../errorText";
 import type { PrivilegeMaterial } from "../../privilege";
+import { wasUnanswered } from "../../runRequest";
 import { serverCount } from "../../runTargets";
 import {
   changeBlocked,
@@ -222,9 +222,7 @@ export function useScheduleActions(noun: ScheduleNoun = "schedule") {
           send(schedule, { type: "run" }, material),
         ).catch((error: unknown) => {
           // The control plane gives this job its id, so asking twice runs twice.
-          throw error instanceof ApiTransportError
-            ? new Error(MAY_HAVE_STARTED)
-            : error;
+          throw wasUnanswered(error) ? new Error(MAY_HAVE_STARTED) : error;
         });
         if (!job) return;
         setRunsStarted((count) => count + 1);
@@ -366,7 +364,7 @@ export function useScheduleActions(noun: ScheduleNoun = "schedule") {
     denied,
     editDenied: (record: ScheduleRecord | undefined) =>
       record && isBackupPlan(record) && !permissions.manageBackupPlans
-        ? "Your account cannot edit backup plans"
+        ? "Your account may not edit backup plans"
         : denied,
     dialogs,
     pause,

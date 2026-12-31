@@ -171,6 +171,46 @@ test("live results change rows in place and never read them one by one", async (
   await expect(row(page, /History probe 55/)).toBeVisible();
 });
 
+test("a burst of events cannot hold back the list that was already read", async ({
+  isMobile,
+  page,
+}) => {
+  test.skip(isMobile, "reading does not depend on the width");
+  await openAt(page, "#/jobs", { jobsOverride: probeJobs() });
+  await expect(row(page, /History probe 2 /)).toContainText("Running");
+  // Every answer takes longer than the time between two events.
+  await page.evaluate(() => {
+    const original = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      const answer = await original(input, init);
+      if (url.includes("/api/v1/jobs/search")) {
+        await new Promise((resolve) => window.setTimeout(resolve, 400));
+      }
+      return answer;
+    };
+  });
+  const done = { ...probeJob(2), status: "completed" as const };
+  await setJobs(
+    page,
+    probeJobs().map((job) => (job.id === done.id ? done : job)),
+  );
+  await page.evaluate((jobId) => {
+    const socket = (
+      window as unknown as { __vpsmanTestWebSockets: EventTarget[] }
+    ).__vpsmanTestWebSockets.at(-1);
+    const data = JSON.stringify({
+      job_id: jobId,
+      status: "completed",
+      type: "job_finished",
+    });
+    const send = () => socket?.dispatchEvent(new MessageEvent("message", { data }));
+    send();
+    window.setInterval(send, 100);
+  }, done.id);
+  await expect(row(page, /History probe 2 /)).toContainText("Succeeded");
+});
+
 test("distinguish repeated jobs by ID, authorization, targets and creation time without reading commands", async ({
   page,
 }) => {
@@ -382,7 +422,7 @@ test("approval filters keep the complete request visible inside a server selecti
   await page.keyboard.press("Escape");
   await page
     .getByLabel("Approval status")
-    .selectOption({ label: "Awaiting dispatch" });
+    .selectOption({ label: "Approved, not started" });
   await expect(page.getByText("No matching requests")).toBeVisible();
   await page
     .getByLabel("Approval status")
@@ -505,7 +545,7 @@ test("a saved approval can retry dispatch after the first attempt failed", async
     },
   );
   await sheet.getByRole("button", { name: "Approve and run" }).click();
-  await expect(sheet).toContainText("Approved, awaiting dispatch");
+  await expect(sheet).toContainText("Approved, not started");
   await expect(sheet.getByText("Open the job")).toHaveCount(0);
   await sheet.getByRole("button", { name: "Retry dispatch" }).click();
   await expect(page).toHaveURL(new RegExp(approval.job_id + "$"));

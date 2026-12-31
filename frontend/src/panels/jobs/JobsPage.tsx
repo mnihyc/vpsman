@@ -76,7 +76,7 @@ export function JobsPage() {
           <Empty
             title={`No access to ${view === "approvals" ? "approvals" : "staged jobs"}`}
           >
-            Your account needs permission to read job details.
+            Your account needs the permission “Jobs, output and files”.
           </Empty>
         )
       ) : view === "approvals" ? (

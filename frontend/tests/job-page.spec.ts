@@ -139,6 +139,48 @@ test("running it again on the failed servers is reviewed and sent to them only",
   expect(job.max_timeout_secs).toBe(3600);
 });
 
+test("a staged job runs again without the server that is suspended by now", async ({
+  isMobile,
+  page,
+}) => {
+  test.skip(isMobile, "the rules do not depend on the width");
+  const mock = stories();
+  const [gone, left] = ["v-110", "v-101"]; // The first one is suspended.
+  const [stages] = mock.jobRolloutsOverride;
+  const results = mock.jobTargetsOverride[JOB_IDS.mixed].filter(
+    ({ client_id }) => client_id === gone || client_id === left,
+  );
+  await openAt(page, `#/job/${JOB_IDS.mixed}`, {
+    ...mock,
+    jobRolloutsOverride: [
+      {
+        ...stages,
+        batch_count: 2,
+        canary_client_ids: [gone],
+        completed_at: "2026-06-02T10:00:00Z",
+        job_id: JOB_IDS.mixed,
+        status: "completed",
+      },
+    ],
+    jobTargetsOverride: { ...mock.jobTargetsOverride, [JOB_IDS.mixed]: results },
+    jobsOverride: mock.jobsOverride.map((job) =>
+      job.id === JOB_IDS.mixed
+        ? { ...job, has_rollout: true, status: "completed", target_count: 2 }
+        : job,
+    ),
+  });
+  await unlockPrivilegeFromTop(page);
+  await page.getByRole("button", { name: /^Run again/ }).first().click();
+  const review = page.getByRole("dialog", { name: /^Run on .+\?$/ });
+  await expect(review).toContainText("suspended");
+  await review.getByRole("button", { name: /^Run on / }).click();
+  await expect(page).not.toHaveURL(new RegExp(JOB_IDS.mixed));
+  expect((await submittedJobs(page))[0]).toMatchObject({
+    rollout: null,
+    target_client_ids: [left],
+  });
+});
+
 test("failed servers can be tried again while others still work", async ({
   isMobile,
   page,

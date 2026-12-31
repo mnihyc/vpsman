@@ -27,6 +27,7 @@ import {
   notStarted,
   waitingForServer,
 } from "../../jobResults";
+import { runsACommand } from "../../jobOutput";
 import { inCurrentStage, stagesEnded, stagesLook } from "../../jobStages";
 import { operationTitle, titleNeedsRequest } from "../../operationText";
 import { serverCount, serverReach } from "../../runTargets";
@@ -91,13 +92,14 @@ export function JobPage({ jobId }: { jobId: string }) {
   }, [byId]);
   const several = targets.length > 1;
   const errors = useErrorLines(jobId, readJobDetails && several ? targets : NO_TARGETS);
+  const fromCommand = !!job && runsACommand(baseJobType(job.command_type));
   const groups = useMemo(
     () =>
       groupResults(targets, isOffline, {
-        compared: comparedOutputs(comparison),
+        compared: comparedOutputs(comparison, { fromCommand }),
         errors,
       }),
-    [comparison, errors, isOffline, targets],
+    [comparison, errors, fromCommand, isOffline, targets],
   );
   const chosen = targets.find(({ client_id }) => client_id === route.tab);
   // The first result to read is offered until the person picks one. It gives

@@ -35,7 +35,7 @@ export function ArtifactInventory() {
     ...(hasPermission(scopes, "config:read") ? ["Agent", "Rollback"] : []),
   ];
   if (!kinds.length)
-    return <Empty title="Your account cannot read these artifacts" />;
+    return <Empty title="Your account may not read these artifacts" />;
   return <Inventory kinds={kinds} />;
 }
 

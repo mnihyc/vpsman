@@ -1,4 +1,4 @@
-import { ApiResponseError } from "./api";
+import { ApiResponseError, ApiTransportError } from "./api";
 import {
   JOB_COMMAND_CONFIRMATION_REQUIRED_BY_OPERATION_TYPE,
   JOB_COMMAND_TYPE_BY_OPERATION_TYPE,
@@ -339,5 +339,13 @@ export function wasRefused(error: unknown): boolean {
     error instanceof ApiResponseError &&
     error.status < 500 &&
     error.code !== `http_${error.status}`
+  );
+}
+
+/** The request went out, and nobody knows whether it was carried out. */
+export function wasUnanswered(error: unknown): boolean {
+  return (
+    error instanceof ApiTransportError ||
+    (error instanceof ApiResponseError && !wasRefused(error))
   );
 }

@@ -14,6 +14,7 @@ import type { PrivilegeMaterial } from "../privilege";
 import {
   freezeRun,
   jobRequest,
+  repeatStages,
   signAgain,
   wasRefused,
   type FrozenRun,
@@ -26,7 +27,12 @@ import {
   planRun,
   serverCount,
 } from "../runTargets";
-import type { AgentView, CreateJobResponse, JobOperation } from "../types";
+import type {
+  AgentView,
+  CreateJobResponse,
+  JobOperation,
+  JobRolloutPolicy,
+} from "../types";
 import { toast } from "../ui/display";
 import {
   useReviewGenerationGuard,
@@ -45,6 +51,11 @@ export type RunDraft = {
   suggestedLimit?: boolean;
   selectorExpression: string;
   fixedClientIds?: readonly string[];
+  /**
+   * The order of the job that is run again, instead of `stages`. Some of its
+   * servers may be suspended by now, so it is settled with the others.
+   */
+  repeatOrder?: JobRolloutPolicy | null;
   stages: Stages | null;
   /** Completes "Needed ..." when the console has to be unlocked first. */
   unlockReason: string;
@@ -222,7 +233,12 @@ export function useRunReview(
           privilegeMaterial: material,
           selectorExpression: draft.selectorExpression,
           servers: plan.submitted,
-          stages: draft.stages,
+          stages: draft.repeatOrder
+            ? repeatStages(
+                draft.repeatOrder,
+                plan.submitted.map(({ id }) => id),
+              )
+            : draft.stages,
         });
         if (!isReviewGenerationCurrent(generation)) return;
         const review = { draft, problem: null, run, servers: targets };

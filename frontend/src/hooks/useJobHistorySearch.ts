@@ -147,13 +147,17 @@ export function useJobHistorySearch(
         if (generation.current !== revision || desiredSelection.current !== selection) return;
         const controller = new AbortController();
         active.current = controller;
+        // Every other question aborts this one. Events only ask it again, and
+        // while they keep coming each answer is still newer than the list.
+        const wanted = () =>
+          desiredSelection.current === selection && !controller.signal.aborted;
         try {
           const page = await apiPost<JobSearchPage>("/api/v1/jobs/search", apiToken, {
             target_client_ids: targetIds,
             q: composeJobQuery(request.query, [filter]), sort: request.sorting, limit: request.pageSize,
             cursor: cursors.current[pageIndex] ?? null,
           }, controller.signal);
-          if (generation.current !== revision || desiredSelection.current !== selection || controller.signal.aborted) return;
+          if (!wanted()) return;
           if (page.rows.length === 0 && pageIndex > 0) {
             // Live results can retire a whole page. Move to the nearest known
             // earlier cursor, retaining the query and selected job details.
@@ -173,17 +177,15 @@ export function useJobHistorySearch(
           setError(null);
           setQueryError(null);
         } catch (cause) {
-          if (generation.current !== revision || desiredSelection.current !== selection || controller.signal.aborted) return;
+          if (!wanted()) return;
           const message = cause instanceof ApiResponseError
             ? cause.detail ?? cause.message
             : cause instanceof Error ? cause.message : "The jobs could not be searched.";
           setError(message);
           setQueryError(cause instanceof ApiResponseError && cause.code === "invalid_job_search" ? message : null);
         } finally {
-          if (generation.current === revision && desiredSelection.current === selection) {
-            setLoading(false);
-            setRefreshing(false);
-          }
+          if (wanted()) setLoading(false);
+          if (wanted() && generation.current === revision) setRefreshing(false);
           if (active.current === controller) active.current = null;
         }
       });

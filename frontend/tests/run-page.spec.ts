@@ -446,6 +446,57 @@ test.describe("Run", () => {
     expect(await requestCount(page, "POST", /^\/api\/v1\/jobs$/)).toBe(0);
   });
 
+  test("a typed wait keeps its unit and every digit", async ({ page }) => {
+    await openAt(page, "#/run");
+    await unlockPrivilegeFromTop(page);
+    await page.getByLabel("Command", { exact: true }).fill("uptime");
+    await chooseServers(page, "id:*");
+    await page.getByText(/^Options/).click();
+    await page.getByRole("button", { name: "In stages" }).click();
+    await page
+      .getByLabel("First server", { exact: true })
+      .selectOption("agent-sfo-01");
+    const wait = page.getByLabel("Wait in between", { exact: true });
+    const unit = page
+      .locator(".durationInput", { has: wait })
+      .getByLabel("Unit");
+    await unit.selectOption({ label: "minutes" });
+    await wait.click();
+    await page.keyboard.press("Backspace");
+    await page.keyboard.type("5");
+    await expect(wait).toHaveValue("5");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.type("0.5");
+    await expect(wait).toHaveValue("0.5");
+    await expect(unit).toHaveValue("minutes");
+    await unit.selectOption({ label: "hours" });
+    await wait.click();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type("1.05");
+    await expect(wait).toHaveValue("1.05");
+    const review = await openReview(page, /^Run on 3 servers\?$/);
+    await review.getByRole("button", { name: "Run on 3 servers" }).click();
+    await expect(page).toHaveURL(/#\/job\//);
+    expect((await submittedJobs(page))[0]).toMatchObject({
+      rollout: { batch_delay_secs: 3780 },
+    });
+  });
+
+  test("a backup plan opens with what was typed and says what is wrong with it", async ({
+    page,
+  }) => {
+    await openAt(page, "#/run");
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    await page.getByRole("menuitem", { name: /^Backup/ }).click();
+    await page.getByLabel("Files and folders").fill("etc/nginx");
+    await page.getByRole("button", { name: "Create backup plan" }).click();
+    const plan = page.getByRole("dialog", { name: "New backup plan" });
+    await expect(plan.locator("textarea").first()).toHaveValue("etc/nginx");
+    await plan.getByRole("button", { name: /^(Create|Review|Save)/ }).click();
+    await expect(plan).toContainText("etc/nginx");
+    await expect(plan.locator('[aria-invalid="true"]').first()).toBeVisible();
+  });
+
   test("a server that cannot do it is skipped, unless it is told to try", async ({
     page,
   }) => {

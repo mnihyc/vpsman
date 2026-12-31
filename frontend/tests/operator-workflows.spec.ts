@@ -11,7 +11,12 @@ import { installRestoreMock, BACKUP_ID } from "./support/restoreMock";
 import { selectServers } from "./support/serverHelpers";
 import { openMonitoring, MONITORED } from "./support/monitoringHistoryMock";
 import { fleetOf, jobStories, JOB_IDS } from "./support/jobFixtures";
-import { openAt, submittedJobs, chooseServers } from "./support/runHelpers";
+import {
+  answerWith,
+  chooseServers,
+  openAt,
+  submittedJobs,
+} from "./support/runHelpers";
 
 test("literal IDs stay distinct from patterns and similar IDs", () => {
   const ids = ["edge.a", "node:one"];
@@ -180,8 +185,16 @@ test("a restore draft can be saved on its source without copying or replacing", 
     sheet.getByRole("button", { name: "Save restore draft" }),
   ).toBeDisabled();
   await sheet.getByLabel("Draft note").fill("Rehearse on Sunday");
+  // The gateway in front of the API gives up; the API may have saved it.
+  await answerWith(
+    page,
+    { method: "POST", path: /\/restore-plans$/ },
+    { body: "<html>502</html>", status: 502 },
+  );
   await sheet.getByRole("button", { name: "Save restore draft" }).click();
   await fillUnlockDialog(page);
+  await expect(sheet).toContainText("the draft may have been saved");
+  await sheet.getByRole("button", { name: "Save restore draft" }).click();
   await expect(page).toHaveURL(/#\/backups\/restore\/prepared$/);
   await page.getByText("Rehearse on Sunday").click();
   await expect(page).toHaveURL(
@@ -345,18 +358,17 @@ test("changing jobs starts with no rollout while an explicit repeat keeps it", (
   const fresh = { requestId: "run", mode: "shell" as const };
   for (const next of [
     withKind(previous, "script"),
-    withPreset(previous, fresh, [], true)?.state,
+    withPreset(previous, fresh).state,
   ]) {
     expect(next?.staged).toBe(false);
     expect(next?.stages.firstServer).toBe("");
   }
   expect(
-    withPreset(
-      previous,
-      { ...fresh, stages: true, stageOptions: previous.stages },
-      [],
-      true,
-    )?.state,
+    withPreset(previous, {
+      ...fresh,
+      stages: true,
+      stageOptions: previous.stages,
+    }).state,
   ).toMatchObject({ staged: true, stages: previous.stages });
 });
 

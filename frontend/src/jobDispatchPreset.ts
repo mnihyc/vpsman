@@ -9,8 +9,6 @@ export const DEFAULT_UPDATE_VERSION_URL =
  * person had already entered. Nothing runs until they review it there.
  */
 export type JobDispatchPreset = {
-  /** A saved command. Its operation, servers and time limit are used. */
-  commandTemplateId?: string;
   maxTimeoutSecs?: number;
   suggestedLimit?: boolean;
   /** Opens "Command" instead of the kind that was used last. */

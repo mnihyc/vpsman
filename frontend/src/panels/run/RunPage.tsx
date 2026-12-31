@@ -1,6 +1,6 @@
 import { Bookmark, CalendarClock, ChevronDown, Play, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { scopeFromRecord, type BackupScopeDraft } from "../../backups/backupScope";
+import type { BackupScopeDraft } from "../../backups/backupScope";
 import { OperationDetail } from "../../components/OperationDetail";
 import { RunReviewDialog } from "../../components/RunReviewDialog";
 import { ServerPicker, TargetSummary } from "../../components/ServerPicker";
@@ -77,7 +77,6 @@ export function RunPage() {
   const { clearRunPreset, dashboard, permissions, runPreset, scope } =
     useConsole();
   const { go, openJob, route, setTab } = useNavigation();
-  const { commandTemplates, commandTemplatesTruncated } = dashboard;
   const [startWithScript, setStartWithScript] = useBrowserFlag(
     "vpsman.run.script",
     false,
@@ -152,14 +151,7 @@ export function RunPage() {
   const focusOrder = useRef(false);
   useEffect(() => {
     if (!runPreset || applied.current === runPreset.requestId) return;
-    const result = withPreset(
-      state,
-      runPreset,
-      commandTemplates,
-      commandTemplatesTruncated ||
-        (commandTemplates.length > 0 && !dashboard.jobsLoading),
-    );
-    if (!result) return;
+    const result = withPreset(state, runPreset);
     applied.current = runPreset.requestId;
     setPresetProblem(result.problem);
     if (result.state) {
@@ -170,9 +162,6 @@ export function RunPage() {
     clearRunPreset();
   }, [
     clearRunPreset,
-    commandTemplates,
-    commandTemplatesTruncated,
-    dashboard.jobsLoading,
     runPreset,
     setState,
     state,
@@ -439,10 +428,14 @@ export function RunPage() {
             className="runSchedule"
             icon={CalendarClock}
             disabled={review.step !== "idle"}
-            onClick={() => {
-              const operation = buildOperation(form);
-              if (operation.type === "backup") setPlanning(scopeFromRecord(operation));
-            }}
+            onClick={() =>
+              setPlanning({
+                followSymlinks: form.backup.followLinks,
+                includeAgentSettings: form.backup.agentSettings,
+                paths: form.backup.paths,
+                skipMissing: form.backup.skipMissing,
+              })
+            }
           >
             Create backup plan
           </Button>

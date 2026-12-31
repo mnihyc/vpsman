@@ -952,7 +952,7 @@ test("a write-only scheduler can create without reading other schedules", async 
     operatorScopesOverride: ["fleet:read", "schedules:write"],
   });
   await expect(
-    page.getByText("Your account cannot read schedules"),
+    page.getByText("Your account may not read schedules"),
   ).toBeVisible();
   await page.getByRole("button", { name: "New schedule" }).click();
   await expect(

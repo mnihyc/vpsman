@@ -21,7 +21,7 @@ import { DEFAULT_STAGES, stagesProblem, wasRefused } from "../../runRequest";
 import { serverCount } from "../../runTargets";
 import type { CreateJobResponse } from "../../types";
 import { DurationInput, Field } from "../../ui/controls";
-import { CopyValue, Notice, Time } from "../../ui/display";
+import { CopyValue, Notice, Time, toast } from "../../ui/display";
 import { Disclosure } from "../../ui/page";
 import { DeliveryOrder } from "../run/RunOptions";
 import "../../ui/pages/automation.css";
@@ -110,11 +110,28 @@ export function InstallReview({
       sending = true;
       const result = await dashboard.createJob(signed);
       attempt.answered();
-      if (!mounted.current) return;
+      if (!mounted.current) {
+        toast({
+          action: { label: "Open job", onClick: () => openJob(result.job_id) },
+          title: `Installing ${what} on ${where}`,
+          tone: "info",
+        });
+        return;
+      }
       onClose();
       if (one && onInstalled) onInstalled(one, result);
       else openJob(result.job_id);
     } catch (reason) {
+      if (sending && !mounted.current) {
+        toast({
+          detail: errorText(reason),
+          title: wasRefused(reason)
+            ? "The installation you just sent was refused"
+            : "The installation you just sent may not have started",
+          tone: "bad",
+        });
+        return;
+      }
       if (sending) {
         if (wasRefused(reason)) {
           attempt.answered();
@@ -132,7 +149,7 @@ export function InstallReview({
       title={`Install ${what} on ${where}?`}
       confirmLabel={
         unanswered
-          ? "Retry same request"
+          ? "Try again"
           : one
             ? `Install ${what}`
             : `Install on ${where}`
@@ -183,26 +200,7 @@ export function InstallReview({
           role="group"
         >
           {ready.map((row) => (
-            <details key={row.server.id}>
-              <summary>
-                <strong>
-                  <ChevronRight aria-hidden />
-                  {name(row.server.id)}
-                </strong>
-                <span>
-                  {systemLabel(row.plan)} (
-                  {providerLabel(row.plan.capability?.provider)})
-                </span>
-                <span>{updateCount(row.plan.packages.length)}</span>
-                <span>
-                  Checked <Time value={row.plan.observed_at} />
-                </span>
-                {row.plan.reboot_required_before && (
-                  <span className="autoReboot">Restart needed</span>
-                )}
-              </summary>
-              <PackageList row={row} />
-            </details>
+            <ServerPackages key={row.server.id} row={row} />
           ))}
         </div>
       )}
@@ -247,11 +245,42 @@ export function InstallReview({
       )}
       {unanswered && (
         <Notice tone="warn">
-          The job may be running. Retrying this request keeps its original job
-          ID.
+          The job may be running already. Trying again cannot start it twice.
         </Notice>
       )}
     </ConfirmationPrompt>
+  );
+}
+
+/** Hundreds of packages per server are only built once somebody looks. */
+function ServerPackages({ row }: { row: ServerUpdates }) {
+  const { name } = useServers();
+  const [seen, setSeen] = useState(false);
+  const { plan, server } = row;
+  return (
+    <details
+      onToggle={(event) => {
+        if (event.currentTarget.open) setSeen(true);
+      }}
+    >
+      <summary>
+        <strong>
+          <ChevronRight aria-hidden />
+          {name(server.id)}
+        </strong>
+        <span>
+          {systemLabel(plan)} ({providerLabel(plan.capability?.provider)})
+        </span>
+        <span>{updateCount(plan.packages.length)}</span>
+        <span>
+          Checked <Time value={plan.observed_at} />
+        </span>
+        {plan.reboot_required_before && (
+          <span className="autoReboot">Restart needed</span>
+        )}
+      </summary>
+      {seen && <PackageList row={row} />}
+    </details>
   );
 }
 

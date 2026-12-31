@@ -108,7 +108,8 @@ export function CommandField({
       )}
       {draft.what === "command" && !event && (
         <Checkbox
-          label="Use a pseudo-terminal"
+          hint="For programs that do not work without one. Output and errors then arrive as one text."
+          label="Give the command a terminal"
           checked={draft.terminal}
           onChange={(terminal) => onChange({ terminal })}
         />

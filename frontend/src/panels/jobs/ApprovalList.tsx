@@ -18,8 +18,8 @@ const FILTERS = [
   { label: "All requests", value: "" },
   { label: "Needs action", value: "state in [pending, awaiting_dispatch]" },
   { label: "Waiting for approval", value: "state = pending" },
-  { label: "Awaiting dispatch", value: "state = awaiting_dispatch" },
-  { label: "Dispatched", value: "state = approved" },
+  { label: "Approved, not started", value: "state = awaiting_dispatch" },
+  { label: "Approved", value: "state = approved" },
   { label: "Rejected", value: "state = rejected" },
 ];
 
@@ -52,7 +52,7 @@ export function ApprovalList({
             `${counts.pending} waiting for approval`,
           counts &&
             counts.awaiting_dispatch > 0 &&
-            `${counts.awaiting_dispatch} awaiting dispatch`,
+            `${counts.awaiting_dispatch} approved but not started`,
           scope.active && "Decisions apply to every server in each request",
         ]
           .filter(Boolean)
@@ -139,17 +139,14 @@ function approvalColumns(): ConsoleDataGridColumn<JobApprovalRecord>[] {
     },
     {
       cell: (approval) => {
-        if (approval.status === "approved" && approval.job_recorded === false) {
-          return <Status tone="warn">Awaiting dispatch</Status>;
-        }
-        const look = approvalStatusLook(approval.status);
+        const look = approvalStatusLook(approval);
         return <Status tone={look.tone}>{look.label}</Status>;
       },
       header: "Status",
       id: "status",
       mobileState: true,
       searchValue: (approval) =>
-        `${approvalStatusLook(approval.status).label} ${approval.status}`,
+        `${approvalStatusLook(approval).label} ${approval.status}`,
       sortValue: (approval) => approval.status,
       width: "fit",
     },

@@ -607,10 +607,6 @@
   align-items: start;
 }
 
-.formGrid[data-cols="1"] {
-  grid-template-columns: minmax(0, 1fr);
-}
-
 .formGrid > [data-span="full"] {
   grid-column: 1 / -1;
 }

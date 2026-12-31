@@ -33,6 +33,11 @@ const COMMAND_RECORDS: ReadonlySet<unknown> = new Set([
   "shell_script",
 ]);
 
+/** Whether a job's output is what a command wrote, not a report of the agent. */
+export function runsACommand(jobType: string): boolean {
+  return COMMAND_RECORDS.has(jobType);
+}
+
 type StatusRecord = Record<string, unknown>;
 
 export function outputStreams(

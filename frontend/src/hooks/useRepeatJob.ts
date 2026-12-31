@@ -124,7 +124,8 @@ export function useRepeatJob(): RepeatJob {
           maxTimeoutSecs: chosenLimit(job),
           selectorExpression: selectorExpressionForClientIds([...ids]),
           fixedClientIds: ids,
-          stages: repeatStages(rollout, ids),
+          repeatOrder: rollout,
+          stages: null,
           unlockReason: `to run this again on ${serverCount(ids.length)}`,
         });
       }),

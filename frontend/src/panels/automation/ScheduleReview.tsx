@@ -65,7 +65,10 @@ export function ScheduleReview({
               ),
           },
           operation.type === "shell" &&
-            operation.pty && { label: "Terminal", value: "Pseudo-terminal" },
+            operation.pty && {
+              label: "Terminal",
+              value: "The command gets one",
+            },
           event && {
             label: "On",
             value: <CodeBlock wrap>{snapshot.eventExpression ?? ""}</CodeBlock>,

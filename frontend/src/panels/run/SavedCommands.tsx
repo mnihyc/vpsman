@@ -240,7 +240,7 @@ export function SavedCommands({
   if (!permissions.readTemplates)
     return open && dashboard.operator ? (
       <Sheet onClose={onClose} open size="lg" title="Saved commands">
-        <Empty title="Your account cannot read saved commands" />
+        <Empty title="Your account may not read saved commands" />
       </Sheet>
     ) : null;
   return (

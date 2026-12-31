@@ -259,7 +259,11 @@ export function App() {
                       cancelLabel="Stay here"
                       confirmLabel="Leave without saving"
                       detail={pendingLeave?.message}
-                      onCancel={() => pendingLeave?.cancel()}
+                      onCancel={() => {
+                        // What was to be filled in on Run is given up too.
+                        clearRunPreset();
+                        pendingLeave?.cancel();
+                      }}
                       onConfirm={() => pendingLeave?.confirm()}
                       open={pendingLeave !== null}
                       title="Leave without saving?"

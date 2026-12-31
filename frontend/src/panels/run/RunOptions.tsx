@@ -161,7 +161,7 @@ function StageFields({
             onChange={(seconds) =>
               onChange({ ...stages, batchDelaySecs: seconds ?? 0 })
             }
-            value={stages.batchDelaySecs}
+            value={stages.batchDelaySecs || null}
           />
         </Field>
       </div>

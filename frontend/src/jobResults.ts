@@ -78,16 +78,20 @@ export function groupResults(
 
 /**
  * Preserve each distinct result, including structured output with a single
- * member. Previews only describe a result, never determine its identity.
+ * member. Previews only describe a result, never determine its identity. JSON
+ * is one when a command wrote it. As a report of the agent it only repeats
+ * what the reason says in words.
  */
 export function comparedOutputs(
   comparison: JobOutputComparisonRecord | null,
+  { fromCommand }: { fromCommand: boolean },
 ): Map<string, ComparedOutput> {
   const compared = new Map<string, ComparedOutput>();
   for (const group of comparison?.groups ?? []) {
     // Large output was compared by its hash; there is no text to show then.
     const hashed = group.output_compare_basis === "binary_metadata";
-    const preview = hashed ? null : previewLine(group.preview);
+    const report = !fromCommand && /^\s*[[{]/.test(group.preview);
+    const preview = hashed || report ? null : previewLine(group.preview);
     for (const clientId of group.client_ids) {
       compared.set(clientId, { digest: group.output_digest_hex, preview });
     }

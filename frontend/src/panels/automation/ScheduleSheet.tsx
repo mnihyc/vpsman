@@ -150,7 +150,7 @@ function scheduleFactItems(
     schedule.operation?.type === "shell" &&
       schedule.operation.pty && {
         label: "Terminal",
-        value: "Pseudo-terminal",
+        value: "The command gets one",
       },
     {
       label: "When",

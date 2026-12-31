@@ -92,33 +92,14 @@ export function withSavedCommand(
 
 export type PresetResult =
   | { problem: string; state: null }
-  | { problem: null; state: RunState }
-  /** The saved command has not arrived yet. */
-  | null;
+  | { problem: null; state: RunState };
 
 export function withPreset(
   state: RunState,
   preset: JobDispatchPreset,
-  saved: readonly CommandTemplateRecord[],
-  savedComplete: boolean,
 ): PresetResult {
   let next = state;
-  if (preset.commandTemplateId) {
-    const command = saved.find(({ id }) => id === preset.commandTemplateId);
-    if (!command) {
-      return savedComplete
-        ? { problem: "This saved command no longer exists.", state: null }
-        : null;
-    }
-    const loaded = withSavedCommand(state, command);
-    if (!loaded) {
-      return {
-        problem: "This saved command cannot be run from here.",
-        state: null,
-      };
-    }
-    next = loaded;
-  } else if (preset.operation) {
+  if (preset.operation) {
     const form = formWithOperation(state.form, preset.operation);
     if (!form) {
       return { problem: "This job cannot be run from here.", state: null };

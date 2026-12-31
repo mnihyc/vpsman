@@ -145,7 +145,7 @@ export function RepeatReview({ repeat }: { repeat: RepeatJob }) {
             size="sm"
             onClick={() => {
               const draft = repeat.review.review?.draft;
-              if (draft) repeat.review.prepare({ ...draft, stages: null });
+              if (draft) repeat.review.prepare({ ...draft, repeatOrder: null });
             }}
           >
             Run all at once instead
@@ -172,7 +172,7 @@ function RepeatDetail({
     <div className="runDetail">
       {effect && <p>{effect}</p>}
       {!permissions.readJobDetails && run.servers.length > 1 && (
-        <p>Your account cannot see the previous delivery order. This run starts all at once.</p>
+        <p>Your account may not see the previous delivery order. This run starts all at once.</p>
       )}
       <OperationDetail operation={run.operation} />
       {unsure.length > 0 && run.needsConfirmation && (

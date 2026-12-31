@@ -72,7 +72,7 @@ export function OsUpdatesPage() {
   const isInstalling = (id: string) => !!installs.get(id)?.running;
   const denied = permissions.runJobs
     ? null
-    : "Your account cannot run update jobs";
+    : "Your account may not run update jobs";
   // Until the lists are known, a row would claim that nothing was checked.
   const rows: Row[] = (plans === null ? [] : serverUpdates(agents, plans)).map(
     (row) => ({

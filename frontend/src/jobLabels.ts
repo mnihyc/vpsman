@@ -6,6 +6,7 @@ import {
   type GeneratedJobTargetStatus,
   type GeneratedServerJobStatus,
 } from "./generated/protocolContracts";
+import type { JobApprovalRecord } from "./types";
 import type { Tone } from "./ui/display";
 
 /**
@@ -394,7 +395,13 @@ const APPROVAL_LOOKS: Record<"approved" | "pending" | "rejected", StateLook> = {
   rejected: { label: "Rejected", tone: "off" },
 };
 
-export function approvalStatusLook(status: string): StateLook {
+export function approvalStatusLook({
+  job_recorded,
+  status,
+}: Pick<JobApprovalRecord, "job_recorded" | "status">): StateLook {
+  if (status === "approved" && job_recorded === false) {
+    return { label: "Approved, not started", tone: "warn" };
+  }
   return (
     (APPROVAL_LOOKS as Record<string, StateLook>)[status] ??
     unknownState(status)

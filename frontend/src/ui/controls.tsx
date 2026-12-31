@@ -996,20 +996,31 @@ export function DurationInput({
   );
   // Keep the unit steady while typing, even when e.g. 60 seconds happens to
   // be one minute. A different saved value needs a unit that expresses it exactly.
-  const [edit, setEdit] = useState<{
+  const [typed, setTyped] = useState<{
     value: number | null;
     unit: (typeof DURATION_UNITS)[number];
   } | null>(null);
-  const unit =
-    edit?.value === value && units.includes(edit.unit)
-      ? edit.unit
-      : value === null
-        ? (units.find((item) => item.label === emptyUnit) ?? units[0])
-        : largestExactUnit(value, units);
+  // Some owners keep "none" as 0, others as null. Neither may take away the 0
+  // that somebody types on the way to 0.5.
+  const edit =
+    typed &&
+    (typed.value ?? 0) === (value ?? 0) &&
+    units.includes(typed.unit)
+      ? typed
+      : null;
+  const unit = edit
+    ? edit.unit
+    : value === null
+      ? (units.find((item) => item.label === emptyUnit) ?? units[0])
+      : largestExactUnit(value, units);
   const seconds = unit.seconds;
-  const shown = value === null ? "" : String(value / seconds);
+  const current = edit ? edit.value : value;
+  // Whole seconds are kept, so a typed 1.67 minutes would read back in full.
+  // A number and not text: React then leaves the "1.0" of a half-typed 1.05.
+  const shown =
+    current === null ? "" : Math.round((current / seconds) * 100) / 100;
   function change(next: number | null, chosen = unit) {
-    setEdit({ value: next, unit: chosen });
+    setTyped({ value: next, unit: chosen });
     onChange(next);
   }
   return (
@@ -1042,14 +1053,14 @@ export function DurationInput({
         onChange={(event) => {
           const next = units.find((item) => item.label === event.target.value);
           if (!next) return;
-          if (value === null) setEdit({ value, unit: next });
-          else change(Math.round((value / seconds) * next.seconds), next);
+          if (current === null) setTyped({ value: null, unit: next });
+          else change(Math.round((current / seconds) * next.seconds), next);
         }}
         value={unit.label}
       >
         {units.map((item) => (
           <option key={item.label} value={item.label}>
-            {shown === "1" ? item.label.slice(0, -1) : item.label}
+            {shown === 1 ? item.label.slice(0, -1) : item.label}
           </option>
         ))}
       </select>

@@ -266,17 +266,23 @@ test("servers with the same error keep their distinct output groups", () => {
     stream_count: 1,
     target_count: client_ids.length,
   });
-  const comparison = (groups: Array<ReturnType<typeof group>>) =>
-    comparedOutputs({
-      compared_at: "",
-      compared_targets: 5,
-      group_count: groups.length,
-      groups,
-      job_id: "job",
-      mode: "binary",
-      rows: [],
-      total_targets: 5,
-    });
+  const comparison = (
+    groups: Array<ReturnType<typeof group>>,
+    fromCommand = true,
+  ) =>
+    comparedOutputs(
+      {
+        compared_at: "",
+        compared_targets: 5,
+        group_count: groups.length,
+        groups,
+        job_id: "job",
+        mode: "binary",
+        rows: [],
+        total_targets: 5,
+      },
+      { fromCommand },
+    );
   const read = groupResults(targets, () => false, {
     compared: comparison([
       group(["a"], "first try at 10:00"),
@@ -304,6 +310,16 @@ test("servers with the same error keep their distinct output groups", () => {
       group(["d"], "Artifact-backed retained output; 3 chunks", "binary_metadata"),
     ]).get("d"),
   ).toMatchObject({ preview: null });
+  // JSON says something when a command wrote it. As a report of the agent it
+  // stays apart from other reports, but its line is not worth reading.
+  const json = [group(["d"], '{"type":"agent_update_check","current":true}')];
+  expect(comparison(json).get("d")).toMatchObject({
+    preview: '{"type":"agent_update_check","current":true}',
+  });
+  expect(comparison(json, false).get("d")).toEqual({
+    digest: "d",
+    preview: null,
+  });
 });
 
 test("the line that names the problem says why a command failed", () => {

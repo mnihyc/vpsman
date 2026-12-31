@@ -72,7 +72,7 @@ export function ServerUpdatesSheet({
   const installing = row?.state.code === "installing";
   const blocked = permissions.runJobs
     ? row && installBlocked(row)
-    : "Your account cannot install updates";
+    : "Your account may not install updates";
   const canInstall = row !== null && blocked === null && !installing;
   return (
     <Sheet
@@ -168,7 +168,7 @@ function CheckButtons({ row, updates }: { row: Row; updates: PackageUpdates }) {
   const { permissions } = useConsole();
   const blocked = permissions.runJobs
     ? checkBlocked(row)
-    : "Your account cannot check for updates";
+    : "Your account may not check for updates";
   const reason =
     row.state.code === "installing"
       ? "Wait until the installation has ended"

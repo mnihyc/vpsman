@@ -1945,15 +1945,3 @@ function compareCommandTemplates(
     left.name.localeCompare(right.name)
   );
 }
-
-function settledSourceFailure(
-  label: string,
-  result: PromiseSettledResult<unknown>,
-): string | null {
-  if (result.status === "fulfilled") {
-    return null;
-  }
-  return result.reason instanceof Error
-    ? `${label}: ${result.reason.message}`
-    : `${label} unavailable`;
-}
