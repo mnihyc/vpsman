@@ -59,10 +59,13 @@ fn event_schedule_options_default_to_the_documented_noop() {
         crate::commands_schedules::ScheduleRunOnArg::TriggeredOnly
     );
     assert_eq!(options.max_failures, -1);
-    assert!(
+    // Not an option of event schedules: it is left over and refused with the
+    // targets.
+    let options =
         parse_vty_event_schedule_create_options(&["--catch-up-policy=run_once", "tag:edge"])
-            .is_err()
-    );
+            .unwrap();
+    let targets = options.target_tokens.iter().map(String::as_str);
+    assert!(crate::vty_jobs::VtyJobSelection::parse(&targets.collect::<Vec<_>>()).is_err());
 }
 
 #[test]

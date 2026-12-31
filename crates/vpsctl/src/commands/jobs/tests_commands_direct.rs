@@ -92,3 +92,55 @@ fn install_uses_each_exact_provider_and_plan_and_never_reissues_consumed_ones() 
     assert_eq!(plans[1].provider, vpsman_common::HostPackageProvider::Dnf);
     assert_eq!(plans[1].plan_hash, "b".repeat(64));
 }
+
+#[test]
+fn only_a_completed_job_or_the_planned_pause_is_a_success() {
+    let id = Uuid::new_v4();
+    let outcome = |followed| require_success(id, followed).map_err(|error| error.to_string());
+    assert_eq!(outcome(Followed::Finished(JobStatus::Completed)), Ok(()));
+    assert_eq!(outcome(Followed::Paused("canary_review".into())), Ok(()));
+    for (followed, words) in [
+        (Followed::Finished(JobStatus::Failed), "failed"),
+        (Followed::Finished(JobStatus::PartialSuccess), "partial"),
+        (
+            Followed::Paused("failure_threshold".into()),
+            "more servers failed than allowed",
+        ),
+        (Followed::Paused("maintenance".into()), "maintenance"),
+    ] {
+        let error = outcome(followed).unwrap_err();
+        assert!(
+            error.contains(words) && error.contains(&id.to_string()),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn an_installation_that_could_not_start_is_not_a_success() {
+    for (status, packages, is_done) in [
+        ("online", json!([]), true),
+        (
+            "offline",
+            json!([{"name": "openssl", "candidate_version": "3.0"}]),
+            false,
+        ),
+    ] {
+        let api_url = crate::test_api::scripted_api(move |request| {
+            if request.line == "POST /api/v1/bulk/resolve" {
+                return json!({"targets": [{"id": "edge-01", "status": status}]});
+            }
+            // Nothing is ever submitted here.
+            assert_eq!(request.line, "GET /api/v1/os-updates");
+            json!([{
+                "client_id": "edge-01", "packages": packages, "truncated": false,
+                "capability": {"status": "supported", "provider": "apt", "can_apply": true},
+                "plan_hash": "a".repeat(64), "observed_at": "2026-01-03T17:00:00Z",
+            }])
+        });
+        let ctx = CommandContext::for_test(api_url);
+        let install = |args: &[&str]| install_updates(&ctx, parse(args).unwrap());
+        install(&["edge-01"]).unwrap();
+        assert_eq!(install(&["edge-01", "-y"]).is_ok(), is_done, "{status}");
+    }
+}

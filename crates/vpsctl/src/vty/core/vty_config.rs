@@ -95,13 +95,6 @@ pub(crate) fn parse_vty_agent_update(tokens: &[&str]) -> Result<VtyAgentUpdateRe
                 force_unprivileged = true;
                 index += 1;
             }
-            value
-                if value.starts_with("--")
-                    && value != "--confirmed"
-                    && !value.starts_with("--client=") =>
-            {
-                anyhow::bail!("unknown agent-update flag {value}");
-            }
             value => {
                 target_tokens.push(value);
                 index += 1;
@@ -182,13 +175,6 @@ pub(crate) fn parse_vty_agent_update_check(tokens: &[&str]) -> Result<VtyAgentUp
                 force_unprivileged = true;
                 index += 1;
             }
-            value
-                if value.starts_with("--")
-                    && value != "--confirmed"
-                    && !value.starts_with("--client=") =>
-            {
-                anyhow::bail!("unknown agent-update-check flag {value}");
-            }
             value => {
                 target_tokens.push(value);
                 index += 1;
@@ -264,13 +250,6 @@ pub(crate) fn parse_vty_agent_update_activate(
                 force_unprivileged = true;
                 index += 1;
             }
-            value
-                if value.starts_with("--")
-                    && value != "--confirmed"
-                    && !value.starts_with("--client=") =>
-            {
-                anyhow::bail!("unknown agent-update-activate flag {value}");
-            }
             value => {
                 target_tokens.push(value);
                 index += 1;
@@ -339,13 +318,6 @@ pub(crate) fn parse_vty_agent_update_rollback(
             "--force-unprivileged" => {
                 force_unprivileged = true;
                 index += 1;
-            }
-            value
-                if value.starts_with("--")
-                    && value != "--confirmed"
-                    && !value.starts_with("--client=") =>
-            {
-                anyhow::bail!("unknown agent-update-rollback flag {value}");
             }
             value => {
                 target_tokens.push(value);
@@ -510,6 +482,10 @@ fn submit_vty_config_operation(
     privilege_ttl_secs: u64,
     force_unprivileged: bool,
 ) -> Result<String> {
+    anyhow::ensure!(
+        !selection.destructive,
+        "{command_label} does not accept --destructive"
+    );
     let (selector_expression, client_ids) =
         crate::jobs::resolve_job_targets(api_url, token, &selection.clients, &selection.tags)?;
     let privilege = build_privilege_for_job_command(

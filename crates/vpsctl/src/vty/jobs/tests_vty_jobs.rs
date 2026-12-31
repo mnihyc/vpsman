@@ -54,3 +54,18 @@ fn vty_client_tokens_preserve_exact_host_identity() {
     assert_eq!(requested.tags, ["team"]);
     assert!(VtyJobSelection::parse(&["--client="]).is_err());
 }
+
+#[test]
+fn a_word_that_looks_like_an_option_never_becomes_a_tag() {
+    let selection = VtyJobSelection::parse(&["--client", "edge-01", "tag:web"]).unwrap();
+    assert_eq!(selection.clients, ["edge-01"]);
+    assert_eq!(selection.tags, ["web"]);
+    for tokens in [
+        ["--clients", "edge-01"],
+        ["--timeout=60", "edge-01"],
+        ["--client", "--confirmed"],
+        ["edge-01", "--client"],
+    ] {
+        assert!(VtyJobSelection::parse(&tokens).is_err(), "{tokens:?}");
+    }
+}

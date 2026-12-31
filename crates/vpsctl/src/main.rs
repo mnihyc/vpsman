@@ -66,6 +66,9 @@ mod network_runtime_args;
 mod output;
 #[path = "support/privilege.rs"]
 mod privilege;
+#[cfg(test)]
+#[path = "support/test_api.rs"]
+mod test_api;
 #[path = "support/util.rs"]
 mod util;
 #[path = "vty/core/vty.rs"]

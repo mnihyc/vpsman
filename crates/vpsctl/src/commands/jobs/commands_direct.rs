@@ -9,12 +9,15 @@ use uuid::Uuid;
 use vpsman_common::{
     encode_json, job_command_type_label, payload_hash, HostPackageCapability,
     HostPackageCapabilityStatus, HostPackageUpdateRecord, HostPackageUpdateTarget, JobCommand,
-    JobTargetStatus, DEFAULT_MAX_JOB_TIMEOUT_SECS,
+    JobStatus, JobTargetStatus, DEFAULT_MAX_JOB_TIMEOUT_SECS,
 };
 
 use crate::{
     commands::CommandContext,
-    commands_jobs::{build_job_rollout_policy, follow_submitted_job, load_shell_script},
+    commands_jobs::{
+        build_job_rollout_policy, follow_submitted_job, load_shell_script, pause_reason_text,
+        Followed,
+    },
     commands_schedules::selector_expression_from_targets,
     http::{http_get, http_post_json},
     jobs::{job_selector_note, resolve_expression, BulkTarget},
@@ -126,6 +129,8 @@ pub(crate) struct DeliveryArgs {
     force_unprivileged: bool,
 }
 
+const NO_UPDATES: &str = "no updates available";
+
 struct Plan {
     operation: JobCommand,
     details: Vec<Value>,
@@ -226,6 +231,12 @@ fn submit(
             "{}",
             json!({"status":"nothing_to_install","skipped":plan.skipped})
         );
+        // A server without updates is done. Any other reason leaves its
+        // updates open, which a script that asked for them has to know.
+        anyhow::ensure!(
+            !args.confirmed || plan.skipped.values().all(|reason| reason == NO_UPDATES),
+            "none of the selected servers could install its updates"
+        );
         return Ok(());
     }
     let limit = selected
@@ -277,12 +288,19 @@ fn submit(
     // comparison. Changing membership, package hashes or delivery changes it.
     let review = payload_hash(&serde_json::to_vec(&(&job, &plan.skipped))?);
     if !args.confirmed {
+        // Not part of the review hash: a server may come back at any time.
+        let not_online = selected
+            .iter()
+            .filter(|server| server.status != "online")
+            .map(|server| (&server.id, &server.status))
+            .collect::<BTreeMap<_, _>>();
         println!(
             "{}",
             json!({
                 "status": "preview",
                 "review_hash": review,
                 "job": job,
+                "not_online": not_online,
                 "skipped": plan.skipped,
                 "package_lists": plan.details
             })
@@ -333,18 +351,28 @@ fn submit(
     }
     println!("{receipt}");
     if args.wait {
-        let status = follow_submitted_job(ctx, id, rollout.is_some()).with_context(|| {
+        let followed = follow_submitted_job(ctx, id, rollout.is_some()).with_context(|| {
             format!("job {id} was submitted. Resume with job-follow --job-id {id}")
         })?;
-        // A planned pause is a successful handoff. A failed or partial job
-        // must stop a headless workflow even though the POST was accepted.
-        anyhow::ensure!(
-            !status.is_terminal() || status == vpsman_common::JobStatus::Completed,
-            "job {id} finished with status {}",
-            status.as_str()
-        );
+        require_success(id, followed)?;
     }
     Ok(())
+}
+
+/// The planned pause after a good first group is a successful handoff. A job
+/// that failed, or paused because of failures, must stop a headless workflow
+/// even though the POST was accepted.
+fn require_success(id: Uuid, followed: Followed) -> Result<()> {
+    match followed {
+        Followed::Finished(JobStatus::Completed) => Ok(()),
+        Followed::Finished(status) => {
+            anyhow::bail!("job {id} finished with status {}", status.as_str())
+        }
+        Followed::Paused(reason) if reason == "canary_review" => Ok(()),
+        Followed::Paused(reason) => {
+            anyhow::bail!("job {id} is paused: {}", pause_reason_text(&reason))
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -393,7 +421,7 @@ impl CheckedPlan {
                 .unwrap_or("the agent cannot install updates")
         );
         anyhow::ensure!(!self.truncated, "the checked package list is incomplete");
-        anyhow::ensure!(!self.packages.is_empty(), "no updates available");
+        anyhow::ensure!(!self.packages.is_empty(), NO_UPDATES);
         let provider = cap.provider.context("missing provider")?;
         let hash = self
             .plan_hash

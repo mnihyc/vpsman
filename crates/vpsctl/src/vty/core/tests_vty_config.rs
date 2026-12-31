@@ -158,3 +158,16 @@ fn rejects_unconfirmed_or_non_https_agent_update() {
     ])
     .is_err());
 }
+
+#[test]
+fn agent_update_commands_name_exact_servers_in_both_forms_and_refuse_unknown_options() {
+    for named in [&["--client=edge-01"][..], &["--client", "edge-01"][..]] {
+        let words = [named, &["--confirmed"][..]].concat();
+        let request = parse_vty_agent_update_check(&words).unwrap();
+        assert_eq!(request.selection.clients, ["edge-01"]);
+        assert!(request.selection.tags.is_empty());
+    }
+    let unknown = parse_vty_agent_update_check(&["--activat", "edge-01", "--confirmed"]);
+    let error = unknown.err().unwrap().to_string();
+    assert!(error.contains("--activat"), "{error}");
+}

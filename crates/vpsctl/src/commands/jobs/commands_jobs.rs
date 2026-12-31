@@ -4,7 +4,9 @@ use anyhow::{Context, Result};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use serde::Deserialize;
 use uuid::Uuid;
-use vpsman_common::{encode_json, payload_hash, JobCommand, JobRolloutPolicy, JobStatus};
+use vpsman_common::{
+    encode_json, payload_hash, JobCommand, JobRolloutPolicy, JobStatus, JobTargetStatus,
+};
 
 use crate::{
     http::{http_get, http_get_to_file, http_post_json},
@@ -64,17 +66,17 @@ pub(crate) fn job_rollout_update(
         anyhow::ensure!(confirmed, "job-rollout-resume requires --confirmed");
     }
     let job_id = Uuid::parse_str(&job_id).context("invalid --job-id UUID")?;
+    let mut request = serde_json::json!({ "confirmed": confirmed, "reason": reason });
+    if let Some(review_hash) = review_hash {
+        request["review_hash"] = serde_json::json!(review_hash);
+    }
     println!(
         "{}",
         http_post_json(
             api_url,
             &format!("/api/v1/job-rollouts/{job_id}/{action}"),
             token,
-            &serde_json::json!({
-                "confirmed": confirmed,
-                "review_hash": review_hash,
-                "reason": reason,
-            }),
+            &request,
         )?
     );
     Ok(())
@@ -380,7 +382,7 @@ pub(crate) fn job_target_status_download(
 
 pub(crate) fn job_outputs(api_url: &str, token: Option<&str>, job_id: String) -> Result<()> {
     let job_id = Uuid::parse_str(&job_id).context("invalid --job-id UUID")?;
-    let outputs = fetch_all_job_outputs(api_url, token, job_id, None, None)?;
+    let outputs = fetch_all_job_outputs(api_url, token, job_id)?;
     println!("{}", serde_json::to_string(&outputs_as_json(&outputs))?);
     Ok(())
 }
@@ -425,11 +427,19 @@ pub(crate) fn job_follow_output(
     Ok(rendered)
 }
 
+/// How following a job ended.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Followed {
+    Finished(JobStatus),
+    /// The rollout waits for an operator. The reason is a code of the API.
+    Paused(String),
+}
+
 pub(crate) fn follow_submitted_job(
     ctx: &crate::commands::CommandContext,
     job_id: Uuid,
     staged: bool,
-) -> Result<JobStatus> {
+) -> Result<Followed> {
     // Match job-follow defaults. A deliberate pause hands control back to
     // the operator, with the current review hash for a subsequent resume.
     follow(
@@ -453,6 +463,68 @@ struct Follow {
     staged: bool,
 }
 
+/// Shows every output of a job once, in the order it is read.
+struct OutputReader<'a, E> {
+    api_url: &'a str,
+    token: Option<&'a str>,
+    job_id: Uuid,
+    json: bool,
+    emit: E,
+    seen: BTreeSet<(String, i32)>,
+}
+
+impl<E: FnMut(&str)> OutputReader<'_, E> {
+    /// Reads on from the cursor, of one server or of all. Returns the servers
+    /// that had something there.
+    fn read(
+        &mut self,
+        cursor: &mut Option<String>,
+        client_id: Option<&str>,
+    ) -> Result<BTreeSet<String>> {
+        let mut servers = BTreeSet::new();
+        loop {
+            let page = fetch_job_output_page(
+                self.api_url,
+                self.token,
+                self.job_id,
+                cursor.as_deref(),
+                client_id,
+            )?;
+            for output in &page.items {
+                servers.insert(output.client_id.clone());
+                if self.seen.insert((output.client_id.clone(), output.seq)) {
+                    (self.emit)(&render_job_output(output, self.json)?);
+                }
+            }
+            if page.has_more {
+                anyhow::ensure!(
+                    page.next_cursor.is_some() && page.next_cursor != *cursor,
+                    "job output page did not advance"
+                );
+            }
+            if page.next_cursor.is_some() {
+                *cursor = page.next_cursor;
+            }
+            if !page.has_more {
+                return Ok(servers);
+            }
+        }
+    }
+}
+
+fn finished_servers(api_url: &str, token: Option<&str>, job_id: Uuid) -> Result<Vec<String>> {
+    let raw = http_get(api_url, &format!("/api/v1/jobs/{job_id}/targets"), token)?;
+    let targets = serde_json::from_str::<Vec<JobTargetRecord>>(&raw)
+        .context("failed to parse job targets")?;
+    Ok(targets
+        .into_iter()
+        .filter(|target| {
+            JobTargetStatus::parse(&target.status).is_some_and(JobTargetStatus::is_terminal)
+        })
+        .map(|target| target.client_id)
+        .collect())
+}
+
 fn follow(
     api_url: &str,
     token: Option<&str>,
@@ -463,16 +535,25 @@ fn follow(
         json,
         staged,
     }: Follow,
-    mut emit: impl FnMut(&str),
-) -> Result<JobStatus> {
+    emit: impl FnMut(&str),
+) -> Result<Followed> {
     let interval = Duration::from_millis(interval_ms.clamp(100, 10_000));
     let max_polls = if max_polls == 0 {
         None
     } else {
         Some(max_polls.clamp(1, 100_000))
     };
-    let mut seen = BTreeSet::new();
+    let mut reader = OutputReader {
+        api_url,
+        token,
+        job_id,
+        json,
+        emit,
+        seen: BTreeSet::new(),
+    };
     let mut cursor = None;
+    // Servers whose output was read after they had finished.
+    let mut complete = BTreeSet::new();
 
     let mut poll = 0_u32;
     loop {
@@ -496,52 +577,65 @@ fn follow(
         } else {
             None
         };
-        loop {
-            let page =
-                fetch_job_output_page(api_url, token, job_id, cursor.as_deref(), None, None)?;
-            for output in &page.items {
-                if seen.insert((output.client_id.clone(), output.seq)) {
-                    emit(&render_job_output(output, json)?);
-                }
-            }
-            if page.has_more {
-                anyhow::ensure!(
-                    page.next_cursor.is_some() && page.next_cursor != cursor,
-                    "job output page did not advance"
-                );
-            }
-            if let Some(next_cursor) = page.next_cursor {
-                cursor = Some(next_cursor);
-            }
-            if !page.has_more {
-                break;
+        // Output is listed by server, not by time. Reading on from the last
+        // entry passes servers that write later, so what one of them wrote in
+        // the meantime is read once it has finished.
+        let finished = if job.target_count > 1 {
+            finished_servers(api_url, token, job_id)?
+        } else {
+            Vec::new()
+        };
+        let from_start = cursor.is_none();
+        let listed = reader.read(&mut cursor, None)?;
+        let mut passed = Vec::new();
+        for client_id in finished {
+            if from_start || listed.contains(&client_id) {
+                complete.insert(client_id);
+            } else if !complete.contains(&client_id) {
+                passed.push(client_id);
             }
         }
 
         if done || pause.is_some() {
+            if !passed.is_empty() {
+                // One pass over everything instead of a request per server.
+                reader.read(&mut None, None)?;
+            }
+            let outputs = reader.seen.len();
+            let mut emit = reader.emit;
+            let reason = pause.as_ref().map(|info| {
+                info["pause_reason"]
+                    .as_str()
+                    .unwrap_or("paused")
+                    .to_string()
+            });
             if json {
                 let mut result = serde_json::json!({
                   "event":if done{"job_follow_complete"}else{"job_rollout_paused"},
                   "job_id":job.id,
                   "status":job.status,
-                  "outputs":seen.len(),
+                  "outputs":outputs,
                 });
                 if let Some(info) = pause {
                     result["rollout"] = info;
                 }
                 emit(&format!("{result}\n"));
-            } else if let Some(info) = pause {
-                emit(&format!("[job {job_id}] rollout paused. {}\nInspect with vpsctl job-rollout --job-id {job_id}\n",
-                    info["pause_reason"].as_str().unwrap_or("Review the current stage.")));
+            } else if let Some(reason) = &reason {
+                emit(&format!(
+                    "[job {job_id}] rollout paused: {}\nInspect with vpsctl job-rollout --job-id {job_id}\n",
+                    pause_reason_text(reason)
+                ));
             } else {
                 emit(&format!(
-                    "[job {}] status={} outputs={}\n",
-                    job.id,
-                    job.status,
-                    seen.len()
+                    "[job {}] status={} outputs={outputs}\n",
+                    job.id, job.status,
                 ));
             }
-            return Ok(status);
+            return Ok(reason.map_or(Followed::Finished(status), Followed::Paused));
+        }
+        for client_id in passed {
+            reader.read(&mut None, Some(&client_id))?;
+            complete.insert(client_id);
         }
         poll = poll.saturating_add(1);
         if max_polls.is_some_and(|max_polls| poll >= max_polls) {
@@ -551,6 +645,16 @@ fn follow(
             );
         }
         thread::sleep(interval);
+    }
+}
+
+/// The API's codes in words. An operator can also give a reason of their own.
+pub(crate) fn pause_reason_text(reason: &str) -> &str {
+    match reason {
+        "canary_review" => "the first group is done and waits for your review",
+        "failure_threshold" => "more servers failed than allowed",
+        "operator_requested" => "an operator paused it",
+        other => other,
     }
 }
 
@@ -670,6 +774,13 @@ pub(crate) fn server_job_cancel(
 struct JobHistoryRecord {
     id: Uuid,
     status: String,
+    target_count: u32,
+}
+
+#[derive(Debug, Deserialize)]
+struct JobTargetRecord {
+    client_id: String,
+    status: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -696,14 +807,11 @@ fn fetch_all_job_outputs(
     api_url: &str,
     token: Option<&str>,
     job_id: Uuid,
-    client_id: Option<&str>,
-    stream: Option<&str>,
 ) -> Result<Vec<JobOutputRecord>> {
     let mut cursor = None;
     let mut outputs = Vec::new();
     loop {
-        let page =
-            fetch_job_output_page(api_url, token, job_id, cursor.as_deref(), client_id, stream)?;
+        let page = fetch_job_output_page(api_url, token, job_id, cursor.as_deref(), None)?;
         outputs.extend(page.items);
         if !page.has_more {
             break;
@@ -720,9 +828,10 @@ fn fetch_job_output_page(
     job_id: Uuid,
     cursor: Option<&str>,
     client_id: Option<&str>,
-    stream: Option<&str>,
 ) -> Result<JobOutputListPage> {
-    let mut params = vec!["limit=1000".to_string(), "include_data=true".to_string()];
+    // One part has up to 64 KiB. As base64 in JSON, 250 of them stay below the
+    // 24 MiB that one response may have.
+    let mut params = vec!["limit=250".to_string(), "include_data=true".to_string()];
     if let Some(cursor) = cursor {
         params.push(format!("cursor={}", percent_encode_query_value(cursor)));
     }
@@ -731,9 +840,6 @@ fn fetch_job_output_page(
             "client_id={}",
             percent_encode_query_value(client_id)
         ));
-    }
-    if let Some(stream) = stream {
-        params.push(format!("stream={}", percent_encode_query_value(stream)));
     }
     let outputs_json = http_get(
         api_url,

@@ -37,15 +37,28 @@ impl VtyPrivilegeContext {
 impl VtyJobSelection {
     pub(crate) fn parse(tokens: &[&str]) -> Result<Self> {
         let mut selection = Self::default();
-        for token in tokens {
-            match *token {
+        let mut tokens = tokens.iter().copied();
+        while let Some(token) = tokens.next() {
+            match token {
                 "--destructive" => selection.destructive = true,
                 "--confirmed" => selection.confirmed = true,
                 "" => {}
                 value => {
-                    if let Some(client) = value.strip_prefix("--client=") {
-                        anyhow::ensure!(!client.is_empty(), "empty client ID");
+                    // Both forms name one server. Anything else that looks
+                    // like an option is a mistake and never becomes a tag.
+                    let client = if value == "--client" {
+                        Some(tokens.next().unwrap_or_default())
+                    } else {
+                        value.strip_prefix("--client=")
+                    };
+                    if let Some(client) = client {
+                        anyhow::ensure!(
+                            !client.is_empty() && !client.starts_with("--"),
+                            "--client needs a server ID"
+                        );
                         selection.clients.push(client.to_string());
+                    } else if value.starts_with("--") {
+                        anyhow::bail!("unknown option {value}");
                     } else if let Some(target) = value.strip_prefix("tag:") {
                         anyhow::ensure!(!target.is_empty(), "empty target in {value}");
                         selection.tags.push(target.to_string());

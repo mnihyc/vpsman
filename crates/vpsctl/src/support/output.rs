@@ -44,10 +44,13 @@ where
         let items = parse_json_lines(stdout.trim());
         if !items.is_empty() {
             let mut progress = json!({"kind":"jsonl","items":items});
-            if items
-                .last()
-                .is_none_or(|item| item["event"] != "job_follow_complete")
-            {
+            // These end a complete report, whatever the exit code says.
+            let ended = items.last().is_some_and(|item| {
+                item["event"] == "job_follow_complete"
+                    || item["event"] == "job_rollout_paused"
+                    || item["status"] == "nothing_to_install"
+            });
+            if !ended {
                 progress["status"] = json!("interrupted");
             }
             emit_normalized_stdout(&progress.to_string(), mode)?;

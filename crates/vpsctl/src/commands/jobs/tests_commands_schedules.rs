@@ -325,3 +325,38 @@ fn explicit_clients_are_exact_even_when_combined_with_authored_filters() {
     )
     .unwrap());
 }
+
+#[test]
+fn a_mistyped_server_is_an_error_and_not_a_schedule_without_it() {
+    // Only the servers are looked up. Nothing may be saved.
+    let api_url = crate::test_api::scripted_api(|request| {
+        assert_eq!(request.line, "POST /api/v1/bulk/resolve");
+        serde_json::json!({"targets": [{"id": "edge-01", "status": "online"}]})
+    });
+    let resolve = |clients: &[&str]| {
+        let clients = clients.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        let selector = selector_expression_from_targets(&clients, &[]);
+        resolve_schedule_target_ids(&api_url, None, &selector, &clients)
+    };
+    assert_eq!(resolve(&["edge-01"]).unwrap(), ["edge-01"]);
+    // Case counts: this is another ID, not another way to write it.
+    for unknown in ["typo", "Edge-01"] {
+        let error = resolve(&["edge-01", unknown]).unwrap_err().to_string();
+        assert!(error.contains(unknown), "{error}");
+    }
+
+    let mut definition = base_options(ScheduleTriggerKindArg::Cron);
+    definition.command = Some("/bin/true".to_string());
+    let error = schedule_create(
+        &api_url,
+        None,
+        ScheduleCreateOptions {
+            definition,
+            clients: vec!["edge-01".to_string(), "typo".to_string()],
+            tags: Vec::new(),
+            confirmed: true,
+        },
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("typo"), "{error}");
+}

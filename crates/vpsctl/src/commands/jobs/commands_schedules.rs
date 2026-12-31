@@ -6,6 +6,7 @@ use vpsman_common::{
 
 use crate::{
     http::{http_delete_json, http_get, http_post_json, http_put_json},
+    jobs::{resolve_expression, resolve_selector, BulkResolveResponse},
     privilege::{
         build_privilege_for_schedule, load_super_password, load_super_salt_hex,
         SchedulePrivilegePayload, SchedulePrivilegeRequest,
@@ -309,7 +310,8 @@ pub(crate) fn schedule_create(
         !selector_expression.is_empty(),
         "schedule-create requires at least one target selector"
     );
-    let target_ids = resolve_schedule_target_ids(api_url, token, &selector_expression)?;
+    let target_ids =
+        resolve_schedule_target_ids(api_url, token, &selector_expression, &options.clients)?;
     let privilege_assertion = schedule_privilege_assertion(SchedulePrivilegeRequest {
         action: "schedule.create",
         schedule_id: None,
@@ -385,7 +387,7 @@ pub(crate) fn schedule_update(
     let target_ids = if current.selector_expression.trim() == selector_expression.trim() {
         current.target_client_ids.clone()
     } else {
-        resolve_schedule_target_ids(api_url, token, &selector_expression)?
+        resolve_schedule_target_ids(api_url, token, &selector_expression, &options.clients)?
     };
     let privilege_assertion = schedule_privilege_assertion(SchedulePrivilegeRequest {
         action: "schedule.update",
@@ -567,8 +569,12 @@ pub(crate) fn schedule_refresh_targets(
         !schedule.selector_expression.trim().is_empty(),
         "schedule has no selector expression to refresh"
     );
-    let target_ids =
-        resolve_schedule_target_ids_allow_empty(api_url, token, &schedule.selector_expression)?;
+    // A tag that nobody has any more leaves the schedule without servers.
+    let target_ids = sorted_ids(resolve_selector(
+        api_url,
+        token,
+        &schedule.selector_expression,
+    )?);
     anyhow::ensure!(
         normalized_ids(&target_ids) != normalized_ids(&schedule.target_client_ids),
         "schedule targets are already current"
@@ -766,49 +772,21 @@ fn quote_selector_value(value: &str) -> String {
     }
 }
 
+/// The servers a new or changed selection stands for. A named server that
+/// does not exist is an error here, not a schedule that leaves it out.
 pub(crate) fn resolve_schedule_target_ids(
     api_url: &str,
     token: Option<&str>,
     selector_expression: &str,
+    clients: &[String],
 ) -> Result<Vec<String>> {
-    let target_ids = resolve_schedule_target_ids_allow_empty(api_url, token, selector_expression)?;
-    anyhow::ensure!(
-        !target_ids.is_empty(),
-        "schedule resolved no targets; provide at least one matching target"
-    );
-    Ok(target_ids)
+    let response = resolve_expression(api_url, token, selector_expression, clients)?;
+    Ok(sorted_ids(response))
 }
 
-fn resolve_schedule_target_ids_allow_empty(
-    api_url: &str,
-    token: Option<&str>,
-    selector_expression: &str,
-) -> Result<Vec<String>> {
-    #[derive(Deserialize)]
-    struct BulkResolveResponse {
-        targets: Vec<BulkTarget>,
-    }
-    #[derive(Deserialize)]
-    struct BulkTarget {
-        id: String,
-    }
-    let body = http_post_json(
-        api_url,
-        "/api/v1/bulk/resolve",
-        token,
-        &serde_json::json!({
-            "selector_expression": selector_expression,
-        }),
-    )?;
-    let response: BulkResolveResponse =
-        serde_json::from_str(&body).context("failed to parse bulk target response")?;
-    Ok(normalized_ids(
-        &response
-            .targets
-            .into_iter()
-            .map(|target| target.id)
-            .collect::<Vec<_>>(),
-    ))
+fn sorted_ids(response: BulkResolveResponse) -> Vec<String> {
+    let ids = response.targets.into_iter().map(|target| target.id);
+    normalized_ids(&ids.collect::<Vec<_>>())
 }
 
 fn normalized_ids(values: &[String]) -> Vec<String> {

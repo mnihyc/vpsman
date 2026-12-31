@@ -16,6 +16,15 @@ impl CommandContext {
     pub(crate) fn token(&self) -> Option<&str> {
         self.api_token.as_deref()
     }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(api_url: String) -> Self {
+        Self {
+            api_url,
+            api_token: None,
+            structured: false,
+        }
+    }
 }
 
 pub(crate) fn run(args: Args) -> Result<()> {

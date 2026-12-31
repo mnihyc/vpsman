@@ -37,6 +37,22 @@ pub(crate) fn resolve_target_ids(
         .collect())
 }
 
+/// The servers that match right now. There may be none.
+pub(crate) fn resolve_selector(
+    api_url: &str,
+    token: Option<&str>,
+    expression: &str,
+) -> Result<BulkResolveResponse> {
+    let body = http_post_json(
+        api_url,
+        "/api/v1/bulk/resolve",
+        token,
+        &serde_json::json!({"selector_expression":expression}),
+    )?;
+    serde_json::from_str(&body).context("failed to parse bulk target response")
+}
+
+/// The servers of an authored selection: every named one, and at least one.
 pub(crate) fn resolve_expression(
     api_url: &str,
     token: Option<&str>,
@@ -47,14 +63,7 @@ pub(crate) fn resolve_expression(
         !expression.trim().is_empty(),
         "choose at least one client or tag"
     );
-    let body = http_post_json(
-        api_url,
-        "/api/v1/bulk/resolve",
-        token,
-        &serde_json::json!({"selector_expression":expression}),
-    )?;
-    let response: BulkResolveResponse =
-        serde_json::from_str(&body).context("failed to parse bulk target response")?;
+    let response = resolve_selector(api_url, token, expression)?;
     for id in required {
         anyhow::ensure!(
             response.targets.iter().any(|target| target.id == id.trim()),

@@ -44,8 +44,12 @@ pub(crate) fn submit_vty_schedule_create(request: VtyScheduleCreateRequest<'_>) 
         !selector_expression.is_empty(),
         "schedule-create requires at least one target selector"
     );
-    let target_ids =
-        resolve_schedule_target_ids(request.api_url, request.token, &selector_expression)?;
+    let target_ids = resolve_schedule_target_ids(
+        request.api_url,
+        request.token,
+        &selector_expression,
+        &request.selection.clients,
+    )?;
     let privilege_assertion = build_privilege_for_schedule(
         SchedulePrivilegeRequest {
             action: "schedule.create",
@@ -117,6 +121,10 @@ pub(crate) fn submit_vty_event_schedule_create(
         request.options.confirmed,
         "schedule-event-create requires --confirmed"
     );
+    anyhow::ensure!(
+        !request.selection.destructive,
+        "schedule-event-create does not accept --destructive"
+    );
     parse_and_validate_alert_event_expression(request.event_expression)
         .map_err(anyhow::Error::msg)
         .context(
@@ -142,8 +150,12 @@ pub(crate) fn submit_vty_event_schedule_create(
         !selector_expression.is_empty(),
         "schedule-event-create requires at least one target selector"
     );
-    let target_ids =
-        resolve_schedule_target_ids(request.api_url, request.token, &selector_expression)?;
+    let target_ids = resolve_schedule_target_ids(
+        request.api_url,
+        request.token,
+        &selector_expression,
+        &request.selection.clients,
+    )?;
     let privilege_assertion = build_privilege_for_schedule(
         SchedulePrivilegeRequest {
             action: "schedule.create",
@@ -409,9 +421,6 @@ pub(crate) fn parse_vty_event_schedule_create_options(
             "--confirmed" => {
                 options.confirmed = true;
                 index += 1;
-            }
-            value if value.starts_with("--") && !value.starts_with("--client=") => {
-                anyhow::bail!("unsupported schedule-event-create option {value}")
             }
             value => {
                 options.target_tokens.push(value.to_string());

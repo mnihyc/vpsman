@@ -399,7 +399,7 @@ pub(crate) fn backup_policy_upsert(
         Some(snapshot) if snapshot.selector_expression.trim() == selector_expression.trim() => {
             snapshot.target_client_ids.clone()
         }
-        _ => resolve_schedule_target_ids(api_url, token, &selector_expression)?,
+        _ => resolve_schedule_target_ids(api_url, token, &selector_expression, &options.clients)?,
     };
     let operation = JobCommand::Backup {
         paths: options.paths.clone(),
