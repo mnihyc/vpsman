@@ -17,7 +17,7 @@ export function useTaggedServers(): {
   const [, changeParams] = useQueryParams();
   const open = useCallback(
     (tag: string) => {
-      go("Fleet", "instances");
+      go("Fleet", "instances", { fresh: true });
       changeParams({ q: tagSearch(tag) }, { replace: true });
     },
     [changeParams, go],

@@ -1,0 +1,18 @@
+/* The last checks of a ping target. */
+.pingBars {
+  align-self: center;
+  width: 100%;
+  height: 14px;
+}
+
+.pingBars > rect {
+  fill: var(--ok);
+}
+
+.pingBars > rect[data-tone="warn"] {
+  fill: var(--warn);
+}
+
+.pingBars > rect[data-tone="bad"] {
+  fill: var(--bad);
+}

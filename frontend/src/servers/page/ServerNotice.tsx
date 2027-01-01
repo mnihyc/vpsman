@@ -46,7 +46,7 @@ export function ServerNotice({
                 onClick={() => void start("lift", [row.server])}
                 size="sm"
               >
-                Lift suspension…
+                Lift suspension
               </Button>
             }
             title="Suspended: it is expected to be offline"
@@ -72,7 +72,7 @@ export function ServerNotice({
                 onClick={() => void start("suspend", [row.server])}
                 size="sm"
               >
-                Suspend…
+                Suspend
               </Button>
             }
             title="Offline"
@@ -91,7 +91,7 @@ export function ServerNotice({
       case "never":
         return (
           <Notice
-            action={newKey("Get an install command…")}
+            action={newKey("Get an install command")}
             title="It has never connected"
             tone="warn"
           >
@@ -102,7 +102,7 @@ export function ServerNotice({
       case "revoked":
         return (
           <Notice
-            action={newKey("Assign new key…")}
+            action={newKey("Assign new key")}
             title={row.state.label}
             tone="bad"
           >

@@ -36,8 +36,10 @@ export function RecentJobs({
         jobs.length > 0 && (
           <a
             className="srvMore"
-            href={tabs.href("activity")}
-            onClick={(event) => followInApp(event, () => tabs.open("activity"))}
+            href={tabs.href("activity", { show: "jobs" })}
+            onClick={(event) =>
+              followInApp(event, () => tabs.open("activity", { show: "jobs" }))
+            }
           >
             All jobs
           </a>

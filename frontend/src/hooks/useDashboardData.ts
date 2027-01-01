@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { signedInAs } from "../accountMemory";
 import { apiGet, isApiUnauthorized } from "../api";
 import { permissionsOf } from "../console/permissions";
 import {
@@ -27,7 +28,7 @@ import { parseWsEvent } from "../utils";
 import { type AccessProjection, useAccessData } from "./useAccessData";
 import { useAuditData } from "./useAuditData";
 import { type BackupProjection, useBackupsData } from "./useBackupsData";
-import { useFleetData } from "./useFleetData";
+import { type FleetChange, useFleetData, widerChange } from "./useFleetData";
 import { useInventoryData } from "./useInventoryData";
 import { type JobProjectionSource, useJobsData } from "./useJobsData";
 import { usePortForwardingData } from "./usePortForwardingData";
@@ -45,6 +46,11 @@ function documentIsHidden(): boolean {
   return typeof document !== "undefined" && document.hidden;
 }
 
+/** All servers at once, as a table or as cards. */
+function showsAllServers(subpage: string): boolean {
+  return subpage === "instances" || subpage === "cards";
+}
+
 function routeOwnsLiveJobHistory(view: ActiveView, subpage: string): boolean {
   return jobProjectionSourcesForRoute(view, subpage).includes("jobHistory");
 }
@@ -55,10 +61,9 @@ function viewNeedsFinishedJobClassification(
 ): boolean {
   return (
     (view === "Fleet" &&
-      (subpage === "instances" || subpage.startsWith("instance_detail"))) ||
+      (showsAllServers(subpage) || subpage.startsWith("instance_detail"))) ||
     configShowsSyncState(view, subpage) ||
-    (view === "Backups" &&
-      backupProjectionSourcesForRoute(view, subpage).includes("requests")) ||
+    (view === "Backups" && showsBackups(view, subpage)) ||
     Object.values(networkDataOnPage(view, subpage)).some(Boolean)
   );
 }
@@ -84,43 +89,25 @@ function networkDataOnPage(
   };
 }
 
-function backupArtifactProjectionSourcesForRoute(
-  view: ActiveView,
-  subpage: string,
-): BackupProjection[] {
-  return backupProjectionSourcesForRoute(view, subpage).filter(
-    (source) => source === "requests" || source === "artifacts",
-  );
+function showsBackups(view: ActiveView, subpage: string): boolean {
+  return backupProjectionSourcesForRoute(view, subpage).includes("requests");
 }
 
 function jobProjectionSourcesForRoute(
   view: ActiveView,
   subpage: string,
 ): JobProjectionSource[] {
-  if (view === "Home") {
-    return ["jobHistory", "fileTransfers", "terminalSessions"];
-  }
+  if (view === "Home") return ["jobHistory"];
   if (view === "Fleet") {
     // Activity of a server names the jobs its entries are about.
     return subpage.startsWith("instance_detail") ? ["jobHistory"] : [];
   }
-  if (view === "Remote Operations") {
-    // The other tools also live on the Server page and load for themselves.
-    return subpage === "transfers"
-      ? ["fileTransfers", "fileTransferSources"]
-      : [];
-  }
   if (view === "Jobs") {
     // Approvals and stages are read and reported by the page that shows them.
-    return subpage === "dispatch" ? ["commandTemplates"] : ["jobHistory"];
+    return subpage === "dispatch" ? [] : ["jobHistory"];
   }
   if (view === "Automation") {
-    if (subpage === "schedules") return ["commandTemplates"];
     return subpage === "agent_updates" ? ["agentUpdateReleases"] : [];
-  }
-  if (view === "Backups") {
-    // Restoring looks for the backup among the files already sent there.
-    return subpage === "restore" ? ["fileTransfers"] : [];
   }
   if (view === "Audit") {
     // Activity names the jobs and terminals its events are about.
@@ -133,26 +120,21 @@ function backupProjectionSourcesForRoute(
   view: ActiveView,
   subpage: string,
 ): BackupProjection[] {
-  if (view === "Home") return ["requests", "artifacts"];
+  if (view === "Home") return ["requests"];
   if (view === "Fleet") {
     // A failed backup is one of the reasons a server needs attention.
-    return subpage === "instances" || subpage.startsWith("instance_detail")
+    return showsAllServers(subpage) || subpage.startsWith("instance_detail")
       ? ["requests"]
       : [];
   }
   if (view !== "Backups") return [];
-  if (subpage === "policies") return ["policies"];
-  if (subpage === "restore") {
-    return ["requests", "artifacts", "restorePlans", "migrationLinks"];
-  }
-  return ["requests", "policies", "artifacts"];
+  return subpage === "policies" ? ["policies"] : ["requests"];
 }
 
 function accessProjectionSourcesForRoute(
   view: ActiveView,
   subpage: string,
 ): AccessProjection[] {
-  if (view === "Home" || view === "System") return ["profile"];
   if (view !== "Access") return [];
   if (subpage === "operators") {
     return ["profile", "operators", "operatorSessions", "operatorAuthEvents"];
@@ -177,6 +159,10 @@ function topologyProjectionSourcesForRoute(
   // The comparison of tunnels reads its measurements for its own range.
   if (view === "Observability" && subpage === "network_metrics") {
     return ["tunnelPlans"];
+  }
+  // A server shows its own tunnels.
+  if (view === "Fleet" && subpage.startsWith("instance_detail")) {
+    return ["tunnelPlans", "topologyGraph", "ospfUpdatePlans"];
   }
   if (view !== "Network") return [];
   if (subpage === "graph") {
@@ -217,6 +203,8 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     () => !documentIsHidden(),
   );
   const fleetReloadTimer = useRef<number | null>(null);
+  /** What the events that wait for the timer can have changed. */
+  const fleetReloadChange = useRef<FleetChange>("jobs");
   const networkEvidenceReloadTimer = useRef<number | null>(null);
   const networkEvidenceReloadedAt = useRef(0);
   const hasEnabledTunnelPlansRef = useRef(false);
@@ -322,7 +310,10 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     setApiToken(session);
     setAuthRequired(!session);
     const operator = session ? getSessionOperator(session) : null;
-    if (operator) setAuthenticatedOperatorRef.current(operator);
+    if (operator) {
+      signedInAs(operator.id);
+      setAuthenticatedOperatorRef.current(operator);
+    }
   }, []);
 
   useEffect(() => {
@@ -422,9 +413,9 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
   const activeAccessError = access.accessSourcesError(
     activeAccessProjectionSources,
   );
-  const activeAccessLoading =
-    (activeView === "Home" && access.accessLoading) ||
-    access.accessSourcesLoading(activeAccessProjectionSources);
+  const activeAccessLoading = access.accessSourcesLoading(
+    activeAccessProjectionSources,
+  );
   const fleet = useFleetData(apiToken, requireAuth);
   const audit = useAuditData(apiToken, requireAuth);
   const inventory = useInventoryData(
@@ -555,21 +546,23 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
   ]);
   clearDashboardDataRef.current = clearDashboardData;
 
-  const scheduleFleetReload = useCallback(() => {
+  const scheduleFleetReload = useCallback((change: FleetChange) => {
     if (documentIsHidden()) {
       hiddenFleetRefreshPendingRef.current = true;
       return;
     }
     if (fleetReloadTimer.current !== null) {
+      fleetReloadChange.current = widerChange(fleetReloadChange.current, change);
       return;
     }
+    fleetReloadChange.current = change;
     fleetReloadTimer.current = window.setTimeout(() => {
       fleetReloadTimer.current = null;
       if (documentIsHidden()) {
         hiddenFleetRefreshPendingRef.current = true;
         return;
       }
-      void fleet.loadFleet(true);
+      void fleet.loadFleet(true, fleetReloadChange.current);
     }, 750);
   }, [fleet.loadFleet]);
   const refreshNetworkOnPage = useCallback(() => {
@@ -650,27 +643,13 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     };
   }, [jobs.loadTerminalSessions]);
 
-  const refreshBackupArtifactProjectionsForRoute = useCallback(
+  const refreshBackupsForRoute = useCallback(
     (view: ActiveView, subpage: string) => {
       if (view === "Backups" || view === "Fleet") backups.refreshBackupHistory();
       if (view === "Backups") return;
-      const sources = backupArtifactProjectionSourcesForRoute(view, subpage);
-      const ownsRequests = sources.includes("requests");
-      const ownsArtifacts = sources.includes("artifacts");
-      if (ownsRequests && ownsArtifacts) {
-        void backups.loadBackupRequestArtifactProjections();
-      } else if (ownsRequests) {
-        void backups.loadBackupRequests();
-      } else if (ownsArtifacts) {
-        void backups.loadBackupArtifacts();
-      }
+      if (showsBackups(view, subpage)) void backups.loadBackupRequests();
     },
-    [
-      backups.loadBackupArtifacts,
-      backups.refreshBackupHistory,
-      backups.loadBackupRequestArtifactProjections,
-      backups.loadBackupRequests,
-    ],
+    [backups.loadBackupRequests, backups.refreshBackupHistory],
   );
 
   const refreshRenderedJobEffects = useCallback(
@@ -696,10 +675,7 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
           "control_timeout",
           "canceled",
         ].includes(job.status) &&
-        backupProjectionSourcesForRoute(
-          currentView,
-          currentSubpage,
-        ).includes("requests")
+        showsBackups(currentView, currentSubpage)
       ) {
         backups.refreshBackupHistory();
         if (currentView !== "Backups") void backups.loadBackupRequests();
@@ -807,10 +783,7 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
       if (hiddenBackupRefreshPendingRef.current && apiToken) {
         hiddenBackupRefreshPendingRef.current = false;
         if (currentVisitWasHydrated) {
-          refreshBackupArtifactProjectionsForRoute(
-            currentView,
-            currentSubpage,
-          );
+          refreshBackupsForRoute(currentView, currentSubpage);
         }
       }
       if (hiddenAuditRefreshPendingRef.current && apiToken) {
@@ -876,7 +849,7 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     jobs.loadTerminalSessions,
     refreshNetworkOnPage,
     refreshRenderedJobEffects,
-    refreshBackupArtifactProjectionsForRoute,
+    refreshBackupsForRoute,
     routeVisitKey,
   ]);
 
@@ -903,7 +876,6 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     setHomeMonitoringCards(null);
     const hydrationFences = {
       access: access.beginHomeOperatorHydration(),
-      audit: audit.beginHomeAuditHydration(),
       backups: backups.beginHomeBackupsHydration(),
       fleet: fleet.beginHomeFleetHydration(),
       jobs: jobs.beginHomeJobsHydration(),
@@ -927,18 +899,8 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
         setHomeMonitoringCards(snapshot.monitoring_cards);
         access.hydrateHomeOperator(hydrationFences.access, snapshot.operator);
         fleet.hydrateHomeFleet(hydrationFences.fleet, snapshot);
-        jobs.hydrateHomeJobs(
-          hydrationFences.jobs,
-          snapshot.jobs,
-          snapshot.file_transfers,
-          snapshot.terminal_sessions,
-        );
-        backups.hydrateHomeBackups(
-          hydrationFences.backups,
-          snapshot.backups,
-          snapshot.backup_artifacts,
-        );
-        audit.hydrateHomeAudit(hydrationFences.audit, snapshot.audit);
+        jobs.hydrateHomeJobs(hydrationFences.jobs, snapshot.jobs);
+        backups.hydrateHomeBackups(hydrationFences.backups, snapshot.backups);
         schedules.hydrateHomeSchedules(
           hydrationFences.schedules,
           snapshot.schedules,
@@ -979,16 +941,9 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
         jobs.hydrateHomeJobs(
           hydrationFences.jobs,
           unavailableSnapshotSource(message),
-          unavailableSnapshotSource(message),
-          unavailableSnapshotSource(message),
         );
         backups.hydrateHomeBackups(
           hydrationFences.backups,
-          unavailableSnapshotSource(message),
-          unavailableSnapshotSource(message),
-        );
-        audit.hydrateHomeAudit(
-          hydrationFences.audit,
           unavailableSnapshotSource(message),
         );
         schedules.hydrateHomeSchedules(
@@ -1012,8 +967,6 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     access.beginHomeOperatorHydration,
     access.hydrateHomeOperator,
     apiToken,
-    audit.beginHomeAuditHydration,
-    audit.hydrateHomeAudit,
     backups.beginHomeBackupsHydration,
     backups.hydrateHomeBackups,
     documentVisible,
@@ -1135,7 +1088,7 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     if (!apiToken || !documentVisible || !readSchedules) return;
     if (
       (activeView === "Automation" && activeSubpage === "schedules") ||
-      (activeView === "Backups" && activeSubpage !== "restore") ||
+      (activeView === "Backups" && !activeSubpage.startsWith("restore")) ||
       (activeView === "Fleet" &&
         ["alerts", "alert_history", "groups"].includes(activeSubpage)) ||
       (activeView === "Observability" &&
@@ -1212,7 +1165,7 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     if (activeView === "Home") {
       // The generation-fenced aggregate snapshot owns every Home activation.
     } else if (activeView === "Fleet") {
-      if (activeSubpage === "instances") {
+      if (showsAllServers(activeSubpage)) {
         void inventory.loadTagOrder();
         void backups.loadBackupRequests();
       } else if (activeSubpage === "groups") {
@@ -1258,9 +1211,10 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
         if (networkVisit.current === visit) networkVisit.current = null;
       });
     } else if (activeView === "Backups") {
-      // Restore requests drafts and transfers only for a destination or
-      // the prepared list. A visit to history needs neither.
-      if (activeSubpage !== "restore") void backups.loadBackupPolicies();
+      // Its three restore pages show no plans and ask for their own lists.
+      if (!activeSubpage.startsWith("restore")) {
+        void backups.loadBackupPolicies();
+      }
     } else if (activeView === "Observability") {
       if (activeSubpage === "network_metrics") {
         void topology.loadTunnelPlans();
@@ -1283,9 +1237,7 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
       }
     } else if (activeView === "System") {
       void access.loadCurrentOperatorProfile();
-      if (activeSubpage === "overview" || activeSubpage === "capacity") {
-        void system.loadSystemDashboard();
-      }
+      if (activeSubpage === "overview") void system.loadSystemDashboard();
     }
   }, [
     access.loadAccount,
@@ -1298,9 +1250,7 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     documentVisible,
     audit.loadAuditLogs,
     audit.loadRetentionPolicies,
-    backups.loadBackupArtifacts,
     backups.loadBackupPolicies,
-    backups.loadBackupRequestArtifactProjections,
     backups.loadBackupRequests,
     inventory.loadTagOrder,
     inventory.loadConfigurationInventory,
@@ -1457,12 +1407,11 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
           // typed event owns one coalesced authoritative full reconciliation
           // for every browser, without separate tag-order, runtime-apply, or
           // patch-generator reads or an independent overview refresh.
-          scheduleFleetReload();
-        } else if (
-          event.type === "agent_updated" ||
-          event.type === "job_rejected"
-        ) {
-          scheduleFleetReload();
+          scheduleFleetReload("everything");
+        } else if (event.type === "agent_updated") {
+          scheduleFleetReload("servers");
+        } else if (event.type === "job_rejected") {
+          scheduleFleetReload("jobs");
         }
         if (event.type === "job_rejected") {
           jobs.reconcileJobStatusEvent(
@@ -1516,7 +1465,7 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
           }
         }
         if (event.type === "job_finished") {
-          scheduleFleetReload();
+          scheduleFleetReload("jobs");
           const eventVisible = !documentIsHidden();
           const loadedJob = jobs.reconcileJobStatusEvent(
             event.job_id,
@@ -1575,18 +1524,11 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
         }
         if (event.type === "backup_artifact_recorded") {
           const currentSubpage = activeSubpageRef.current;
-          const artifactSources = backupArtifactProjectionSourcesForRoute(
-            currentView,
-            currentSubpage,
-          );
-          if (artifactSources.length > 0) {
+          if (showsBackups(currentView, currentSubpage)) {
             if (documentIsHidden()) {
               hiddenBackupRefreshPendingRef.current = true;
             } else {
-              refreshBackupArtifactProjectionsForRoute(
-                currentView,
-                currentSubpage,
-              );
+              refreshBackupsForRoute(currentView, currentSubpage);
             }
           }
           if (currentView === "Audit") {
@@ -1631,7 +1573,7 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     jobs.refreshTerminalSessionAfterEvent,
     jobs.loadTerminalSessions,
     refreshRenderedJobEffects,
-    refreshBackupArtifactProjectionsForRoute,
+    refreshBackupsForRoute,
     scheduleFleetReload,
     scheduleNetworkEvidenceReload,
   ]);
@@ -1651,7 +1593,7 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
         .catch(() => {
           if (!getCurrentAuthSession()) {
             setLogoutWarning(
-              "You are signed out here, but the control plane did not confirm it. The session may stay valid until it expires. Once the connection is back, an admin can end it under Settings, Team.",
+              "You are signed out here, but the control plane did not confirm it. The session may stay valid until it expires. Once the connection is back, an admin can end it under Settings, Sign-in sessions.",
             );
           }
         })
@@ -1819,6 +1761,7 @@ export function useDashboardData(activeView: ActiveView, routeSubpage: string) {
     registeredUpdatesRequired: fleet.registeredUpdatesRequired ??
       system.suiteConfig?.effective_require_registered_agent_updates,
     fleetMetricsKnown: fleet.fleetMetricsKnown,
+    fleetRatesCurrent: fleet.fleetRatesCurrent,
     vpsRuleValues: fleet.vpsRuleValues,
     trafficAccounting: fleet.trafficAccounting,
     fleetAlertNotificationChannels: fleet.fleetAlertNotificationChannels,

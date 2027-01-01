@@ -5,15 +5,13 @@ import { useConsole } from "../console/ConsoleContext";
  * instead of leading into a rejected request. Null means allowed.
  */
 export function useServerAccess() {
-  const { dashboard, permissions } = useConsole();
+  const { dashboard } = useConsole();
   const operator = dashboard.operator;
   const scopes = operator?.scopes ?? [];
   const operates = operator?.role === "operator" || operator?.role === "admin";
   const may = (scope: string) =>
     operates && (scopes.includes("*") || scopes.includes(scope));
   return {
-    /** Adding a server and changing its key. */
-    keysReason: permissions.admin ? null : "Only an admin can do this",
     /** Stop, restart, commands: everything that starts a job. */
     runReason: may("jobs:write") ? null : "Your account may not run jobs",
     /** Names, tags, suspension, deletion. */

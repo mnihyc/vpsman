@@ -27,6 +27,7 @@ import {
   timestampMillis,
   type VpsNameDisplayMode,
 } from "../utils";
+import { PING_OVERDUE_MS } from "../constants";
 import { indexVpsRulesByClient, productNameFromVpsRules } from "../vpsRules";
 import {
   alertsByServer,
@@ -34,10 +35,12 @@ import {
   type ServerAlerts,
 } from "./serverAlerts";
 import {
+  measureTones,
   newestRates,
   newestRollups,
   serverMetrics,
   serverNetwork,
+  type MeasureTones,
   type ServerMetrics,
   type ServerNetwork,
 } from "./serverMetrics";
@@ -66,6 +69,8 @@ export type ServerRow = {
   server: AgentView;
   state: ServerState;
   system: SystemInformationView | null;
+  /** Colors of the measured values. */
+  tones: MeasureTones;
   traffic: ServerTraffic;
   uptime: { observedAt: string; seconds: number } | null;
 };
@@ -129,8 +134,6 @@ export type ServerRowSources = {
 
 /** A card is late once accepted metrics are not shown for this long. */
 const PROJECTION_GRACE_MS = 10_000;
-/** Ping targets are checked every minute; three missed checks are a problem. */
-const PING_OVERDUE_MS = 3 * 60_000;
 
 /** A combined live rate is only meaningful with both directions and a heartbeat. */
 export function networkTotal(row: ServerRow): number | null {
@@ -192,12 +195,14 @@ export function buildServerRows(sources: ServerRowSources): ServerRow[] {
         server,
         state,
         system: card?.system_information ?? null,
+        tones: {},
         traffic: serverTraffic(
           newerTraffic(traffic.get(server.id), card?.traffic),
           now,
         ),
         uptime: newerUptime(uptimes.get(server.id), card?.system_information),
       };
+      row.tones = measureTones(row);
       row.reasons = serverReasons(row, {
         backupFailed: failedBackups.has(server.id),
         cardsCurrent: sources.cardsCurrent,
@@ -466,7 +471,7 @@ export function elapsed(ms: number): string {
   const minutes = Math.floor(ms / 60_000);
   if (minutes < 60) return `${Math.max(1, minutes)} min`;
   const hours = Math.floor(minutes / 60);
-  return hours < 48 ? `${hours} h` : `${Math.floor(hours / 24)} d`;
+  return hours < 24 ? `${hours} h` : `${Math.floor(hours / 24)} d`;
 }
 
 /** Only the newest backup counts; one that failed last month is history. */

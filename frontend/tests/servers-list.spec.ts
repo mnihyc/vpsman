@@ -19,6 +19,7 @@ import {
   serverGrid,
   serverRow,
   shownServers,
+  stateTile,
 } from "./support/serverHelpers";
 
 /** The list of all servers. What every table can do is tested on its own. */
@@ -54,22 +55,9 @@ const SFO = "agent-sfo-01";
 const FRA = "agent-fra-02";
 const NYC = "agent-nyc-03";
 
-async function chooseView(
-  page: Page,
-  choose: (view: Page) => Promise<unknown>,
-) {
-  await page.getByRole("button", { exact: true, name: "View" }).click();
-  await choose(page);
-  await page.keyboard.press("Escape");
-}
-
 /** Column headings are named after sorting too, hence the exact label. */
 function sortBy(page: Page) {
   return page.getByLabel("Sort", { exact: true });
-}
-
-function filter(page: Page, name: string) {
-  return serverGrid(page).getByRole("button", { name: new RegExp(`^${name}`) });
 }
 
 function online(count: number): AgentView[] {
@@ -89,18 +77,230 @@ test("the filters count, are part of the address, and come back with Back", asyn
       status: ["offline", "suspended", "online"][index] ?? "online",
     })) as never,
   });
-  await expect(filter(page, "All")).toContainText("6");
-  await expect(filter(page, "Offline")).toContainText("1");
-  await expect(filter(page, "Suspended")).toContainText("1");
-  await filter(page, "Offline").click();
+  await expect(stateTile(page, "Servers")).toContainText("6");
+  await expect(stateTile(page, "Offline")).toContainText("1");
+  await expect(stateTile(page, "Suspended")).toContainText("1");
+  await stateTile(page, "Offline").click();
   await expect(page).toHaveURL(/\?state=offline#\/servers$/);
   expect(await shownServers(page)).toEqual(["fixture-agent-001"]);
 
   await serverRow(page, "fixture-agent-001").getByRole("link").first().click();
   await expect(page).toHaveURL(/#\/server\/fixture-agent-001$/);
   await page.goBack();
-  await expect(filter(page, "Offline")).toHaveAttribute("aria-pressed", "true");
+  await expect(stateTile(page, "Offline")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
   expect(await shownServers(page)).toEqual(["fixture-agent-001"]);
+
+  // The number that is chosen gives the others back.
+  await stateTile(page, "Offline").click();
+  await expect.poll(() => shownServers(page)).toHaveLength(6);
+  await expect(page).toHaveURL(/\/#\/servers$/);
+});
+
+test("the list and the cards show the same servers, whatever was chosen", async ({
+  isMobile,
+  page,
+}) => {
+  const agents = online(12).map((agent, index) => ({
+    ...agent,
+    status: index % 3 === 0 ? "offline" : "online",
+    tags: [
+      `country:${index < 8 ? "DE" : "SG"}`,
+      `provider:${index % 2 === 0 ? "alpha" : "beta"}`,
+      index < 10 ? "role:web" : "role:db",
+    ],
+  }));
+  await openConsole(page, "#/servers", { agentListOverride: agents as never });
+  const pages = isMobile
+    ? page.getByRole("navigation", { name: "Shortcuts" })
+    : page.getByRole("list", { exact: true, name: "Servers" });
+  await page.getByLabel("Country", { exact: true }).selectOption("DE");
+  await page.getByLabel("Tag", { exact: true }).selectOption("role:web");
+  await page.getByLabel("Provider", { exact: true }).selectOption("beta");
+  // The numbers are about what the other filters leave: 2, 4, 6 and 8.
+  await expect(stateTile(page, "Servers")).toContainText("4");
+  await stateTile(page, "Online").click();
+  await sortBy(page).selectOption({ label: "Name" });
+  await page.getByRole("combobox", { name: "Search servers" }).fill("fixture");
+  await page.keyboard.press("Escape");
+  const chosen = await shownServers(page);
+  expect(chosen.length).toBeGreaterThan(1);
+  await selectServers(page, [chosen[1]]);
+
+  for (const [name, address] of [
+    ["Cards", "servers/cards"],
+    ["List", "servers"],
+  ]) {
+    await pages.getByRole("link", { exact: true, name }).click();
+    await expect(page).toHaveURL(new RegExp(`#/${address}$`));
+    await expect.poll(() => shownServers(page)).toEqual(chosen);
+    await expect(stateTile(page, "Online")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(page.getByLabel("Country", { exact: true })).toHaveValue("DE");
+    await expect(page.getByLabel("Provider", { exact: true })).toHaveValue(
+      "beta",
+    );
+    await expect(page.getByLabel("Tag", { exact: true })).toHaveValue(
+      "role:web",
+    );
+    await expect(sortBy(page)).toHaveValue("name");
+    await expect(
+      page.getByRole("combobox", { name: "Search servers" }),
+    ).toHaveValue("fixture");
+    await expect(
+      serverRow(page, chosen[1]).getByRole("checkbox").first(),
+    ).toBeChecked();
+  }
+
+  // A look at one of them, or at the tags, is no reason to start over.
+  const list = pages.getByRole("link", { exact: true, name: "List" });
+  await serverRow(page, chosen[0]).getByRole("link").first().click();
+  await expect(page).toHaveURL(/#\/server\/[^/]+$/);
+  await list.click();
+  await expect.poll(() => shownServers(page)).toEqual(chosen);
+  await expect(
+    serverRow(page, chosen[1]).getByRole("checkbox").first(),
+  ).toBeChecked();
+  await goTo(page, "#/servers/tags");
+  await list.click();
+  await expect.poll(() => shownServers(page)).toEqual(chosen);
+
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect.poll(() => shownServers(page)).toHaveLength(12);
+  // Coming from another area, it starts afresh.
+  await stateTile(page, "Offline").click();
+  await expect.poll(() => shownServers(page)).toHaveLength(4);
+  await goTo(page, "#/home");
+  await list.click();
+  await expect.poll(() => shownServers(page)).toHaveLength(12);
+});
+
+test("the numbers are about what the search finds", async ({ page }) => {
+  const agents = online(8).map((agent, index) => ({
+    ...agent,
+    display_name: `${index < 5 ? "ams" : "fra"}-${index}`,
+    status: index % 4 === 0 ? "offline" : "online",
+    tags: [`provider:${index % 2 === 0 ? "alpha" : "beta"}`],
+  }));
+  await openConsole(page, "#/servers", { agentListOverride: agents as never });
+  await expect(stateTile(page, "Servers")).toContainText("8");
+  await page.getByRole("combobox", { name: "Search servers" }).fill("ams");
+  await expect(stateTile(page, "Servers")).toContainText("5");
+  await expect(stateTile(page, "Online")).toContainText("3");
+  await expect(stateTile(page, "Offline")).toContainText("2");
+  await stateTile(page, "Offline").click();
+  await expect.poll(() => shownServers(page)).toHaveLength(2);
+  await stateTile(page, "Offline").click();
+
+  // The groups count the same servers: 0, 2 and 4 are with alpha.
+  await page
+    .getByLabel("Group", { exact: true })
+    .selectOption({ label: "By provider" });
+  const alpha = serverGrid(page)
+    .locator(".gridGroupRow")
+    .filter({ hasText: "alpha" });
+  await expect(alpha).toContainText("alpha3");
+  await expect(alpha).toContainText("3 need attention");
+});
+
+test("the search knows the same expressions as the filter of the fleet", async ({
+  page,
+}) => {
+  const day = 86_400_000;
+  const agents = online(6).map((agent, index) => ({
+    ...agent,
+    display_name: ["ams-web", "ams-db"][index] ?? `fra-${index}`,
+    last_seen_at: new Date(Date.now() - (index < 2 ? 2 * day : 0)).toISOString(),
+    // One lost its connection, the other has been silent for a while.
+    status: ["disconnected", "offline"][index] ?? "online",
+    tags: index === 5 ? [] : [`provider:${index % 2 ? "beta" : "alpha"}`],
+  }));
+  await openConsole(page, "#/servers", {
+    agentListOverride: agents as never,
+    vpsRuleValuesAdditional: [
+      {
+        client_id: agents[3].id,
+        key: "traffic.quota.total",
+        parsed_display: "3000000000000 bytes",
+        source_id: null,
+        source_kind: "operator",
+        state: "ok",
+        updated_at: "2026-06-02T10:00:00Z",
+        updated_by: "fixture-admin",
+        validation_errors: [],
+        value_json: 3_000_000_000_000,
+        value_raw: "3TB",
+      },
+    ],
+  });
+  const search = page.getByRole("combobox", { name: "Search servers" });
+  const yesterday = new Date(Date.now() - day).toISOString().slice(0, 10);
+  const online4 = [2, 3, 4, 5];
+  for (const [expression, found] of [
+    ["status:offline", [0, 1]],
+    ["vps.status = disconnected", [0, 1]],
+    ["status != offline", online4],
+    ["!(status:offline)", online4],
+    ["name:ams*", [0, 1]],
+    ["name:fra* && provider:alpha", [2, 4]],
+    ["untagged", [5]],
+    [`last_seen < "${yesterday}"`, [0, 1]],
+    ["vps.rules:traffic.quota.total >= 1TB", [3]],
+    ["ams-web", [0]],
+  ] as const) {
+    await search.fill(expression);
+    await expect
+      .poll(async () => (await shownServers(page)).sort(), expression)
+      .toEqual(found.map((index) => agents[index].id));
+  }
+});
+
+test("a search by billing values says so when they cannot be read", async ({
+  page,
+}) => {
+  await openConsole(page, "#/servers", {
+    operatorScopesOverride: ["fleet:read", "jobs:read", "backups:read"],
+  });
+  await expect.poll(() => shownServers(page)).toHaveLength(3);
+  const search = page.getByRole("combobox", { name: "Search servers" });
+  await search.fill("!(vps.rules:traffic.quota.total)");
+  await expect(serverGrid(page)).toContainText(
+    "Traffic & billing values are not loaded",
+  );
+  expect(await shownServers(page)).toEqual([]);
+});
+
+test("a server leads back to the form of the list it was opened from", async ({
+  isMobile,
+  page,
+}) => {
+  await openConsole(page, "#/servers/cards", {
+    agentListOverride: online(3) as never,
+  });
+  await expect(page.locator("[data-row-id]")).toHaveCount(3);
+  const [first] = await shownServers(page);
+  const card = serverRow(page, first);
+  // Its name may be longer than the card is wide.
+  const name = await card.getByRole("link").first().textContent();
+  await expect(card.getByTitle(name!, { exact: true })).toBeVisible();
+  await card.getByRole("link").first().click();
+  await expect(page).toHaveURL(new RegExp(`#/server/${first}$`));
+  if (isMobile) {
+    await expect(
+      page
+        .getByRole("navigation", { name: "Shortcuts" })
+        .getByRole("link", { name: "Cards" }),
+    ).toHaveAttribute("aria-current", "page");
+  }
+  await page
+    .getByRole("heading", { level: 1 })
+    .getByRole("link", { name: "Servers" })
+    .click();
+  await expect(page).toHaveURL(/#\/servers\/cards$/);
 });
 
 test("while values arrive, nothing is a problem and nothing is called fine", async ({
@@ -112,8 +312,8 @@ test("while values arrive, nothing is a problem and nothing is called fine", asy
     monitoringCardsDelayMs: 60_000,
   });
   await expect(serverRow(page, "fixture-agent-001")).toContainText("Online");
-  await expect(filter(page, "Needs attention")).toHaveText("Needs attention");
-  await expect(page.locator(".pageSummary")).toHaveText("2 servers");
+  await expect(stateTile(page, "Need attention")).toContainText("–");
+  await expect(stateTile(page, "Servers")).toContainText("2");
 });
 
 test("no servers at all lead to adding one", async ({ page }) => {
@@ -135,7 +335,7 @@ test("an account that may only see servers is not told that something failed", a
   await goTo(page, `#/server/${SFO}`);
   const upkeep = page.getByRole("region", { name: "Backups and updates" });
   await expect(upkeep).toContainText("Agent");
-  await expect(upkeep).not.toContainText("Backup:");
+  await expect(upkeep.getByText("Backup", { exact: true })).toHaveCount(0);
   await expect(upkeep).not.toContainText("OS updates");
   await expect(page.locator(".pageNotice")).toHaveCount(0);
   await expect(page.locator(".main")).not.toContainText(
@@ -168,13 +368,11 @@ test.describe("on a wide screen", () => {
         status: index < 2 ? "offline" : "online",
       })) as never,
     });
-    await chooseView(page, (view) =>
-      view.getByLabel("Group", { exact: true }).selectOption("state"),
-    );
+    await page.getByLabel("Group", { exact: true }).selectOption("state");
     const grid = serverGrid(page);
     const offline = grid.getByRole("button", { name: /^Offline/, expanded: true });
     await expect(offline).toBeVisible();
-    // The group on top is the one whose hidden row used to be counted.
+    // The group on top is folded, so its hidden rows come before the shown ones.
     const first = grid.locator(".gridGroupRow").first();
     await expect(first).toContainText("Offline");
     await first.getByRole("button", { expanded: true }).click();
@@ -214,9 +412,7 @@ test.describe("on a wide screen", () => {
     await expect
       .poll(() => shownServers(page))
       .toEqual(["sort-offline", "sort-a", "sort-b", "sort-beta"]);
-    await chooseView(page, (view) =>
-      sortBy(view).selectOption({ label: "Name" }),
-    );
+    await sortBy(page).selectOption({ label: "Name" });
     await expect
       .poll(() => shownServers(page))
       .toEqual(["sort-a", "sort-b", "sort-beta", "sort-offline"]);
@@ -337,7 +533,6 @@ test.describe("on a wide screen", () => {
       agentListOverride: agents as never,
       monitoringCardsOverride: cards,
     });
-    await page.getByRole("button", { exact: true, name: "View" }).click();
     const sort = sortBy(page);
     const orders: Record<string, string[]> = {
       Connections: ["d", "c", "b", "a"],
@@ -358,22 +553,21 @@ test.describe("on a wide screen", () => {
     }
   });
 
-  test("table and cards are two looks of one list, remembered with its size", async ({
+  test("the size and the order of the cards are remembered", async ({
     page,
   }) => {
     test.slow(); // Loads the console twice.
-    await openConsole(page, "#/servers");
-    await chooseView(page, async (view) => {
-      await view.getByRole("button", { exact: true, name: "Cards" }).click();
-      await view.getByRole("button", { name: "Detailed" }).click();
-      await sortBy(view).selectOption({ label: "Traffic, amount" });
-    });
-    await expect(page).toHaveURL(/#\/servers\/cards$/);
+    await openConsole(page, "#/servers/cards");
     const card = serverRow(page, SFO);
-    await expect(card).toContainText("Traffic");
+    // Daily values are on the small card already.
+    for (const text of ["CPU", "RAM", "Disk", "Load", "Traffic", "29.90 ¥/m"]) {
+      await expect(card).toContainText(text);
+    }
+    await page.getByRole("button", { name: "Detailed" }).click();
+    await sortBy(page).selectOption({ label: "Traffic, amount" });
     await expect(card).toContainText("Uptime");
-    await expect(card).toContainText("29.90 ¥/m");
-    expect((await shownServers(page))[0]).toBe(SFO);
+    await expect(card).toContainText(/Load.*5m \d+\.\d\d · 15m \d/);
+    await expect.poll(async () => (await shownServers(page))[0]).toBe(SFO);
 
     // The card opens its server, and Back finds the list as it was.
     await card.getByRole("link").first().click();
@@ -406,8 +600,8 @@ test.describe("on a wide screen", () => {
       await openConsole(page, "#/servers", {
         agentListOverride: manyServers(count) as never,
       });
-      await expect(page.locator(".pageSummary")).toContainText(
-        count === 1 ? "1 server" : `${count} servers`,
+      await expect(stateTile(page, "Servers")).toContainText(
+        count.toLocaleString("en-US"),
       );
       expect(await problemsAtRest(page)).toEqual([]);
       await goTo(page, "#/servers/cards");
@@ -467,7 +661,6 @@ test.describe("on a wide screen", () => {
     await expect(
       page.getByText("Could not refresh. You see the last known state."),
     ).toBeVisible();
-    const speed = page.locator(".pageSummary");
     await sendEvent(page, { type: "fleet_telemetry_invalidated" });
     await expect
       .poll(async () =>
@@ -476,8 +669,55 @@ test.describe("on a wide screen", () => {
         ),
       )
       .not.toHaveLength(0);
-    // The summary leaves the speed out while a source is missing.
-    await expect(speed).toContainText("3 servers");
+    const overview = page.getByRole("region", { name: "Overview" });
+    await expect(overview).toContainText("3Servers");
+    await expect(overview).toContainText("Speed now");
+  });
+
+  test("the speed of now is no old one, while it cannot be read", async ({
+    page,
+  }) => {
+    await openConsole(page, "#/servers");
+    const speed = page
+      .getByRole("region", { name: "Overview" })
+      .locator("div")
+      .filter({ has: page.getByText("Speed now", { exact: true }) })
+      .last();
+    await expect(speed).toContainText("MB/s");
+    const failing = async (on: boolean) => {
+      await page.evaluate((next) => {
+        const own = window as typeof window & { __ratesFail?: boolean };
+        if (own.__ratesFail === undefined) {
+          const read = window.fetch.bind(window);
+          window.fetch = async (input, init) => {
+            const answer = await read(input, init);
+            const url = input instanceof Request ? input.url : String(input);
+            if (!own.__ratesFail || !/\/fleet\/snapshot\?/.test(url)) {
+              return answer;
+            }
+            const body = (await answer.json()) as Record<string, unknown>;
+            body.telemetry_network_rates = {
+              data: null,
+              error: "speeds are down for a test",
+            };
+            return new Response(JSON.stringify(body), {
+              headers: { "Content-Type": "application/json" },
+            });
+          };
+        }
+        own.__ratesFail = next;
+      }, on);
+      await sendEvent(page, {
+        client_id: FRA,
+        gateway_id: "gateway-test",
+        type: "agent_updated",
+      });
+    };
+    await failing(true);
+    await expect(speed).not.toContainText("MB/s");
+    await expect(speed).toContainText("–");
+    await failing(false);
+    await expect(speed).toContainText("MB/s");
   });
 
   test("older remembered columns keep their choice and get new defaults", async ({
@@ -494,6 +734,33 @@ test.describe("on a wide screen", () => {
     await expect(columns.filter({ hasText: "Provider" })).toHaveCount(1);
     await expect(columns.filter({ hasText: "Uptime" })).toHaveCount(0);
     await expect(columns.filter({ hasText: "CPU" })).toHaveCount(1);
+  });
+
+  test("the reasons for a problem keep their room, whatever else fits", async ({
+    page,
+  }) => {
+    await openConsole(page, "#/servers", {
+      agentListOverride: online(6).map((agent, index) => ({
+        ...agent,
+        display_name: `ams-premium-line-edge-${index}`,
+        last_seen_at: new Date(Date.now() - 90 * 60_000).toISOString(),
+        status: index < 3 ? "offline" : "online",
+      })) as never,
+    });
+    const status = serverGrid(page)
+      .locator(".gridCell[data-column=status]")
+      .first();
+    const table = serverGrid(page).locator(".gridTable");
+    for (const width of [1280, 1440, 1680, 1920, 2560]) {
+      await page.setViewportSize({ height: 900, width });
+      await expect
+        .poll(() => status.evaluate((cell) => cell.clientWidth))
+        .toBeGreaterThanOrEqual(180);
+      expect(
+        await table.evaluate((grid) => grid.scrollWidth - grid.clientWidth),
+        `${width} px`,
+      ).toBeLessThanOrEqual(1);
+    }
   });
 
   test("every column can be shown, and has its value", async ({ page }) => {
@@ -527,7 +794,7 @@ test.describe("on a wide screen", () => {
     await expect(contact.locator("time")).toHaveAttribute("datetime", "2026-06-05T20:35:00Z");
     // What depends on the day is left out: "Renews", "Resets" and "Ping".
     expect(shown).toMatchObject({
-      "Agent version": "0.5.44",
+      Agent: "0.5.44",
       "Agent rights": "Root",
       Alerts: "1 warning",
       Connections: "41",
@@ -539,7 +806,7 @@ test.describe("on a wide screen", () => {
       ID: "agent-sfo-01",
       "IP address": "198.51.100.10",
       Load: "0.71",
-      Location: expect.stringMatching(/US$/),
+      Location: "US",
       Memory: "38%",
       "Memory used": "3.0 GB",
       Plan: "LN.V2.HKGv3",
@@ -547,7 +814,7 @@ test.describe("on a wide screen", () => {
       Price: "29.90 ¥/m",
       Provider: "alpha",
       Quota: "3.0 TB",
-      Server: "edge-sfo-01 (fo01)",
+      Server: "🇺🇸edge-sfo-01 (fo01)",
       Tags: "role:edge",
       Traffic: "80.3%",
       "Traffic used": "2.4 of 3.0 TB",
@@ -568,7 +835,7 @@ test.describe("what can be done from the list", () => {
       ["Terminal", /#\/server\/agent-nyc-03\/terminal$/],
       ["Files", /#\/server\/agent-nyc-03\/files$/],
       ["Processes", /#\/server\/agent-nyc-03\/processes$/],
-      ["Traffic and billing…", /#\/config\/traffic\/agent-nyc-03$/],
+      ["Traffic & billing", /#\/config\/traffic\/agent-nyc-03$/],
     ] as const) {
       await chooseForServer(page, NYC, action);
       await expect(page).toHaveURL(address);
@@ -577,6 +844,31 @@ test.describe("what can be done from the list", () => {
     await chooseForServer(page, NYC, "Run command");
     await expect(page).toHaveURL(/#\/run/);
     await expect(page.locator("main")).toContainText("backup-nyc-03");
+  });
+
+  test("a server's terminal, files and command are one click away", async ({
+    page,
+  }) => {
+    await openConsole(page, "#/servers");
+    const button = (action: string) =>
+      serverRow(page, NYC).getByRole("button", {
+        name: new RegExp(`^${action}: `),
+      });
+    for (const [action, address] of [
+      ["Terminal", /#\/server\/agent-nyc-03\/terminal$/],
+      ["Files", /#\/server\/agent-nyc-03\/files$/],
+      ["Run command", /#\/run$/],
+    ] as const) {
+      await button(action).click();
+      await expect(page).toHaveURL(address);
+      await goTo(page, "#/servers");
+    }
+
+    // A card with little room keeps the terminal; its menu has the rest.
+    await goTo(page, "#/servers/cards");
+    await expect(button("Files")).toBeHidden();
+    await button("Terminal").click();
+    await expect(page).toHaveURL(/#\/server\/agent-nyc-03\/terminal$/);
   });
 
   test("one selected server leads to its own files", async ({ page }) => {
@@ -608,7 +900,7 @@ test.describe("what can be done from the list", () => {
       expect(new Set(labels).size).toBe(labels.length);
       return labels;
     };
-    const inSight = ["Run command", "Files", "Edit tags…", "Configure"];
+    const inSight = ["Run command", "Files", "Edit tags", "Configure"];
 
     await selectServers(page, [FRA]);
     for (const name of inSight) {
@@ -618,17 +910,17 @@ test.describe("what can be done from the list", () => {
     }
     const one = await offered();
     await expect(
-      bar.getByRole("button", { name: "Update agent…" }),
+      bar.getByRole("button", { name: "Update agent" }),
     ).toBeVisible();
-    expect(one).not.toContain("Update agent…");
+    expect(one).not.toContain("Update agent");
     expect(one).toContain("Terminal");
-    expect(one).toContain("Rename…");
+    expect(one).toContain("Rename");
     expect(one).not.toContain("Compare");
     expect(one.slice(-4)).toEqual([
-      "Suspend…",
-      "Restart agent…",
-      "Stop agent…",
-      "Delete…",
+      "Suspend",
+      "Restart agent",
+      "Stop agent",
+      "Delete",
     ]);
 
     await selectServers(page, [SFO]);
@@ -639,16 +931,16 @@ test.describe("what can be done from the list", () => {
     }
     const several = await offered();
     await expect(
-      bar.getByRole("button", { name: "Update agents…" }),
+      bar.getByRole("button", { name: "Update agents" }),
     ).toBeVisible();
-    expect(several).not.toContain("Update agents…");
+    expect(several).not.toContain("Update agents");
     expect(several).toContain("Compare");
     expect(several).not.toContain("Terminal");
     expect(several.slice(-4)).toEqual([
-      "Suspend servers…",
-      "Restart agents…",
-      "Stop agents…",
-      "Delete servers…",
+      "Suspend servers",
+      "Restart agents",
+      "Stop agents",
+      "Delete servers",
     ]);
 
     await bar.getByRole("button", { name: "Run command" }).click();
@@ -664,7 +956,7 @@ test.describe("what can be done from the list", () => {
     await selectServers(page, [FRA]);
     await page
       .getByRole("toolbar", { name: "Selection" })
-      .getByRole("button", { name: "Update agent…" })
+      .getByRole("button", { name: "Update agent" })
       .click();
     await fillUnlockDialog(page);
     const dialog = page.getByRole("dialog", {
@@ -683,7 +975,7 @@ test.describe("what can be done from the list", () => {
   }) => {
     await openConsole(page, "#/servers");
     await selectServers(page, [FRA]);
-    await chooseForSelection(page, "Back up now…");
+    await chooseForSelection(page, "Back up now");
     const form = page.getByRole("dialog", { name: /back up/i });
     await expect(form).toContainText("core-fra-02");
     await expect(page).toHaveURL(/#\/servers$/);
@@ -729,7 +1021,7 @@ test.describe("what can be done from the list", () => {
   test("the chosen servers become a new shared page", async ({ page }) => {
     await openConsole(page, "#/servers");
     await selectServers(page, [SFO, FRA]);
-    await chooseForSelection(page, "Share…");
+    await chooseForSelection(page, "Share");
     await expect(page).toHaveURL(/#\/monitoring\/shared\/new$/);
     const form = page.getByRole("dialog");
     await expect(form).toContainText("edge-sfo-01");
@@ -748,7 +1040,7 @@ test.describe("what can be done from the list", () => {
     await expect(form).toContainText("All servers");
     await page.goBack();
     await expect(form).toBeHidden();
-    await filter(page, "Online").click();
+    await stateTile(page, "Online").click();
     await expect.poll(() => shownServers(page)).toHaveLength(2);
     await share.click();
     await expect(form).toContainText("edge-sfo-01");

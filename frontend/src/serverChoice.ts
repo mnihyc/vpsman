@@ -32,6 +32,42 @@ export const NO_CHOICE: ServerChoice = {
   tags: [],
 };
 
+/**
+ * What somebody typed to find servers in the list, as an expression for the
+ * same servers. The list also looks at tags and addresses, so plain words are
+ * only used when they mean the same; otherwise the servers are named.
+ */
+export function wordsAsExpression(
+  words: readonly string[],
+  found: readonly { id: string }[],
+  matching: (expression: string) => readonly { id: string }[],
+): string {
+  if (words.length === 0 || found.length === 0) return "";
+  const wanted = found.map(({ id }) => id).sort();
+  const written = words.map((word) => quoteSelectorValue(word));
+  const candidates = [
+    written.join(" && "),
+    words
+      .map((word, index) => {
+        const inTags = `tag:${quoteSelectorValue(`*${word}*`)}`;
+        return words.length > 1
+          ? `(${written[index]} || ${inTags})`
+          : `${written[index]} || ${inTags}`;
+      })
+      .join(" && "),
+  ];
+  const same = candidates.find((candidate) => {
+    const ids = matching(candidate)
+      .map(({ id }) => id)
+      .sort();
+    return (
+      ids.length === wanted.length &&
+      ids.every((id, index) => id === wanted[index])
+    );
+  });
+  return same ?? exactServerExpression(wanted);
+}
+
 /** Tag namespaces the selector language accepts without the "tag:" prefix. */
 const SHORT_TAG = /^(?:country|provider|region):/i;
 

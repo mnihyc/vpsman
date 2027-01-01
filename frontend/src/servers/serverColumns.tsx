@@ -4,8 +4,14 @@ import { lastContactAt } from "../agentDisplayState";
 import type { ConsoleDataGridColumn } from "../components/ConsoleDataGrid";
 import { CountryFlag } from "../components/CountryFlag";
 import { PendingValue } from "../components/monitoring/VitalsCard";
+import { dateFormat } from "../dateFormat";
 import { daysUntil, nextRenewal, renewalText } from "../panels/home/renewals";
 import type { ByteCountFormatter, ByteRateFormatter } from "../panelDisplay";
+import {
+  agentSearchFields,
+  statusNames,
+  type AgentSearchContext,
+} from "../searchExpression";
 import { displayFleetTags, type TagDisplayOrder } from "../tagDisplay";
 import { formatUptime } from "../telemetryMetrics";
 import type { OperatorPreferences } from "../types";
@@ -34,19 +40,24 @@ type Column = ConsoleDataGridColumn<ServerRow>;
 
 export type ColumnContext = {
   bytes: ByteCountFormatter;
+  /** Flags in front of the names. Some servers may have no country. */
+  flags: boolean;
   /** The row to sort by; see useSteadyOrder. */
   forOrder: (row: ServerRow) => ServerRow;
   /** The first values are still on their way. */
   pending: boolean;
   preferences: OperatorPreferences;
   rate: ByteRateFormatter;
+  /** Traffic & billing values, for a search by them. */
+  rules: AgentSearchContext;
   sorting: ListSorting;
   tagOrder: TagDisplayOrder;
 };
 
 /**
- * Shown without asking, the last two only on very wide screens. Everything
- * else is one click away under "Columns".
+ * Shown without asking, as many of them as fit: the wider the screen, the
+ * more. Everything else is under "Columns". Each `hideBelow` is the width of
+ * the columns shown so far with a long name and enough of the status to read.
  */
 const SHOWN = new Set([
   "name",
@@ -55,9 +66,14 @@ const SHOWN = new Set([
   "cpu",
   "memory",
   "disk",
+  "load",
   "network",
   "traffic",
+  "ping",
+  "uptime",
+  "provider",
   "ip",
+  "build",
   "tags",
 ]);
 
@@ -76,10 +92,12 @@ const notSearched = () => "";
 
 export function serverColumns({
   bytes,
+  flags,
   forOrder,
   pending,
   preferences,
   rate,
+  rules,
   sorting,
   tagOrder,
 }: ColumnContext): Column[] {
@@ -113,7 +131,7 @@ export function serverColumns({
         <Measured row={row}>
           <MeterCell
             label={header}
-            tone={row.alerts.tones[metric]}
+            tone={row.tones[metric]}
             value={percent(row)}
           />
         </Measured>
@@ -121,6 +139,7 @@ export function serverColumns({
     header,
     hideBelow,
     id,
+    mobileValue: true,
     minSize: 92,
     searchValue: notSearched,
     size: 92,
@@ -133,10 +152,12 @@ export function serverColumns({
     value: (row: ServerRow) => number | null | undefined,
     text: (row: ServerRow) => ReactNode,
     tooltip?: Column["tooltip"],
+    hideBelow?: number,
   ): Column => ({
     align: "end",
     cell: (row) => (value(row) == null ? none(row) : text(row)),
     header,
+    hideBelow,
     id,
     searchValue: notSearched,
     sortValue: number(id, value),
@@ -170,11 +191,22 @@ export function serverColumns({
 
   return [
     {
-      cell: (row) => row.name,
+      cell: (row) =>
+        flags ? (
+          <>
+            <span className="srvFlag">
+              <CountryFlag country={row.country} fallback="none" />
+            </span>
+            {row.name}
+          </>
+        ) : (
+          row.name
+        ),
       enableHiding: false,
       header: "Server",
       id: "name",
       mobilePrimary: true,
+      searchFields: (row) => agentSearchFields(row.server, rules),
       searchValue: (row) =>
         [
           row.name,
@@ -182,7 +214,7 @@ export function serverColumns({
           `id:${row.id}`,
           row.server.last_ip,
           row.server.registration_ip,
-          `status:${row.server.status}`,
+          `status:${statusNames(row.server.status)[0]}`,
           row.state.label,
           ...row.server.tags.flatMap((tag) => [tag, `tag:${tag}`]),
         ]
@@ -196,7 +228,7 @@ export function serverColumns({
       cell: (row) => <ServerStatus row={row} />,
       header: "Status",
       id: "status",
-      minSize: 170,
+      minSize: 180,
       mobileState: true,
       searchValue: (row) => row.reasons.map((reason) => reason.text).join(" "),
       size: 230,
@@ -206,18 +238,9 @@ export function serverColumns({
     },
     {
       cell: (row) =>
-        row.country || (region && row.region) ? (
-          <span className="srvPlace">
-            {preferences.show_country_flags && (
-              <CountryFlag country={row.country} decorative fallback="none" />
-            )}
-            {[row.country, region && row.region].filter(Boolean).join(", ")}
-          </span>
-        ) : (
-          NONE
-        ),
+        [row.country, region && row.region].filter(Boolean).join(", ") || NONE,
       header: "Location",
-      hideBelow: 900,
+      hideBelow: 1310,
       id: "location",
       searchValue: (row) => [row.country, row.region].filter(Boolean).join(" "),
       sortValue: word("location", (row) =>
@@ -236,6 +259,7 @@ export function serverColumns({
         row.metrics.cores === null
           ? "Not reported yet"
           : `Of ${coresText(row.metrics.cores)}`,
+      665,
     ),
     meter(
       "memory",
@@ -243,6 +267,7 @@ export function serverColumns({
       "memory",
       (row) => row.metrics.memory?.percent ?? null,
       capacityHint((row) => row.metrics.memory),
+      800,
     ),
     meter(
       "disk",
@@ -250,7 +275,22 @@ export function serverColumns({
       "disk",
       (row) => row.metrics.disk?.percent ?? null,
       capacityHint((row) => row.metrics.disk),
-      820,
+      1020,
+    ),
+    amount(
+      "load",
+      "Load",
+      (row) => row.metrics.load1,
+      (row) => (
+        <span className="srvLevel" data-tone={row.tones.load}>
+          {row.metrics.load1?.toFixed(2)}
+        </span>
+      ),
+      (row) =>
+        row.metrics.load5 === null || row.metrics.load15 === null
+          ? null
+          : `5 min ${row.metrics.load5.toFixed(2)}, 15 min ${row.metrics.load15.toFixed(2)}`,
+      1440,
     ),
     {
       align: "end",
@@ -261,8 +301,7 @@ export function serverColumns({
       ),
       header: "Network",
       headerTitle: "Received and sent right now",
-      // A phone has room for two values per server.
-      hideBelow: 720,
+      hideBelow: 930,
       id: "network",
       searchValue: notSearched,
       sortValue: number("network", networkTotal),
@@ -273,7 +312,7 @@ export function serverColumns({
       cell: (row) => <TrafficNow bytes={bytes} none={none(row)} row={row} />,
       header: "Traffic",
       headerTitle: "Share of the traffic quota in the current period",
-      hideBelow: 1040,
+      hideBelow: 1130,
       id: "traffic",
       // Keep room for the fractional share or ">100%" next to the bar.
       minSize: 108,
@@ -282,7 +321,35 @@ export function serverColumns({
       sortValue: number("traffic", (row) => row.traffic.percent),
       tooltip: (row) => trafficHint(row.traffic, bytes),
     },
-
+    {
+      align: "end",
+      cell: (row) =>
+        !row.ping || row.ping.state === "waiting" ? (
+          NONE
+        ) : row.ping.state === "ok" ? (
+          pingText(row.ping)
+        ) : (
+          <Status tone={row.ping.tone}>{pingText(row.ping)}</Status>
+        ),
+      header: "Ping",
+      hideBelow: 1580,
+      id: "ping",
+      searchValue: (row) => row.ping?.targetName ?? "",
+      sortValue: number("ping", (row) => row.ping?.latencyMs),
+      tooltip: (row) => row.ping && pingHint(row.ping),
+      width: "fit",
+    },
+    amount(
+      "uptime",
+      "Uptime",
+      (row) => row.uptime?.seconds,
+      (row) => formatUptime(row.uptime?.seconds),
+      (row) =>
+        row.uptime &&
+        `Up since ${formatUptimeStartTime(row.uptime.observedAt, row.uptime.seconds)}`,
+      1390,
+    ),
+    text("provider", "Provider", (row) => row.provider, { hideBelow: 1650 }),
     {
       cell: (row) => {
         const own = alertsText(row.alerts);
@@ -331,12 +398,11 @@ export function serverColumns({
     text("id", "ID", (row) => row.id, { code: true }),
     text("ip", "IP address", (row) => row.server.last_ip, {
       code: true,
-      hideBelow: 1400,
+      hideBelow: 1770,
     }),
     text("first_ip", "First IP address", (row) => row.server.registration_ip, {
       code: true,
     }),
-    text("provider", "Provider", (row) => row.provider),
     text("product", "Plan", (row) => row.product),
     {
       cell: (row) => {
@@ -356,7 +422,7 @@ export function serverColumns({
         );
       },
       header: "Tags",
-      hideBelow: 1560,
+      hideBelow: 2030,
       id: "tags",
       minSize: 160,
       searchValue: notSearched,
@@ -371,25 +437,6 @@ export function serverColumns({
       tooltip: (row) => [...row.server.tags].sort().join(", ") || null,
       width: "grow",
     },
-    amount(
-      "uptime",
-      "Uptime",
-      (row) => row.uptime?.seconds,
-      (row) => formatUptime(row.uptime?.seconds),
-      (row) =>
-        row.uptime &&
-        `Up since ${formatUptimeStartTime(row.uptime.observedAt, row.uptime.seconds)}`,
-    ),
-    amount(
-      "load",
-      "Load",
-      (row) => row.metrics.load1,
-      (row) => row.metrics.load1?.toFixed(2),
-      (row) =>
-        row.metrics.load5 === null || row.metrics.load15 === null
-          ? null
-          : `5 min ${row.metrics.load5.toFixed(2)}, 15 min ${row.metrics.load15.toFixed(2)}`,
-    ),
     amount(
       "load_core",
       "Load per core",
@@ -428,23 +475,6 @@ export function serverColumns({
         row.metrics.connections &&
         `${row.metrics.connections.tcp.toLocaleString()} TCP, ${row.metrics.connections.udp.toLocaleString()} UDP`,
     ),
-    {
-      align: "end",
-      cell: (row) =>
-        !row.ping || row.ping.state === "waiting" ? (
-          NONE
-        ) : row.ping.state === "ok" ? (
-          pingText(row.ping)
-        ) : (
-          <Status tone={row.ping.tone}>{pingText(row.ping)}</Status>
-        ),
-      header: "Ping",
-      id: "ping",
-      searchValue: (row) => row.ping?.targetName ?? "",
-      sortValue: number("ping", (row) => row.ping?.latencyMs),
-      tooltip: (row) => row.ping && pingHint(row.ping),
-      width: "fit",
-    },
     amount(
       "price",
       "Price",
@@ -460,11 +490,13 @@ export function serverColumns({
         const date = nextRenewal(row.billing);
         return date && renewalText(daysUntil(date));
       },
-      (row) =>
-        nextRenewal(row.billing)?.toLocaleDateString(undefined, {
-          dateStyle: "long",
-          timeZone: "UTC",
-        }),
+      (row) => {
+        const date = nextRenewal(row.billing);
+        return (
+          date &&
+          dateFormat({ dateStyle: "long", timeZone: "UTC" }).format(date)
+        );
+      },
     ),
     amount(
       "port",
@@ -547,7 +579,9 @@ export function serverColumns({
           : null,
       width: "fit",
     },
-    text("build", "Agent version", (row) => row.server.agent_version),
+    text("build", "Agent", (row) => row.server.agent_version, {
+      hideBelow: 1820,
+    }),
     text(
       "arch",
       "Architecture",
@@ -598,11 +632,11 @@ function NetworkNow({
 function TwoWays({ received, sent }: { received: string; sent: string }) {
   return (
     <span className="srvTwoWays num">
-      <span>
+      <span data-way="received">
         <ArrowDown aria-label="Received" role="img" />
         {received}
       </span>
-      <span>
+      <span data-way="sent">
         <ArrowUp aria-label="Sent" role="img" />
         {sent}
       </span>
@@ -619,13 +653,13 @@ function TrafficNow({
   none: ReactNode;
   row: ServerRow;
 }) {
-  const { alerts, traffic } = row;
+  const { traffic } = row;
   if (traffic.percent !== null) {
     return (
       <MeterCell
         label="Share of the traffic quota"
         text={formatShare(traffic.percent)}
-        tone={traffic.over ? "bad" : alerts.tones.traffic}
+        tone={row.tones.traffic}
         value={traffic.percent}
       />
     );

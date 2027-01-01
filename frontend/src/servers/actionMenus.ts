@@ -1,3 +1,4 @@
+import { Folder, Play, SquareTerminal, type LucideIcon } from "lucide-react";
 import { useMemo, useRef } from "react";
 import type { ConsoleDataGridAction } from "../components/ConsoleDataGrid";
 import { useConsole } from "../console/ConsoleContext";
@@ -15,7 +16,7 @@ import { useServerActions } from "./useServerActions";
 
 type Action = ConsoleDataGridAction<ServerRow>;
 
-const EDIT_TAGS = "Edit tags…";
+const EDIT_TAGS = "Edit tags";
 
 /**
  * The bar above the list, about the selected servers. It starts with the same
@@ -140,14 +141,19 @@ export function useRowActions(dialogs: OneServerDialogs): Action[] {
   const { editTags, rename } = useIdentityActions(dialogs);
   const openTraffic = useOpenTraffic();
   return useMemo(() => {
-    const open = (label: string, tab: string | null): Action => ({
+    const open = (
+      label: string,
+      tab: string | null,
+      quick?: LucideIcon,
+    ): Action => ({
       label,
       onSelect: ([row]) => openServer(row.id, tab),
+      quick,
     });
     return [
       open("Open", null),
-      open("Terminal", "terminal"),
-      open("Files", "files"),
+      open("Terminal", "terminal", SquareTerminal),
+      open("Files", "files", Folder),
       open("Processes", "processes"),
       run,
       { ...rename, separatorBefore: true },
@@ -215,7 +221,7 @@ function useIdentityActions({ onEditTags, onRename }: OneServerDialogs) {
       },
       rename: {
         ...permitted(writeReason),
-        label: "Rename…",
+        label: "Rename",
         onSelect: ([row]) => onRename(row.server),
       },
     }),
@@ -227,7 +233,7 @@ function useOpenTraffic(): Action {
   const { go } = useNavigation();
   return useMemo(
     () => ({
-      label: "Traffic and billing…",
+      label: "Traffic & billing",
       onSelect: ([row]) => go("Config", "rules", { item: row.id }),
     }),
     [go],
@@ -274,25 +280,21 @@ function useSharedActions(
     return {
       backUp: {
         ...permitted(runReason),
-        label: "Back up now…",
+        label: "Back up now",
         onSelect: (rows) => backUp(expressionOf(rows)),
       },
       lifecycle: [
-        act("suspend", several ? "Suspend servers…" : "Suspend…", writeReason, {
+        act("suspend", several ? "Suspend servers" : "Suspend", writeReason, {
           // Lifting replaces it where every server is suspended already.
           hidden: (rows) => rows.every((row) => row.state.key === "suspended"),
           separatorBefore: true,
         }),
-        act("lift", "Lift suspension…", writeReason, {
+        act("lift", "Lift suspension", writeReason, {
           hidden: (rows) => !rows.some((row) => row.state.key === "suspended"),
         }),
-        act(
-          "restart",
-          several ? "Restart agents…" : "Restart agent…",
-          runReason,
-        ),
-        act("stop", several ? "Stop agents…" : "Stop agent…", runReason),
-        act("delete", several ? "Delete servers…" : "Delete…", writeReason, {
+        act("restart", several ? "Restart agents" : "Restart agent", runReason),
+        act("stop", several ? "Stop agents" : "Stop agent", runReason),
+        act("delete", several ? "Delete servers" : "Delete", writeReason, {
           separatorBefore: true,
           tone: "danger",
         }),
@@ -300,6 +302,7 @@ function useSharedActions(
       run: {
         ...permitted(runReason),
         label: "Run command",
+        quick: Play,
         onSelect: (rows) =>
           openRun({
             selectorExpression: expressionOf(rows),
@@ -307,7 +310,7 @@ function useSharedActions(
           }),
       },
       share: {
-        label: "Share…",
+        label: "Share",
         onSelect: (rows) => {
           handServersTo("monitoring.shared", expressionOf(rows));
           go("Observability", "shared_views", { tab: "new" });
@@ -316,7 +319,7 @@ function useSharedActions(
       updateAgents: {
         ...permitted(runReason),
         keepVisible: true,
-        label: several ? "Update agents…" : "Update agent…",
+        label: several ? "Update agents" : "Update agent",
         onSelect: (rows) => updateAgents(rows.map(serverOf)),
       },
     };

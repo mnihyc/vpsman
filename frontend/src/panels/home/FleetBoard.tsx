@@ -8,8 +8,10 @@ import {
 import { createPortal } from "react-dom";
 import { CountryFlag } from "../../components/CountryFlag";
 import { useNavigation } from "../../console/navigation";
+import { FleetOverview } from "../../servers/FleetOverview";
 import { formatShare } from "../../servers/serverWords";
-import type { ServerRow } from "../../servers/serverRow";
+import type { ServerCounts, ServerRow } from "../../servers/serverRow";
+import { useServersInState } from "../../servers/useServersInState";
 import { followInApp, Select } from "../../ui/controls";
 import { Dot, Meter, type Tone } from "../../ui/display";
 import {
@@ -39,22 +41,25 @@ const COLORS: ReadonlyArray<{ label: string; value: BoardColor }> = [
 const NAMED_UP_TO = 18;
 
 /**
- * Every server as one cell. A healthy fleet is a calm gray field, so the few
- * cells that need a look stand out without reading anything.
+ * The fleet in numbers, and every server as one cell. A healthy fleet is a
+ * calm field, so the few cells that need a look stand out without reading.
  */
 export function FleetBoard({
   complete,
+  counts,
   highlight,
   onHighlight,
   rows,
 }: {
   /** Everything that can show a problem is read. */
   complete: boolean;
+  counts: ServerCounts;
   highlight: string | null;
   onHighlight: (id: string | null) => void;
   rows: ServerRow[];
 }) {
   const { boardColor, boardGroup } = useHomeLayout();
+  const { hrefOf, open } = useServersInState();
   const groups = useMemo(() => groupRows(rows, boardGroup), [boardGroup, rows]);
   const boardRef = useRef<HTMLDivElement>(null);
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
@@ -102,7 +107,15 @@ export function FleetBoard({
       title="Fleet"
       wide
     >
+      <FleetOverview
+        complete={complete}
+        counts={counts}
+        hrefOf={hrefOf}
+        onState={open}
+        rows={rows}
+      />
       <div
+        aria-label="Servers"
         className="board"
         data-named={named || undefined}
         onBlur={() => point(null)}
@@ -117,6 +130,7 @@ export function FleetBoard({
         onMouseLeave={() => point(null)}
         onMouseOver={(event) => point(event.target)}
         ref={boardRef}
+        role="group"
         style={{ "--cell": `${cellSize(rows.length)}px` } as CSSProperties}
       >
         {groups.map((group) => (
@@ -129,7 +143,7 @@ export function FleetBoard({
             {boardGroup !== "none" && (
               <span className="boardGroupLabel">
                 {boardGroup === "country" && (
-                  <CountryFlag country={group.id} decorative fallback="none" />
+                  <CountryFlag country={group.id} fallback="none" />
                 )}
                 {group.label}
                 <small className="num">{group.rows.length}</small>
@@ -243,7 +257,11 @@ function BoardCard({ anchor, row }: { anchor: DOMRect; row: ServerRow }) {
                   <span className="muted">–</span>
                 ) : (
                   <>
-                    <Meter label={METRIC_LABEL[metric]} value={share} />
+                    <Meter
+                      label={METRIC_LABEL[metric]}
+                      tone={row.tones[metric]}
+                      value={share}
+                    />
                     <span className="num">{formatShare(share)}</span>
                   </>
                 )}

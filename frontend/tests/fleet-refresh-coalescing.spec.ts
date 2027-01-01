@@ -5,6 +5,7 @@ import {
   openConsoleSubpage,
   waitForConsoleShell,
 } from "./support/consoleNavigation";
+import { requestCount } from "./support/runHelpers";
 
 type TrackedRequest = { method: string; url: string };
 
@@ -91,6 +92,60 @@ function fullSnapshotCount(requests: TrackedRequest[]): number {
   }).length;
 }
 
+const SETTINGS = [
+  "vps_rule_values",
+  "fleet_alert_notification_channels",
+  "webhook_rules",
+];
+const MEASUREMENTS = [
+  "telemetry_rollups",
+  "telemetry_network_rates",
+  "telemetry_tunnels",
+  "telemetry_uptimes",
+];
+const FLEET_CHANGED = { type: "fleet_state_invalidated" };
+const SERVER_CONNECTED = {
+  client_id: "agent-sfo-01",
+  gateway_id: "gateway",
+  type: "agent_updated",
+};
+const JOB_FINISHED = {
+  job_id: "30000000-0000-4000-8000-000000000001",
+  status: "completed",
+  type: "job_finished",
+};
+
+/** What each full snapshot left out, besides the form of alerts nobody shows. */
+async function snapshotReads(page: Page): Promise<string[][]> {
+  return (await trackedRequests(page))
+    .map(({ url }) => new URL(url, "http://localhost"))
+    .filter(
+      ({ pathname, searchParams }) =>
+        pathname === "/api/v1/fleet/snapshot" &&
+        searchParams.get("mode") === "full",
+    )
+    .map(({ searchParams }) =>
+      (searchParams.get("omit") ?? "")
+        .split(",")
+        .filter((source) => !/^(current_)?policy_alerts$/.test(source)),
+    );
+}
+
+/** Forgets the requests until now and delivers these events. */
+async function happens(page: Page, ...events: Record<string, string>[]) {
+  await clearTrackedRequests(page);
+  await page.evaluate((messages) => {
+    const socket = (
+      window as typeof window & { __vpsmanTestWebSockets: EventTarget[] }
+    ).__vpsmanTestWebSockets.at(-1);
+    for (const message of messages) {
+      socket?.dispatchEvent(
+        new MessageEvent("message", { data: JSON.stringify(message) }),
+      );
+    }
+  }, events);
+}
+
 test("bursty unknown job completions share history ownership and retain every projection classification", async ({
   page,
 }, testInfo) => {
@@ -101,7 +156,7 @@ test("bursty unknown job completions share history ownership and retain every pr
   await installConsoleApiMock(page, { storedAuthSession: true });
   await page.goto("/");
   await waitForConsoleShell(page);
-  await openConsoleSubpage(page, "Network", "Overview");
+  await openConsoleSubpage(page, "Network", "overview");
   await clearTrackedRequests(page);
   await page.evaluate(() => {
     const commandTypes = [
@@ -225,7 +280,6 @@ test("bursty unknown job completions share history ownership and retain every pr
     "/api/v1/runtime-config/apply-state",
     "/api/v1/network/observations",
     "/api/v1/network/observation-trends",
-    "/api/v1/network/ospf-recommendations",
   ]) {
     expect(pathCount(requests, path), `${path} is not rendered`).toBe(0);
   }
@@ -461,7 +515,7 @@ test("rapid Jobs aggregate producers retain one active and one latest trailing r
     };
   });
 
-  await openConsoleSubpage(page, "Jobs", "History");
+  await openConsoleSubpage(page, "Jobs", "history");
   await expect
     .poll(() =>
       page.evaluate(
@@ -474,9 +528,9 @@ test("rapid Jobs aggregate producers retain one active and one latest trailing r
       ),
     )
     .toBe(1);
-  await openConsoleSubpage(page, "Config", "Overview");
-  await openConsoleSubpage(page, "Automation", "Schedules");
-  await openConsoleSubpage(page, "Jobs", "History");
+  await openConsoleSubpage(page, "Config", "overview");
+  await openConsoleSubpage(page, "Automation", "schedules");
+  await openConsoleSubpage(page, "Jobs", "history");
   await page.waitForTimeout(100);
   await expect
     .poll(() =>
@@ -655,7 +709,15 @@ test("a rejected job received while hidden catches up through Jobs history only"
   await installConsoleApiMock(page, { storedAuthSession: true });
   await page.goto("/");
   await waitForConsoleShell(page);
-  await openConsoleSubpage(page, "Jobs", "History");
+  await openConsoleSubpage(page, "Jobs", "history");
+  // The list is read again once the newest jobs are there. Let that be over.
+  const searches = () => requestCount(page, "POST", /\/jobs\/search$/);
+  await expect(async () => {
+    const before = await searches();
+    expect(before).toBeGreaterThan(0);
+    await page.waitForTimeout(400);
+    expect(await searches()).toBe(before);
+  }).toPass();
 
   const rejectedJobId = "50000000-0000-4000-8000-000000000001";
   await page.evaluate((jobId) => {
@@ -869,6 +931,97 @@ test("an agent event during a held full snapshot schedules one trailing full ref
     .toBe(2);
   await page.waitForTimeout(100);
   expect(fullSnapshotCount(await trackedRequests(page))).toBe(2);
+});
+
+test("an event reads only what it can have changed, and settings stay as they were read", async ({
+  page,
+}, testInfo) => {
+  test.skip(
+    testInfo.project.name.includes("mobile"),
+    "what is read is viewport independent",
+  );
+  await installConsoleApiMock(page, { storedAuthSession: true });
+  await page.goto("/#/config/traffic");
+  await waitForConsoleShell(page);
+  await expect.poll(() => snapshotReads(page)).toEqual([[]]);
+
+  await happens(page, SERVER_CONNECTED);
+  await expect.poll(() => snapshotReads(page)).toEqual([SETTINGS]);
+  await happens(page, JOB_FINISHED);
+  await expect
+    .poll(() => snapshotReads(page))
+    .toEqual([[...SETTINGS, ...MEASUREMENTS]]);
+  // One read answers both, so it has to know what both can have changed.
+  await happens(page, JOB_FINISHED, SERVER_CONNECTED);
+  await expect.poll(() => snapshotReads(page)).toEqual([SETTINGS]);
+  await happens(page, JOB_FINISHED, FLEET_CHANGED, SERVER_CONNECTED);
+  await expect.poll(() => snapshotReads(page)).toEqual([[]]);
+
+  // What was not read again is neither lost nor reported as missing.
+  await happens(page, JOB_FINISHED);
+  await expect.poll(async () => (await snapshotReads(page)).length).toBe(1);
+  await page.evaluate(() => (window.location.hash = "#/alerts/rules"));
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/Alerts/);
+  await page.evaluate(() => (window.location.hash = "#/config/traffic"));
+  await expect(page.getByRole("main")).toContainText("3.0 TB");
+  await expect(page.getByText("You see the last known state")).toHaveCount(0);
+  await expect(page.getByText("Cannot load")).toHaveCount(0);
+});
+
+test("the next event asks again for what could not be read", async ({
+  page,
+}, testInfo) => {
+  test.skip(
+    testInfo.project.name.includes("mobile"),
+    "what is read is viewport independent",
+  );
+  await installConsoleApiMock(page, { storedAuthSession: true });
+  await page.goto("/#/servers");
+  await waitForConsoleShell(page);
+  await expect.poll(() => snapshotReads(page)).toEqual([[]]);
+  /** The next snapshot fails: as a whole, or only this source of it. */
+  const failNext = (source: string | null) =>
+    page.evaluate((name) => {
+      const before = window.fetch;
+      window.fetch = async (input, init) => {
+        const answer = await before(input, init);
+        const url = input instanceof Request ? input.url : String(input);
+        if (!url.includes("/api/v1/fleet/snapshot?mode=full")) return answer;
+        window.fetch = before;
+        if (name === null) {
+          return Response.json({ error: "database_busy" }, { status: 503 });
+        }
+        const snapshot = await answer.json();
+        snapshot[name] = { data: null, error: "Database busy" };
+        return Response.json(snapshot);
+      };
+    }, source);
+  const warning = page
+    .getByRole("main")
+    .getByText("You see the last known state");
+
+  // The settings are not known to be current then, whoever reports next.
+  for (const failed of [null, "webhook_rules"]) {
+    await failNext(failed);
+    await happens(page, FLEET_CHANGED);
+    await expect(warning.first()).toBeVisible();
+    await happens(page, SERVER_CONNECTED);
+    await expect.poll(() => snapshotReads(page)).toEqual([[]]);
+    await expect(warning).toHaveCount(0);
+    await happens(page, SERVER_CONNECTED);
+    await expect.poll(() => snapshotReads(page)).toEqual([SETTINGS]);
+  }
+  // Nor are the measurements after a read that was to bring them.
+  await failNext(null);
+  await happens(page, SERVER_CONNECTED);
+  await expect(warning.first()).toBeVisible();
+  await happens(page, JOB_FINISHED);
+  await expect.poll(() => snapshotReads(page)).toEqual([SETTINGS]);
+  await expect(warning).toHaveCount(0);
+  await happens(page, JOB_FINISHED);
+  await expect
+    .poll(() => snapshotReads(page))
+    .toEqual([[...SETTINGS, ...MEASUREMENTS]]);
 });
 
 test("a WS burst during one live request schedules exactly one trailing refresh", async ({

@@ -1,4 +1,5 @@
 import { retryableLazy } from "../../lazyImport";
+import { CarriedQuery } from "../../monitoring/CarriedQuery";
 import { Button } from "../../ui/controls";
 import { Empty } from "../../ui/display";
 import { Section } from "../../ui/page";
@@ -40,6 +41,11 @@ const ServerBackups = retryableLazy(async () => ({
   default: (await import("../../panels/backups/ServerBackups")).ServerBackups,
 }));
 
+/** The choice inside a tab is found again after a look at another tab. */
+const ACTIVITY = { "server:activity": ["show"] };
+const CONFIGURATION = { "server:config": ["view"] };
+const METRICS = { "server:metrics": ["show"] };
+
 export function TabContent({
   cardError,
   onAssignKey,
@@ -77,7 +83,9 @@ export function TabContent({
         <NotMeasured row={row} />
       ) : (
         <Section>
-          <ServerHistory clientId={id} />
+          <CarriedQuery key={`${id}:metrics`} owned={METRICS}>
+            <ServerHistory clientId={id} />
+          </CarriedQuery>
         </Section>
       );
     case "terminal":
@@ -93,7 +101,11 @@ export function TabContent({
     case "network":
       return <NetworkTab row={row} tabs={tabs} />;
     case "config":
-      return <ConfigurationTab clientId={id} />;
+      return (
+        <CarriedQuery key={`${id}:config`} owned={CONFIGURATION}>
+          <ConfigurationTab clientId={id} />
+        </CarriedQuery>
+      );
     case "backups":
       return (
         <div className="srvTables">
@@ -103,7 +115,11 @@ export function TabContent({
         </div>
       );
     case "activity":
-      return <ActivityTab clientId={id} />;
+      return (
+        <CarriedQuery key={`${id}:activity`} owned={ACTIVITY}>
+          <ActivityTab clientId={id} />
+        </CarriedQuery>
+      );
   }
 }
 
@@ -118,7 +134,7 @@ function NotMeasured({ row }: { row: ServerRow }) {
           disabledReason={writeReason}
           onClick={() => void start("lift", [row.server])}
         >
-          Lift suspension…
+          Lift suspension
         </Button>
       }
       title="Nothing is measured while a server is suspended"

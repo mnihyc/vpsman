@@ -34,7 +34,7 @@ export function sortTagsByDisplayOrder(
     );
 }
 
-export function compareTagsByDisplayOrder(
+function compareTagsByDisplayOrder(
   left: string,
   right: string,
   tagDisplayOrder: TagDisplayOrder,
@@ -56,7 +56,7 @@ export function defaultFleetTagVisible(tag: string): boolean {
   return !isCountryTag(tag) && !isProviderTag(tag) && !isRegionTag(tag);
 }
 
-export function isCountryTag(tag: string): boolean {
+function isCountryTag(tag: string): boolean {
   return /^country:[a-z0-9_-]{2,32}$/i.test(tag);
 }
 

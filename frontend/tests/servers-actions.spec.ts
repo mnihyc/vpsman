@@ -42,7 +42,7 @@ test("deleting a server asks for its name, unlocks on the way, and it does not c
 }) => {
   await openConsole(page, "#/servers");
   const before = await fleetSnapshotEvent(page);
-  await chooseForServer(page, NYC, "Delete…");
+  await chooseForServer(page, NYC, "Delete");
   await unlockAndGoOn(page);
 
   const review = page.getByRole("dialog", {
@@ -56,7 +56,7 @@ test("deleting a server asks for its name, unlocks on the way, and it does not c
   expect(await sent(page, "agentDeletes")).toHaveLength(0);
   await expect(serverRow(page, NYC)).toBeVisible();
 
-  await chooseForServer(page, NYC, "Delete…");
+  await chooseForServer(page, NYC, "Delete");
   await review.getByRole("textbox").fill("backup-nyc-03");
   await confirm.click();
   await expect(serverRow(page, NYC)).toHaveCount(0);
@@ -85,7 +85,7 @@ test("the question stays open until the control plane answers, and shows a refus
     agentDeleteRequestFailure: true,
   });
   await unlockPrivilegeFromTop(page);
-  await chooseForServer(page, FRA, "Delete…");
+  await chooseForServer(page, FRA, "Delete");
   const review = page.getByRole("dialog", { name: /^Delete core-fra-02/ });
   await review.getByRole("textbox").fill("core-fra-02");
   await review.getByRole("button", { name: "Delete server" }).click();
@@ -108,7 +108,7 @@ test("several servers are deleted one by one, and what failed can be repeated", 
   });
   await unlockPrivilegeFromTop(page);
   await selectServers(page, [SFO, FRA]);
-  await chooseForSelection(page, "Delete servers…");
+  await chooseForSelection(page, "Delete servers");
   const review = page.getByRole("dialog", { name: "Delete 2 servers?" });
   await expect(review).toContainText("edge-sfo-01");
   await expect(review).toContainText("core-fra-02");
@@ -150,7 +150,7 @@ test("a tunnel that could not be cleaned up is named after the deletion", async 
     agentDeleteSyncJobIds: [],
   });
   await unlockPrivilegeFromTop(page);
-  await chooseForServer(page, NYC, "Delete…");
+  await chooseForServer(page, NYC, "Delete");
   const review = page.getByRole("dialog", { name: /^Delete backup-nyc-03/ });
   await review.getByRole("textbox").fill("backup-nyc-03");
   await review.getByRole("button", { name: "Delete server" }).click();
@@ -171,7 +171,7 @@ test("what is left to do by hand stays after the rest was repeated", async ({
   });
   await unlockPrivilegeFromTop(page);
   await selectServers(page, [SFO, NYC]);
-  await chooseForSelection(page, "Delete servers…");
+  await chooseForSelection(page, "Delete servers");
   const several = page.getByRole("dialog", { name: "Delete 2 servers?" });
   await several.getByRole("textbox").fill("2");
   await several.getByRole("button", { name: "Delete 2 servers" }).click();
@@ -222,7 +222,7 @@ test("agents are stopped and restarted by one signed job over the chosen servers
   await openConsole(page, "#/servers");
   await unlockPrivilegeFromTop(page);
   await selectServers(page, [SFO, FRA]);
-  await chooseForSelection(page, "Stop agents…");
+  await chooseForSelection(page, "Stop agents");
   const stop = page.getByRole("dialog", {
     name: "Stop the agent on 2 servers?",
   });
@@ -252,7 +252,7 @@ test("agents are stopped and restarted by one signed job over the chosen servers
   await outcome.getByRole("button", { name: "Dismiss" }).click();
   await expect(outcome).toHaveCount(0);
 
-  await chooseForSelection(page, "Restart agents…");
+  await chooseForSelection(page, "Restart agents");
   const restart = page.getByRole("dialog", {
     name: "Restart the agent on 2 servers?",
   });
@@ -280,7 +280,7 @@ test("suspending needs no unlock, takes a reason, and one read brings the new st
   await openConsole(page, "#/servers");
   await expect(serverRow(page, NYC)).toBeVisible();
   await forgetRequests(page);
-  await chooseForServer(page, NYC, "Suspend…");
+  await chooseForServer(page, NYC, "Suspend");
   const suspend = page.getByRole("dialog", { name: /^Suspend backup-nyc-03/ });
   await expect(suspend).toContainText("waiting jobs are skipped");
   await suspend
@@ -310,7 +310,7 @@ test("suspending needs no unlock, takes a reason, and one read brings the new st
   }
 
   // Suspending again is not offered, lifting is.
-  await chooseForServer(page, NYC, "Lift suspension…");
+  await chooseForServer(page, NYC, "Lift suspension");
   const lift = page.getByRole("dialog", {
     name: /^Lift the suspension of backup-nyc-03/,
   });
@@ -329,7 +329,7 @@ test("a mixed selection goes ahead and names who is left out", async ({
 }) => {
   await openConsole(page, "#/servers");
   await selectServers(page, [SFO, NYC]);
-  await chooseForSelection(page, "Suspend servers…");
+  await chooseForSelection(page, "Suspend servers");
   const review = page.getByRole("dialog", { name: /^Suspend backup-nyc-03/ });
   await expect(review).toContainText("Left out");
   await expect(review).toContainText("edge-sfo-01");
@@ -344,7 +344,7 @@ test("a question can wait, because it is signed when it is answered", async ({
   await page.clock.install({ time: new Date() });
   await openConsole(page, "#/servers");
   await unlockPrivilegeFromTop(page);
-  await chooseForServer(page, SFO, "Restart agent…");
+  await chooseForServer(page, SFO, "Restart agent");
   const review = page.getByRole("dialog", {
     name: /^Restart the agent on edge/,
   });
@@ -366,7 +366,7 @@ test("trying again never does it twice, and is signed anew", async ({
   const toJobs = { method: "POST", path: /^\/api\/v1\/jobs$/ };
   await openConsole(page, "#/servers");
   await unlockPrivilegeFromTop(page);
-  await chooseForServer(page, SFO, "Stop agent…");
+  await chooseForServer(page, SFO, "Stop agent");
   const review = page.getByRole("dialog", { name: /^Stop the agent on edge/ });
   const stop = review.getByRole("button", { name: "Stop agent" });
 
@@ -401,7 +401,7 @@ test("a deletion without an answer is signed anew when it is tried again", async
 }) => {
   await openConsole(page, "#/servers");
   await unlockPrivilegeFromTop(page);
-  await chooseForServer(page, FRA, "Delete…");
+  await chooseForServer(page, FRA, "Delete");
   const review = page.getByRole("dialog", { name: /^Delete core-fra-02/ });
   await review.getByRole("textbox").fill("core-fra-02");
   await answerWith(
@@ -428,7 +428,7 @@ test("the focus stays in the question and goes back where it came from", async (
     .getByRole("button", { name: /^Actions for / })
     .focus();
   await page.keyboard.press("Enter");
-  await page.getByRole("menuitem", { name: "Suspend…" }).focus();
+  await page.getByRole("menuitem", { name: "Suspend" }).focus();
   await page.keyboard.press("Enter");
   const review = page.getByRole("dialog", { name: /^Suspend/ });
   await expect(review).toBeVisible();
@@ -469,7 +469,7 @@ test("an account that may only look says so instead of failing", async ({
   await serverRow(page, SFO)
     .getByRole("button", { name: /^Actions for / })
     .click();
-  const remove = page.getByRole("menuitem", { name: "Delete…" });
+  const remove = page.getByRole("menuitem", { name: "Delete" });
   await expect(remove).toHaveAttribute("data-disabled", "");
   await expect(remove).toContainText("not change them");
   await page.keyboard.press("Escape");

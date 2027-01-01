@@ -1,9 +1,6 @@
 import type {
   AgentView,
-  AuditLogRecord,
-  BackupArtifactRecord,
   BackupRequestRecord,
-  DashboardOverviewRecord,
   FleetAlertRecord,
   FleetSummary,
   JobHistoryRecord,
@@ -14,15 +11,13 @@ import type {
   TelemetryNetworkRateRecord,
   TelemetryRollupRecord,
 } from "./types";
-import type { FileTransferSessionRecord } from "./typesFileTransfer";
-import type { TerminalSessionRecord } from "./typesTerminal";
 
 /**
- * Home always starts with the same question: all servers, the last day. What
- * somebody last looked at under Monitoring must not narrow it.
+ * What Home shows of all servers. The rest of the answer is left out: the
+ * other areas read their own lists, and Monitoring its own charts.
  */
 export const HOME_SNAPSHOT_PATH =
-  "/api/v1/home/snapshot?chart_points=120&group_by=labels&include_system_history=false&resource_metric=cpu_load&scope_kind=all&window=1d";
+  "/api/v1/home/snapshot?include_system_history=false&omit=audit,backup_artifacts,dashboard_overview,file_transfers,terminal_sessions";
 
 export type SnapshotSource<T> = {
   data: T | null;
@@ -39,14 +34,9 @@ export type HomeSnapshotRecord = {
   fleet_alerts: SnapshotSource<FleetAlertRecord[]>;
   monitoring_cards: SnapshotSource<MonitoringCardView[]>;
   jobs: SnapshotSource<JobHistoryRecord[]>;
-  file_transfers: SnapshotSource<FileTransferSessionRecord[]>;
-  terminal_sessions: SnapshotSource<TerminalSessionRecord[]>;
   backups: SnapshotSource<BackupRequestRecord[]>;
-  backup_artifacts: SnapshotSource<BackupArtifactRecord[]>;
-  audit: SnapshotSource<AuditLogRecord[]>;
   schedules: SnapshotSource<ScheduleRecord[]>;
   system_dashboard: SnapshotSource<SystemDashboardRecord>;
-  dashboard_overview: SnapshotSource<DashboardOverviewRecord>;
 };
 
 export function unavailableSnapshotSource<T>(error: string): SnapshotSource<T> {

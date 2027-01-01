@@ -9,6 +9,7 @@ import { useMediaQuery } from "../../components/ConsoleDataGrid";
 import { useConsole } from "../../console/ConsoleContext";
 import { useNavigation, useUnsavedGuard } from "../../console/navigation";
 import { errorText } from "../../errorText";
+import { useListMemory } from "../../listMemory";
 import { defaultFleetTagVisible, fleetTagVisible } from "../../tagDisplay";
 import {
   buildTagOrderBlocks,
@@ -50,11 +51,11 @@ import { useCollapsedGroups } from "./useCollapsedGroups";
 /** Every tag: which servers have it, what uses it, and the order they show in. */
 export function TagsPage() {
   const { agents, dashboard, preferences } = useConsole();
-  const { route, setTab } = useNavigation();
+  const { leave, route, setTab } = useNavigation();
   const { writeReason } = useServerAccess();
   const { open: showServers } = useTaggedServers();
   const { remove } = useTagChanges();
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useListMemory("tags:search", "");
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -147,7 +148,7 @@ export function TagsPage() {
       ...moves(tagOrderLeafId(name)),
       {
         disabledReason: writeReason,
-        label: "Delete…",
+        label: "Delete",
         onSelect: () => void deleteTag(name),
         separatorBefore: true,
         tone: "danger",
@@ -462,7 +463,7 @@ export function TagsPage() {
       )}
       <CreateTagDialog
         known={names}
-        onClose={() => setTab(null)}
+        onClose={() => leave("Fleet", "groups")}
         open={route.tab === "new" && !writeReason}
       />
     </>

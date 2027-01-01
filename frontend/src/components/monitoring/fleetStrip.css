@@ -1,0 +1,157 @@
+/* The fleet at a glance. The states are the filter for them. */
+.fleetStrip {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 8px 22px;
+}
+
+.fleetStates {
+  display: flex;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+}
+
+.fleetState {
+  --tile: var(--ink);
+  display: grid;
+  align-content: center;
+  min-width: 84px;
+  padding: 5px 12px 6px;
+  border: 0;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  text-align: left;
+  text-decoration: none;
+}
+
+.fleetState + .fleetState {
+  border-left: 1px solid var(--line);
+}
+
+.fleetState[data-tone="ok"] {
+  --tile: var(--ok-ink);
+}
+
+.fleetState[data-tone="warn"] {
+  --tile: var(--warn-ink);
+}
+
+.fleetState[data-tone="bad"] {
+  --tile: var(--bad-ink);
+}
+
+.fleetState > strong {
+  color: var(--tile);
+  font-size: 22px;
+  letter-spacing: -0.01em;
+  line-height: 1.15;
+}
+
+.fleetState:hover {
+  background: var(--hover);
+}
+
+.fleetState:focus-visible {
+  outline-offset: -2px;
+}
+
+.fleetState[aria-pressed="true"] {
+  background: var(--accent-soft);
+  box-shadow: inset 0 -3px var(--accent);
+  color: var(--accent-ink);
+}
+
+.fleetTotals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 22px;
+}
+
+.fleetTotals > div {
+  display: grid;
+  align-content: center;
+  gap: 2px;
+}
+
+.fleetTotals dt {
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+}
+
+.fleetTotals dd {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: var(--fs-lg);
+  white-space: nowrap;
+}
+
+.fleetFlags {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--ink-3);
+  font-size: var(--fs-sm);
+}
+
+.fleetWays > strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.fleetWays > strong + strong {
+  margin-left: 6px;
+}
+
+.fleetWays svg {
+  width: 16px;
+  height: 16px;
+  color: var(--c7);
+  stroke-width: 2.6;
+}
+
+.fleetWays > [data-way="sent"] > svg {
+  color: var(--c3);
+}
+
+@media (max-width: 720px) {
+  .fleetStrip {
+    gap: 8px;
+  }
+
+  .fleetStates {
+    flex: 1 1 100%;
+  }
+
+  .fleetState {
+    flex: 1 1 0;
+    min-width: min-content;
+    padding-inline: 6px;
+    font-size: 11px;
+    letter-spacing: -0.01em;
+  }
+
+  .fleetTotals {
+    flex: 1;
+    justify-content: space-between;
+    gap: 4px 12px;
+  }
+
+  .fleetTotals dt > span {
+    display: none;
+  }
+
+  .fleetTotals dd {
+    font-size: var(--fs-sm);
+  }
+
+  /* The countries are one of the filters right below. */
+  .fleetTotals > div:has(.fleetFlags) {
+    display: none;
+  }
+}

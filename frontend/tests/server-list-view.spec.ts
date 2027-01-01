@@ -1,11 +1,14 @@
 import { expect, test } from "@playwright/test";
 import {
   DEFAULT_LIST_VIEW,
+  filterChoices,
   groupingOptions,
   groupRows,
+  matchesPlace,
   matchesState,
   missingLast,
   parseListView,
+  readListFilters,
   readListView,
   statusSortValue,
   writeListView,
@@ -16,17 +19,24 @@ type Part = {
   country?: string | null;
   key?: ServerRow["state"]["key"];
   problem?: boolean;
+  provider?: string | null;
   tags?: string[];
 };
 
 function row(
   id: string,
-  { country = null, key = "online", problem = false, tags = [] }: Part = {},
+  {
+    country = null,
+    key = "online",
+    problem = false,
+    provider = null,
+    tags = [],
+  }: Part = {},
 ): ServerRow {
   return {
     country,
     id,
-    provider: null,
+    provider,
     reasons: problem ? [{ code: "ping_down" }] : [],
     region: null,
     server: { tags },
@@ -66,6 +76,49 @@ test("needs attention cuts across the states", () => {
   expect(ids("online")).toEqual(["fine", "busy"]);
   expect(ids("offline")).toEqual(["off"]);
   expect(ids("suspended")).toEqual(["asleep"]);
+});
+
+test("filters are offered with their numbers, and a chosen one stays", () => {
+  const rows = [
+    row("a", {
+      country: "DE",
+      provider: "alpha",
+      tags: ["country:DE", "provider:alpha", "role:web"],
+    }),
+    row("b", { country: "DE", tags: ["country:DE", "role:web", "pci"] }),
+    row("c", { country: "SG", provider: "beta", tags: ["role:db"] }),
+  ];
+  const filters = readListFilters(
+    new URLSearchParams("country=DE&tag=role:gone&state=nonsense"),
+  );
+  expect(filters).toEqual({
+    country: "DE",
+    provider: null,
+    state: "all",
+    tag: "role:gone",
+  });
+  const texts = (choices: Array<{ count: number; value: string }>) =>
+    choices.map(({ count, value }) => `${value} ${count}`);
+  const { countries, providers, tags } = filterChoices(rows, filters);
+  expect(texts(countries)).toEqual(["DE 2", "SG 1"]);
+  expect(texts(providers)).toEqual(["alpha 1", "beta 1"]);
+  // Country and provider have a filter of their own.
+  expect(texts(tags)).toEqual([
+    "pci 1",
+    "role:db 1",
+    "role:gone 0",
+    "role:web 2",
+  ]);
+
+  const found = (query: string) => {
+    const chosen = readListFilters(new URLSearchParams(query));
+    return rows
+      .filter((entry) => matchesPlace(entry, chosen))
+      .map(({ id }) => id);
+  };
+  expect(found("")).toEqual(["a", "b", "c"]);
+  expect(found("country=DE&tag=role:web")).toEqual(["a", "b"]);
+  expect(found("country=DE&provider=beta")).toEqual([]);
 });
 
 test("groups carry how many of their servers need a person", () => {
@@ -142,16 +195,12 @@ test("a remembered view survives, a damaged one falls back setting by setting", 
     cardSize: "detailed",
     grouping: "tag:role",
     sorting: [{ desc: true, id: "cpu" }],
-    view: "cards",
   } as const;
   writeListView(storage, { ...view, sorting: [...view.sorting] });
   expect(readListView(storage)).toEqual(view);
   expect(
-    parseListView({ grouping: "tag:", sorting: [], view: "cards" }),
-  ).toEqual({
-    ...DEFAULT_LIST_VIEW,
-    view: "cards",
-  });
+    parseListView({ cardSize: "detailed", grouping: "tag:", sorting: [] }),
+  ).toEqual({ ...DEFAULT_LIST_VIEW, cardSize: "detailed" });
   stored.set([...stored.keys()][0], "{not json");
   expect(readListView(storage)).toEqual(DEFAULT_LIST_VIEW);
 });

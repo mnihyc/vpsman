@@ -3,6 +3,7 @@ import { useConsole } from "../../console/ConsoleContext";
 import { RouteLink, useNavigation } from "../../console/navigation";
 import { useRecentJobs } from "../../hooks/useRecentJobs";
 import { jobIsFinal, jobStatusLook, jobTypeLabel } from "../../jobLabels";
+import { stagesLook } from "../../jobStages";
 import {
   useByteCountFormatter,
   useByteRateFormatter,
@@ -78,6 +79,16 @@ export function JobsBlock() {
         .slice(0, LINES_SHOWN),
     [source],
   );
+  // The newest jobs do not say whether their stages wait for somebody. That is
+  // only asked while one of them runs in stages.
+  const inStages = jobs.some(
+    (job) => job.has_rollout && !jobIsFinal(job.status),
+  );
+  const waiting = useRecentJobs(
+    inStages && !scope.active ? "rollout = paused" : null,
+    LINES_SHOWN,
+  );
+  const stages = scope.active ? selected.stages : waiting.stages;
   const error = scope.active && selected.error;
   const loading = scope.active || dashboard.jobsLoading;
   return (
@@ -121,7 +132,10 @@ export function JobsBlock() {
       ) : (
         <div className="listRows">
           {jobs.map((job) => {
-            const look = jobStatusLook(job.status);
+            const staged = stages.get(job.id);
+            const look = staged
+              ? stagesLook(staged)
+              : jobStatusLook(job.status);
             return (
               <a
                 className="listRow"
@@ -225,6 +239,7 @@ export function BusiestBlock({ rows }: { rows: ServerRow[] }) {
               }
               row={row}
               destination="metrics"
+              tone={measure === "network" ? undefined : row.tones[measure]}
               value={
                 measure === "network" ? rate(value) : `${Math.round(value)}%`
               }
@@ -311,11 +326,7 @@ export function TrafficBlock({
                 row={row}
                 destination="billing"
                 tone={
-                  row.traffic.over
-                    ? "bad"
-                    : partial || stale
-                      ? "warn"
-                      : undefined
+                  row.tones.traffic ?? (partial || stale ? "warn" : undefined)
                 }
                 value={formatShare(percent)}
               />

@@ -61,7 +61,7 @@ async function editTagsOf(page: Page, ids: string[]) {
   await selectServers(page, ids);
   await page
     .getByRole("toolbar", { name: "Selection" })
-    .getByRole("button", { name: "Edit tags…" })
+    .getByRole("button", { name: "Edit tags" })
     .click();
 }
 
@@ -74,7 +74,7 @@ test.describe("tags of servers", () => {
     page,
   }) => {
     await openConsole(page, "#/servers");
-    await chooseForServer(page, SFO, "Edit tags…");
+    await chooseForServer(page, SFO, "Edit tags");
     const dialog = tagsOf(page, "edge-sfo-01");
     // The name of the tag is only text: nothing happens by accident.
     await dialog.getByText("role:edge").click();
@@ -101,7 +101,7 @@ test.describe("tags of servers", () => {
   }) => {
     await openConsole(page, "#/servers", { bulkTagMutationDelayMs: 150 });
     await unlockPrivilegeFromTop(page);
-    await chooseForServer(page, FRA, "Edit tags…");
+    await chooseForServer(page, FRA, "Edit tags");
     const dialog = tagsOf(page, "core-fra-02");
     const field = dialog.getByRole("combobox", { name: "Add a tag" });
     await field.fill("maintenance:a maintenance:b");
@@ -253,7 +253,7 @@ test.describe("tags of servers", () => {
     };
     await openConsole(page, "#/servers", { bulkTagScheduleImpacts: [impact] });
     await unlockPrivilegeFromTop(page);
-    await chooseForServer(page, FRA, "Edit tags…");
+    await chooseForServer(page, FRA, "Edit tags");
     const field = tagsOf(page, "core-fra-02").getByRole("combobox");
     await field.fill("maintenance:test");
     await field.press("Enter");
@@ -280,12 +280,12 @@ test.describe("tags of servers", () => {
   }) => {
     await openConsole(page, "#/servers", { bulkTagMutationDelayMs: 500 });
     await unlockPrivilegeFromTop(page);
-    await chooseForServer(page, SFO, "Edit tags…");
+    await chooseForServer(page, SFO, "Edit tags");
     const first = tagsOf(page, "edge-sfo-01");
     await first.getByRole("button", { name: "Remove role:edge" }).click();
     await page.keyboard.press("Escape");
     await expect(first).toHaveCount(0);
-    await chooseForServer(page, FRA, "Edit tags…");
+    await chooseForServer(page, FRA, "Edit tags");
     const second = tagsOf(page, "core-fra-02");
     await expect(second).toBeVisible();
 
@@ -303,7 +303,7 @@ test("the tags of a server can be changed on a phone", async ({
 }) => {
   test.skip(!isMobile, "the wide dialog is used all over this file");
   await openConsole(page, `#/server/${SFO}`);
-  await chooseOnServerPage(page, "Edit tags…");
+  await chooseOnServerPage(page, "Edit tags");
   const dialog = tagsOf(page, "edge-sfo-01");
   await expect(
     dialog.getByRole("button", { name: "Remove role:edge" }),
@@ -414,7 +414,7 @@ test.describe("the tags page", () => {
     await row(page, "edge")
       .getByRole("button", { exact: true, name: "Actions for edge" })
       .click();
-    await page.getByRole("menuitem", { name: "Delete…" }).click();
+    await page.getByRole("menuitem", { name: "Delete" }).click();
     const question = page.getByRole("dialog", { name: "Delete edge?" });
     await expect(question).toContainText("It is removed from 2 servers.");
     await expect(question).toContainText("core-fra-02");

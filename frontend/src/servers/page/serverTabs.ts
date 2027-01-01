@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from "react";
 import { useNavigation } from "../../console/navigation";
 import { useQueryParams } from "../../monitoring/queryState";
+import type { ServerReason } from "../serverRow";
 
 /** Everything about one server, by how often it is looked for. */
 export const SERVER_TABS = [
@@ -23,23 +24,45 @@ export function serverTabOf(tab: string | null): ServerTab {
   return SERVER_TABS.find(({ id }) => id === tab)?.id ?? "overview";
 }
 
-/** What a tab starts with, in the address parameters that tab reads. */
+/**
+ * What a tab starts with, in the address parameters that tab reads. Without it
+ * the tab shows what was looked at there last, so a link that says what it
+ * leads to names it.
+ */
 export type TabStart = Partial<Record<"show" | "view", string>>;
 
-/** Links between the tabs of one server. */
-export function useServerTabs(serverId: string) {
+/** The tab that explains or repairs it. Null when the overview says it all. */
+export function whereToLook({
+  code,
+  tab,
+}: ServerReason): [ServerTab, TabStart] | [null, TabStart] {
+  switch (code) {
+    case "ping_down":
+    case "ping_overdue":
+    case "packet_loss":
+      return ["metrics", { show: "ping" }];
+    case "over_quota":
+    case "traffic_incomplete":
+      return ["config", { view: "traffic" }];
+    default:
+      return [tab, tab === "metrics" ? { show: "performance" } : {}];
+  }
+}
+
+/** Links to the tabs of any server. */
+export function useTabsOfServers() {
   const { openServer, serverHref } = useNavigation();
   const [, changeParams] = useQueryParams();
   const href = useCallback(
-    (tab: ServerTab, start: TabStart = {}) => {
+    (serverId: string, tab: ServerTab, start: TabStart = {}) => {
       const query = new URLSearchParams(start).toString();
       const hash = serverHref(serverId, addressOf(tab));
       return query ? `${window.location.pathname}?${query}${hash}` : hash;
     },
-    [serverHref, serverId],
+    [serverHref],
   );
   const open = useCallback(
-    (tab: ServerTab, start: TabStart = {}) => {
+    (serverId: string, tab: ServerTab, start: TabStart = {}) => {
       openServer(serverId, addressOf(tab));
       // Unsaved work may keep the person where they are.
       if (window.location.hash !== serverHref(serverId, addressOf(tab))) return;
@@ -52,9 +75,21 @@ export function useServerTabs(serverId: string) {
         { replace: true },
       );
     },
-    [changeParams, openServer, serverHref, serverId],
+    [changeParams, openServer, serverHref],
   );
   return useMemo(() => ({ href, open }), [href, open]);
+}
+
+/** Links between the tabs of one server. */
+export function useServerTabs(serverId: string) {
+  const { href, open } = useTabsOfServers();
+  return useMemo(
+    () => ({
+      href: (tab: ServerTab, start?: TabStart) => href(serverId, tab, start),
+      open: (tab: ServerTab, start?: TabStart) => open(serverId, tab, start),
+    }),
+    [href, open, serverId],
+  );
 }
 
 export type ServerTabs = ReturnType<typeof useServerTabs>;

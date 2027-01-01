@@ -1,4 +1,4 @@
-import { ChevronDown, Server, SquareTerminal } from "lucide-react";
+import { ChevronDown, Play, Server } from "lucide-react";
 import { Suspense, useState } from "react";
 import { useConsole } from "../../console/ConsoleContext";
 import {
@@ -34,11 +34,11 @@ import { useServerRow } from "./useServerRow";
 /** One server: everything about it, and everything that can be done with it. */
 export function ServerPage({ id }: { id: string }) {
   const { agents } = useConsole();
-  const { href } = useNavigation();
+  const { listHref } = useNavigation();
   const { name } = useServers();
   const server = agents.find((candidate) => candidate.id === id);
   usePageHeading({
-    parent: { href: href("Fleet", "instances"), label: "Servers" },
+    parent: { href: listHref("Fleet", "instances"), label: "Servers" },
     title: name(id),
   });
   return server ? (
@@ -150,13 +150,13 @@ function HeaderActions({
   if (permissions.admin) {
     // Keys belong with the other ways to cut a server off, above "Delete".
     items.splice(items.length - 1, 0, {
-      label: "Assign new key…",
+      label: "Assign new key",
       onSelect: () => onOpen("assign-key"),
       separatorBefore: true,
     });
     if (row.state.key !== "revoked") {
       items.splice(items.length - 1, 0, {
-        label: "Revoke key…",
+        label: "Revoke key",
         onSelect: () => onOpen("revoke-key"),
       });
     }
@@ -165,7 +165,7 @@ function HeaderActions({
     <>
       <Button
         disabledReason={runReason}
-        icon={SquareTerminal}
+        icon={Play}
         onClick={() =>
           openRun({
             selectorExpression: selectorExpressionForClientIds([row.id]),

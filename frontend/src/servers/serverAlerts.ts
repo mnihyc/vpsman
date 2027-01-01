@@ -1,4 +1,5 @@
 import { isActionableFleetAlert } from "../alertPresentation";
+import { jsonObject } from "../jsonObject";
 import { alertSummary, type AlertSummary } from "../panels/alerts/alertSummary";
 import type { FleetAlertRecord } from "../types";
 
@@ -106,13 +107,7 @@ export function serverAlerts(
 }
 
 function ruleCondition(evidence: unknown): string | null {
-  const rule = record(record(evidence)?.policy_rule);
+  const rule = jsonObject(jsonObject(evidence)?.policy_rule);
   const condition = rule?.trigger_condition_expression;
   return typeof condition === "string" ? condition : null;
-}
-
-function record(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 }

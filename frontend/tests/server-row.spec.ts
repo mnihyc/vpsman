@@ -680,7 +680,54 @@ test("unknown values stay unknown instead of becoming zero", () => {
   expect(row.network).toMatchObject({ rxBps: null, txBps: null });
 });
 
-test("a value takes a color only from an alert about that value", () => {
+test("a full bar is colored, and still nothing asks for attention", () => {
+  const tonesAt = (
+    cpu: number,
+    memory: number,
+    load: number,
+    share: number,
+    status = "online",
+  ) => {
+    const [row] = rows({
+      rollups: [
+        rollup("v-1", {
+          cpu_cores_max: 2,
+          cpu_load_1_avg: load,
+          cpu_usage_avg: cpu,
+          memory_used_ratio_avg: memory,
+        }),
+      ],
+      servers: [server("v-1", { status })],
+      traffic: [traffic("v-1", { cycle_percent: share })],
+    });
+    const { cpu: ofCpu, load: ofLoad, memory: ofMemory, traffic: used } = row.tones;
+    return { asks: row.reasons.length, values: [ofCpu, ofMemory, ofLoad, used] };
+  };
+  expect(tonesAt(0.79, 0.5, 1.5, 79)).toEqual({
+    asks: 0,
+    values: [undefined, undefined, undefined, undefined],
+  });
+  // Two cores with a load of 2 are busy, not too busy.
+  expect(tonesAt(0.8, 0.89, 2, 100)).toEqual({
+    asks: 0,
+    values: ["warn", "warn", "warn", "warn"],
+  });
+  expect(tonesAt(0.9, 0.97, 2.1, 80).values).toEqual([
+    "bad",
+    "bad",
+    "bad",
+    "warn",
+  ]);
+  // What an offline server had last does not say how full it is now.
+  expect(tonesAt(0.99, 0.99, 9, 10, "offline").values).toEqual([
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+  ]);
+});
+
+test("a value takes the color of an alert only when it is about that value", () => {
   const about = (expression: string, severity: string) =>
     alert("v-1", {
       category: "resource",
@@ -731,7 +778,7 @@ test("state counts add up to the total and attention cuts across them", () => {
 test("durations use their largest whole unit", () => {
   expect(elapsed(20_000)).toBe("1 min");
   expect(elapsed(59 * 60_000)).toBe("59 min");
-  expect(elapsed(47 * 3_600_000)).toBe("47 h");
+  expect(elapsed(23 * 3_600_000)).toBe("23 h");
   expect(elapsed(48 * 3_600_000)).toBe("2 d");
 });
 

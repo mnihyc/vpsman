@@ -1,3 +1,4 @@
+import { jsonObject } from "../../jsonObject";
 import { selectedNetworkRates } from "../../networkRateSelection";
 import type {
   JobOutputRecord,
@@ -166,7 +167,7 @@ const SOURCES: ReadonlyArray<readonly [string, string]> = [
 function parseAnswer(text: string): InterfaceReading | null {
   let answer: Record<string, unknown> | null = null;
   try {
-    answer = record(JSON.parse(text));
+    answer = jsonObject(JSON.parse(text));
   } catch {
     return null;
   }
@@ -180,14 +181,14 @@ function parseAnswer(text: string): InterfaceReading | null {
   const status = answer;
   return {
     interfaces: answer.interfaces.flatMap(
-      (entry) => facts(record(entry)) ?? [],
+      (entry) => facts(jsonObject(entry)) ?? [],
     ),
     observedAt:
       typeof observed === "number"
         ? new Date(observed * 1000).toISOString()
         : null,
     problems: SOURCES.flatMap(([key, label]) => {
-      const source = record(status[key]);
+      const source = jsonObject(status[key]);
       if (!source?.status || source.status === "ok") return [];
       const reason =
         typeof source.error === "string" ? source.error.trim() : "";
@@ -202,7 +203,7 @@ function facts(entry: Record<string, unknown> | null): InterfaceFacts | null {
   return {
     addresses: (Array.isArray(entry.addresses) ? entry.addresses : []).flatMap(
       (value) => {
-        const address = record(value);
+        const address = jsonObject(value);
         if (typeof address?.address !== "string") return [];
         return [
           typeof address.prefix_len === "number"
@@ -223,12 +224,6 @@ function facts(entry: Record<string, unknown> | null): InterfaceFacts | null {
           ? "up"
           : null,
   };
-}
-
-function record(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 }
 
 function number(value: unknown): number | null {

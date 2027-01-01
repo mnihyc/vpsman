@@ -1,3 +1,4 @@
+import type { PingCheck } from "../components/monitoring/PingBars";
 import type {
   MonitoringCardView,
   TelemetryNetworkRateRecord,
@@ -7,9 +8,9 @@ import { timestampMillis } from "../utils";
 
 /** The last minutes of a server as plain series; null is a gap. */
 export type CardHistory = Record<
-  "cpu" | "disk" | "load" | "memory" | "ping" | "received" | "sent",
+  "cpu" | "disk" | "load" | "memory" | "received" | "sent",
   Array<number | null>
->;
+> & { checks: PingCheck[] };
 
 /** As many points as a sparkline of this width can show apart. */
 const POINTS_SHOWN = 18;
@@ -19,18 +20,47 @@ type Bucket = { bucket_secs: number; bucket_start: string };
 export function cardHistory(card: MonitoringCardView | null): CardHistory {
   const resources = newestPerBucket(card?.resource_history ?? []);
   const rates = totalsPerBucket(card?.network_history ?? []);
-  const pings = inOrder(card?.primary_ping_history ?? []);
   return {
+    checks: pingChecks(
+      (card?.primary_ping_history ?? []).map((row) => ({
+        bucket_secs: row.bucket_secs,
+        bucket_start: row.bucket_start,
+        latencyMs: row.latency_avg_ms,
+        lossRatio: row.sample_count > 0 ? row.loss_ratio_avg : null,
+      })),
+    ),
     cpu: series(resources, (row) => row.cpu_usage_avg),
     disk: series(resources, (row) =>
       (row.disk_sample_count ?? 0) > 0 ? row.disk_used_ratio_avg : null,
     ),
     load: series(resources, (row) => row.cpu_load_1_avg),
     memory: series(resources, (row) => row.memory_used_ratio_avg),
-    ping: series(pings, (row) => row.latency_avg_ms),
     received: series(rates, (row) => row.received),
     sent: series(rates, (row) => row.sent),
   };
+}
+
+/** The last checks of a ping target; a pause between them stays visible. */
+export function pingChecks(
+  rows: ReadonlyArray<Bucket & PingCheck>,
+): PingCheck[] {
+  const checks: PingCheck[] = [];
+  let previous: Bucket | null = null;
+  for (const row of inOrder(rows).slice(-POINTS_SHOWN)) {
+    if (previous && isPause(previous, row)) {
+      checks.push({ latencyMs: null, lossRatio: null });
+    }
+    checks.push({ latencyMs: row.latencyMs, lossRatio: row.lossRatio });
+    previous = row;
+  }
+  return checks;
+}
+
+function isPause(before: Bucket, after: Bucket): boolean {
+  return (
+    timestampMillis(after.bucket_start) - timestampMillis(before.bucket_start) >
+    Math.max(before.bucket_secs, after.bucket_secs) * 2_000
+  );
 }
 
 /** A pause of more than two intervals is drawn as a gap, not as a line. */
@@ -41,14 +71,7 @@ function series<T extends Bucket>(
   const values: Array<number | null> = [];
   let previous: T | null = null;
   for (const bucket of buckets.slice(-POINTS_SHOWN)) {
-    if (
-      previous &&
-      timestampMillis(bucket.bucket_start) -
-        timestampMillis(previous.bucket_start) >
-        Math.max(previous.bucket_secs, bucket.bucket_secs) * 2_000
-    ) {
-      values.push(null);
-    }
+    if (previous && isPause(previous, bucket)) values.push(null);
     const own = value(bucket);
     values.push(own != null && Number.isFinite(own) && own >= 0 ? own : null);
     previous = bucket;

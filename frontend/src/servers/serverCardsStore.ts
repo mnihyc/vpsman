@@ -140,8 +140,11 @@ function read() {
   stopTimer();
   running = { history, session: reader };
   const own = running;
+  const before = state;
   void reads
     .enqueue(async () => {
+      // The read it waited for may have brought all that is still wanted.
+      if (state !== before && isFresh()) return;
       const cards = await readServerCards(
         (offset) =>
           apiGet<MonitoringCardsPageView>(

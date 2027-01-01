@@ -5,7 +5,7 @@ import {
   interfaceRows,
   readInterfaces,
 } from "../src/servers/page/interfaces";
-import { lastHour } from "../src/servers/page/lastHour";
+import { lastChecks, lastHour } from "../src/servers/page/lastHour";
 import type {
   JobOutputRecord,
   TelemetryNetworkRateRecord,
@@ -240,15 +240,14 @@ test("the last hour is evenly spaced, with gaps where nothing was measured", () 
     cpu,
     disk: 0.5,
     diskBytes: 1,
-    load1: null,
+    load1: 1.5,
     load15: null,
     load5: null,
     memory: 0.25,
     memoryBytes: 1,
     swap: null,
-    swapBytes: null,
-    tcp: null,
-    udp: null,
+    tcp: at > 60 ? 30 : null,
+    udp: 4,
   });
   const range = {
     coarse: false,
@@ -266,7 +265,30 @@ test("the last hour is evenly spaced, with gaps where nothing was measured", () 
   expect(hour.cpu).toEqual([0.1, null, null, 0.4]);
   expect(hour.received).toEqual([null, null, 7, null]);
   expect(hour.sent).toEqual([null, null, 9, null]);
+  expect(hour.load).toEqual([1.5, null, null, 1.5]);
+  // One of the two numbers alone would look like fewer connections.
+  expect(hour.connections).toEqual([null, null, null, 34]);
   expect(
     lastHour({ network: null, range, resources: [resources(300, 1)] }).cpu,
   ).toEqual([null, null, null, null, 1]);
+
+  const check = (at: number, latency_avg_ms: number | null, count: number) => ({
+    at,
+    latency_avg_ms,
+    loss_ratio: latency_avg_ms === null ? 1 : 0,
+    sample_count: count,
+    success_count: latency_avg_ms === null ? 0 : count,
+  });
+  expect(
+    lastChecks(range, [
+      check(60, 20, 4),
+      check(180, null, 4),
+      check(240, null, 0),
+    ]),
+  ).toEqual([
+    { latencyMs: 20, lossRatio: 0 },
+    { latencyMs: null, lossRatio: null },
+    { latencyMs: null, lossRatio: 1 },
+    { latencyMs: null, lossRatio: null },
+  ]);
 });

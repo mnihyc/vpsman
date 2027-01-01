@@ -8,6 +8,7 @@ import {
 import { installConsoleApiMock } from "./support/consoleLayoutFixtures";
 import {
   fillUnlockDialog,
+  openListedPage,
   waitForConsoleShell,
   waitForPageReady,
 } from "./support/consoleNavigation";
@@ -114,7 +115,6 @@ test("adding a server ends with its install command, once", async ({ page }) => 
   await expect(form.getByLabel(/^Name/)).toBeFocused();
   // The next free ID is filled in; nobody has to think of one.
   await expect(form).toContainText("Leave it empty to use v-1.");
-  await form.getByText("Server ID and key").click();
   const id = form.getByLabel("Server ID", { exact: true });
   await expect(id).toHaveValue("v-1");
   await id.fill("agent tokyo");
@@ -205,7 +205,6 @@ test("the install command follows the connection settings", async ({ page }) => 
     .click();
   await fillUnlockDialog(page);
   const install = sheet(page, "Install v-1");
-  await install.getByText("Connection settings").click();
   const key = install.getByLabel("Gateway public key");
   const addresses = install.getByLabel("Gateway addresses");
   const command = install.getByText(/VPSMAN_GATEWAY_ENDPOINTS=/);
@@ -261,12 +260,17 @@ test("with a public key of their own, nobody gets a command", async ({
   await tags.press("Enter");
   // Closes the suggestions only, not the sheet.
   await tags.press("Escape");
-  await form.getByText("Server ID and key").click();
   await form.getByLabel("Use my own public key").check();
   await form.getByLabel("Public key", { exact: true }).fill("abc");
   await form.getByRole("button", { name: "Add server" }).click();
   await expect(form).toContainText("This is not a public key.");
   await form.getByLabel("Public key", { exact: true }).fill("2".repeat(64));
+  // Switched off and on again, the key is still there.
+  await form.getByLabel("Use my own public key").uncheck();
+  await form.getByLabel("Use my own public key").check();
+  await expect(form.getByLabel("Public key", { exact: true })).toHaveValue(
+    "2".repeat(64),
+  );
   await form.getByRole("button", { name: "Add server" }).click();
   await fillUnlockDialog(page);
 
@@ -457,7 +461,6 @@ test("a taken ID is explained where it stands", async ({ page }) => {
   });
   await main(page).getByRole("button", { name: "Add server" }).click();
   const form = sheet(page, "Add server");
-  await form.getByText("Server ID and key").click();
   const id = form.getByLabel("Server ID", { exact: true });
   await id.fill("agent-sfo-01");
   await form.getByRole("button", { name: "Add server" }).click();
@@ -467,6 +470,23 @@ test("a taken ID is explained where it stands", async ({ page }) => {
   await expect(id).toHaveValue("agent-sfo-01");
 });
 
+test("a server searched for among the keys is found among the connections too", async ({
+  page,
+}) => {
+  await openKeys(page);
+  const search = main(page).getByRole("combobox", { name: /^Search/ });
+  await search.fill("nyc");
+  await expect(main(page).locator("[data-row-id]")).toHaveCount(1);
+  await main(page).getByRole("button", { name: "Retired keys" }).click();
+  await expect(search).toHaveValue("nyc");
+  await openListedPage(page, "Connections");
+  await expect(page).toHaveURL(/#\/settings\/server-keys\/connections$/);
+  await expect(search).toHaveValue("nyc");
+  await openListedPage(page, "Server keys");
+  await expect(search).toHaveValue("nyc");
+  await expect(main(page).locator("[data-row-id]")).toHaveCount(1);
+});
+
 test("a new key keeps the name and tags of its server", async ({ page }) => {
   await openKeys(page);
   await rowMenu(page, "agent-sfo-01");
@@ -474,8 +494,7 @@ test("a new key keeps the name and tags of its server", async ({ page }) => {
   const question = sheet(page, /^Assign a new key to edge-sfo-01/);
   await expect(question).toContainText("The current key stops working at once");
   expect(await problemsAtRest(page)).toEqual([]);
-  await question.getByText("Use my own public key").click();
-  const own = question.getByLabel("Public key", { exact: true });
+  const own = question.getByLabel(/^Public key/);
   await own.fill("abc");
   await expect(
     question.getByRole("button", { name: "Assign new key" }),
@@ -572,14 +591,22 @@ test("a locked-out server is listed first and can only get a new key", async ({
   await expect(key.getByRole("button", { name: "Assign new key" })).toBeVisible();
 });
 
-test("retired keys and connections stand next to the keys", async ({ page }) => {
+test("retired keys are a filter, connections a page of their own", async ({
+  page,
+}) => {
   await openKeys(page);
   await main(page).getByRole("button", { name: "Retired keys" }).click();
   await expect(page).toHaveURL(/#\/settings\/server-keys\/retired$/);
   await expect(main(page)).toContainText("Fixture rebuild");
   await expect(main(page)).toContainText("console-admin");
-  await main(page).getByRole("button", { name: "Connections" }).click();
+  await openListedPage(page, "Connections");
+  await expect(
+    page.getByRole("heading", { level: 1, name: /Connections$/ }),
+  ).toBeVisible();
   await expect(main(page)).toContainText("No connections yet");
+  await expect(
+    main(page).getByRole("button", { name: "Retired keys" }),
+  ).toHaveCount(0);
 });
 
 test("connection settings are saved for every later server", async ({
@@ -614,8 +641,12 @@ test("connection settings are saved for every later server", async ({
 
 test("only admins see and change server keys", async ({ page }) => {
   await openKeys(page, KEYS, { operatorRoleOverride: "operator" });
+  await expect(main(page)).toContainText("Only admins can see the server keys");
   await expect(main(page).getByRole("button", { name: "Add server" })).toHaveCount(0);
   await expect(main(page).getByRole("link", { name: /^edge-sfo-01/ })).toHaveCount(0);
+  await main(page).getByRole("link", { name: "Show connections" }).click();
+  await expect(main(page)).toContainText("No connections yet");
+  await expect(main(page).getByRole("button", { name: "Add server" })).toHaveCount(0);
   expect(await reads(page, "/api/v1/key-lifecycle/report")).toEqual([]);
   expect(await reads(page, "/api/v1/client-key-revocations")).toEqual([]);
 });

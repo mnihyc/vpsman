@@ -1,32 +1,68 @@
-/* One server on a card: name, state, then its values from left to right. */
+/*
+ * One server on a card. Every value keeps its place on every card, so that the
+ * eye can run down a column of them. Its box belongs to the page.
+ */
 
 .vitals {
+  container: vitals / inline-size;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
-  gap: var(--s2);
+  gap: 7px;
   min-width: 0;
   font-size: var(--fs-sm);
+}
+
+/* The state is the edge of the box; what is wrong also tints its head. */
+:is(.gridBoardItem, .shareCard):has(> .vitals[data-tone]) {
+  --edge: var(--off);
+  border-left: 3px solid var(--edge);
+}
+
+:is(.gridBoardItem, .shareCard):has(> .vitals[data-tone="ok"]) {
+  --edge: var(--ok);
+}
+
+:is(.gridBoardItem, .shareCard):has(> .vitals[data-tone="warn"]) {
+  --edge: var(--warn);
+  background-image: linear-gradient(
+    var(--warn-soft),
+    transparent min(72px, 40%)
+  );
+}
+
+:is(.gridBoardItem, .shareCard):has(> .vitals[data-tone="bad"]) {
+  --edge: var(--bad);
+  background-image: linear-gradient(
+    var(--bad-soft),
+    transparent min(72px, 40%)
+  );
 }
 
 .vitalsHead {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
-  min-height: 28px;
+  min-height: 26px;
 }
 
-/* Two lines hold any usual hostname; beyond that it is cut, not the layout. */
 .vitalsName {
-  display: -webkit-box;
+  display: block;
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  font-size: 14px;
   line-height: var(--lh-tight);
-  font-size: var(--fs-md);
-  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A narrow card keeps its room for the name. The menu has the rest. */
+@container vitals (max-width: 350px) {
+  .vitalsHead .gridRowActions > .btn:nth-of-type(n + 2):not([aria-haspopup]) {
+    display: none;
+  }
 }
 
 .vitalsName a {
@@ -38,32 +74,130 @@
 }
 
 .vitalsStatus {
+  display: flex;
+  align-items: baseline;
+  gap: 2px 10px;
   min-width: 0;
-  min-height: 20px;
+  margin-top: -6px;
+}
+
+.vitalsStatus > :first-child:not(.vitalsAbout) {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: var(--fw-medium);
+}
+
+.vitalsAbout {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vitals[data-size="detailed"] > .vitalsStatus {
+  flex-wrap: wrap;
+}
+
+.vitals[data-size="detailed"] .vitalsAbout {
+  flex-basis: 100%;
+  text-align: left;
 }
 
 .vitalsMeasures,
 .vitalsFlow {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px 18px;
+  gap: 7px 16px;
 }
 
-.vitalsMeasures {
-  margin-top: 2px;
+.vitalsMeasure,
+.vitalsLine {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 8px;
+  align-items: baseline;
 }
 
-.vitalsMeasures .meter,
-.vitalsRow > .meter {
-  height: 4px;
+.vitalsMeasure > strong,
+strong.vitalsValue,
+.vitalsFlowNow > strong {
+  color: var(--ink);
+  font-size: var(--fs-md);
+  font-weight: var(--fw-bold);
+}
+
+.vitalsLabel {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.vitalsLabel > svg {
+  align-self: center;
+  flex: none;
+  width: 13px;
+  height: 13px;
+  color: var(--ink-3);
+}
+
+.vitalsLabel > small {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+  text-overflow: ellipsis;
+}
+
+.vitalsMeasure > .meter,
+.vitalsMeasure > .vitalsDetail,
+.vitalsMeasure > .vitalsHistory,
+.vitalsLine > .meter,
+.vitalsLine > .vitalsDetail {
+  grid-column: 1 / -1;
+}
+
+.vitalsDetail {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+
+.vitalsDetail > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-2);
+  text-overflow: ellipsis;
+}
+
+.vitals [data-tone="warn"] > strong {
+  color: var(--warn-ink);
+}
+
+.vitals [data-tone="bad"] > strong {
+  color: var(--bad-ink);
 }
 
 .vitalsFlow {
-  padding-top: var(--s2);
+  padding-top: 7px;
   border-top: 1px solid var(--line);
 }
 
 .vitalsFlow > div {
+  display: grid;
+  gap: 2px;
   min-width: 0;
 }
 
@@ -71,52 +205,103 @@
   display: flex;
   align-items: center;
   gap: 5px;
-}
-
-.vitalsFlowNow > svg {
-  width: 14px;
-  height: 14px;
-  color: var(--ink-3);
-}
-
-.vitalsRow {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 4px 12px;
-  align-items: baseline;
-}
-
-.vitalsRow > :first-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: 0;
   white-space: nowrap;
 }
 
+.vitalsFlowNow > svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  stroke-width: 2.6;
+}
+
 .vitalsValue {
+  min-width: 0;
   text-align: right;
+  white-space: nowrap;
 }
 
-.vitalsRow > .meter,
-.vitalsRow > .vitalsHistory,
-.vitalsRow > .vitalsDetail,
-.meterRow > .vitalsHistory,
-.meterRow > .vitalsDetail {
-  grid-column: 1 / -1;
+/* The bars stand between the target and its latest answer. */
+.vitalsLine[data-ping]:has(> .pingBars) {
+  grid-template-columns: minmax(74px, 1fr) minmax(36px, 88px) max-content;
 }
 
-.vitalsDetail {
-  color: var(--ink-3);
+.vitals[data-size="detailed"] > .vitalsLine[data-ping]:has(> .pingBars) {
+  grid-template-columns: minmax(74px, 1fr) minmax(36px, 140px) max-content;
+}
+
+.vitalsFoot {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px 8px;
+  padding-top: 7px;
+  border-top: 1px solid var(--line);
+  color: var(--ink-2);
   font-size: var(--fs-xs);
 }
 
-.vitals[data-dimmed="true"] .vitalsMeasures strong,
+.vitalsFoot > div {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+/* The last one gives way when all of them are long. */
+.vitalsFoot > div:last-child {
+  flex: 0 1 auto;
+  overflow: hidden;
+}
+
+.vitalsFoot dt {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  color: var(--ink-3);
+}
+
+.vitalsFoot dt > svg {
+  width: 13px;
+  height: 13px;
+}
+
+.vitalsFoot dd {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vitalsFoot > [data-tone="warn"] > dd {
+  color: var(--warn-ink);
+  font-weight: var(--fw-bold);
+}
+
+.vitalsFoot > [data-tone="bad"] > dd {
+  color: var(--bad-ink);
+  font-weight: var(--fw-bold);
+}
+
+.vitals[data-size="detailed"] > .vitalsFoot {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.vitals[data-size="detailed"] > .vitalsFoot > div:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
+.vitals[data-dimmed="true"] .vitalsMeasure > strong,
 .vitals[data-dimmed="true"] .vitalsFlow strong,
-.vitals[data-dimmed="true"] .vitalsValue {
+.vitals[data-dimmed="true"] strong.vitalsValue {
   color: var(--ink-3);
   font-weight: var(--fw);
 }
 
 .vitals[data-dimmed="true"] .meter > i,
+.vitals[data-dimmed="true"] .pingBars,
 .vitals[data-dimmed="true"] .sparkline {
   opacity: 0.45;
 }

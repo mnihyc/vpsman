@@ -21,6 +21,7 @@ test.beforeEach(({}, testInfo) => {
 function boardServers(page: Page) {
   return page
     .getByRole("region", { exact: true, name: "Fleet" })
+    .getByRole("group", { exact: true, name: "Servers" })
     .getByRole("link");
 }
 
@@ -67,15 +68,19 @@ test("initial Home hydrates from one request and navigation loads owned data", a
         request.url.includes("/api/v1/home/snapshot"),
       );
       return home
-        ? new URL(home.url, window.location.href).searchParams.get(
-            "include_system_history",
+        ? Object.fromEntries(
+            new URL(home.url, window.location.href).searchParams,
           )
         : null;
     }),
-  ).toBe("false");
+    // Lists and charts that no part of Home shows are not even read.
+  ).toEqual({
+    include_system_history: "false",
+    omit: "audit,backup_artifacts,dashboard_overview,file_transfers,terminal_sessions",
+  });
 
   await clearTrackedRequests(page);
-  await openConsoleSubpage(page, "Jobs", "History");
+  await openConsoleSubpage(page, "Jobs", "history");
   // Stage summaries travel with each page. The badge reads only the totals.
   await expect
     .poll(() => trackedGetPaths(page))
@@ -94,7 +99,7 @@ test("initial Home hydrates from one request and navigation loads owned data", a
   ).toEqual([]);
 
   await clearTrackedRequests(page);
-  await openConsoleSubpage(page, "System", "Overview");
+  await openConsoleSubpage(page, "System", "overview");
   await expect
     .poll(
       async () =>
@@ -105,7 +110,7 @@ test("initial Home hydrates from one request and navigation loads owned data", a
     .toBe(1);
 });
 
-test("one failed Home source stays local without launching legacy fallbacks", async ({
+test("one failed Home source stays local and is not read on its own", async ({
   page,
 }) => {
   await installConsoleApiMock(page, {

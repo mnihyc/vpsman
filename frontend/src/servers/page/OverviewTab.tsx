@@ -4,7 +4,6 @@ import { RefreshProblem } from "../RefreshProblem";
 import type { ServerRow } from "../serverRow";
 import { AboutServer, ServerTags } from "./AboutServer";
 import { NowSection } from "./NowSection";
-import { PingSummary } from "./PingSummary";
 import { Problems } from "./Problems";
 import { RecentJobs } from "./RecentJobs";
 import { ServerNotice } from "./ServerNotice";
@@ -49,10 +48,9 @@ export function OverviewTab({
       {measured && <NowSection pending={pending} row={row} tabs={tabs} />}
       <div className="srvOverview">
         <div>
+          <TrafficSummary row={row} tabs={tabs} />
           <RecentJobs serverId={row.id} tabs={tabs} />
           <Upkeep server={row.server} tabs={tabs} />
-          <TrafficSummary row={row} tabs={tabs} />
-          {row.ping && <PingSummary ping={row.ping} tabs={tabs} />}
         </div>
         <div>
           <ServerTags onEdit={onEditTags} tags={row.server.tags} />

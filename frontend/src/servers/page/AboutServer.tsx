@@ -86,11 +86,7 @@ export function AboutServer({ row }: { row: ServerRow }) {
             value: (
               <span className="srvPlace">
                 {preferences.show_country_flags && (
-                  <CountryFlag
-                    country={row.country}
-                    decorative
-                    fallback="none"
-                  />
+                  <CountryFlag country={row.country} fallback="none" />
                 )}
                 {place}
               </span>

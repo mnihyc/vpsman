@@ -60,7 +60,7 @@ import type {
 } from "../typesFileTransfer";
 import type { TerminalSessionRecord } from "../typesTerminal";
 
-const JOB_ERROR_SOURCE_ORDER = [
+const JOB_SOURCES = [
   "jobHistory",
   "agentUpdateReleases",
   "fileTransfers",
@@ -68,16 +68,12 @@ const JOB_ERROR_SOURCE_ORDER = [
   "terminalSessions",
   "commandTemplates",
 ] as const;
-type JobErrorSource = (typeof JOB_ERROR_SOURCE_ORDER)[number];
-export type JobProjectionSource = JobErrorSource | "serverJobs";
+export type JobProjectionSource = (typeof JOB_SOURCES)[number];
 
 type HomeJobsHydrationFence = {
   inventory: number;
   jobHistory: number;
   jobHistoryOverlay: number;
-  fileTransfers: number;
-  terminal: number;
-  terminalRevision: number;
 };
 
 export function useJobsData(
@@ -157,29 +153,21 @@ export function useJobsData(
   const commandTemplatesOverlay = useRef(
     createProjectionOverlay<CommandTemplateRecord>(),
   );
-  const jobSourceErrors = useRef<Partial<Record<JobErrorSource, string>>>({});
+  const jobSourceErrors = useRef<Partial<Record<JobProjectionSource, string>>>(
+    {},
+  );
   const jobSourceLoadTokens = useRef(
     new Map<JobProjectionSource, Set<number>>(),
   );
   const nextJobSourceLoadToken = useRef(0);
-  const jobHistoryEvidenceAvailable = useRef(false);
-  const fileTransfersEvidenceAvailable = useRef(false);
   const currentApiToken = useRef(apiToken);
   currentApiToken.current = apiToken;
 
   const publishJobsError = useCallback(() => {
-    const errors = JOB_ERROR_SOURCE_ORDER.flatMap((source) => {
-      const error = jobSourceErrors.current[source];
-      return error ? [error] : [];
-    });
-    setJobsError(errors.length > 0 ? errors.join("; ") : null);
-  }, []);
-
-  const publishJobsEvidence = useCallback(() => {
-    setJobsEvidenceAvailable(
-      jobHistoryEvidenceAvailable.current &&
-        fileTransfersEvidenceAvailable.current,
+    const errors = JOB_SOURCES.flatMap(
+      (source) => jobSourceErrors.current[source] ?? [],
     );
+    setJobsError(errors.length > 0 ? errors.join("; ") : null);
   }, []);
 
   const trackJobSourceLoad = useCallback(
@@ -214,16 +202,12 @@ export function useJobsData(
   const jobSourcesError = useCallback(
     (sources: readonly JobProjectionSource[]) => {
       void jobsError;
-      const errors = sources.flatMap((source) => {
-        const error =
-          source === "serverJobs"
-            ? serverJobsError
-            : jobSourceErrors.current[source];
-        return error ? [error] : [];
-      });
+      const errors = sources.flatMap(
+        (source) => jobSourceErrors.current[source] ?? [],
+      );
       return errors.length > 0 ? errors.join("; ") : null;
     },
-    [jobsError, serverJobsError],
+    [jobsError],
   );
 
   const loadJobHistory = useCallback((): Promise<JobHistoryRecord[]> => {
@@ -259,9 +243,8 @@ export function useJobsData(
         );
         jobsRef.current = merged.records;
         setJobs(merged.records);
-        jobHistoryEvidenceAvailable.current = true;
+        setJobsEvidenceAvailable(true);
         setProjectionError(jobSourceErrors.current, "jobHistory", null);
-        publishJobsEvidence();
         publishJobsError();
         return merged.records;
       } catch (error) {
@@ -269,7 +252,7 @@ export function useJobsData(
           currentApiToken.current === apiToken &&
           jobHistoryLoadGeneration.current === generation
         ) {
-          jobHistoryEvidenceAvailable.current = false;
+          setJobsEvidenceAvailable(false);
           setProjectionError(
             jobSourceErrors.current,
             "jobHistory",
@@ -279,7 +262,6 @@ export function useJobsData(
                 ? `Job history: ${error.message}`
                 : "Job history unavailable",
           );
-          publishJobsEvidence();
           publishJobsError();
           if (isApiUnauthorized(error)) {
             onUnauthorized();
@@ -288,7 +270,7 @@ export function useJobsData(
         throw error;
       }
     });
-  }, [apiToken, onUnauthorized, publishJobsError, publishJobsEvidence]);
+  }, [apiToken, onUnauthorized, publishJobsError]);
 
   const rethrowDirectRequestError = useCallback(
     (error: unknown): never => {
@@ -310,9 +292,6 @@ export function useJobsData(
       inventory: ++jobsLoadGeneration.current,
       jobHistory: ++jobHistoryLoadGeneration.current,
       jobHistoryOverlay: jobHistoryOverlay.current.revision,
-      fileTransfers: ++fileTransfersLoadGeneration.current,
-      terminal: ++terminalSessionsLoadGeneration.current,
-      terminalRevision: terminalSessionsOverlay.current.revision,
     };
   }, []);
 
@@ -320,8 +299,6 @@ export function useJobsData(
     (
       fence: HomeJobsHydrationFence,
       jobSource: SnapshotSource<JobHistoryRecord[]>,
-      fileTransferSource: SnapshotSource<FileTransferSessionRecord[]>,
-      terminalSessionSource: SnapshotSource<TerminalSessionRecord[]>,
     ) => {
       if (currentApiToken.current !== apiToken) {
         return;
@@ -338,62 +315,23 @@ export function useJobsData(
           );
           jobsRef.current = merged.records;
           setJobs(merged.records);
-          jobHistoryEvidenceAvailable.current = true;
+          setJobsEvidenceAvailable(true);
           setProjectionError(jobSourceErrors.current, "jobHistory", null);
         } else {
-          jobHistoryEvidenceAvailable.current = false;
+          setJobsEvidenceAvailable(false);
           setProjectionError(
             jobSourceErrors.current,
             "jobHistory",
             snapshotSourceError("Job history", jobSource),
           );
         }
-        publishJobsEvidence();
-      }
-      if (fence.fileTransfers === fileTransfersLoadGeneration.current) {
-        if (snapshotSourceAvailable(fileTransferSource)) {
-          setFileTransfers(fileTransferSource.data);
-          setFileTransfersTruncated(
-            fileTransferSource.data.length >= FLEET_DETAIL_LIMIT,
-          );
-          fileTransfersEvidenceAvailable.current = true;
-          setProjectionError(jobSourceErrors.current, "fileTransfers", null);
-        } else {
-          fileTransfersEvidenceAvailable.current = false;
-          setProjectionError(
-            jobSourceErrors.current,
-            "fileTransfers",
-            snapshotSourceError("File transfer sessions", fileTransferSource),
-          );
-        }
-        publishJobsEvidence();
       }
       if (fence.inventory === jobsLoadGeneration.current) {
         setJobsLoading(false);
       }
-      if (fence.terminal === terminalSessionsLoadGeneration.current) {
-        if (snapshotSourceAvailable(terminalSessionSource)) {
-          const merged = mergeProjectionRead(
-            terminalSessionSource.data,
-            terminalSessionsOverlay.current,
-            fence.terminalRevision,
-            terminalSessionKey,
-            compareTerminalSessions,
-            FLEET_DETAIL_LIMIT,
-          );
-          terminalSessionsRef.current = merged.records;
-          setTerminalSessions(merged.records);
-          setTerminalSessionsTruncated(merged.truncated);
-        }
-        setProjectionError(
-          jobSourceErrors.current,
-          "terminalSessions",
-          snapshotSourceError("Terminal sessions", terminalSessionSource),
-        );
-      }
       publishJobsError();
     },
-    [apiToken, publishJobsError, publishJobsEvidence],
+    [apiToken, publishJobsError],
   );
 
   const loadFileTransferSources = useCallback(async () => {
@@ -731,8 +669,6 @@ export function useJobsData(
       }
       setFileTransfers(records);
       setFileTransfersTruncated(records.length >= FLEET_DETAIL_LIMIT);
-      fileTransfersEvidenceAvailable.current = true;
-      publishJobsEvidence();
       setProjectionError(jobSourceErrors.current, "fileTransfers", null);
       publishJobsError();
     } catch (error) {
@@ -746,16 +682,12 @@ export function useJobsData(
         onUnauthorized();
         setFileTransfers([]);
         setFileTransfersTruncated(false);
-        fileTransfersEvidenceAvailable.current = false;
-        publishJobsEvidence();
         setProjectionError(
           jobSourceErrors.current,
           "fileTransfers",
           "Operator login required",
         );
       } else {
-        fileTransfersEvidenceAvailable.current = false;
-        publishJobsEvidence();
         setProjectionError(
           jobSourceErrors.current,
           "fileTransfers",
@@ -766,7 +698,7 @@ export function useJobsData(
       }
       publishJobsError();
     }
-  }, [apiToken, onUnauthorized, publishJobsError, publishJobsEvidence]);
+  }, [apiToken, onUnauthorized, publishJobsError]);
 
   const loadHostProcessInventory = useCallback(
     async (clientId: string, limit = 512) => {
@@ -897,10 +829,6 @@ export function useJobsData(
   const trackedLoadTerminalSessions = useCallback(
     () => trackJobSourceLoad("terminalSessions", loadTerminalSessions),
     [loadTerminalSessions, trackJobSourceLoad],
-  );
-  const trackedLoadServerJobs = useCallback(
-    () => trackJobSourceLoad("serverJobs", loadServerJobs),
-    [loadServerJobs, trackJobSourceLoad],
   );
   const trackedLoadCommandTemplates = useCallback(
     () => trackJobSourceLoad("commandTemplates", loadCommandTemplates),
@@ -1706,8 +1634,6 @@ export function useJobsData(
     clearProjectionOverlay(commandTemplatesOverlay.current);
     jobSourceErrors.current = {};
     jobSourceLoadTokens.current.clear();
-    jobHistoryEvidenceAvailable.current = false;
-    fileTransfersEvidenceAvailable.current = false;
     jobsRef.current = [];
     jobRowRefreshGeneration.current.clear();
     jobRowRefreshInFlight.current.clear();
@@ -1745,7 +1671,6 @@ export function useJobsData(
     fileTransferSources,
     jobs,
     hydrateHomeJobs,
-    jobsError,
     jobsEvidenceAvailable,
     jobsLoading,
     jobSourcesError,
@@ -1789,7 +1714,7 @@ export function useJobsData(
     loadFileTransferSources: trackedLoadFileTransferSources,
     loadJobHistory: trackedLoadJobHistory,
     loadAgentUpdateReleases: trackedLoadAgentUpdateReleases,
-    loadServerJobs: trackedLoadServerJobs,
+    loadServerJobs,
     loadTerminalSessions: trackedLoadTerminalSessions,
     refreshTerminalSessionAfterEvent,
     updateJobRollout,
@@ -1892,8 +1817,8 @@ function upsertProjection<T>(
 }
 
 function setProjectionError(
-  errors: Partial<Record<JobErrorSource, string>>,
-  source: JobErrorSource,
+  errors: Partial<Record<JobProjectionSource, string>>,
+  source: JobProjectionSource,
   error: string | null,
 ): void {
   if (error) {

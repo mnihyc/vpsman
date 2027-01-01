@@ -10,7 +10,7 @@ import { Section } from "../../ui/page";
 import { alertsByServer } from "../serverAlerts";
 import type { ServerReason, ServerReasonCode, ServerRow } from "../serverRow";
 import { trafficHint } from "../serverWords";
-import type { ServerTab, ServerTabs, TabStart } from "./serverTabs";
+import { whereToLook, type ServerTabs } from "./serverTabs";
 
 /** Said by the notice about the server's state, or by the alerts themselves. */
 const SAID_ELSEWHERE: ReadonlySet<ServerReasonCode> = new Set([
@@ -121,22 +121,4 @@ function ReasonRow({
   ) : (
     <div className="listRow">{body}</div>
   );
-}
-
-/** The tab that explains or repairs it. */
-function whereToLook({
-  code,
-  tab,
-}: ServerReason): [ServerTab, TabStart] | [null, TabStart] {
-  switch (code) {
-    case "ping_down":
-    case "ping_overdue":
-    case "packet_loss":
-      return ["metrics", { show: "ping" }];
-    case "over_quota":
-    case "traffic_incomplete":
-      return ["config", { view: "traffic" }];
-    default:
-      return [tab, {}];
-  }
 }

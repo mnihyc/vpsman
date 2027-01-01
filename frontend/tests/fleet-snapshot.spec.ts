@@ -135,10 +135,10 @@ test("a suspended server among the pinned ones is named, and it is not counted",
   await expect(
     report.getByRole("status").filter({ hasText: "left out" }),
   ).toContainText("suspended: Oslo cache");
-  await report.getByText("Included servers", { exact: false }).first().click();
-  await expect(report.locator(".snapshotMembers").first()).toHaveText(
-    /Berlin DB.*Paris web/,
-  );
+  // The servers that were counted are named without another click.
+  await expect(
+    report.getByRole("list", { name: "Included servers" }),
+  ).toHaveText(/Berlin DB.*Paris web/);
 });
 
 test("no matches cannot turn into a snapshot of the entire fleet", async ({

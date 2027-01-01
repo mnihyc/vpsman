@@ -2,7 +2,9 @@ import { useMemo } from "react";
 import { lastContactAt } from "../../agentDisplayState";
 import { useConsole } from "../../console/ConsoleContext";
 import { RouteLink, useNavigation } from "../../console/navigation";
+import { useTabsOfServers, whereToLook } from "../../servers/page/serverTabs";
 import type { ServerRow } from "../../servers/serverRow";
+import { useServersInState } from "../../servers/useServersInState";
 import { followInApp } from "../../ui/controls";
 import { Dot, Time, type Tone } from "../../ui/display";
 import { alertsNeedingAttention } from "../alerts/alertList";
@@ -38,7 +40,9 @@ export function AttentionBlock({
   rows: ServerRow[];
 }) {
   const { dashboard, scope } = useConsole();
-  const { go, href, openServer, serverHref } = useNavigation();
+  const { go, href } = useNavigation();
+  const tabs = useTabsOfServers();
+  const { hrefOf, open } = useServersInState();
   const lines = useMemo<AttentionLine[]>(() => {
     const alerts = alertsNeedingAttention(dashboard.fleetAlerts);
     // Most important first, so the first one of a server is the one to show.
@@ -55,11 +59,12 @@ export function AttentionBlock({
         first.code === "offline" || first.code === "not_responding";
       const aboutAlert =
         first.code === "critical_alert" || first.code === "warning_alert";
+      const [tab, start] = whereToLook(first);
       return {
-        href: serverHref(row.id, first.tab),
+        href: tabs.href(row.id, tab ?? "overview", start),
         key: row.id,
         more: row.reasons.length - 1,
-        onOpen: () => openServer(row.id, first.tab),
+        onOpen: () => tabs.open(row.id, tab ?? "overview", start),
         // The time beside it already says for how long.
         reason: offline
           ? row.state.label
@@ -111,10 +116,9 @@ export function AttentionBlock({
     dashboard.systemDashboard,
     go,
     href,
-    openServer,
     rows,
     scope.active,
-    serverHref,
+    tabs,
   ]);
   const rest = lines.slice(LINES_SHOWN);
   // An empty list only means "all fine" when everything has been read.
@@ -127,14 +131,19 @@ export function AttentionBlock({
   return (
     <HomeBlock
       actions={
-        rest.length > 0 && (
-          <RouteLink
-            subpage={rest.some((line) => !line.serverId) ? "alerts" : "instances"}
-            view="Fleet"
-          >
+        rest.length > 0 &&
+        (rest.some((line) => !line.serverId) ? (
+          <RouteLink subpage="alerts" view="Fleet">
             {rest.length} more
           </RouteLink>
-        )
+        ) : (
+          <a
+            href={hrefOf("attention")}
+            onClick={(event) => followInApp(event, () => open("attention"))}
+          >
+            {rest.length} more
+          </a>
+        ))
       }
       title="Needs attention"
     >

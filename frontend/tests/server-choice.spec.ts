@@ -6,6 +6,7 @@ import {
   serverChoiceExpression,
   toggleServer,
   toggleTag,
+  wordsAsExpression,
   type ServerChoice,
 } from "../src/serverChoice";
 import {
@@ -40,6 +41,27 @@ function server(id: string, name: string, tags: string[]): AgentView {
 function choice(part: Partial<ServerChoice>): ServerChoice {
   return { ...NO_CHOICE, ...part };
 }
+
+test("what was typed to find servers becomes an expression for just those", () => {
+  const matching = (expression: string) =>
+    agentsMatchingExpression(servers, expression);
+  const found = (...ids: string[]) =>
+    servers.filter(({ id }) => ids.includes(id));
+  const written = (words: string[], ...ids: string[]) => {
+    const expression = wordsAsExpression(words, found(...ids), matching);
+    expect(matching(expression).map(({ id }) => id)).toEqual(ids);
+    return expression;
+  };
+  expect(written(["ams"], "v-1", "v-2")).toBe("ams");
+  expect(written(["ams", "web"], "v-1")).toBe("ams && web");
+  // The list also looks at the tags.
+  expect(written(["hetzner"], "v-1", "v-2")).toContain("tag:");
+  // An address is not part of the language: the servers are named instead.
+  expect(parseServerChoice(written(["198.51.100.7"], "v-3"))).toEqual(
+    choice({ servers: ["v-3"] }),
+  );
+  expect(wordsAsExpression(["nobody"], [], matching)).toBe("");
+});
 
 test("nothing chosen is an empty expression, never the whole fleet", () => {
   expect(serverChoiceExpression(NO_CHOICE)).toBe("");

@@ -1,13 +1,16 @@
+import { useRef } from "react";
 import { useQueryParams } from "../../monitoring/queryState";
 import { ServerConfiguration } from "../../panels/config/ServerConfiguration";
 import { ServerTraffic } from "../../panels/config/ServerTraffic";
 import { Segmented } from "../../ui/controls";
-import { Section } from "../../ui/page";
 
 /** What the agent runs with, and what the server costs and may transfer. */
 export function ConfigurationTab({ clientId }: { clientId: string }) {
   const [params, changeParams] = useQueryParams();
   const view = params.get("view") === "traffic" ? "traffic" : "settings";
+  // Both are forms: what is typed in one stays while somebody looks at the other.
+  const opened = useRef(new Set<string>()).current;
+  opened.add(view);
   return (
     <>
       <div className="toolbar srvViews">
@@ -18,17 +21,20 @@ export function ConfigurationTab({ clientId }: { clientId: string }) {
           }
           options={[
             { label: "Agent settings", value: "settings" },
-            { label: "Traffic and billing", value: "traffic" },
+            { label: "Traffic & billing", value: "traffic" },
           ]}
           value={view}
         />
       </div>
-      {view === "traffic" ? (
-        <Section reading>
+      {opened.has("settings") && (
+        <div className="srvForm" hidden={view !== "settings"}>
+          <ServerConfiguration clientId={clientId} />
+        </div>
+      )}
+      {opened.has("traffic") && (
+        <div className="srvForm" hidden={view !== "traffic"}>
           <ServerTraffic clientId={clientId} />
-        </Section>
-      ) : (
-        <ServerConfiguration clientId={clientId} />
+        </div>
       )}
     </>
   );

@@ -6,6 +6,7 @@ import {
   waitForConsoleShell,
 } from "./support/consoleNavigation";
 import { pageProblems } from "./support/pageChecks";
+import { measuredCard } from "./support/serverFixtures";
 
 type MockOptions = NonNullable<Parameters<typeof installConsoleApiMock>[1]>;
 
@@ -17,6 +18,14 @@ async function openHome(page: Page, options: MockOptions = {}) {
 
 function block(page: Page, name: string) {
   return page.getByRole("region", { exact: true, name });
+}
+
+/** The servers of the board, below the numbers of the fleet. */
+function cells(page: Page) {
+  return block(page, "Fleet").getByRole("group", {
+    exact: true,
+    name: "Servers",
+  });
 }
 
 /** Paths of the GET requests since the page loaded or the log was cleared. */
@@ -38,7 +47,7 @@ test("the board shows every server with its worst problem and opens it", async (
   page,
 }) => {
   await openHome(page);
-  const board = block(page, "Fleet");
+  const board = cells(page);
   await expect(board.getByRole("link")).toHaveCount(3);
   await expect(
     board.getByRole("link", { name: /^backup-nyc-03.*: Not responding$/ }),
@@ -49,6 +58,29 @@ test("the board shows every server with its worst problem and opens it", async (
     })
     .click();
   await expect(page).toHaveURL(/#\/server\/agent-fra-02$/);
+});
+
+test("the numbers of the fleet lead to the servers behind them", async ({
+  page,
+}) => {
+  await openHome(page);
+  const fleet = block(page, "Fleet");
+  for (const text of ["Locations", "Speed now", "Traffic this period"]) {
+    await expect(fleet).toContainText(text);
+  }
+  const waiting = fleet.getByRole("link", { name: /^\d Needs? attention$/ });
+  const count = Number.parseInt(await waiting.innerText(), 10);
+  expect(count).toBeGreaterThan(0);
+  await waiting.click();
+  await expect(page).toHaveURL(/\?state=attention#\/servers$/);
+  await expect(
+    page
+      .getByRole("group", { name: "Servers data grid" })
+      .locator("[data-row-id]"),
+  ).toHaveCount(count);
+  await page.goBack();
+  await fleet.getByRole("link", { name: "3 Servers" }).click();
+  await expect(page).toHaveURL(/\/#\/servers$/);
 });
 
 test("the board can be colored by load and grouped, and remembers it", async ({
@@ -76,6 +108,39 @@ test("attention names the reason and leads to it", async ({ page }) => {
   await expect(first).toContainText("Tunnel adapter status failed");
   await first.click();
   await expect(page).toHaveURL(/#\/server\/agent-fra-02\/activity$/);
+});
+
+test("a failing ping leads to the ping charts", async ({ page }) => {
+  const [server] = agents;
+  const now = new Date().toISOString();
+  await openHome(page, {
+    monitoringCardsOverride: [
+      {
+        ...measuredCard(server, now),
+        primary_ping: {
+          checked_at: now,
+          enabled: true,
+          generation: 1,
+          latency_avg_ms: null,
+          loss_ratio: 1,
+          reason: null,
+          state: "down",
+          status: null,
+          target_id: "ping-1",
+          target_name: "hkg-1",
+        },
+      },
+    ],
+  });
+  const line = block(page, "Needs attention")
+    .getByRole("link")
+    .filter({ hasText: "Ping fails" });
+  await expect(line).toHaveAttribute(
+    "href",
+    new RegExp(`\\?show=ping#/server/${server.id}/metrics$`),
+  );
+  await line.click();
+  await expect(page).toHaveURL(/show=ping#\/server\/.*\/metrics$/);
 });
 
 test("muted and acknowledged alerts do not ask for attention", async ({
@@ -135,11 +200,10 @@ test("choosing servers narrows Home including jobs and keeps the board reachable
   await page.getByRole("button", { name: /^Showing All servers/ }).click();
   const chooser = page.getByRole("combobox", { name: "Servers to show" });
   await chooser.fill("sfo");
-  await expect(block(page, "Fleet").getByRole("link")).toHaveCount(1);
+  await expect(cells(page).getByRole("link")).toHaveCount(1);
   await expect(block(page, "Needs attention").getByRole("link")).toHaveCount(1);
-  await expect(page.locator(".pageSummary")).toHaveText(
-    "1 server, 1 needs attention",
-  );
+  await expect(block(page, "Fleet")).toContainText("1Servers");
+  await expect(block(page, "Fleet")).toContainText("1Needs attention");
   const jobs = block(page, "Jobs on selected servers");
   await expect(jobs).toContainText("Install OS updates");
   await expect(jobs).toContainText("7 servers total");
@@ -165,7 +229,24 @@ test("choosing servers narrows Home including jobs and keeps the board reachable
     .getByRole("main")
     .getByRole("button", { name: "Show all servers" })
     .click();
-  await expect(block(page, "Fleet").getByRole("link")).toHaveCount(3);
+  await expect(cells(page).getByRole("link")).toHaveCount(3);
+});
+
+test("a job in stages that waits for somebody does not look as if it ran", async ({
+  isMobile,
+  page,
+}) => {
+  await openHome(page);
+  const jobs = block(page, "Jobs");
+  await expect(jobs.getByText("Waiting for you")).toBeVisible();
+  await expect(jobs.getByText("Running")).toHaveCount(0);
+  if (isMobile) return;
+  // The same for the jobs of some servers only.
+  await page.getByRole("button", { name: /^Showing All servers/ }).click();
+  await page.getByRole("combobox", { name: "Servers to show" }).fill("sfo");
+  await expect(
+    block(page, "Jobs on selected servers").getByText("Waiting for you"),
+  ).toBeVisible();
 });
 
 test("a failed selection never falls back to unrelated jobs and can be retried", async ({
@@ -174,6 +255,8 @@ test("a failed selection never falls back to unrelated jobs and can be retried",
 }) => {
   test.skip(isMobile, "the selector is in a separate phone menu");
   await openHome(page);
+  // Home itself has asked which stages wait by then.
+  await expect(block(page, "Jobs").getByText("Waiting for you")).toBeVisible();
   const search = { method: "POST", path: /jobs\/search$/ };
   await answerWith(page, search, {
     status: 403,
@@ -436,7 +519,7 @@ test("Home fits a laptop, a tablet and a phone", async ({ isMobile, page }) => {
   await openHome(page);
   for (const width of [1440, 1024, 900, 390]) {
     await page.setViewportSize({ height: 900, width });
-    await expect(block(page, "Fleet").getByRole("link")).toHaveCount(3);
+    await expect(cells(page).getByRole("link")).toHaveCount(3);
     expect(await pageProblems(page), `${width} px`).toEqual([]);
   }
 });

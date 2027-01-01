@@ -39,10 +39,7 @@ export function buildTagOrderBlocks(names: readonly string[]): TagOrderBlock[] {
   return blocks;
 }
 
-export function tagOrderBlockId(
-  namespace: string,
-  names: readonly string[],
-): string {
+function tagOrderBlockId(namespace: string, names: readonly string[]): string {
   const stableNames = names.slice().sort(compareExactAscii);
   return `tag-block:${encodeURIComponent(namespace)}:${stableNames
     .map((name) => encodeURIComponent(name))
@@ -53,9 +50,7 @@ export function tagOrderLeafId(name: string): string {
   return `tag-leaf:${encodeURIComponent(name)}`;
 }
 
-export function flattenTagOrderBlocks(
-  blocks: readonly TagOrderBlock[],
-): string[] {
+function flattenTagOrderBlocks(blocks: readonly TagOrderBlock[]): string[] {
   return blocks.flatMap((block) => block.names);
 }
 

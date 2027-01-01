@@ -10,7 +10,7 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  padding: var(--s4) var(--gutter) var(--s5);
+  padding: var(--s3) var(--gutter) var(--s4);
   box-shadow:
     1px 0 0 var(--line),
     0 1px 0 var(--line);
@@ -26,7 +26,7 @@
   justify-content: space-between;
   gap: var(--s3);
   min-height: var(--ctl-sm);
-  margin-bottom: var(--s2);
+  margin-bottom: 4px;
 }
 
 .homeBlock > header > h2 {
@@ -120,6 +120,10 @@
 }
 
 /* Fleet board ----------------------------------------------------------------- */
+
+.homeBlock > .fleetStrip {
+  margin-bottom: var(--s4);
+}
 
 .boardControls {
   display: flex;

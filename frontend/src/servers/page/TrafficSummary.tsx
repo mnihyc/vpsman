@@ -21,7 +21,7 @@ export function TrafficSummary({
   tabs: ServerTabs;
 }) {
   const bytes = useByteCountFormatter();
-  const { alerts, billing, traffic } = row;
+  const { billing, tones, traffic } = row;
   const { record } = traffic;
   const used = trafficText(traffic, bytes);
   const priced = billing && !billing.disabled ? billing : null;
@@ -40,7 +40,7 @@ export function TrafficSummary({
           {nothing ? "Set up" : "Edit"}
         </a>
       }
-      title="Traffic and billing"
+      title="Traffic & billing"
     >
       <div className="srvTraffic">
         {used === null ? (
@@ -64,7 +64,7 @@ export function TrafficSummary({
             {traffic.percent !== null && (
               <Meter
                 label="Share of the traffic quota"
-                tone={traffic.over ? "bad" : alerts.tones.traffic}
+                tone={tones.traffic}
                 value={traffic.percent}
               />
             )}

@@ -3,13 +3,14 @@ import { installConsoleApiMock } from "./support/consoleLayoutFixtures";
 import { answerWith } from "./support/runHelpers";
 import { manyServers, measuredCard } from "./support/serverFixtures";
 import {
+  askedFor,
   forgetRequests,
   goTo,
   openConsole,
   readsOf,
   sendEvent,
-  serverGrid,
   serverRow,
+  stateTile,
   visit,
 } from "./support/serverHelpers";
 
@@ -73,14 +74,12 @@ test("the cards have one reader, however often the page changes", async ({
   await goTo(page, "#/servers/cards");
   await goTo(page, "#/servers");
   expect(await reads()).toEqual({ active: 1, most: 1, started: 1 });
-  const attention = serverGrid(page).getByRole("button", {
-    name: /^Needs attention/,
-  });
+  const attention = stateTile(page, "Needs? attention");
   // No number yet: the cards can still bring problems.
-  await expect(attention).toHaveText("Needs attention");
+  await expect(attention).toHaveText(/^–/);
 
   await page.evaluate(() => (window as Held).__cards.release());
-  await expect(attention).toHaveText(/^Needs attention\s*\d+$/);
+  await expect(attention).toHaveText(/^\d+/);
   expect(await reads()).toEqual({ active: 0, most: 1, started: 1 });
 });
 
@@ -153,9 +152,7 @@ test("metrics count as delayed after ten seconds, and old cards claim nothing", 
   await visit(page, "#/servers/cards");
   const card = serverRow(page, agent.id);
   // The number is there once the first cards are.
-  await expect(
-    serverGrid(page).getByRole("button", { name: /^Needs attention/ }),
-  ).toHaveText(/\d$/);
+  await expect(stateTile(page, "Needs? attention")).toHaveText(/^\d/);
   const failed = page.getByText("Some values could not be refreshed");
   /** Coming back to the browser tab reads the cards again. */
   const readAgain = async (behind: Behind) => {
@@ -222,21 +219,11 @@ test("while connected, new metrics are announced and read once, not polled", asy
   await page.clock.runFor(15_000);
   expect(await snapshots(page)).toEqual(["live"]);
 
-  // One snapshot replaces all of these, and rules do not change on their own.
-  for (const path of [
-    "/api/v1/fleet/summary",
-    "/api/v1/agents",
-    "/api/v1/telemetry/rollups",
-    "/api/v1/telemetry/network-rates",
-    "/api/v1/telemetry/tunnels",
-    "/api/v1/fleet-alert-policies",
-    "/api/v1/fleet-alert-notification-channels",
-    "/api/v1/webhook-rules",
-    "/api/v1/webhook-deliveries",
-    "/api/v1/vps-rules",
-  ]) {
-    expect(await readsOf(page, path), path).toEqual([]);
-  }
+  // That snapshot and the cards are all that is asked for: rules, messages and
+  // settings do not change on their own.
+  expect(
+    (await askedFor(page)).filter((request) => request !== `GET ${CARDS}`),
+  ).toEqual(["GET /api/v1/fleet/snapshot"]);
 
   // Once a minute everything is read, in case an event was missed.
   await page.clock.runFor(30_000);

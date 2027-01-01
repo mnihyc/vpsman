@@ -29,7 +29,7 @@ test("performance and ping ask only for themselves and share the range", async (
   ]) {
     await expect(page.getByRole("figure", { name })).toBeVisible();
   }
-  await page.locator("summary").filter({ hasText: "Interfaces now" }).click();
+  // The current rate of every interface stands under its chart.
   const interfaces = page.getByRole("table", { name: "Interfaces now" });
   await expect(interfaces.getByRole("rowheader")).toHaveText([
     "eth0",

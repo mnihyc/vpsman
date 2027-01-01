@@ -87,7 +87,10 @@ test("the Remote pages find a server by name, tag or address, with the keyboard 
   await expect(page).toHaveURL(/#\/remote\/files\/server-17/);
 
   // The other tools stay with it, and it is offered first from now on.
-  await head.getByRole("link", { exact: true, name: "Services" }).click();
+  await page
+    .getByRole("list", { exact: true, name: "Remote" })
+    .getByRole("link", { exact: true, name: "Services" })
+    .click();
   await expect(page).toHaveURL(/#\/remote\/services\/server-17/);
   const chosen = head.getByRole("button", { name: /^hel-web-17/ });
   await chosen.click();
@@ -95,6 +98,48 @@ test("the Remote pages find a server by name, tag or address, with the keyboard 
   await page.keyboard.press("Escape");
   await expect(chooser).toHaveCount(0);
   await expect(chosen).toBeFocused();
+});
+
+test("going from the list to an expression and back keeps the servers", async ({
+  page,
+}) => {
+  await openWithFleet(page, "/#/run");
+  const field = page.getByRole("button", { exact: true, name: "Servers" });
+  await field.click();
+  const words = page.getByRole("combobox", { name: "Find servers or tags" });
+  const servers = page
+    .getByRole("listbox", { name: "Tags and servers" })
+    .getByRole("group", { name: "Servers" })
+    .getByRole("option");
+  await words.fill("hel-web-1");
+  await expect(servers).toHaveCount(2);
+
+  // What was typed to find them says it as an expression, too.
+  await page.getByRole("button", { name: "Use an expression" }).click();
+  const written = page.getByRole("combobox", { name: "Server expression" });
+  await expect(written).toHaveValue("hel-web-1");
+  // Whoever types goes on typing, here and in the list.
+  await expect(written).toBeFocused();
+  const richer = "(tag:region:hel || tag:region:nyc) && tag:customer:acme";
+  await written.fill(richer);
+  await expect(page.getByText("20 servers match now")).toBeVisible();
+
+  // It says more than the list can, which has its servers ready to change.
+  await page.getByRole("button", { name: "Pick from a list" }).click();
+  await expect(words).toBeFocused();
+  await expect(page.getByText("20 servers chosen")).toBeVisible();
+  await words.fill("hel-web-17");
+  await expect(servers).toHaveAttribute("aria-selected", "true");
+  await servers.click();
+  await expect(servers).toHaveAttribute("aria-selected", "false");
+  await expect(page.getByText("19 servers chosen")).toBeVisible();
+
+  // The expression that was given up for it is still at hand.
+  await page.getByRole("button", { name: "Use an expression" }).click();
+  await page.getByRole("button", { name: `Back to ${richer}` }).click();
+  await expect(written).toHaveValue(richer);
+  await page.getByRole("button", { exact: true, name: "Done" }).click();
+  await expect(field).toContainText("20 servers");
 });
 
 test("a form that starts with a server shows its fields, not the list over them", async ({

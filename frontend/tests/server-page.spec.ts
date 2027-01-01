@@ -71,6 +71,38 @@ test.describe("its address", () => {
     await expect(page).toHaveURL(/\?view=managed#/);
   });
 
+  test("a choice inside a tab is found again after a look at another tab", async ({
+    page,
+  }) => {
+    await openConsole(page, `#/server/${SFO}/metrics`);
+    const ping = page.getByRole("button", { exact: true, name: "Ping" });
+    await ping.click();
+    await expect(page).toHaveURL(/[?&]show=ping#/);
+    await tab(page, "Overview").click();
+    await expect(page).toHaveURL(new RegExp(`/#/server/${SFO}$`));
+    await tab(page, "Metrics").click();
+    await expect(ping).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("a link of the overview opens what it names, not what was looked at last", async ({
+    page,
+  }) => {
+    await openConsole(page, `#/server/${SFO}/metrics`);
+    await page.getByRole("button", { exact: true, name: "Ping" }).click();
+    await tab(page, "Activity").click();
+    await page.getByRole("button", { exact: true, name: "Alerts" }).click();
+    await tab(page, "Overview").click();
+    await page.getByRole("link", { name: "All metrics" }).click();
+    await expect(
+      page.getByRole("button", { exact: true, name: "Performance" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await tab(page, "Overview").click();
+    await page.getByRole("link", { name: "All jobs" }).click();
+    await expect(
+      page.getByRole("button", { exact: true, name: "Jobs" }),
+    ).toHaveAttribute("aria-pressed", "true");
+  });
+
   test("an unknown ID is an answer only after the servers were read", async ({
     page,
   }) => {
@@ -131,7 +163,7 @@ test.describe("the overview", () => {
     ]) {
       await expect(about).toContainText(fact);
     }
-    const traffic = section(page, "Traffic and billing");
+    const traffic = section(page, "Traffic & billing");
     await expect(traffic).toContainText("2.4 of 3.0 TB");
     await expect(traffic).toContainText("80.3% of the quota");
     await expect(traffic).toContainText("29.90 ¥/m");
@@ -143,7 +175,7 @@ test.describe("the overview", () => {
       new RegExp(`\\?view=traffic#/server/${SFO}/config$`),
     );
     await expect(
-      page.getByRole("button", { name: "Traffic and billing" }),
+      page.getByRole("button", { name: "Traffic & billing" }),
     ).toHaveAttribute("aria-pressed", "true");
     await page.goBack();
 
@@ -158,7 +190,7 @@ test.describe("the overview", () => {
 
   test("asks only about this server", async ({ page }) => {
     await openConsole(page, `#/server/${SFO}`);
-    await expect(section(page, "Traffic and billing")).toContainText("29.90");
+    await expect(section(page, "Traffic & billing")).toContainText("29.90");
     await expect(section(page, "Backups and updates")).toContainText("Late");
     const cards = await readsOf(page, "/api/v1/monitoring/cards");
     expect(cards.length).toBeGreaterThan(0);
@@ -195,7 +227,7 @@ test.describe("the overview", () => {
     );
 
     await tab(page, "Overview").click();
-    await page.getByRole("button", { name: "Lift suspension…" }).click();
+    await page.getByRole("button", { name: "Lift suspension" }).click();
     await page
       .getByRole("dialog", { name: /^Lift the suspension/ })
       .getByRole("button", { name: "Lift suspension" })
@@ -213,7 +245,7 @@ test.describe("its actions", () => {
     const names = ["edge-renamed", "edge-sfo-01"];
     const renames = await prepareRename(page, names);
     await page.goto(`/#/server/${SFO}`);
-    await chooseOnServerPage(page, "Rename…");
+    await chooseOnServerPage(page, "Rename");
     const dialog = page.getByRole("dialog", { name: "Rename edge-sfo-01" });
     const name = dialog.getByLabel("Name");
     await name.fill("  ");
@@ -234,7 +266,7 @@ test.describe("its actions", () => {
     page,
   }) => {
     await openConsole(page, `#/server/${SFO}/terminal`);
-    await chooseOnServerPage(page, "Restart agent…");
+    await chooseOnServerPage(page, "Restart agent");
     await unlockAndGoOn(page);
     await page
       .getByRole("dialog", { name: /^Restart the agent/ })
@@ -255,7 +287,7 @@ test.describe("its actions", () => {
   test("a deleted server leads back to the list", async ({ page }) => {
     await openConsole(page, `#/server/${NYC}`);
     await unlockPrivilegeFromTop(page);
-    await chooseOnServerPage(page, "Delete…");
+    await chooseOnServerPage(page, "Delete");
     const review = page.getByRole("dialog", { name: /^Delete backup-nyc-03/ });
     await review.getByRole("textbox").fill("backup-nyc-03");
     await review.getByRole("button", { name: "Delete server" }).click();
@@ -266,7 +298,7 @@ test.describe("its actions", () => {
 
   test("a new key is assigned without leaving the server", async ({ page }) => {
     await openConsole(page, `#/server/${SFO}`);
-    await chooseOnServerPage(page, "Assign new key…");
+    await chooseOnServerPage(page, "Assign new key");
     await expect(
       page.getByRole("dialog", { name: /^Assign a new key to edge-sfo-01/ }),
     ).toBeVisible();
@@ -357,7 +389,8 @@ test.describe("the network tab", () => {
     expect(await sent(page, "jobs")).toHaveLength(0);
   });
 
-  test("shows the tunnels and forwarded ports of this server", async ({
+  test("shows the tunnels and forwarded ports of this server, and what can be done with them", async ({
+    isMobile,
     page,
   }) => {
     await openConsole(page, `#/server/${SFO}/network`);
@@ -365,6 +398,27 @@ test.describe("the network tab", () => {
     await expect(section(page, "Port forwarding")).toContainText(
       "Public web ingress",
     );
+    if (isMobile) return;
+
+    const line = (within: string, name: string) =>
+      section(page, within).locator("[data-row-id]").filter({ hasText: name });
+    const tunnel = line("Tunnels", "sfo-fra-gre");
+    await tunnel.hover();
+    for (const action of ["Test", "Turn off", "Edit"]) {
+      await expect(
+        tunnel.getByRole("button", { name: `${action}: sfo-fra-gre` }),
+      ).toBeVisible();
+    }
+    // A form that is opened here closes to this server.
+    const rule = line("Port forwarding", "Public web ingress");
+    await rule.hover();
+    await rule
+      .getByRole("button", { name: "Edit: Public web ingress" })
+      .click();
+    const form = page.getByRole("dialog", { name: "Edit Public web ingress" });
+    await form.getByRole("button", { exact: true, name: "Cancel" }).click();
+    await expect(page).toHaveURL(new RegExp(`#/server/${SFO}/network$`));
+    await expect(rule).toBeVisible();
   });
 });
 
@@ -401,6 +455,42 @@ test("the configuration is read once, however often the servers are refreshed", 
   await expect(page.getByLabel("Find a setting")).toBeVisible();
   expect(await sources()).toHaveLength(1);
   expect(await readsOf(page, "/api/v1/configuration-presets")).toEqual([]);
+});
+
+test("both parts of the configuration keep what is typed", async ({ page }) => {
+  await openConsole(page, `#/server/${SFO}/config`);
+  const parts = page.getByRole("group", { exact: true, name: "Show" });
+  const seconds = page.getByLabel("Send metrics every", { exact: true });
+  await seconds.fill("20");
+  await parts.getByRole("button", { name: "Traffic & billing" }).click();
+  await expect(seconds).toBeHidden();
+  const product = page.getByLabel("Product", { exact: true });
+  await product.fill("Rented until May");
+  await parts.getByRole("button", { name: "Agent settings" }).click();
+  await expect(product).toBeHidden();
+  await expect(seconds).toHaveValue("20");
+  await parts.getByRole("button", { name: "Traffic & billing" }).click();
+  await expect(product).toHaveValue("Rented until May");
+  // Leaving the tab would lose both, so both are named.
+  await tab(page, "Overview").click();
+  const question = page.getByRole("dialog", { name: "Leave without saving?" });
+  await expect(question).toContainText("Your changes to edge-sfo-01");
+  await expect(question).toContainText("Traffic & billing of edge-sfo-01");
+});
+
+test("billing values are saved without looking for the button", async ({
+  page,
+}) => {
+  await openConsole(page, `?view=traffic#/server/${SFO}/config`);
+  const product = page.getByLabel("Product", { exact: true });
+  const save = page.getByRole("button", { name: "Save changes" });
+  await expect(product).toBeVisible();
+  await expect(save).toHaveCount(0);
+  await product.fill("Rented until May");
+  await expect(save).toBeInViewport({ ratio: 1 });
+  await save.click();
+  await expect(save).toHaveCount(0);
+  await expect(product).toHaveValue("Rented until May");
 });
 
 test("every server keeps its own network values", async ({ page }) => {

@@ -8,7 +8,9 @@ import type {
   TelemetryRollupRecord,
   VpsRuleValueRecord,
 } from "../types";
+import { quotaTone, strongerTone, usageTone } from "../ui/display";
 import { timestampMillis } from "../utils";
+import type { ServerMetric } from "./serverAlerts";
 
 /**
  * The newest measured values of one server. Null always means "not measured",
@@ -45,7 +47,7 @@ export type ServerNetwork = {
 };
 
 /** Rates further apart than this were not measured at the same moment. */
-const SAME_MOMENT_MS = 180_000;
+export const SAME_MOMENT_MS = 180_000;
 
 export function serverMetrics(
   rollup: TelemetryRollupRecord | undefined,
@@ -83,6 +85,45 @@ export function loadPerCore({
   load1,
 }: Pick<ServerMetrics, "cores" | "load1">): number | null {
   return load1 === null || cores === null ? null : load1 / cores;
+}
+
+export type MeasureTones = Partial<Record<ServerMetric, "bad" | "warn">>;
+
+/**
+ * Colors of a server's values: from how full they are, and from alerts about
+ * them. What an offline server had last says nothing about how full it is now.
+ */
+export function measureTones({
+  alerts,
+  metrics,
+  state,
+  traffic,
+}: {
+  alerts: { tones: MeasureTones };
+  metrics: ServerMetrics;
+  state: { key: string };
+  traffic: { percent: number | null };
+}): MeasureTones {
+  const perCore = loadPerCore(metrics);
+  const now = (tone: "bad" | "warn" | undefined) =>
+    state.key === "online" ? tone : undefined;
+  return {
+    cpu: strongerTone(now(usageTone(metrics.cpuPercent)), alerts.tones.cpu),
+    disk: strongerTone(
+      now(usageTone(metrics.disk?.percent ?? null)),
+      alerts.tones.disk,
+    ),
+    // One process per core keeps a machine busy. Beyond that they queue.
+    load: strongerTone(
+      now(quotaTone(perCore === null ? null : perCore * 100)),
+      alerts.tones.load,
+    ),
+    memory: strongerTone(
+      now(usageTone(metrics.memory?.percent ?? null)),
+      alerts.tones.memory,
+    ),
+    traffic: strongerTone(quotaTone(traffic.percent), alerts.tones.traffic),
+  };
 }
 
 /**

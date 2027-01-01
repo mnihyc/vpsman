@@ -76,11 +76,39 @@ test("interfaces are added up per minute, each once", () => {
   expect(sent).toEqual([5, 1]);
 });
 
-test("a failed ping has no latency, and no card has no history", () => {
-  const ping = (minute: number, latency_avg_ms: number | null) =>
-    ({ bucket_secs: 60, bucket_start: at(minute), latency_avg_ms }) as PingRollupView;
+test("the last checks tell how long they took and what was lost", () => {
+  const ping = (
+    minute: number,
+    latency_avg_ms: number | null,
+    loss_ratio_avg = 0,
+    sample_count = 1,
+  ) =>
+    ({
+      bucket_secs: 60,
+      bucket_start: at(minute),
+      latency_avg_ms,
+      loss_ratio_avg,
+      sample_count,
+    }) as PingRollupView;
   expect(
-    cardHistory(card({ primary_ping_history: [ping(0, 20), ping(1, null)] })).ping,
-  ).toEqual([20, null]);
+    cardHistory(
+      card({
+        primary_ping_history: [
+          ping(2, null, 1),
+          ping(0, 20),
+          ping(1, 30, 0.25),
+          // Nothing for a while, then an entry without a check in it.
+          ping(9, null, 0, 0),
+        ],
+      }),
+    ).checks,
+  ).toEqual([
+    { latencyMs: 20, lossRatio: 0 },
+    { latencyMs: 30, lossRatio: 0.25 },
+    { latencyMs: null, lossRatio: 1 },
+    { latencyMs: null, lossRatio: null },
+    { latencyMs: null, lossRatio: null },
+  ]);
+  expect(cardHistory(null).checks).toEqual([]);
   expect(cardHistory(null).cpu).toEqual([]);
 });

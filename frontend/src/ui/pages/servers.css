@@ -2,11 +2,20 @@
 
 /* List ----------------------------------------------------------------------- */
 
-.srvSummary {
-  display: inline-flex;
+.srvList {
+  container: srvList / inline-size;
+}
+
+.srvList > .fleetStrip {
+  padding: 10px var(--gutter) 0;
+}
+
+.srvFilters {
+  display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 14px;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
 }
 
 .srvStatus {
@@ -22,6 +31,10 @@
   text-overflow: ellipsis;
 }
 
+.srvStatus > .muted {
+  flex: none;
+}
+
 .srvReasons {
   display: grid;
   gap: 3px;
@@ -31,6 +44,12 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+/* As wide without a flag, so that the names stay in line. */
+.srvFlag {
+  display: inline-block;
+  width: 24px;
 }
 
 /* Last known values of a server that is not connected. */
@@ -45,6 +64,7 @@
 
 .srvTwoWays {
   display: inline-grid;
+  vertical-align: middle;
   grid-auto-columns: minmax(86px, auto);
   grid-auto-flow: column;
   gap: 10px;
@@ -62,7 +82,36 @@
   flex: none;
   width: 13px;
   height: 13px;
-  color: var(--ink-3);
+  color: var(--c7);
+  stroke-width: 2.6;
+}
+
+.srvTwoWays > [data-way="sent"] > svg {
+  color: var(--c3);
+}
+
+/* With little room, one speed stands above the other. */
+@container srvList (max-width: 1250px) {
+  .srvTwoWays {
+    grid-auto-flow: row;
+    gap: 0;
+    font-size: var(--fs-xs);
+    line-height: 1.2;
+  }
+
+  .srvTwoWays > span {
+    justify-content: space-between;
+  }
+}
+
+.srvLevel[data-tone="warn"] {
+  color: var(--warn-ink);
+  font-weight: var(--fw-bold);
+}
+
+.srvLevel[data-tone="bad"] {
+  color: var(--bad-ink);
+  font-weight: var(--fw-bold);
 }
 
 .srvGap {
@@ -84,40 +133,37 @@
   margin: 0 -4px 0 -6px;
 }
 
-.srvViewOptions {
-  display: grid;
-  gap: var(--s3);
-  min-width: 240px;
-}
-
-.srvChips {
-  display: flex;
-  min-width: 0;
-}
-
-/*
- * On a phone the display controls share the search line. Give the
- * filters their own row so all server states stay discoverable.
- */
+/* Filters stay on one line beside each other and can be pushed sideways. */
 @media (max-width: 720px) {
-  .srvSummary > .srvTwoWays {
+  .srvList > .fleetStrip {
+    padding-top: var(--s2);
+  }
+
+  /* CPU, memory and disk beside each other. */
+  .srvList .gridCardFields > div {
+    flex: 1 1 0;
+    min-width: calc(33% - 11px);
+  }
+
+  /* The name needs the room. The menu has the other actions too. */
+  .srvList
+    .gridCardHead
+    .gridRowActions
+    > .btn:nth-of-type(n + 2):not([aria-haspopup]) {
     display: none;
   }
 
-  .srvChips {
+  .srvFilters {
     flex: 1 1 100%;
+    flex-wrap: nowrap;
+    margin-inline: calc(-1 * var(--gutter));
+    padding-inline: var(--gutter);
+    overflow-x: auto;
+    scrollbar-width: none;
   }
-  .srvChips .segmented {
-    flex: 1;
-    flex-wrap: wrap;
-    height: auto;
-  }
-  .srvChips .segmented > button {
-    min-height: calc(var(--ctl) - 4px);
-    padding-inline: var(--s2);
-  }
-  .gridToolbar:has(.srvChips) > [data-grow] {
-    flex-basis: calc(100% - 2 * (var(--ctl) + var(--s2)));
+
+  .srvFilters > * {
+    flex: none;
   }
 }
 
@@ -366,6 +412,15 @@
   border-bottom: 1px solid var(--line);
 }
 
+/* Laid out as if it were not there; the form that is not shown stays filled. */
+.srvForm {
+  display: contents;
+}
+
+.srvForm[hidden] {
+  display: none;
+}
+
 /* Facts on the left, what the server is on the right. */
 .srvOverview {
   display: grid;
@@ -409,70 +464,73 @@
 .srvVital {
   display: grid;
   align-content: start;
-  gap: 4px;
+  gap: 5px;
   min-width: 0;
 }
 
-.srvVital > .muted {
+.srvVitalName {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ink-2);
   font-size: var(--fs-sm);
 }
 
-.srvVital > small {
+.srvVitalName > svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2.6;
+}
+
+/* High enough to press, without moving the numbers of its row. */
+.srvVitalName > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  margin-block: -3px;
+}
+
+.srvVitalNow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 8px;
+}
+
+.srvVitalNow > strong {
+  font-size: var(--fs-xl);
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+}
+
+.srvVitalNow > small {
+  min-width: 0;
   overflow: hidden;
+  color: var(--ink-3);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.srvVital > strong {
-  font-size: var(--fs-2xl);
-  letter-spacing: -0.015em;
-  line-height: 1.15;
-}
-
-.srvVital[data-tone="bad"] > strong {
+.srvVital[data-tone="bad"] strong {
   color: var(--bad-ink);
 }
 
-.srvVital[data-tone="warn"] > strong {
+.srvVital[data-tone="warn"] strong {
   color: var(--warn-ink);
 }
 
-.srvVitals[data-past="true"] .srvVital > strong {
+.srvVital > .pingBars {
+  display: block;
+  height: 28px;
+}
+
+.srvVitals[data-past="true"] strong {
   color: var(--ink-3);
 }
 
-.srvVitals[data-past="true"] .sparkline {
+.srvVitals[data-past="true"] :is(.sparkline, .pingBars, .meter > i) {
   opacity: 0.5;
-}
-
-/* Two speeds share the place of one percentage. */
-.srvVital > strong:has(> .srvSpeed) {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--s4);
-  font-size: var(--fs-xl);
-}
-
-.srvSpeed {
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-}
-
-/* As high as the large percentages, so all four curves line up. */
-.srvSpeed > span {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-height: calc(var(--fs-2xl) * 1.15);
-  white-space: nowrap;
-}
-
-.srvSpeed svg:not(.sparkline) {
-  flex: none;
-  width: 15px;
-  height: 15px;
-  color: var(--ink-3);
 }
 
 .srvJobRow > strong {
@@ -525,17 +583,6 @@
   font-size: var(--fs-lg);
 }
 
-.srvPing {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  font-size: var(--fs-sm);
-}
-
-.srvPing > .listRowMeta {
-  margin-left: auto;
-}
-
 .srvInterfaces {
   display: grid;
   gap: var(--s3);
@@ -567,19 +614,8 @@
   }
 }
 
-/* Two speeds one above the other: side by side they would touch. */
 @media (max-width: 720px) {
   .srvVitals {
     gap: var(--s4);
-  }
-
-  .srvVital > strong:has(> .srvSpeed) {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 6px;
-    font-size: var(--fs-lg);
-  }
-
-  .srvSpeed > .sparkline {
-    display: none;
   }
 }
