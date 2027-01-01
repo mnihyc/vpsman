@@ -37,11 +37,8 @@ export type SharedPagesData = {
     request: UpdateMonitoringShareRequest,
     previewHash: string,
   ) => Promise<MonitoringShareView | null>;
-  /** `refreshed` is false when the list could not be read again after it. */
-  applyServers: (
-    shareIds: string[],
-    previewHash: string,
-  ) => Promise<{ refreshed: boolean } | null>;
+  /** False when the session ended meanwhile. */
+  applyServers: (shareIds: string[], previewHash: string) => Promise<boolean>;
   /** Why nothing may be changed at the moment. */
   blockedReason: string | null;
   create: (
@@ -169,7 +166,7 @@ export function useSharedPages(): SharedPagesData {
           } satisfies BulkUpdateMonitoringShareTargetsRequest,
         ),
       );
-      if (!response) return null;
+      if (!response) return false;
       if (!response.applied || !coversShares(response.revisions, shareIds)) {
         throw new Error(
           "The control plane did not confirm the change for every page. Refresh the list and look at them again.",
@@ -186,7 +183,7 @@ export function useSharedPages(): SharedPagesData {
       const { accepted } = await readList({ quiet: true });
       setReconciling(false);
       if (!accepted) setRefreshRequired(true);
-      return { refreshed: accepted };
+      return true;
     },
     blockedReason: reconciling
       ? "The list is being read again"

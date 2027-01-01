@@ -1,6 +1,10 @@
-import { useCallback, useMemo, useSyncExternalStore } from "react";
+import { useCallback, useLayoutEffect, useMemo, useState } from "react";
 import { RANGE_OPTIONS, type ChartRange } from "../components/charts/range";
-import { pushHistoryEntry, replaceHistoryEntry } from "../historyEntryState";
+import {
+  onAddressChange,
+  pushHistoryEntry,
+  replaceHistoryEntry,
+} from "../historyEntryState";
 import { DEFAULT_RANGE } from "./historyQuery";
 
 /**
@@ -9,8 +13,6 @@ import { DEFAULT_RANGE } from "./historyQuery";
  * another page opens.
  */
 export type QueryPatch = Record<string, string | null>;
-
-const listeners = new Set<() => void>();
 
 export function patchQuery(search: string, patch: QueryPatch): string {
   const params = new URLSearchParams(search);
@@ -26,7 +28,13 @@ export function useQueryParams(): [
   URLSearchParams,
   (patch: QueryPatch, options?: { replace?: boolean }) => void,
 ] {
-  const search = useSyncExternalStore(subscribe, () => window.location.search);
+  const [search, setSearch] = useState(() => window.location.search);
+  useLayoutEffect(() => {
+    const read = () => setSearch(window.location.search);
+    // A part of the page may have changed it before this was listening.
+    read();
+    return onAddressChange(read);
+  }, []);
   const params = useMemo(() => new URLSearchParams(search), [search]);
   const change = useCallback(
     (patch: QueryPatch, options: { replace?: boolean } = {}) => {
@@ -35,20 +43,10 @@ export function useQueryParams(): [
       const url = `${window.location.pathname}${next}${window.location.hash}`;
       if (options.replace) replaceHistoryEntry(url);
       else pushHistoryEntry(url);
-      listeners.forEach((notify) => notify());
     },
     [],
   );
   return [params, change];
-}
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  window.addEventListener("popstate", listener);
-  return () => {
-    listeners.delete(listener);
-    window.removeEventListener("popstate", listener);
-  };
 }
 
 /* Time range -------------------------------------------------------------------- */

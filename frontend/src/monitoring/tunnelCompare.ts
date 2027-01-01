@@ -49,12 +49,17 @@ export function tunnelMetric(id: string | null): TunnelMetric | null {
 
 export type TunnelOrder = "name" | "now" | "range";
 
+/** What the address of the page says about the comparison. */
+export const TUNNEL_PARAMS = ["charts", "metric", "order", "tunnels"] as const;
+
+type TunnelValues = Record<TunnelMetricId, number | null>;
+
 export type ComparedTunnel = {
-  /** The newest result, or null when it is too old to say anything. */
-  now: number | null;
+  /** The newest results. Null when one is too old to say anything. */
+  now: TunnelValues;
   plan: TunnelPlanRecord;
-  /** Average of the chosen range. */
-  range: number | null;
+  /** Averages of the chosen range. */
+  range: TunnelValues;
 };
 
 /**
@@ -71,9 +76,9 @@ export function compareTunnels(
     .map((plan) => {
       const edge = plan.enabled ? edges.get(plan.id) : undefined;
       return {
-        now: edge && !pingsAreOld(edge, metric) ? newest(edge, metric) : null,
+        now: edge ? newest(edge) : NO_VALUES,
         plan,
-        range: edge ? average(edge, metric) : null,
+        range: edge ? averages(edge) : NO_VALUES,
       };
     })
     .sort((left, right) => {
@@ -82,7 +87,7 @@ export function compareTunnels(
       });
       if (order === "name") return byName;
       const badness = (entry: ComparedTunnel) => {
-        const value = order === "range" ? entry.range : entry.now;
+        const value = entry[order][metric];
         if (value === null) return Number.NEGATIVE_INFINITY;
         return metric === "speed"
           ? -value / Math.max(1, entry.plan.plan.bandwidth_mbps)
@@ -93,29 +98,28 @@ export function compareTunnels(
     });
 }
 
-function newest(edge: TopologyGraphEdge, metric: TunnelMetricId) {
-  return finite(
-    metric === "latency"
-      ? edge.latest_latency_avg_ms
-      : metric === "loss"
-        ? edge.latest_packet_loss_ratio
-        : edge.latest_speed_mbps,
-  );
+const NO_VALUES: TunnelValues = { latency: null, loss: null, speed: null };
+
+function newest(edge: TopologyGraphEdge): TunnelValues {
+  const old = pingsAreOld(edge);
+  return {
+    latency: old ? null : finite(edge.latest_latency_avg_ms),
+    loss: old ? null : finite(edge.latest_packet_loss_ratio),
+    // Nobody expects a speed test every minute.
+    speed: finite(edge.latest_speed_mbps),
+  };
 }
 
-function average(edge: TopologyGraphEdge, metric: TunnelMetricId) {
-  return finite(
-    metric === "latency"
-      ? edge.latency_avg_ms
-      : metric === "loss"
-        ? edge.packet_loss_avg_ratio
-        : edge.throughput_avg_mbps,
-  );
+function averages(edge: TopologyGraphEdge): TunnelValues {
+  return {
+    latency: finite(edge.latency_avg_ms),
+    loss: finite(edge.packet_loss_avg_ratio),
+    speed: finite(edge.throughput_avg_mbps),
+  };
 }
 
 /** The control plane marks an end whose last ping is older than expected. */
-function pingsAreOld(edge: TopologyGraphEdge, metric: TunnelMetricId): boolean {
-  if (metric === "speed") return false;
+function pingsAreOld(edge: TopologyGraphEdge): boolean {
   return [edge.left_reachability_state, edge.right_reachability_state].every(
     (state) =>
       state === "stale" || state === "unknown" || state === "not_configured",

@@ -140,8 +140,8 @@ test("history is asked for alone and keeps the list as it was", async ({
   await expect(
     server.getByRole("checkbox", { name: /Customer gateway/ }),
   ).toBeChecked();
-  await server.getByRole("button", { name: "More" }).click();
-  const chooser = page.getByRole("dialog", { name: "More time ranges" });
+  await server.getByRole("button", { exact: true, name: "Custom" }).click();
+  const chooser = page.getByRole("dialog", { name: "Custom time range" });
   await chooser.getByLabel("From").fill("2026-06-23T15:00");
   await chooser.getByLabel("To").fill("2026-06-23T16:00");
   const before = histories().length;
@@ -319,7 +319,7 @@ test("list and server keep their state through Back and Forward", async ({
   await expect(page.getByLabel("Location")).toHaveCount(0);
 
   await page.getByRole("button", { name: "Detailed" }).click();
-  await expect(card(page)).toContainText("Ping Customer gateway");
+  await expect(card(page)).toContainText("PingCustomer gateway");
   await expect(card(page)).toContainText("2.0 KB in, 1.0 KB out");
   await page.getByLabel("Search servers").fill("edge");
   await card(page).click();
@@ -373,7 +373,8 @@ test("servers can be found by state, place, provider and value", async ({
       "Tokyo relay",
       "Toronto transit",
     ]);
-  await expect(page.getByLabel("Sort by").locator("option")).toHaveText([
+  const sort = page.getByLabel("Sort", { exact: true });
+  await expect(sort.locator("option")).toHaveText([
     "Needs attention first",
     "Name",
     "CPU",
@@ -390,11 +391,19 @@ test("servers can be found by state, place, provider and value", async ({
     "Location",
     "Provider",
   ]);
-  await page.getByRole("button", { name: /^Needs attention/ }).click();
+  await state(page, "1 Needs attention").click();
   await expect.poll(() => names(page)).toEqual(["Sydney backup"]);
-  await page.getByRole("button", { name: /^Offline/ }).click();
+  await state(page, "1 Offline").click();
   await expect.poll(() => names(page)).toEqual(["Mumbai worker"]);
-  await page.getByRole("button", { name: /^All/ }).click();
+  // The same tile again, or the first one, shows all of them.
+  await state(page, "1 Offline").click();
+  await expect.poll(async () => (await names(page)).length).toBe(8);
+  // A server with a problem is online all the same.
+  await state(page, "7 Online").click();
+  await expect.poll(async () => (await names(page)).length).toBe(7);
+  await expect.poll(() => names(page)).toContain("Sydney backup");
+  await state(page, "8 Servers").click();
+  await expect.poll(async () => (await names(page)).length).toBe(8);
 
   const search = page.getByLabel("Search servers");
   await search.fill("storage-box");
@@ -410,8 +419,8 @@ test("servers can be found by state, place, provider and value", async ({
   await expect.poll(async () => (await names(page)).length).toBe(8);
   await page.getByLabel("Location").selectOption({ label: "JP" });
   await expect.poll(() => names(page)).toEqual(["Tokyo relay"]);
-  await page.getByLabel("Location").selectOption({ label: "All locations" });
-  await page.getByLabel("Sort by").selectOption({ label: "CPU" });
+  await page.getByLabel("Location").selectOption({ label: "All" });
+  await sort.selectOption({ label: "CPU" });
   await expect.poll(async () => (await names(page))[0]).toBe("Toronto transit");
   expect(await pageProblems(page)).toEqual([]);
 });
@@ -441,7 +450,7 @@ test("a speed nobody chose to measure is not a problem", async ({ page }) => {
   await openPage(page, { networkRateExpected: false });
   await expect(card(page)).toBeVisible();
   await expect(card(page)).not.toContainText("KB/s");
-  await expect(page.getByText("Receiving now")).toHaveCount(0);
+  await expect(card(page)).not.toContainText("No network speed yet");
 });
 
 test("place, provider and product are shown when they are shared", async ({
@@ -449,10 +458,9 @@ test("place, provider and product are shown when they are shared", async ({
 }) => {
   await openPage(page, { identityContext: true });
   await expect(card(page).locator(".countryFlagGlyph")).toHaveText("🇺🇸");
+  await expect(card(page)).toContainText("Northwind Storage-Box 4");
   await page.getByRole("button", { name: "Detailed" }).click();
-  await expect(card(page)).toContainText(
-    "Northwind Storage-Box 4, Transit, US, Virginia",
-  );
+  await expect(card(page)).toContainText("Northwind Storage-Box 4 · Virginia");
   await card(page).click();
   await expect(serverPage(page)).toContainText(
     "Northwind Storage-Box 4, Transit, US, Virginia",
@@ -468,10 +476,10 @@ test("a server is described by everything that is shared", async ({ page }) => {
     "4 cores",
     "of 4.0 GB",
     "of 50 GB",
-    "37 TCP, 4 UDP",
+    "TCP / UDP37 / 4",
     "35.00 ¥/m, renews",
-    "8d 3h",
-    "3.0 KB, no limit",
+    "Uptime8d 3h",
+    "No limit3.0 KB",
     "Paused",
   ]) {
     await expect(card(page)).toContainText(text);
@@ -506,9 +514,9 @@ test("a server is described by everything that is shared", async ({ page }) => {
 test("a disk without a sample is not an empty disk", async ({ page }) => {
   await openPage(page, { diskUnavailable: true, edgeCases: true });
   await page.getByRole("button", { name: "Detailed" }).click();
-  await expect(card(page).locator(".meterRow", { hasText: "Disk" })).toHaveText(
-    "Disk–",
-  );
+  await expect(
+    card(page).locator(".vitalsMeasure", { hasText: "Disk" }),
+  ).toHaveText(/^Disk–\s*$/);
   await card(page).click();
   await expect(serverPage(page)).not.toContainText("of 50 GB");
 });
@@ -519,9 +527,7 @@ test("metrics that wait to be shown are called delayed", async ({ page }) => {
     projectionDelayTrafficOnly: true,
   });
   await expect(card(page, "Online, Metrics are delayed")).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Needs attention 1" }),
-  ).toBeVisible();
+  await expect(state(page, "1 Needs attention")).toBeVisible();
 });
 
 test("traffic that is not counted is not set up, and no problem", async ({
@@ -557,22 +563,21 @@ test("the limit that is closest counts, in its direction", async ({ page }) => {
   await openPage(page, { mixedTrafficQuotas: true });
   const over = card(page, "Online, Over the traffic limit");
   await expect(over).toContainText("1.0 KB of 800 B out");
-  await expect(
-    over.getByRole("meter", { name: "Share of the traffic limit" }),
-  ).toBeVisible();
+  await expect(over.getByRole("meter", { name: "Traffic used" })).toBeVisible();
 });
 
 test("traffic without a limit or a reset says so", async ({ page }) => {
   await openPage(page, { directionalUnlimited: true });
-  await expect(card(page)).toContainText("1.0 KB out, no limit");
+  await expect(card(page)).toContainText("resets in");
+  await expect(card(page)).toContainText("No limit1.0 KB out");
   await expect(card(page).getByRole("meter")).toHaveCount(0);
   await page.getByRole("button", { name: "Detailed" }).click();
-  await expect(card(page)).toContainText("2.0 KB in, 1.0 KB out · resets in");
+  await expect(card(page)).toContainText("(2.0 KB in, 1.0 KB out)");
 
   await page.goto("about:blank");
   await openPage(page, { noResetTraffic: true });
   await expect(card(page)).toContainText("3.0 of 12 KB");
-  await expect(card(page)).toContainText("2.0 KB in, 1.0 KB out");
+  await expect(card(page)).toContainText("(2.0 KB in, 1.0 KB out)");
   await expect(card(page)).not.toContainText("resets");
 });
 
@@ -583,11 +588,14 @@ test("a yearly plan renews on its day", async ({ page }) => {
   await expect(card(page)).toContainText("120.00 USD/y, renews in 10 days");
 });
 
-test("what is shared but not known keeps its place", async ({ page }) => {
+test("what is shared but not known has a dash on the server's page", async ({
+  page,
+}) => {
   await openPage(page, { supplementalVisibility: true });
   await page.getByRole("button", { name: "Detailed" }).click();
-  await expect(card(page)).toContainText("Uptime–");
-  await expect(card(page)).toContainText("Price–");
+  // A card has no room for what it cannot tell.
+  await expect(card(page)).toContainText("Ping");
+  await expect(card(page)).not.toContainText(/Uptime|Price/);
   await card(page).click();
   const about = serverPage(page).getByText("About this server").locator("..");
   await expect(about).toContainText("System–");
@@ -634,6 +642,13 @@ function card(page: Page, state = "Online"): Locator {
     name: `Shared edge, ${state}`,
     exact: true,
   });
+}
+
+/** The tile of a state, by its number and name. */
+function state(page: Page, name: string): Locator {
+  return page
+    .getByRole("group", { name: "Show servers" })
+    .getByRole("button", { exact: true, name });
 }
 
 function historyLink(page: Page): Locator {

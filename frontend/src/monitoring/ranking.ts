@@ -197,6 +197,24 @@ function weightedMean(
 export const MOST_COMPARED = 16;
 
 /**
+ * Ticks or unticks one entry. Those that a filter hides right now stay ticked;
+ * they are only given up when there is no room for them any more.
+ */
+export function withTick(
+  ticked: readonly string[],
+  id: string,
+  on: boolean,
+  isListed: (id: string) => boolean,
+): string[] {
+  const others = ticked.filter((other) => other !== id);
+  if (!on) return others;
+  const room = MOST_COMPARED - 1;
+  const hidden = others.filter((other) => !isListed(other));
+  const extra = new Set(hidden.slice(0, Math.max(0, others.length - room)));
+  return [...others.filter((other) => !extra.has(other)), id];
+}
+
+/**
  * Whether an operator left this server out of charts. Mirrors
  * `agent_matches_curve_exclusion` in routes_dashboard.rs.
  */

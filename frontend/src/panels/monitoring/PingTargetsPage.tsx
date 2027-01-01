@@ -7,6 +7,8 @@ import {
   ConsoleDataGrid,
   type ConsoleDataGridColumn,
 } from "../../components/ConsoleDataGrid";
+import { ServerChoiceText } from "../../components/ServerChoiceText";
+import { useTableMemory } from "../../listMemory";
 import {
   pingAddress,
   pingKind,
@@ -19,22 +21,23 @@ import { useListRoute } from "../../monitoring/useListRoute";
 import { useMonitoringAccess } from "../../monitoring/useMonitoringAccess";
 import { usePingTargets } from "../../monitoring/usePingTargets";
 import { pingTargetColor } from "../../pingTargetDisplay";
+import { formatLoss } from "../../servers/serverWords";
 import { useServerRows } from "../../servers/useServerRows";
 import type { PingTargetView } from "../../types";
 import { Button, IconButton } from "../../ui/controls";
 import { Empty, Notice, Status, Time } from "../../ui/display";
 import { PageActions, PageSummary } from "../../ui/page";
 import { LoadNotice } from "../network/LoadNotice";
+import { lossTone } from "../network/networkText";
 import { ArrangePingTargets } from "./ArrangePingTargets";
 import { PingTargetForm } from "./PingTargetForm";
 import { PingTargetSheet } from "./PingTargetSheet";
 import { usePingActions, type PingReport } from "./usePingActions";
 
-const HIDDEN_AT_FIRST = { updated: false };
-
 /** Addresses the servers check every minute, and who checks what. */
 export function PingTargetsPage() {
   const list = useListRoute("ping_targets");
+  const memory = useTableMemory("ping");
   const { pingReason } = useMonitoringAccess();
   const data = usePingTargets(list.openId);
   const {
@@ -47,7 +50,7 @@ export function PingTargetsPage() {
   const actions = usePingActions({
     data,
     onDeleted: (ids) => {
-      if (list.openId && ids.includes(list.openId)) list.close(true);
+      if (list.openId && ids.includes(list.openId)) list.showList();
     },
     onEdit: list.edit,
     onReport: setReport,
@@ -74,10 +77,11 @@ export function PingTargetsPage() {
     </Notice>
   );
 
-  const create = (
+  const create = (inHeader = false) => (
     <Button
       disabledReason={pingReason}
       icon={Plus}
+      iconOnPhone={inHeader}
       onClick={list.create}
       variant="primary"
     >
@@ -103,6 +107,7 @@ export function PingTargetsPage() {
           <Button
             disabledReason={pingReason}
             icon={Palette}
+            iconOnPhone
             onClick={() => setArranging(true)}
           >
             {outsideScope || targets.length !== data.targets.length
@@ -110,7 +115,7 @@ export function PingTargetsPage() {
               : "Order and colors"}
           </Button>
         )}
-        {create}
+        {create(true)}
       </PageActions>
       {((unreached && !shownId) || data.error) && (
         <div className="pageNotice monNotices">
@@ -124,16 +129,16 @@ export function PingTargetsPage() {
         </div>
       )}
       <ConsoleDataGrid
+        {...memory}
         actions={actions.forRows}
         columns={columns}
-        defaultColumnVisibility={HIDDEN_AT_FIRST}
         defaultPageSize={100}
         empty={
           outsideScope && !data.error ? (
             <ScopeEmpty title="No ping targets on these servers" />
           ) : (
             <Empty
-              actions={data.error ? undefined : create}
+              actions={data.error ? undefined : create()}
               title={
                 data.error
                   ? "Ping targets are not available"
@@ -162,7 +167,7 @@ export function PingTargetsPage() {
         data={data}
         id={shownId}
         notice={unreached}
-        onClose={() => list.close()}
+        onClose={list.close}
         onEdit={list.edit}
         reason={pingReason}
       />
@@ -171,9 +176,7 @@ export function PingTargetsPage() {
           data={data}
           id={list.openId}
           key={list.openId ?? "new"}
-          onClose={() =>
-            list.openId ? list.open(list.openId, true) : list.close(true)
-          }
+          onClose={list.closeForm}
           onReport={setReport}
         />
       )}
@@ -236,7 +239,9 @@ function usePingColumns(
           </>
         ),
         header: "Address",
+        hideBelow: 940,
         id: "address",
+        mobileValue: true,
         minSize: 160,
         size: 240,
         sortValue: pingAddress,
@@ -269,12 +274,28 @@ function usePingColumns(
           </>
         ),
         header: "Servers",
+        hideBelow: 640,
         id: "assigned",
+        mobileValue: true,
         searchValue: (target) =>
           `${target.selector_expression} ${target.target_client_ids.join(" ")} ${target.target_update_available ? "others match now" : ""}`,
         sortValue: (target) => target.assigned_count,
         tooltip: () => null,
         width: "fit",
+      },
+      {
+        cell: (target) => (
+          <span className="muted">
+            <ServerChoiceText expression={target.selector_expression} />
+          </span>
+        ),
+        header: "Chosen by",
+        hideBelow: 1300,
+        id: "selector",
+        minSize: 160,
+        size: 240,
+        sortValue: (target) => target.selector_expression,
+        width: "grow",
       },
       {
         align: "end",
@@ -286,13 +307,16 @@ function usePingColumns(
           ),
         header: "On cards",
         headerTitle: "Servers that show this target on their card",
+        hideBelow: 1100,
         id: "primary",
+        mobileValue: true,
         sortValue: (target) => target.primary_count,
         width: "fit",
       },
       {
         cell: (target) => <Time value={target.updated_at} />,
         header: "Changed",
+        hideBelow: 1340,
         id: "updated",
         sortValue: (target) => target.updated_at,
         tooltip: () => null,
@@ -317,11 +341,18 @@ export function PingName({ target }: { target: PingTargetView }) {
   );
 }
 
-export function PingResult({ now }: { now: PingNow | null }) {
+function PingResult({ now }: { now: PingNow | null }) {
   if (!now) return <span className="muted">–</span>;
   return (
     <>
-      {now.latencyMs !== null && formatChartValue(now.latencyMs, "ms")}
+      {now.latencyMs !== null && (
+        <strong>{formatChartValue(now.latencyMs, "ms")}</strong>
+      )}
+      {(now.lossRatio ?? 0) > 0 && (
+        <span className="monAside" data-tone={lossTone(now.lossRatio)}>
+          {formatLoss(now.lossRatio ?? 0)} loss
+        </span>
+      )}
       {now.silent > 0 && (
         <span className={now.latencyMs !== null ? "monAside" : undefined}>
           <Status tone="bad">

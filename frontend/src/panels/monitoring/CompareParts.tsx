@@ -3,31 +3,40 @@ import { Button } from "../../ui/controls";
 
 /** Says what the chart shows and leads back to its own choice. */
 export function PickHint({
+  actions,
+  charts = "The chart shows",
   children,
   count,
   onClear,
   thing,
 }: {
+  /** What can be done with the whole list. */
+  actions?: ReactNode;
+  /** How the sentence about the charts begins. */
+  charts?: string;
   children: ReactNode;
   count: number;
   onClear: () => void;
   thing: string;
 }) {
   return (
-    <p className="monListHint">
-      {count > 0 ? (
-        <>
-          {count === 1
-            ? `The chart shows the ${thing} you ticked.`
-            : `The chart shows the ${count} ${thing}s you ticked.`}{" "}
-          <Button onClick={onClear} variant="link">
-            Show the top {thing}s
-          </Button>
-        </>
-      ) : (
-        children
-      )}
-    </p>
+    <div className="monListHint">
+      <p>
+        {count > 0 ? (
+          <>
+            {count === 1
+              ? `${charts} the ${thing} you ticked.`
+              : `${charts} the ${count} ${thing}s you ticked.`}{" "}
+            <Button onClick={onClear} variant="link">
+              Show the top {thing}s
+            </Button>
+          </>
+        ) : (
+          children
+        )}
+      </p>
+      {actions}
+    </div>
   );
 }
 

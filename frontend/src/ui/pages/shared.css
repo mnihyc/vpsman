@@ -65,19 +65,14 @@ body:has(> #root > .share) {
   max-width: 340px;
 }
 
-.shareTools > .select {
-  width: auto;
-  max-width: 100%;
-}
-
 .shareCards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(248px, 100%), 1fr));
-  gap: var(--s3);
+  grid-template-columns: repeat(auto-fill, minmax(min(284px, 100%), 1fr));
+  gap: 10px;
 }
 
 .shareCards[data-detailed] {
-  grid-template-columns: repeat(auto-fill, minmax(min(330px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(352px, 100%), 1fr));
 }
 
 .shareCards > li {
@@ -88,15 +83,11 @@ body:has(> #root > .share) {
 .shareCard {
   display: block;
   min-width: 0;
-  padding: var(--s4);
+  padding: 10px 12px;
   border: 1px solid var(--line);
-  border-radius: var(--r-lg);
+  border-radius: 9px;
   background: var(--surface);
   color: var(--ink);
-}
-
-.shareCard .vitalsHead {
-  min-height: 0;
 }
 
 .shareCards .shareCard {
@@ -192,6 +183,17 @@ body:has(> #root > .share) {
 
   .shareTools > .inputShell {
     flex-basis: 100%;
+    max-width: none;
+  }
+
+  /* Two choices beside each other, also on the narrowest phone. */
+  .shareTools > .toolbarSelect {
+    flex: 1 1 130px;
+    min-width: 0;
+  }
+
+  .shareTools > .toolbarSelect > select {
+    flex: 1;
     max-width: none;
   }
 }

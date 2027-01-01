@@ -446,8 +446,23 @@
   flex: none;
 }
 
-@media (max-width: 380px) {
-  .rangePicker .segmented > button { padding-inline: 7px; }
+.rangePicker .segmented > button {
+  padding-inline: 9px;
+}
+
+/* A phone shows most of them and scrolls to the rest. */
+@media (max-width: 480px) {
+  .rangePicker:has(> .segmented) {
+    width: 100%;
+  }
+
+  .rangePicker > .segmented {
+    flex: 1;
+  }
+
+  .rangePicker > .segmented > button {
+    padding-inline: 8px;
+  }
 }
 
 .rangePopover {
@@ -556,10 +571,21 @@
   .histGrid > :last-child:nth-child(3n + 1) {
     grid-column: 1 / -1;
   }
+
+  .histGrid > :last-child:nth-child(3n + 2) {
+    grid-column: span 2;
+  }
 }
 
-.histInterfaces {
-  margin-top: var(--s1);
+/* As high as the chart beside it, however many interfaces there are. */
+.histInterfaces .disclosure > div {
+  max-height: 236px;
+  padding-top: 0;
+  overflow-y: auto;
+}
+
+.histInterfaces table {
+  border-collapse: collapse;
 }
 
 .histInterfaces table {
@@ -577,6 +603,9 @@
 }
 
 .histInterfaces thead th {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
   color: var(--ink-3);
   font-size: var(--fs-xs);
 }

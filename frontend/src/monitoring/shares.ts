@@ -123,15 +123,14 @@ export function mayShowHistory(visibility: ShareVisibility): boolean {
   );
 }
 
-export function withVisibility(
-  current: ShareVisibility,
-  field: ShareField,
-  shown: boolean,
-): ShareVisibility {
-  const next = { ...current, [field]: shown };
-  return field !== "detail_history" && !mayShowHistory(next)
-    ? { ...next, detail_history: false }
-    : next;
+/**
+ * What visitors get. A form keeps the wish for history while nothing is chosen
+ * that has one, so it comes back together with the first metric.
+ */
+export function shownVisibility(wished: ShareVisibility): ShareVisibility {
+  return mayShowHistory(wished)
+    ? { ...wished }
+    : { ...wished, detail_history: false };
 }
 
 /** "Resources, traffic, ping, history". Null when it is only names. */
@@ -205,12 +204,15 @@ export function shareDraftOf(share: MonitoringShareView): ShareDraft {
 }
 
 export function sameShareDraft(left: ShareDraft, right: ShareDraft): boolean {
+  const [seen, others] = [left, right].map((draft) =>
+    shownVisibility(draft.visibility),
+  );
   return (
     left.expiresInSecs === right.expiresInSecs &&
     left.name.trim() === right.name.trim() &&
     left.servers.trim() === right.servers.trim() &&
-    (Object.keys(left.visibility) as ShareField[]).every(
-      (field) => left.visibility[field] === right.visibility[field],
+    (Object.keys(seen) as ShareField[]).every(
+      (field) => seen[field] === others[field],
     )
   );
 }
@@ -276,7 +278,7 @@ export function createShareRequest(
     name: draft.name.trim(),
     selector_expression: draft.servers.trim(),
     target_client_ids: servers.map((server) => server.id),
-    visibility: { ...draft.visibility },
+    visibility: shownVisibility(draft.visibility),
   };
 }
 
@@ -292,7 +294,7 @@ export function editShareRequest(
     name: draft.name.trim(),
     selector_expression: draft.servers.trim(),
     target_client_ids: servers.map((server) => server.id),
-    visibility: { ...draft.visibility },
+    visibility: shownVisibility(draft.visibility),
   };
 }
 

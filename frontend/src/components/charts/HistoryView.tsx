@@ -61,7 +61,7 @@ export function HistoryView({
   loadedAt: number | null;
   /** The shown data does not match the chosen range yet, or there is none. */
   loading: boolean;
-  /** Shown under the network chart, such as the speed of each interface. */
+  /** Takes the place after the charts, such as the speed of each interface. */
   networkDetail?: ReactNode;
   onHiddenPingIdsChange: (ids: string[]) => void;
   onRangeChange: (range: ChartRange) => void;
@@ -124,7 +124,7 @@ export function HistoryView({
           action={
             onRefresh && (
               <Button onClick={onRefresh} size="sm">
-                Retry
+                Try again
               </Button>
             )
           }
@@ -177,7 +177,6 @@ export function HistoryView({
                     unit={chart.unit}
                     yScale={chart.yScale}
                   />
-                  {chart.id === "network" && networkDetail}
                 </ChartCard>
               ))
             : !error &&
@@ -192,6 +191,7 @@ export function HistoryView({
                   />
                 </ChartCard>
               ))}
+          {charts.some((chart) => chart.id === "network") && networkDetail}
         </div>
       )}
     </div>

@@ -1,18 +1,13 @@
-import { ChevronDown } from "lucide-react";
 import { useMediaQuery } from "../../components/ConsoleDataGrid";
 import { METRICS, type Metric, type MetricId } from "../../monitoring/metrics";
-import { Button, Menu, Segmented, Select } from "../../ui/controls";
+import { Segmented, Select } from "../../ui/controls";
 
-/** Metrics that stay in view; the others wait behind "More". */
-const MAIN_METRICS: readonly MetricId[] = [
-  "cpu",
-  "load",
-  "memory",
-  "disk",
-  "network",
-  "traffic",
-];
+const OPTIONS = METRICS.map((entry) => ({
+  label: entry.label,
+  value: entry.id,
+}));
 
+/** Every metric is one click away. A phone has no room for all their names. */
 export function MetricChoice({
   metric,
   onChange,
@@ -21,46 +16,20 @@ export function MetricChoice({
   onChange: (id: MetricId) => void;
 }) {
   const phone = useMediaQuery("(max-width: 720px)");
-  if (phone) {
-    return (
-      <Select
-        aria-label="Metric"
-        className="monMetric"
-        onChange={(event) => onChange(event.target.value as MetricId)}
-        options={METRICS.map((entry) => ({
-          label: entry.label,
-          value: entry.id,
-        }))}
-        value={metric.id}
-      />
-    );
-  }
-  const more = METRICS.filter((entry) => !MAIN_METRICS.includes(entry.id));
-  const tucked = more.some((entry) => entry.id === metric.id);
-  return (
-    <div aria-label="Metric" className="rangePicker" role="group">
-      <Segmented
-        label="Main metrics"
-        onChange={onChange}
-        options={METRICS.filter((entry) => MAIN_METRICS.includes(entry.id)).map(
-          (entry) => ({ label: entry.label, value: entry.id }),
-        )}
-        value={metric.id}
-      />
-      <Menu
-        align="start"
-        items={more.map((entry) => ({
-          description: entry.help,
-          label: entry.label,
-          onSelect: () => onChange(entry.id),
-        }))}
-        label="More metrics"
-        trigger={
-          <Button iconRight={ChevronDown} pressed={tucked || undefined}>
-            {tucked ? metric.label : "More"}
-          </Button>
-        }
-      />
-    </div>
+  return phone ? (
+    <Select
+      aria-label="Metric"
+      className="monMetric"
+      onChange={(event) => onChange(event.target.value as MetricId)}
+      options={OPTIONS}
+      value={metric.id}
+    />
+  ) : (
+    <Segmented
+      label="Metric"
+      onChange={onChange}
+      options={OPTIONS}
+      value={metric.id}
+    />
   );
 }

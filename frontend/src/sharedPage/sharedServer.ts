@@ -2,6 +2,7 @@ import {
   agentStatusPresentation,
   type ServerStateLook,
 } from "../agentDisplayState";
+import { PING_OVERDUE_MS } from "../constants";
 import { finite } from "../monitoring/history";
 import { serverPing, type ServerPing } from "../servers/serverPing";
 import {
@@ -47,8 +48,6 @@ export type ServerGroup = "attention" | "offline" | "online";
 
 export type SharedSees = MonitoringShareVisibilityView;
 
-/** Targets are checked every minute; three missed checks are a problem. */
-const PING_OVERDUE_MS = 3 * 60_000;
 /** Accepted metrics that are not shown after this time of the server clock. */
 const DELAY_GRACE_MS = 10_000;
 
@@ -537,7 +536,6 @@ function newest(times: Array<string | null | undefined>): string | null {
 
 type SummaryMeasure = { total: number; servers: number };
 export type SharedTotals = {
-  countries: string[] | null;
   received: SummaryMeasure | null;
   sent: SummaryMeasure | null;
   traffic: SummaryMeasure | null;
@@ -560,18 +558,7 @@ export function sharedTotals(
   servers: readonly SharedServer[],
   sees: SharedSees,
 ): SharedTotals {
-  const totals: SharedTotals = {
-    countries: sees.identity_context
-      ? [
-          ...new Set(
-            servers.flatMap(({ country }) => (country ? [country] : [])),
-          ),
-        ].sort()
-      : null,
-    received: null,
-    sent: null,
-    traffic: null,
-  };
+  const totals: SharedTotals = { received: null, sent: null, traffic: null };
   for (const { card, state } of servers) {
     if (
       sees.network &&

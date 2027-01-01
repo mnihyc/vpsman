@@ -1,4 +1,4 @@
-import { Ellipsis } from "lucide-react";
+import { Unlink } from "lucide-react";
 import { useEffect } from "react";
 import { ServerChoiceText } from "../../components/ServerChoiceText";
 import { useConsole } from "../../console/ConsoleContext";
@@ -10,7 +10,7 @@ import {
 } from "../../monitoring/shares";
 import type { SharedPagesData } from "../../monitoring/useSharedPages";
 import type { MonitoringShareView } from "../../types";
-import { Button, IconButton, Menu, Tooltip } from "../../ui/controls";
+import { Button, IconButton, Tooltip } from "../../ui/controls";
 import {
   CopyValue,
   Empty,
@@ -60,28 +60,11 @@ export function SharedPageSheet({
       actions={
         share &&
         status === "active" && (
-          <Menu
-            items={[
-              {
-                disabledReason: reason,
-                label: "Edit",
-                onSelect: () => onEdit(share),
-              },
-              {
-                disabledReason: reason,
-                label: "Extend",
-                onSelect: () => actions.extend([share]),
-              },
-              {
-                disabledReason: reason,
-                label: "Revoke",
-                onSelect: () => actions.revoke([share]),
-                separatorBefore: true,
-                tone: "danger",
-              },
-            ]}
-            label="More actions"
-            trigger={<IconButton icon={Ellipsis} label="More actions" />}
+          <IconButton
+            disabledReason={reason}
+            icon={Unlink}
+            label="Revoke"
+            onClick={() => actions.revoke([share])}
           />
         )
       }
@@ -90,9 +73,15 @@ export function SharedPageSheet({
         share &&
         (status === "active" ? (
           <>
-            <span data-align="start">
+            <span className="btnRow" data-align="start">
               <Button disabledReason={reason} onClick={() => onEdit(share)}>
                 Edit
+              </Button>
+              <Button
+                disabledReason={reason}
+                onClick={() => actions.extend([share])}
+              >
+                Extend
               </Button>
             </span>
             <Tooltip content="Counts as a visit">
@@ -163,7 +152,6 @@ function SharedPageDetail({
   useEffect(() => {
     if (unknownCreator) void loadTeam();
     // Once per page that is opened, whether or not the name turns up.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [share.id]);
 
   return (

@@ -367,6 +367,8 @@ export type PingNow = {
   /** Servers that show this target on their card and are answered. */
   answered: number;
   latencyMs: number | null;
+  /** Mean of the servers that are answered. */
+  lossRatio: number | null;
   silent: number;
 };
 
@@ -380,6 +382,7 @@ export function pingNow(
   now = Date.now(),
 ): PingNow | null {
   const latencies: number[] = [];
+  let lost = 0;
   let answered = 0;
   let silent = 0;
   for (const { client, primary_ping: ping } of cards) {
@@ -398,10 +401,16 @@ export function pingNow(
       continue;
     }
     answered += 1;
+    lost += ping.loss_ratio ?? 0;
     if (ping.latency_avg_ms !== null) latencies.push(ping.latency_avg_ms);
   }
   if (answered + silent === 0) return null;
-  return { answered, latencyMs: median(latencies), silent };
+  return {
+    answered,
+    latencyMs: median(latencies),
+    lossRatio: answered === 0 ? null : lost / answered,
+    silent,
+  };
 }
 
 function median(values: number[]): number | null {

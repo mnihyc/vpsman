@@ -1,3 +1,4 @@
+import { CalendarPlus, Pencil, RotateCcw } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import type { ConsoleDataGridAction } from "../../components/ConsoleDataGrid";
 import { useConfirm } from "../../console/confirm";
@@ -31,12 +32,15 @@ export function useShareActions({
   data,
   onCopyLink,
   onEdit,
+  onOpenPage,
   onShareAgain,
   reason,
 }: {
   data: SharedPagesData;
   onCopyLink: (share: MonitoringShareView) => void;
   onEdit: (share: MonitoringShareView) => void;
+  /** Opens it like a visitor, which counts as a visit. */
+  onOpenPage: (share: MonitoringShareView) => void;
   onShareAgain: (share: MonitoringShareView) => void;
   /** Why nothing may be changed. */
   reason: string | null;
@@ -149,13 +153,13 @@ export function useShareActions({
       detail:
         "Visitors see the new list at once. The link and what it shows stay the same.",
       run: async () => {
-        const answer = await data
+        const applied = await data
           .applyServers(ids, previewHash)
           .catch((error: unknown) => {
             throw words(error);
           });
         // A list that could not be read again is reported by the page.
-        if (answer) toast({ title: "Servers updated", tone: "ok" });
+        if (applied) toast({ title: "Servers updated", tone: "ok" });
       },
       title:
         changed.length === 1
@@ -216,8 +220,16 @@ export function useShareActions({
         description: () => why(""),
         disabled: () => blocked,
         hidden: (shares) => !active(shares),
+        label: "Open page",
+        onSelect: ([share]) => onOpenPage(share),
+      },
+      {
+        description: () => why(""),
+        disabled: () => blocked,
+        hidden: (shares) => !active(shares),
         label: "Edit",
         onSelect: ([share]) => onEdit(share),
+        quick: Pencil,
       },
       {
         ...update,
@@ -226,7 +238,7 @@ export function useShareActions({
           (share.target_update_evidence_available &&
             !share.target_update_available),
       },
-      { ...longer, hidden: (shares) => !active(shares) },
+      { ...longer, hidden: (shares) => !active(shares), quick: CalendarPlus },
       { ...stop, hidden: (shares) => !active(shares) },
       {
         description: () => why(""),
@@ -234,6 +246,7 @@ export function useShareActions({
         hidden: active,
         label: "Share again",
         onSelect: ([share]) => onShareAgain(share),
+        quick: RotateCcw,
       },
     ],
     forRows: [update, longer, stop],

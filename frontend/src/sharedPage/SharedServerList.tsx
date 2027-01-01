@@ -2,14 +2,18 @@ import { ChevronRight } from "lucide-react";
 import { useEffect, useMemo, useRef } from "react";
 import { CountryFlag } from "../components/CountryFlag";
 import {
+  countCountries,
+  FleetStrip,
+  type FleetTotals,
+} from "../components/monitoring/FleetStrip";
+import {
   Button,
   followInApp,
   SearchInput,
   Segmented,
-  Select,
+  ToolbarSelect,
 } from "../ui/controls";
-import { Empty, Stat, Stats } from "../ui/display";
-import { useByteCountFormatter, useByteRateFormatter } from "../panelDisplay";
+import { Empty } from "../ui/display";
 import {
   compareSharedServers,
   SHARED_SORTS,
@@ -43,9 +47,6 @@ export const FIRST_VIEW: SharedView = {
   search: "",
   sort: "problems",
 };
-
-/** Countries listed by name below their number. */
-const COUNTRIES_NAMED = 8;
 
 /** Cards drawn at first, and again whenever the end comes near. */
 const CARDS_PER_STEP = 100;
@@ -103,36 +104,47 @@ export function SharedServerList({
         .sort((left, right) => compareSharedServers(left, right, sort)),
     [location, provider, servers, sort, view.search],
   );
-  const shown =
-    view.group === "all"
-      ? found
-      : found.filter((server) => server.group === view.group);
+  const shown = found.filter((server) => isIn(server, view.group));
   const drawn = shown.slice(0, Math.max(CARDS_PER_STEP, limit));
   const moreRef = useMore(drawn.length < shown.length, () =>
     onLimit(drawn.length + CARDS_PER_STEP),
   );
   const count = (group: ServerGroup) =>
-    found.filter((server) => server.group === group).length;
+    found.filter((server) => isIn(server, group)).length;
 
   return (
     <>
-      <Totals complete={complete} sees={sees} servers={shown} />
-      <div aria-label="Filters" className="shareTools" role="group">
-        <Segmented
-          label="Show"
-          onChange={(group) => onChange({ group })}
-          options={[
-            { count: found.length, label: "All", value: "all" },
-            { count: count("online"), label: "Online", value: "online" },
+      {complete && servers.length > 0 && (
+        <FleetStrip<SharedView["group"]>
+          all="all"
+          onState={(group) => onChange({ group })}
+          state={view.group}
+          states={[
+            { count: found.length, label: "Servers", value: "all" },
+            {
+              count: count("online"),
+              label: "Online",
+              tone: "ok",
+              value: "online",
+            },
             {
               count: count("attention"),
-              label: "Needs attention",
+              label:
+                count("attention") === 1 ? "Needs attention" : "Need attention",
+              tone: "warn",
               value: "attention",
             },
-            { count: count("offline"), label: "Offline", value: "offline" },
+            {
+              count: count("offline"),
+              label: "Offline",
+              tone: "bad",
+              value: "offline",
+            },
           ]}
-          value={view.group}
+          totals={stripTotals(shown, sees)}
         />
+      )}
+      <div aria-label="Filters" className="shareTools" role="group">
         <SearchInput
           label="Search servers"
           onChange={(search) => onChange({ search })}
@@ -142,39 +154,29 @@ export function SharedServerList({
           value={view.search}
         />
         {choices.locations.length > 1 && (
-          <Select
-            aria-label="Location"
-            onChange={(event) =>
-              onChange({ location: event.target.value || null })
-            }
-            options={[
-              { label: "All locations", value: "" },
-              ...choices.locations,
-            ]}
+          <ToolbarSelect
+            idle=""
+            label="Location"
+            onChange={(value) => onChange({ location: value || null })}
+            options={[{ label: "All", value: "" }, ...choices.locations]}
             value={location ?? ""}
           />
         )}
         {choices.providers.length > 1 && (
-          <Select
-            aria-label="Provider"
-            onChange={(event) =>
-              onChange({ provider: event.target.value || null })
-            }
+          <ToolbarSelect
+            idle=""
+            label="Provider"
+            onChange={(value) => onChange({ provider: value || null })}
             options={[
-              { label: "All providers", value: "" },
+              { label: "All", value: "" },
               ...choices.providers.map((value) => ({ label: value, value })),
             ]}
             value={provider ?? ""}
           />
         )}
-        <Select
-          aria-label="Sort by"
-          onChange={(event) => {
-            const next = sorts.find(
-              ({ value }) => value === event.target.value,
-            );
-            if (next) onChange({ sort: next.value });
-          }}
+        <ToolbarSelect
+          label="Sort"
+          onChange={(value) => onChange({ sort: value })}
           options={sorts}
           value={sort}
         />
@@ -312,11 +314,10 @@ function ServerCard({
   return (
     <article aria-label={label} className="shareCard">
       <SharedServerCard
-        curves={detailed}
         detailed={detailed}
         heading={
           <>
-            <CountryFlag country={server.country} decorative fallback="none" />
+            <CountryFlag country={server.country} fallback="none" />
             {onOpen ? (
               <a
                 aria-label={`${label}. Show history`}
@@ -343,61 +344,29 @@ function ServerCard({
   );
 }
 
-function Totals({
-  complete,
-  sees,
-  servers,
-}: {
-  complete: boolean;
-  sees: SharedSees;
-  servers: readonly SharedServer[];
-}) {
-  const bytes = useByteCountFormatter();
-  const rate = useByteRateFormatter();
-  const { countries, received, sent, traffic } = sharedTotals(servers, sees);
-  const scope = (sources: number) =>
-    sources === servers.length
-      ? undefined
-      : `${sources} of ${servers.length} servers reporting`;
-  // Half a list would give totals that jump while the rest arrives.
-  if (!complete || servers.length < 2) return null;
-  if (!received && !sent && traffic === null && !countries?.length) return null;
-  return (
-    <Stats>
-      {received && (
-        <Stat
-          label="Receiving now"
-          value={rate(received.total)}
-          detail={scope(received.servers)}
-        />
-      )}
-      {sent && (
-        <Stat
-          label="Sending now"
-          value={rate(sent.total)}
-          detail={scope(sent.servers)}
-        />
-      )}
-      {traffic && (
-        <Stat
-          label="Traffic used"
-          value={bytes(traffic.total)}
-          detail={scope(traffic.servers) ?? "Each server’s current period"}
-        />
-      )}
-      {countries && countries.length > 0 && (
-        <Stat
-          detail={
-            countries.length > COUNTRIES_NAMED
-              ? `${countries.slice(0, COUNTRIES_NAMED).join(", ")} and ${countries.length - COUNTRIES_NAMED} more`
-              : countries.join(", ")
+function stripTotals(
+  servers: readonly SharedServer[],
+  sees: SharedSees,
+): FleetTotals {
+  const { received, sent, traffic } = sharedTotals(servers, sees);
+  const measured = Math.max(received?.servers ?? 0, sent?.servers ?? 0);
+  return {
+    countries: sees.identity_context
+      ? countCountries(servers.map((server) => server.country))
+      : [],
+    speed:
+      measured > 0
+        ? {
+            received: received?.total ?? 0,
+            sent: sent?.total ?? 0,
+            servers: measured,
           }
-          label={countries.length === 1 ? "Country" : "Countries"}
-          value={countries.length}
-        />
-      )}
-    </Stats>
-  );
+        : null,
+    traffic: {
+      servers: traffic?.servers ?? 0,
+      total: traffic?.total ?? 0,
+    },
+  };
 }
 
 function useMore(more: boolean, onNear: () => void) {
@@ -417,6 +386,12 @@ function useMore(more: boolean, onNear: () => void) {
     return () => observer.disconnect();
   });
   return ref;
+}
+
+/** A server with a problem can be online as well, so it is found under both. */
+function isIn(server: SharedServer, group: SharedView["group"]): boolean {
+  if (group === "online") return server.state.key === "online";
+  return group === "all" || server.group === group;
 }
 
 function matches(server: SharedServer, search: string): boolean {

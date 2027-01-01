@@ -90,7 +90,7 @@ export function SharedServerPage({
           All servers
         </Button>
         <h2 ref={headingRef} tabIndex={-1}>
-          <CountryFlag country={server.country} decorative fallback="none" />
+          <CountryFlag country={server.country} fallback="none" />
           {server.name}
         </h2>
         <SharedStatus server={server} />
@@ -98,6 +98,7 @@ export function SharedServerPage({
       <div className="shareNow">
         <div className="shareCard">
           <SharedServerCard
+            described={facts.length > 0}
             detailed
             heading={online ? "Now" : "Last values"}
             sees={sees}

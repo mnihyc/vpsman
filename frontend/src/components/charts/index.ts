@@ -6,13 +6,11 @@ export {
   useSeriesLooks,
   type SeriesLook,
 } from "./colors";
-export type { ChartRangeBounds, ChartTime } from "./frame";
+export type { ChartRangeBounds } from "./frame";
 export {
   RANGE_OPTIONS,
   rangeName,
-  sameRange,
   type ChartRange,
-  type MonitoringWindow,
   type PresetWindow,
 } from "./range";
 export { RangePicker } from "./RangePicker";
@@ -21,12 +19,5 @@ export {
   TimeSeriesChart,
   type ChartSeries,
   type ChartThreshold,
-  type TimeSeriesChartProps,
 } from "./TimeSeriesChart";
-export {
-  formatChartValue,
-  NO_VALUE,
-  type ChartUnit,
-  type ChartUnitSpec,
-  type ChartYScale,
-} from "./units";
+export { formatChartValue, type ChartUnit, type ChartYScale } from "./units";

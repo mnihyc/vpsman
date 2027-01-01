@@ -3,7 +3,8 @@ import { ServerPicker } from "../../components/ServerPicker";
 import { useConfirm } from "../../console/confirm";
 import { useInitialServers } from "../../console/useScopedServers";
 import { useConsole } from "../../console/ConsoleContext";
-import { useServers, useUnsavedGuard } from "../../console/navigation";
+import { useServers } from "../../console/navigation";
+import { useDiscard } from "../../hooks/useDiscard";
 import { useReviewGenerationGuard } from "../../hooks/useReviewGenerationGuard";
 import {
   needsServers,
@@ -116,12 +117,16 @@ function OpenForm({
   const formId = useId();
   const formRef = useRef<HTMLFormElement>(null);
   const changed = !samePingDraft(draft, saved);
-  useUnsavedGuard(
-    changed,
-    original
+  const discard = useDiscard({
+    detail: original ? "The saved ping target stays as it is." : undefined,
+    dirty: changed,
+    title: original
+      ? `Discard the changes to ${original.target.name}?`
+      : "Discard this ping target?",
+    unsaved: original
       ? "The changes to this ping target have not been saved."
       : "The new ping target has not been saved.",
-  );
+  });
 
   /** A review only ever covers what was on screen when it was asked for. */
   function change(patch: Partial<PingDraft>) {
@@ -238,34 +243,20 @@ function OpenForm({
     return message;
   }
 
-  async function close() {
-    if (
-      !changed ||
-      (await confirm({
-        cancelLabel: "Keep editing",
-        confirmLabel: "Discard",
-        run: () => undefined,
-        title: original
-          ? `Discard the changes to ${original.target.name}?`
-          : "Discard this ping target?",
-        tone: "warning",
-      }))
-    ) {
+  const close = () =>
+    void discard(() => {
       invalidateReviewGeneration();
       onClose();
-    }
-  }
+    });
 
   return (
     <Sheet
       footer={
         <>
-          <Button onClick={() => void close()}>Cancel</Button>
+          <Button onClick={close}>Cancel</Button>
           <Button
             busy={preparing}
-            disabledReason={
-              original && !changed ? "Nothing has been changed" : null
-            }
+            disabledReason={original && !changed ? "Nothing has changed" : null}
             form={formId}
             type="submit"
             variant="primary"
@@ -275,7 +266,7 @@ function OpenForm({
         </>
       }
       keepOnOutsideClick
-      onClose={() => void close()}
+      onClose={close}
       open
       size="lg"
       title={original ? `Edit ${original.target.name}` : "New ping target"}
@@ -293,26 +284,37 @@ function OpenForm({
             {failure}
           </Notice>
         )}
-        <Field error={problems.host} label="Host or IP address">
-          <TextInput
-            autoCapitalize="none"
-            code
-            maxLength={300}
-            onChange={(event) =>
-              change({
-                host: event.target.value,
-                ...(nameTouched ? {} : { name: event.target.value.trim() }),
-              })
-            }
-            placeholder="1.1.1.1"
-            value={draft.host}
-          />
-        </Field>
+        <div className="monFields">
+          <Field error={problems.host} label="Host or IP address">
+            <TextInput
+              autoCapitalize="none"
+              code
+              maxLength={300}
+              onChange={(event) =>
+                change({
+                  host: event.target.value,
+                  ...(nameTouched ? {} : { name: event.target.value.trim() }),
+                })
+              }
+              placeholder="1.1.1.1"
+              value={draft.host}
+            />
+          </Field>
+          <Field error={problems.name} label="Name">
+            <TextInput
+              maxLength={128}
+              onChange={(event) => {
+                setNameTouched(true);
+                change({ name: event.target.value });
+              }}
+              value={draft.name}
+            />
+          </Field>
+        </div>
         <ChoiceCards
           label="Check with"
-          onChange={(kind) =>
-            change(kind === "icmp" ? { kind, port: "" } : { kind })
-          }
+          // The port only counts for TCP. It stays for the way back.
+          onChange={(kind) => change({ kind })}
           options={[
             {
               description: "Latency and lost packets. Most hosts answer it.",
@@ -340,16 +342,6 @@ function OpenForm({
             />
           </Field>
         )}
-        <Field error={problems.name} label="Name">
-          <TextInput
-            maxLength={128}
-            onChange={(event) => {
-              setNameTouched(true);
-              change({ name: event.target.value });
-            }}
-            value={draft.name}
-          />
-        </Field>
         <ServerPicker
           error={problems.servers}
           hint="The list is fixed when you save. You are told when other servers match later."

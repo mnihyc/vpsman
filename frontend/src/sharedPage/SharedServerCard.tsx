@@ -1,28 +1,38 @@
+import { ArrowLeftRight, Clock } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 import {
   VitalsCard,
+  type VitalFact,
   type VitalMeasure,
-  type VitalsCardProps,
+  type VitalPing,
+  type VitalTraffic,
 } from "../components/monitoring/VitalsCard";
 import { finite } from "../monitoring/history";
-import { useByteCountFormatter, useByteRateFormatter } from "../panelDisplay";
-import { daysUntil, nextRenewal, renewalText } from "../panels/home/renewals";
+import {
+  useByteCountFormatter,
+  useByteRateFormatter,
+  type ByteCountFormatter,
+} from "../panelDisplay";
+import { pingChecks } from "../servers/cardHistory";
+import {
+  earlierLoad,
+  priceFact,
+  productText,
+  trafficReset,
+  uptimeText,
+} from "../servers/cardFacts";
 import {
   coresText,
+  formatShare,
   pingHint,
   pingText,
   trafficHint,
   trafficText,
   usedOf,
 } from "../servers/serverWords";
-import { formatUptime } from "../telemetryMetrics";
 import type { PublicMonitoringCardView } from "../types";
-import { Status, Time } from "../ui/display";
-import {
-  formatBillingRenewal,
-  formatUptimeStartTime,
-  timestampMillis,
-} from "../utils";
+import { quotaTone, Status, Time, usageTone } from "../ui/display";
+import { formatUptimeStartTime, timestampMillis } from "../utils";
 import {
   diskOf,
   memoryOf,
@@ -33,15 +43,15 @@ import {
 
 /** The current values of a shared server, on its card and on its own page. */
 export function SharedServerCard({
-  curves = false,
+  described = false,
   detailed,
   heading,
   sees,
   server,
   status,
 }: {
-  /** Draws the last minutes under each value. */
-  curves?: boolean;
+  /** What the server is stands beside the card already. */
+  described?: boolean;
   detailed: boolean;
   heading: ReactNode;
   sees: SharedSees;
@@ -50,123 +60,114 @@ export function SharedServerCard({
 }) {
   const bytes = useByteCountFormatter();
   const rate = useByteRateFormatter();
-  const { card, ping, state, traffic } = server;
+  const { card, state } = server;
   const online = state.key === "online";
-  const history = useMemo(
-    () => (curves ? sharedCardHistory(card) : null),
-    [card, curves],
-  );
-  const { network, resources } = card;
-  const cores =
-    resources && resources.cpu_cores > 0 ? resources.cpu_cores : null;
-  const memory = memoryOf(resources);
-  const disk = diskOf(resources);
-  const used = (capacity: Capacity | null) =>
-    capacity && usedOf(capacity.share * capacity.total, capacity.total, bytes);
-  const measure = (
-    label: string,
-    share: number | null,
-    more: Partial<VitalMeasure>,
-  ): VitalMeasure => ({
-    label,
-    percent: share === null ? null : share * 100,
-    text: share === null ? null : `${Math.round(share * 100)}%`,
-    ...more,
-    detail: detailed ? more.detail : null,
-  });
-  const load = finite(resources?.load_1);
-  const measures: VitalMeasure[] = sees.resources
-    ? [
-        measure("CPU", finite(resources?.cpu_usage_avg), {
-          detail: cores === null ? null : coresText(cores),
-          history: history && { max: 1, unit: "percent", values: history.cpu },
-        }),
-        measure("Memory", memory?.share ?? null, {
-          detail: used(memory),
-          history: history && {
-            max: 1,
-            unit: "percent",
-            values: history.memory,
-          },
-        }),
-        measure("Disk", disk?.share ?? null, {
-          detail: used(disk),
-          history: history && { max: 1, unit: "percent", values: history.disk },
-        }),
-        measure("Load", null, {
-          detail: resources
-            ? `${resources.load_5.toFixed(2)}, ${resources.load_15.toFixed(2)}`
-            : null,
-          history: history && {
-            max: cores ?? undefined,
-            unit: "load",
-            values: history.load,
-          },
-          // A full bar is one waiting process per core.
-          percent:
-            load === null || cores === null ? null : (load / cores) * 100,
-          text: load?.toFixed(2) ?? null,
-        }),
-      ]
-    : [];
+  const history = useMemo(() => sharedCardHistory(card), [card]);
+  const { network, system_information: system } = card;
   const speed = (value: number | null | undefined) => {
     const known = finite(value);
     return known === null ? null : rate(known);
   };
   const showsSpeed = sees.network && network?.rate_expected !== false;
-
   return (
     <VitalsCard
+      detailed={detailed}
       dimmed={!online}
+      facts={
+        described
+          ? undefined
+          : [
+              sees.identity_context &&
+                productText(server.providers[0], card.product_name),
+              detailed && sees.identity_context && server.regions.join(", "),
+              sees.system_information && system?.os_name,
+            ]
+      }
       flow={
-        showsSpeed
+        showsSpeed && online
           ? {
               received: {
-                history: history?.received,
+                history: history.received,
                 text: speed(network?.rx_bps),
               },
-              sent: { history: history?.sent, text: speed(network?.tx_bps) },
+              sent: { history: history.sent, text: speed(network?.tx_bps) },
             }
           : null
       }
+      foot={
+        online
+          ? [
+              sees.system_information && uptimeFact(card),
+              sees.resources && connectionsFact(card),
+              sees.billing && priceFact(card.billing ?? null, detailed),
+            ]
+          : [sees.billing && priceFact(card.billing ?? null, detailed)]
+      }
       heading={heading}
-      measures={measures}
-      rows={[
-        sees.traffic && trafficRow({ bytes, detailed, server }),
-        sees.ping && {
-          hint: ping ? pingHint(ping) : undefined,
-          history:
-            history && ping && ping.state !== "paused"
-              ? {
-                  color: card.primary_ping?.display_color,
-                  unit: "ms",
-                  values: history.ping,
-                }
-              : null,
-          label: detailed && ping ? `Ping ${ping.targetName}` : "Ping",
-          value: ping ? pingText(ping) : NOT_SET_UP,
-        },
-        detailed &&
-          sees.resources && {
-            label: "Connections",
-            value: connections(resources) ?? NONE,
-          },
-        detailed && sees.system_information && uptimeRow(card),
-        // The own page of a server lists it with the other facts.
-        curves &&
-          sees.identity_context && {
-            label: "Provider",
-            value: providerText(server) ?? NONE,
-          },
-        detailed && sees.billing && priceRow(card),
-      ]}
+      measures={sees.resources ? measuresOf(server, history, bytes) : []}
+      name={server.name}
+      ping={sees.ping ? pingLine(server, history) : null}
       status={status}
+      tone={server.problems.length > 0 ? "warn" : state.tone}
+      traffic={sees.traffic ? trafficLine(server, bytes) : null}
     />
   );
 }
 
-const NONE = <span className="muted">–</span>;
-const NOT_SET_UP = <span className="muted">Not set up</span>;
+function measuresOf(
+  { card: { resources }, state }: SharedServer,
+  history: SharedHistory,
+  bytes: ByteCountFormatter,
+): VitalMeasure[] {
+  const cores =
+    resources && resources.cpu_cores > 0 ? resources.cpu_cores : null;
+  const memory = memoryOf(resources);
+  const disk = diskOf(resources);
+  const load = finite(resources?.load_1);
+  const perCore = load === null || cores === null ? null : load / cores;
+  // What an offline server had last says nothing about how full it is now.
+  const now = (tone: "bad" | "warn" | undefined) =>
+    state.key === "online" ? tone : undefined;
+  const share = (
+    value: number | null,
+    values: SharedHistory["cpu"],
+  ): Pick<VitalMeasure, "history" | "percent" | "text" | "tone"> => ({
+    history: { max: 1, unit: "percent", values },
+    percent: value === null ? null : value * 100,
+    text: value === null ? null : `${Math.round(value * 100)}%`,
+    tone: now(usageTone(value === null ? null : value * 100)),
+  });
+  const used = (capacity: Capacity | null) =>
+    capacity && usedOf(capacity.share * capacity.total, capacity.total, bytes);
+  return [
+    {
+      ...share(finite(resources?.cpu_usage_avg), history.cpu),
+      kind: "cpu",
+      whole: cores === null ? null : coresText(cores),
+    },
+    {
+      ...share(memory?.share ?? null, history.memory),
+      detail: used(memory),
+      kind: "memory",
+      whole: memory && bytes(memory.total),
+    },
+    {
+      ...share(disk?.share ?? null, history.disk),
+      detail: used(disk),
+      kind: "disk",
+      whole: disk && bytes(disk.total),
+    },
+    {
+      detail: resources && earlierLoad(resources.load_5, resources.load_15),
+      history: { max: cores ?? undefined, unit: "load", values: history.load },
+      kind: "load",
+      // A full bar is one waiting process per core.
+      percent: perCore === null ? null : perCore * 100,
+      text: load?.toFixed(2) ?? null,
+      tone: now(quotaTone(perCore === null ? null : perCore * 100)),
+    },
+  ];
+}
 
 /** The state in a word, and the first reason when something is wrong. */
 export function SharedStatus({ server }: { server: SharedServer }) {
@@ -192,107 +193,85 @@ export function SharedStatus({ server }: { server: SharedServer }) {
   );
 }
 
-type Row = Exclude<
-  NonNullable<VitalsCardProps["rows"]>[number],
-  false | null | undefined
->;
-
-function trafficRow({
-  bytes,
-  detailed,
-  server: { card, traffic },
-}: {
-  bytes: ReturnType<typeof useByteCountFormatter>;
-  detailed: boolean;
-  server: SharedServer;
-}): Row {
-  const text = trafficText(traffic, bytes);
+function trafficLine(
+  { card, traffic }: SharedServer,
+  bytes: ByteCountFormatter,
+): VitalTraffic {
+  const used = trafficText(traffic, bytes);
   const own = card.traffic;
   const received = finite(own?.diagnostic_rx_bytes);
   const sent = finite(own?.diagnostic_tx_bytes);
-  const end = own?.cycle_end;
-  const resets =
-    own?.reset_day === -1 || !end ? null : resetText(new Date(end));
   return {
-    detail:
-      detailed && text !== null
-        ? [
-            received !== null &&
-              sent !== null &&
-              `${bytes(received)} in, ${bytes(sent)} out`,
-            resets,
-          ]
-            .filter(Boolean)
-            .join(" · ")
-        : null,
-    hint: text === null ? undefined : trafficHint(traffic, bytes),
-    label: "Traffic",
-    meter:
-      traffic.percent === null
+    gap:
+      traffic.state === "period_ended"
+        ? "New period"
+        : traffic.state === "not_set_up"
+          ? "Not set up"
+          : undefined,
+    hint: used === null ? undefined : trafficHint(traffic, bytes),
+    percent: traffic.percent,
+    port: own?.port_speed?.display,
+    resets:
+      used === null || own?.reset_day === -1 || !own?.cycle_end
         ? null
-        : {
-            label: "Share of the traffic limit",
-            tone: traffic.over ? "bad" : undefined,
-            value: traffic.percent,
-          },
-    value:
-      text !== null
-        ? traffic.unlimited
-          ? `${text}, no limit`
-          : text
-        : traffic.state === "period_ended"
-          ? "New period"
-          : traffic.state === "not_set_up"
-            ? NOT_SET_UP
-            : NONE,
+        : trafficReset(own.cycle_end),
+    share:
+      traffic.percent !== null
+        ? formatShare(traffic.percent)
+        : traffic.unlimited
+          ? "No limit"
+          : null,
+    tone: quotaTone(traffic.percent),
+    used,
+    ways:
+      received !== null && sent !== null
+        ? `${bytes(received)} in, ${bytes(sent)} out`
+        : null,
   };
 }
 
-function resetText(end: Date): string {
-  const days = daysUntil(end);
-  return days < 0 ? "resets soon" : `resets ${renewalText(days)}`;
+function pingLine(
+  { card, ping }: SharedServer,
+  history: SharedHistory,
+): VitalPing {
+  if (!ping) return { value: <span className="muted">Not set up</span> };
+  return {
+    checks:
+      ping.state === "paused" || !card.primary_ping ? null : history.checks,
+    hint: pingHint(ping),
+    target: ping.targetName,
+    tone: ping.tone,
+    value: pingText(ping),
+  };
 }
 
-function connections(
-  resources: PublicMonitoringCardView["resources"],
-): string | null {
+function connectionsFact({
+  resources,
+}: PublicMonitoringCardView): VitalFact | null {
   const tcp = finite(resources?.tcp_sockets);
   const udp = finite(resources?.udp_sockets);
-  return tcp === null || udp === null
-    ? null
-    : `${tcp.toLocaleString()} TCP, ${udp.toLocaleString()} UDP`;
+  if (tcp === null || udp === null) return null;
+  return {
+    hint: `Connections: ${tcp.toLocaleString()} TCP, ${udp.toLocaleString()} UDP`,
+    icon: ArrowLeftRight,
+    label: "TCP / UDP",
+    value: `${tcp.toLocaleString()} / ${udp.toLocaleString()}`,
+  };
 }
 
-function uptimeRow({
+function uptimeFact({
   system_information: system,
-}: PublicMonitoringCardView): Row {
+}: PublicMonitoringCardView): VitalFact | null {
+  if (system?.uptime_secs === undefined) return null;
   const since = formatUptimeStartTime(
-    system?.uptime_observed_at,
-    system?.uptime_secs,
+    system.uptime_observed_at,
+    system.uptime_secs,
   );
   return {
     hint: since ? `Up since ${since}` : undefined,
+    icon: Clock,
     label: "Uptime",
-    value:
-      system?.uptime_secs === undefined
-        ? NONE
-        : formatUptime(system.uptime_secs),
-  };
-}
-
-function priceRow({ billing }: PublicMonitoringCardView): Row {
-  if (!billing || billing.disabled) return { label: "Price", value: NONE };
-  const next = nextRenewal({
-    cycle: billing.cycle ?? null,
-    disabled: billing.disabled,
-    period_code: billing.period_code ?? null,
-  });
-  const renewal = next
-    ? `renews ${renewalText(daysUntil(next))}`
-    : formatBillingRenewal(billing.cycle)?.toLowerCase();
-  return {
-    label: "Price",
-    value: renewal ? `${billing.display}, ${renewal}` : billing.display,
+    value: uptimeText(system.uptime_secs),
   };
 }
 
@@ -300,7 +279,7 @@ function priceRow({ billing }: PublicMonitoringCardView): Row {
 export function providerText(server: SharedServer): string | null {
   const [first, ...others] = server.providers;
   const text = [
-    [first, server.card.product_name].filter(Boolean).join(" "),
+    productText(first, server.card.product_name),
     ...others,
     server.country,
     ...server.regions,
@@ -315,17 +294,26 @@ export function providerText(server: SharedServer): string | null {
 /** As many points as a small curve can show apart. */
 const POINTS_SHOWN = 18;
 
+type SharedHistory = ReturnType<typeof sharedCardHistory>;
+
 function sharedCardHistory(card: PublicMonitoringCardView) {
   const resources = card.resource_history ?? [];
   const network = card.network_history ?? [];
   return {
+    checks: pingChecks(
+      (card.primary_ping_history ?? []).map((row) => ({
+        bucket_secs: row.bucket_secs,
+        bucket_start: row.bucket_start,
+        latencyMs: row.latency_avg_ms,
+        lossRatio: row.sample_count > 0 ? row.loss_ratio : null,
+      })),
+    ),
     cpu: curve(resources, (row) => row.cpu_usage_avg),
     disk: curve(resources, (row) =>
       (row.disk_sample_count ?? 0) > 0 ? row.disk_used_ratio_avg : null,
     ),
     load: curve(resources, (row) => row.load_1),
     memory: curve(resources, (row) => row.memory_used_ratio_avg),
-    ping: curve(card.primary_ping_history ?? [], (row) => row.latency_avg_ms),
     received: curve(network, (row) => row.rx_bps),
     sent: curve(network, (row) => row.tx_bps),
   };

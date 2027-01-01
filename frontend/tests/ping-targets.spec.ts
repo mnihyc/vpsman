@@ -18,8 +18,10 @@ import { installConsoleApiMock } from "./support/consoleLayoutFixtures";
 import {
   closeSheet,
   openConsoleSubpage,
+  rowBox,
   waitForConsoleShell,
 } from "./support/consoleNavigation";
+import { openFromSidebar } from "./support/networkHelpers";
 import { expectClosed, pageProblems } from "./support/pageChecks";
 import { gate, nextFrames } from "./support/requestGate";
 
@@ -76,7 +78,7 @@ test("a ping target is put on the cards of chosen servers", async ({
   await expect(servers.getByText("Shown", { exact: true })).toHaveCount(1);
   expect(await pageProblems(page)).toEqual([]);
 
-  await servers.getByLabel(/^Select .* row agent-fra-02$/).check();
+  await rowBox(servers, "agent-fra-02").check();
   await selectionButton(page, "Show on cards").click();
   await expect(
     page.getByText(/^Frankfurt gateway is on the card of core-fra-02/),
@@ -98,6 +100,62 @@ test("a ping target is put on the cards of chosen servers", async ({
   await expect(
     page.getByRole("button", { exact: true, name: "Ping" }),
   ).toHaveAttribute("aria-pressed", "true");
+});
+
+test("search and ticks stay while a target is open and another page is visited", async ({
+  isMobile,
+  page,
+}) => {
+  await installPingTargetApiMock(page);
+  await openPingTargets(page);
+  const search = page.getByRole("combobox", { name: /^Search / });
+  await search.fill("example.net");
+  await search.blur();
+  await selectRow(page, driftedTargetId);
+  await rowOf(page, "Status endpoint").click();
+  await closeSheet(page, "Status endpoint");
+  await expect(search).toHaveValue("example.net");
+  await expect(selectionButton(page, "Pause")).toBeVisible();
+  if (isMobile) return;
+
+  await openFromSidebar(page, "Monitoring", "Shared pages");
+  await expect(page).toHaveURL(/#\/monitoring\/shared$/);
+  await openFromSidebar(page, "Monitoring", "Ping targets");
+  await expect(search).toHaveValue("example.net");
+  await expect(selectionButton(page, "Pause")).toBeVisible();
+});
+
+test("a target is edited, paused and put on a card from its row", async ({
+  page,
+}) => {
+  await installPingTargetApiMock(page);
+  await openPingTargets(page);
+  const drifted = rowOf(page, "Frankfurt gateway");
+  await drifted.getByRole("button", { name: /^Pause: / }).click();
+  await page
+    .getByRole("dialog", { name: "Pause Frankfurt gateway?" })
+    .getByRole("button", { name: "Pause" })
+    .click();
+  await expect(drifted).toContainText("Paused");
+  await drifted.getByRole("button", { name: /^Resume: / }).click();
+  await page
+    .getByRole("dialog", { name: "Resume Frankfurt gateway?" })
+    .getByRole("button", { name: "Resume" })
+    .click();
+  await expect(drifted).toContainText("Active");
+
+  await drifted.getByRole("button", { name: /^Edit: / }).click();
+  const form = page.getByRole("dialog", { name: "Edit Frankfurt gateway" });
+  // The port comes back with the kind of check it belongs to.
+  await form.getByRole("radio", { name: /^TCP port/ }).check();
+  await form.getByRole("textbox", { name: "Port" }).fill("8443");
+  await form.getByRole("radio", { name: /^Ping/ }).check();
+  await expect(form.getByRole("textbox", { name: "Port" })).toHaveCount(0);
+  await expect(
+    form.getByRole("button", { name: "Save changes" }),
+  ).toHaveAttribute("aria-disabled", "true");
+  await form.getByRole("radio", { name: /^TCP port/ }).check();
+  await expect(form.getByRole("textbox", { name: "Port" })).toHaveValue("8443");
 });
 
 test("a new ping target is checked, reviewed and sent as it was reviewed", async ({
@@ -198,7 +256,6 @@ test("a change works out the servers again only when their choice changed", asyn
     },
   ]);
   // The save did not look at the choice, so what was known stays.
-  await closeSheet(page, "Frankfurt router");
   await expect(rowOf(page, "Frankfurt router")).toContainText(
     "others match now",
   );
@@ -221,7 +278,6 @@ test("a change works out the servers again only when their choice changed", asyn
     selector_expression: "provider:alpha",
     target_client_ids: ["agent-sfo-01"],
   });
-  await closeSheet(page, "Frankfurt router");
   await expect(rowOf(page, "Frankfurt router")).not.toContainText(
     "others match now",
   );
@@ -369,18 +425,21 @@ test("servers that did not get a change are named with the reason", async ({
     .getByRole("dialog", { name: /^Save changes to/ })
     .getByRole("button", { name: "Save changes" })
     .click();
-  const sheet = page.getByRole("dialog", { name: "Frankfurt router" });
   const report = page.getByRole("alert").filter({ hasText: "did not get" });
-  await expect(sheet.getByRole("alert")).toContainText(
+  await expect(report).toContainText(
     "Frankfurt router saved, but 1 server did not get the change",
   );
-  await expect(sheet.getByRole("alert")).toContainText(
+  await expect(report).toContainText(
     /core-fra-02.*Its gateway is not connected/,
   );
+  const router = rowOf(page, "Frankfurt router");
+  await expect(router).toContainText("Failed on 1");
+  // It stays until somebody has read it, also over the target itself.
+  await router.click();
+  const sheet = page.getByRole("dialog", { name: "Frankfurt router" });
+  await expect(sheet.getByRole("alert")).toContainText("did not get");
   await expect(sheet).toContainText("Failed on 1");
-  // It stays until somebody has read it, also after the sheet is closed.
   await closeSheet(page, "Frankfurt router");
-  await expect(rowOf(page, "Frankfurt router")).toContainText("Failed on 1");
   await report.getByRole("button", { name: "Dismiss" }).click();
   await expect(report).toHaveCount(0);
 });
@@ -483,7 +542,7 @@ test("unsaved work is only given up on purpose", async ({ page }) => {
   await expect(page).toHaveURL(/\/monitoring\/ping$/);
 });
 
-test("the list, a sheet and its menu work with the keyboard alone", async ({
+test("the list, a sheet and its question work with the keyboard alone", async ({
   page,
 }, testInfo) => {
   test.skip(
@@ -499,13 +558,14 @@ test("the list, a sheet and its menu work with the keyboard alone", async ({
   await page.keyboard.press("ArrowUp");
   await page.keyboard.press("Enter");
   const sheet = page.getByRole("dialog", { name: "Frankfurt gateway" });
-  const more = sheet.getByRole("button", { name: "More actions" });
-  await more.press("Enter");
-  await expect(page.getByRole("menuitem", { name: /^Delete/ })).toBeVisible();
+  const remove = sheet.getByRole("button", { exact: true, name: "Delete" });
+  await remove.press("Enter");
+  const question = page.getByRole("dialog", { name: /^Delete Frankfurt/ });
+  await expect(question).toBeVisible();
   // Escape closes one layer at a time and gives the focus back.
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("menu")).toHaveCount(0);
-  await expect(more).toBeFocused();
+  await expect(question).toHaveCount(0);
+  await expect(remove).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(sheet).toBeHidden();
   await expect(row).toBeFocused();
@@ -742,17 +802,15 @@ test(MAINTENANCE_TEST, async ({ page }) => {
   );
   await page.goto("/");
   await waitForConsoleShell(page);
-  await openConsoleSubpage(page, "System", "Maintenance");
+  await openConsoleSubpage(page, "System", "maintenance");
 
   const lists = page.getByLabel(/^Saved server lists .* data grid$/);
   for (const name of [unknownPing.name, unknownShare.name]) {
     const row = lists.locator("[data-row-id]").filter({ hasText: name });
     await expect(row).toContainText("so the list stays as it is");
-    await row.getByRole("button", { name: /actions/i }).click();
     await expect(
-      page.getByRole("menuitem", { name: /^Update servers/ }),
+      row.getByRole("button", { name: /^Update servers: / }),
     ).toHaveAttribute("aria-disabled", "true");
-    await page.keyboard.press("Escape");
   }
   await expect(page.getByRole("button", { name: /^Update all/ })).toHaveCount(
     0,
@@ -776,7 +834,7 @@ function rowOf(page: Page, name: string): Locator {
 }
 
 async function selectRow(page: Page, id: string, on = true) {
-  await page.getByLabel(`Select Ping targets row ${id}`).setChecked(on);
+  await rowBox(page, id).setChecked(on);
 }
 
 /** An action on the selected rows; the last ones may be in the menu. */

@@ -1,3 +1,4 @@
+import { RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useHistoryEntryState } from "../../historyEntryState";
 import { JobTable } from "../jobs/JobTable";
@@ -22,6 +23,7 @@ import { attentionRows, type ServerRow } from "../../servers/serverRow";
 import {
   Button,
   Field,
+  IconButton,
   SearchInput,
   Segmented,
   Select,
@@ -150,16 +152,16 @@ export function FleetSnapshot({
       size={searching ? "xl" : "lg"}
       actions={
         <>
-          <Button
+          <IconButton
             busy={busy}
             disabled={!known || (!scope && !changed) || !valid}
+            icon={RefreshCw}
+            label="Refresh"
             onClick={() => {
               if (changed) setRoster({ basis, scope: current, expression });
               else refresh();
             }}
-          >
-            Refresh
-          </Button>
+          />
           <Button
             disabled={!snapshot}
             onClick={() => {
@@ -393,9 +395,6 @@ function SnapshotSummary({
           },
         ]}
       />
-      {scope.client_ids && (
-        <ScopeMembers ids={scope.client_ids} expression={expression} />
-      )}
       {(ops.alerts_truncated ||
         ops.running_jobs_truncated ||
         ops.backups_truncated ||
@@ -446,6 +445,9 @@ function SnapshotSummary({
           ))}
         </section>
       )}
+      {scope.client_ids && (
+        <ScopeMembers ids={scope.client_ids} expression={expression} />
+      )}
     </>
   );
 }
@@ -488,7 +490,11 @@ function ScopeMembers({
     ),
   );
   return (
-    <Disclosure label="Included servers" summary={ids.length.toLocaleString()}>
+    <Disclosure
+      daily="snapshot.servers"
+      label="Included servers"
+      summary={ids.length.toLocaleString()}
+    >
       {expression && (
         <p className="muted">
           Fleet filter <code>{expression}</code>
@@ -501,7 +507,7 @@ function ScopeMembers({
         placeholder="Name or server ID"
       />
       {found.length ? (
-        <ul className="snapshotMembers">
+        <ul aria-label="Included servers" className="snapshotMembers">
           {found.map((id) => (
             <li key={id}>
               <ServerLink id={id} /> <code>{id}</code>

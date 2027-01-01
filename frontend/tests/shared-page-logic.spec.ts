@@ -340,13 +340,11 @@ test("totals count only servers that report right now", () => {
     card({ client_key: "c", status: "offline", tags: ["country:NL"] }),
   ].map((entry) => sharedServer(entry, ALL, NOW));
   expect(sharedTotals(servers, ALL)).toEqual({
-    countries: ["DE", "NL"],
     received: { total: 1_600, servers: 2 },
     sent: { total: 400, servers: 2 },
     traffic: null,
   });
   expect(sharedTotals(servers, NOTHING)).toEqual({
-    countries: null,
     received: null,
     sent: null,
     traffic: null,
@@ -451,7 +449,6 @@ test("public totals use counted traffic, report actual contributors and distingu
     }),
   ].map((row) => sharedServer(row, ALL, NOW));
   expect(sharedTotals(items, ALL)).toEqual({
-    countries: [],
     received: { total: 0, servers: 1 },
     sent: null,
     traffic: { total: 90, servers: 1 },

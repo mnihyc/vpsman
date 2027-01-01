@@ -120,6 +120,7 @@ function InterfacesNow({ view }: { view: ClientMonitoringView }) {
   return (
     <div className="histInterfaces">
       <Disclosure
+        daily="server.interfaces"
         label="Interfaces now"
         summary={`${rows.length} ${rows.length === 1 ? "interface" : "interfaces"}`}
       >

@@ -19,6 +19,11 @@ export type CompareState = {
   order: ServerOrder;
   /** Servers somebody picked. Empty means the first ones of the list. */
   picked: string[];
+  /**
+   * All servers added up although some are picked. The picked ones stay
+   * ticked and get their lines back with the next choice.
+   */
+  together: boolean;
   /** Speed and traffic of all servers added up instead of one line each. */
   total: boolean;
 };
@@ -38,6 +43,7 @@ export const DEFAULT_COMPARE: CompareState = {
   metric: "cpu",
   order: "now",
   picked: [],
+  together: false,
   total: true,
 };
 
@@ -52,7 +58,8 @@ const ORDERS: readonly ServerOrder[] = ["now", "range", "quota", "name"];
 const DIRECTIONS: readonly Direction[] = ["both", "received", "sent"];
 const DETAILS: readonly Detail[] = ["low", "normal", "high"];
 
-const PARAMS = [
+/** What the address of the page says about the look. */
+export const COMPARE_PARAMS = [
   "direction",
   "group",
   "lines",
@@ -69,7 +76,7 @@ export function compareFromQuery(
   params: URLSearchParams,
   remembered: CompareState,
 ): CompareState {
-  const rest = PARAMS.some((name) => params.has(name))
+  const rest = COMPARE_PARAMS.some((name) => params.has(name))
     ? DEFAULT_COMPARE
     : remembered;
   return {
@@ -79,6 +86,7 @@ export function compareFromQuery(
     metric: metricById(params.get("metric"))?.id ?? rest.metric,
     order: oneOf(ORDERS, params.get("order"), rest.order),
     picked: pickedServers(params.get("servers")),
+    together: params.get("lines") === "total",
     total: params.has("lines") ? params.get("lines") === "total" : rest.total,
   };
 }
@@ -90,7 +98,11 @@ export function compareQuery(state: CompareState): QueryPatch {
   return {
     direction: unusual("direction"),
     group: unusual("group"),
-    lines: state.total ? null : "servers",
+    lines: !state.total
+      ? "servers"
+      : state.together && state.picked.length > 0
+        ? "total"
+        : null,
     metric: state.metric,
     order: unusual("order"),
     servers: state.picked.map(encodeURIComponent).join(",") || null,
@@ -137,6 +149,7 @@ export function readCompareState(): CompareState {
           ?.id ?? DEFAULT_COMPARE.metric,
       order: oneOf(ORDERS, stored.order, DEFAULT_COMPARE.order),
       picked: [],
+      together: false,
       total:
         typeof stored.total === "boolean"
           ? stored.total
@@ -149,7 +162,7 @@ export function readCompareState(): CompareState {
 
 export function writeCompareState(state: CompareState): void {
   try {
-    const { picked: _picked, ...kept } = state;
+    const { picked: _picked, together: _together, ...kept } = state;
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(kept));
   } catch {
     // A blocked store only means the page starts with its defaults.

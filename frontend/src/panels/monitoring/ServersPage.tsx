@@ -1,4 +1,4 @@
-import { RefreshCw } from "lucide-react";
+import { Camera, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ChartCard,
@@ -22,6 +22,7 @@ import {
   readCompareState,
   writeCompareState,
   type CompareState,
+  type Detail,
 } from "../../monitoring/compareState";
 import {
   OVERVIEW_MAX_DAYS,
@@ -54,6 +55,7 @@ import {
   isReporting,
   MOST_COMPARED,
   rankServers,
+  withTick,
   type ServerOrder,
 } from "../../monitoring/ranking";
 import { trafficBars } from "../../monitoring/trafficBars";
@@ -65,12 +67,17 @@ import { MONITORING_REFRESH_INTERVAL_MS } from "../../constants";
 import { newestRollups } from "../../servers/serverMetrics";
 import { useServerRows } from "../../servers/useServerRows";
 import { usePanelDisplaySettings } from "../../panelDisplay";
-import { Button, IconButton, Segmented, Select } from "../../ui/controls";
+import {
+  Button,
+  IconButton,
+  Segmented,
+  ToolbarSelect,
+} from "../../ui/controls";
 import { LoadingRows, Notice } from "../../ui/display";
 import { PageActions, PageFill, PageSummary } from "../../ui/page";
 import { formatMoment, getPreferredTimeZone } from "../../utils";
 import { FleetSnapshot, snapshotGroup } from "./FleetSnapshot";
-import { ChartSettings } from "./ChartSettings";
+import { LeftOutServers } from "./LeftOutServers";
 import { MetricChoice } from "./MetricChoice";
 import { SavedViews } from "./SavedViews";
 import { ServerList } from "./ServerList";
@@ -93,7 +100,7 @@ export function ServersPage() {
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const narrow = useMediaQuery("(max-width: 1100px)");
   // On short phones put metric and range together to keep ordering and
-  // grouping within reach below the plot. A direction needs a row of its own.
+  // grouping within reach below the plot.
   const shortPhone = useMediaQuery("(max-width: 720px) and (max-height: 720px)");
   const timeZone = getPreferredTimeZone();
   const metric = metricById(state.metric) ?? METRICS[0];
@@ -109,7 +116,7 @@ export function ServersPage() {
     (patch: Partial<CompareState>, options: { replace?: boolean } = {}) => {
       const next = { ...state, ...patch };
       writeCompareState(next);
-      setRemembered({ ...next, picked: [] });
+      setRemembered({ ...next, picked: [], together: false });
       if (!options.replace) pin();
       changeParams(compareQuery(next), options);
     },
@@ -146,8 +153,10 @@ export function ServersPage() {
     return state.picked.filter((id) => known.has(id));
   }, [rows, state.picked]);
   const showsTotal =
-    metric.additive && state.total && picked.length === 0 && overScope !== null;
-  const byRange = order === "range" && !showsTotal && overScope !== null;
+    metric.additive &&
+    overScope !== null &&
+    (picked.length > 0 ? state.together : state.total);
+  const byRange = order === "range" && overScope !== null;
   const overview = useFleetOverview(
     (showsTotal || byRange) && overScope
       ? overviewPath({
@@ -200,12 +209,11 @@ export function ServersPage() {
     ),
     [metric.id, order, state.direction, scope.fleetQuery].join("|"),
   );
-  const lineIds =
-    picked.length > 0
+  const lineIds = showsTotal
+    ? NOBODY
+    : picked.length > 0
       ? picked
-      : showsTotal
-        ? NOBODY
-        : (ranking?.ids ?? (byRange ? NOBODY : topIds));
+      : (ranking?.ids ?? (byRange ? NOBODY : topIds));
   const fromRanking = ranking !== null && picked.length === 0;
   const histories = useServerHistories({
     ids: fromRanking ? NOBODY : lineIds,
@@ -342,13 +350,14 @@ export function ServersPage() {
           onClick={refresh}
         />
         <Button
+          icon={Camera}
+          iconOnPhone
           onClick={() => changeParams({ snapshot: snapshotGroup(state.group) })}
         >
           Snapshot
         </Button>
-        <ChartSettings
-          detail={state.detail}
-          onDetailChange={(detail) => change({ detail }, { replace: true })}
+        <LeftOutServers
+          count={rows.filter((row) => leftOut(row.id)).length}
         />
         <SavedViews
           current={{
@@ -399,20 +408,9 @@ export function ServersPage() {
             metric={metric}
             onChange={(id) => change({ metric: id })}
           />
-          {metric.additive && (
-            <Select
-              aria-label="Direction"
-              className="monDirection"
-              onChange={(event) =>
-                change({ direction: event.target.value as Direction })
-              }
-              options={DIRECTIONS}
-              value={state.direction}
-            />
-          )}
           <span className="toolbarSpacer" />
           <RangePicker
-            common={shortPhone && !metric.additive ? [] : undefined}
+            common={shortPhone ? [] : undefined}
             maxDays={OVERVIEW_MAX_DAYS}
             onChange={chooseRange}
             value={range}
@@ -422,27 +420,43 @@ export function ServersPage() {
           <div className="monChart">
             <ChartCard
               actions={
-                metric.additive && (
-                  <Segmented
-                    label="Lines"
-                    onChange={(lines) =>
-                      change({
-                        picked: lines === "total" ? [] : state.picked,
-                        total: lines === "total",
-                      })
-                    }
-                    options={[
-                      {
-                        disabled: overScope === null,
-                        label: "All together",
-                        value: "total",
-                      },
-                      { label: "By server", value: "servers" },
-                    ]}
-                    size="sm"
-                    value={showsTotal ? "total" : "servers"}
+                <span className="monOptions">
+                  {metric.additive && (
+                    <>
+                      <Segmented
+                        label="Lines"
+                        onChange={(lines) =>
+                          change({
+                            together: lines === "total",
+                            total: lines === "total",
+                          })
+                        }
+                        options={[
+                          {
+                            disabled: overScope === null,
+                            label: "All together",
+                            value: "total",
+                          },
+                          { label: "By server", value: "servers" },
+                        ]}
+                        size="sm"
+                        value={showsTotal ? "total" : "servers"}
+                      />
+                      <ToolbarSelect
+                        label="Direction"
+                        onChange={(direction) => change({ direction })}
+                        options={DIRECTIONS}
+                        value={state.direction}
+                      />
+                    </>
+                  )}
+                  <ToolbarSelect
+                    label="Detail"
+                    onChange={(detail) => change({ detail }, { replace: true })}
+                    options={DETAILS}
+                    value={state.detail}
                   />
-                )
+                </span>
               }
               info={metric.help}
               meta={
@@ -458,7 +472,7 @@ export function ServersPage() {
                 <Notice
                   action={
                     <Button onClick={refresh} size="sm">
-                      Retry
+                      Try again
                     </Button>
                   }
                   title={
@@ -492,6 +506,7 @@ export function ServersPage() {
                 }
                 // The list names the lines, unless its groups hide the servers.
                 legend={showsTotal || state.group !== "none" ? "auto" : "none"}
+                lookName="servers"
                 onHighlightChange={setHighlightId}
                 onRangeSelect={(startUnix, endUnix) =>
                   chooseRange({ endUnix, startUnix, window: "custom" })
@@ -506,6 +521,7 @@ export function ServersPage() {
           </div>
           {known ? (
             <ServerList
+              direction={state.direction}
               group={state.group}
               highlightId={highlightId}
               leftOut={leftOut}
@@ -513,23 +529,32 @@ export function ServersPage() {
               onGroupChange={(group) => change({ group }, { replace: true })}
               onHighlight={setHighlightId}
               onLeaveOut={leaveOut}
-              onOrderChange={(next) =>
-                change({
-                  order: next,
-                  // Peaks belong to single servers, not to their sum.
-                  ...(next === "range" ? { total: false } : {}),
-                })
+              onOrderChange={(next) => change({ order: next })}
+              // A tick asks to see that server, whatever the chart showed.
+              onPick={(id, ticked) =>
+                change(
+                  {
+                    picked: withTick(state.picked, id, ticked, (other) =>
+                      rows.some((row) => row.id === other),
+                    ),
+                    together: false,
+                  },
+                  { replace: true },
+                )
               }
               onPickedChange={(ids) =>
-                change({ picked: ids }, { replace: true })
+                change({ picked: ids, together: false }, { replace: true })
               }
+              onShowPicked={() => change({ together: false })}
               order={order}
               orders={orders}
               pending={pending}
               picked={picked}
               ranked={ranked}
               rankedByRange={ranking !== null}
+              rollups={rollups}
               swatches={swatches}
+              total={showsTotal}
             />
           ) : (
             <LoadingRows label="Loading servers" rows={10} />
@@ -552,9 +577,16 @@ const NO_SERIES: ChartSeries[] = [];
 const NO_TIMES: number[] = [];
 
 const DIRECTIONS: ReadonlyArray<{ label: string; value: Direction }> = [
-  { label: "Received and sent", value: "both" },
+  { label: "Both", value: "both" },
   { label: "Received", value: "received" },
   { label: "Sent", value: "sent" },
+];
+
+/** More points show shorter peaks and load slower. */
+const DETAILS: ReadonlyArray<{ label: string; value: Detail }> = [
+  { label: "Low", value: "low" },
+  { label: "Normal", value: "normal" },
+  { label: "High", value: "high" },
 ];
 
 function ordersOf(

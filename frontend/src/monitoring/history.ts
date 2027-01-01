@@ -44,7 +44,6 @@ export type ResourceSample = {
   memory: number | null;
   memoryBytes: number | null;
   swap: number | null;
-  swapBytes: number | null;
   tcp: number | null;
   udp: number | null;
 };
@@ -77,7 +76,6 @@ export type PingHistoryTarget = {
   color: string | null;
   /** Position set by the operators for everyone. */
   displayOrder: number | null;
-  enabled: boolean;
   id: string;
   name: string;
   primary: boolean;
@@ -202,7 +200,6 @@ function rollupSample(at: number, row: TelemetryRollupRecord): ResourceSample {
     memory: memoryBytes === null ? null : finite(row.memory_used_ratio_avg),
     memoryBytes,
     swap: swapBytes === null ? null : finite(row.swap_used_ratio_avg),
-    swapBytes,
     tcp: finite(row.tcp_sockets_latest),
     udp: finite(row.udp_sockets_latest),
   };
@@ -229,7 +226,6 @@ function publicSample(
     memory: memoryBytes === null ? null : finite(row.memory_used_ratio_avg),
     memoryBytes,
     swap: swapBytes === null ? null : finite(row.swap_used_ratio_avg),
-    swapBytes,
     tcp: finite(row.tcp_sockets),
     udp: finite(row.udp_sockets),
   };
@@ -324,7 +320,6 @@ function consolePingTarget(
   return {
     color: target.display_color ?? null,
     displayOrder: target.display_order ?? null,
-    enabled: target.enabled,
     id: target.target_id,
     name: target.target_name,
     primary: view.primary_ping?.target_id === target.target_id,
@@ -362,7 +357,6 @@ function publicPingTargets(
       return {
         color: target?.display_color ?? null,
         displayOrder: target?.display_order ?? null,
-        enabled: target?.state !== "disabled",
         id: name,
         name,
         primary: name === primaryName,

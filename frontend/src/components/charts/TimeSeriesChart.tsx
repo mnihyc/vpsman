@@ -24,7 +24,12 @@ import { ChartMenu } from "./ChartMenu";
 import { useChartSlots } from "./ChartSlots";
 import { ChartTable } from "./ChartTable";
 import { ChartTooltip } from "./ChartTooltip";
-import { resolveSeriesColor, seriesLook, seriesSwatch } from "./colors";
+import {
+  MUTED_COLOR,
+  resolveSeriesColor,
+  seriesLook,
+  seriesSwatch,
+} from "./colors";
 import {
   buildChartFrame,
   latestValue,
@@ -42,6 +47,7 @@ import {
   type ChartUnitSpec,
   type ChartYScale,
 } from "./units";
+import { useChartLook } from "./useChartLook";
 import { usePlot } from "./usePlot";
 
 export type ChartSeries = {
@@ -54,8 +60,6 @@ export type ChartSeries = {
   exportLabel?: string;
   id: string;
   label: string;
-  /** Context only: drawn thin and gray until it is highlighted. */
-  muted?: boolean;
   values: ReadonlyArray<number | null | undefined>;
 };
 
@@ -81,6 +85,8 @@ export type TimeSeriesChartProps = {
   label: string;
   /** "none" when a list beside the chart already names the series. */
   legend?: "auto" | "none";
+  /** Charts that take turns in one place share how they are read. */
+  lookName?: string;
   minVisible?: 0 | 1;
   onHiddenIdsChange?: (ids: string[]) => void;
   onHighlightChange?: (id: string | null) => void;
@@ -111,6 +117,7 @@ export function TimeSeriesChart({
   kind = "line",
   label,
   legend = "auto",
+  lookName,
   minVisible = 1,
   onHiddenIdsChange,
   onHighlightChange,
@@ -135,8 +142,10 @@ export function TimeSeriesChart({
   const [reading, setReading] = useState(false);
   const [pinnedUnix, setPinnedUnix] = useState<number | null>(null);
   const [ownHighlightId, setOwnHighlightId] = useState<string | null>(null);
-  const [fit, setFit] = useState(false);
-  const [asTable, setAsTable] = useState(false);
+  const {
+    change: changeLook,
+    look: { asTable, fit },
+  } = useChartLook(lookName ?? label);
   const [spoken, setSpoken] = useState("");
   /** What the person chose; everything else follows `defaultHidden`. */
   const [choices, setChoices] = useState<ReadonlyMap<string, boolean>>(
@@ -174,13 +183,13 @@ export function TimeSeriesChart({
   const looks = useMemo(
     () =>
       series.map((entry, index) => {
-        const look =
-          entry.color && !entry.muted
-            ? { color: entry.color, dashed: Boolean(entry.dashed) }
-            : seriesLook(entry.muted ? undefined : index);
+        const look = entry.color
+          ? { color: entry.color, dashed: Boolean(entry.dashed) }
+          : seriesLook(index);
         return {
           color: resolveSeriesColor(look.color),
           dashed: look.dashed,
+          muted: look.color === MUTED_COLOR,
           swatch: seriesSwatch(look),
         };
       }),
@@ -211,7 +220,7 @@ export function TimeSeriesChart({
           column,
           dashed: looks[column].dashed,
           id: entry.id,
-          muted: Boolean(entry.muted),
+          muted: looks[column].muted,
         }))
         .sort((left, right) => Number(right.muted) - Number(left.muted)),
       stepSecs,
@@ -450,7 +459,7 @@ export function TimeSeriesChart({
       asTable={asTable}
       fit={fit}
       label={label}
-      onAsTableChange={setAsTable}
+      onAsTableChange={(shown) => changeLook({ asTable: shown })}
       onExport={
         exportName
           ? () =>
@@ -467,7 +476,7 @@ export function TimeSeriesChart({
               )
           : undefined
       }
-      onFitChange={setFit}
+      onFitChange={(fitted) => changeLook({ fit: fitted })}
     />
   );
 

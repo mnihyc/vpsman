@@ -296,10 +296,11 @@ test.describe("comparing tunnels", () => {
       ],
     ]);
     const [old] = compareTunnels([plan("fast")], stale, "latency", "now");
-    expect(old).toMatchObject({ now: null, range: 12 });
     // Nobody expects a speed test every minute.
-    const [speed] = compareTunnels([plan("fast")], stale, "speed", "now");
-    expect(speed.now).toBe(90);
+    expect(old).toMatchObject({
+      now: { latency: null, loss: null, speed: 90 },
+      range: { latency: 12 },
+    });
   });
 
   test("several tunnels show their worse end, one shows both", () => {

@@ -1,10 +1,12 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import {
+  chooseMetric,
   controlHistories,
   MONITORED,
   openMonitoring,
 } from "./support/monitoringHistoryMock";
+import { openFromSidebar } from "./support/networkHelpers";
 import { pageProblems } from "./support/pageChecks";
 import {
   goTo,
@@ -31,9 +33,9 @@ test("the busiest servers come first, each with its curve", async ({
   page,
 }) => {
   await openMonitoring(page, "#/monitoring");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
-    "Monitoring",
-  );
+  await expect(
+    page.getByRole("heading", { level: 1 }),
+  ).toContainText("Servers");
   await expect(names(page)).toHaveText([TOKYO, BERLIN, PARIS, OSLO, LIMA]);
   await expect(row(page, TOKYO)).toContainText("91%");
   // It does not report, so its last value would be a lie.
@@ -84,7 +86,7 @@ test("metric, range and order are part of the address", async ({ page }) => {
   await expect(chart(page, "CPU by server")).toHaveAccessibleName(
     reads([TOKYO, "91%"]),
   );
-  await metric(page, "Memory");
+  await chooseMetric(page, "Memory");
   await expect(page).toHaveURL(/\?metric=memory&window=1d#\/monitoring$/);
   await expect(names(page).first()).toHaveText(BERLIN);
   await range(page, "Last 7 days");
@@ -119,7 +121,7 @@ test("speed and traffic add up, or get one line for each server", async ({
   page,
 }) => {
   await openMonitoring(page, "#/monitoring");
-  await metric(page, "Network");
+  await chooseMetric(page, "Network");
   // 104.8 Mbit/s in both directions together.
   await expect(chart(page, "Network of all servers")).toHaveAccessibleName(
     /Received 6\.[56] MB\/s, Sent 6\.[56] MB\/s/,
@@ -136,7 +138,7 @@ test("speed and traffic add up, or get one line for each server", async ({
   await expect(chart(page, "Network by server")).toHaveAccessibleName(
     reads([TOKYO, "5.0 MB/s"], [PARIS, "1.0 MB/s"]),
   );
-  await metric(page, "Traffic");
+  await chooseMetric(page, "Traffic");
   await expect(names(page).first()).toHaveText(PARIS);
   await expect(row(page, PARIS)).toContainText("120%");
   // Written like everywhere else, so 100.3% is not taken for 100%.
@@ -144,6 +146,109 @@ test("speed and traffic add up, or get one line for each server", async ({
   await page.getByRole("button", { name: "All together" }).click();
   await expect(chart(page, "Traffic of all servers")).toBeVisible();
   expect(await pageProblems(page)).toEqual([]);
+});
+
+test("ticks, the sum of all and the direction survive every switch of metric and order", async ({
+  page,
+}) => {
+  await openMonitoring(page, "#/monitoring");
+  await chooseMetric(page, "Network");
+  await page.getByLabel("Direction").selectOption({ label: "Sent" });
+  await expect(chart(page, "Network of all servers")).toBeVisible();
+
+  // A tick asks for that server, and the sum gives it back afterwards.
+  await tick(page, TOKYO).check();
+  await tick(page, PARIS).check();
+  const lines = chart(page, "Network by server");
+  await expect(lines).toHaveAccessibleName(
+    only([TOKYO, "5.0 MB/s"], [PARIS, "1.0 MB/s"]),
+  );
+  await page.getByRole("button", { name: "All together" }).click();
+  await expect(chart(page, "Network of all servers")).toBeVisible();
+  await expect(tick(page, TOKYO)).toBeChecked();
+  await expect(page).toHaveURL(/lines=total/);
+  await page.getByRole("button", { name: "Show the 2 ticked servers" }).click();
+  await expect(lines).toHaveAccessibleName(
+    only([TOKYO, "5.0 MB/s"], [PARIS, "1.0 MB/s"]),
+  );
+
+  // Ordering by the traffic of the range leaves the chart as it is.
+  await page.getByRole("button", { name: "All together" }).click();
+  await chooseMetric(page, "Traffic");
+  await page.getByLabel("Order").selectOption({ label: "Most in this range" });
+  await expect(chart(page, "Traffic of all servers")).toBeVisible();
+  await chooseMetric(page, "Memory");
+  await expect(chart(page, "Memory by server")).toHaveAccessibleName(
+    only([TOKYO, "35%"], [PARIS, "40%"]),
+  );
+  await chooseMetric(page, "Traffic");
+  await expect(chart(page, "Traffic of all servers")).toBeVisible();
+  await expect(page.getByLabel("Order")).toHaveValue("range");
+  await expect(page.getByLabel("Direction")).toHaveValue("sent");
+});
+
+test("how many servers are charted, and how finely, is chosen on the page", async ({
+  page,
+}) => {
+  await openMonitoring(page, "#/monitoring");
+  const curves = chart(page, "CPU by server");
+  await expect(curves).toHaveAccessibleName(
+    only([TOKYO, "91%"], [BERLIN, "55%"], [PARIS, "20%"], [OSLO, "5%"]),
+  );
+  await page.getByLabel("Servers in the chart").selectOption("3");
+  await expect(curves).toHaveAccessibleName(
+    only([TOKYO, "91%"], [BERLIN, "55%"], [PARIS, "20%"]),
+  );
+  const saved = await sent(page, "operatorPreferences");
+  expect(saved.at(-1)).toMatchObject({ dashboard_resource_top_limit: 3 });
+
+  await page.getByLabel("Detail").selectOption({ label: "High" });
+  await expect
+    .poll(async () =>
+      (await readsOf(page, history("tokyo-0001"))).map((search) =>
+        Number(new URLSearchParams(search).get("points")),
+      ),
+    )
+    .toEqual([145, expect.any(Number)]);
+  const [normal, high] = (await readsOf(page, history("tokyo-0001"))).map(
+    (search) => Number(new URLSearchParams(search).get("points")),
+  );
+  expect(high).toBeGreaterThan(normal);
+});
+
+test("servers and tunnels show the same time, and each page comes back as it was", async ({
+  isMobile,
+  page,
+}) => {
+  test.skip(isMobile, "the pages are tabs on a phone");
+  test.slow(); // Visits both pages twice.
+  await openMonitoring(page, "#/monitoring");
+  await chooseMetric(page, "Memory");
+  await page.getByLabel("Order").selectOption({ label: "Name" });
+  await range(page, "Last 7 days");
+  await tick(page, OSLO).check();
+  await page.getByLabel("Find servers").fill("o");
+
+  await openFromSidebar(page, "Monitoring", "Tunnels");
+  await expectRange(page, "Last 7 days");
+  // The same words find a tunnel by its servers.
+  await expect(page.getByLabel("Find tunnels")).toHaveValue("o");
+  await page.getByRole("button", { name: "Order by packet loss" }).click();
+  await range(page, "Last 30 days");
+
+  await openFromSidebar(page, "Monitoring", "Servers");
+  await expectRange(page, "Last 30 days");
+  await expect(chart(page, "Memory by server")).toHaveAccessibleName(
+    only([OSLO, "10%"]),
+  );
+  await expect(page.getByLabel("Order")).toHaveValue("name");
+  await expect(page.getByLabel("Find servers")).toHaveValue("o");
+
+  await openFromSidebar(page, "Monitoring", "Tunnels");
+  await expect(
+    page.getByRole("button", { name: "Order by packet loss" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expectRange(page, "Last 30 days");
 });
 
 test("ticked servers are compared, and one can be left out for good", async ({
@@ -181,8 +286,10 @@ test("servers are left out of charts by what they have in common", async ({
   await openMonitoring(page, "#/monitoring");
   const curves = chart(page, "CPU by server");
   await expect(curves).toHaveAccessibleName(reads([BERLIN, "55%"]));
-  await page.getByRole("button", { name: "Chart settings" }).click();
-  const settings = page.getByRole("dialog", { name: "Chart settings" });
+  await page
+    .getByRole("button", { name: "Leave servers out of charts" })
+    .click();
+  const settings = page.getByRole("dialog", { name: "Left out of charts" });
   const add = settings.getByRole("button", { name: "Leave out" });
   await settings.getByLabel("With the tag").fill("provider:beta");
   await expect(settings).toContainText("3 of 5 servers match");
@@ -198,6 +305,8 @@ test("servers are left out of charts by what they have in common", async ({
   await expect(settings).toContainText("Name contains oslo");
   await expect(text).toHaveValue("");
   await expect(curves).toHaveAccessibleName(only([TOKYO, "91%"]));
+  // The page says so even when the rules are out of sight.
+  await expect(page.getByText("4 left out", { exact: true })).toBeVisible();
   const saved = await sent(page, "operatorPreferences");
   expect(saved.at(-1)).toMatchObject({
     dashboard_curve_exclusions: ["tag:provider:beta", "name:oslo"],
@@ -260,11 +369,22 @@ test("groups add speeds up and average the rest", async ({ page }) => {
   const beta = page.getByRole("region", { name: "beta" });
   await expect(beta).toContainText("3 servers, 1 not reporting");
   await expect(beta).toContainText("37.5%");
-  await expect(beta).toContainText("highest 55%");
-  await beta.getByRole("button", { expanded: false }).first().click();
+  await expect(beta).toContainText(`highest 55%, ${BERLIN}`);
   await expect(beta.getByRole("listitem")).toHaveCount(3);
-  await metric(page, "Network");
+  await chooseMetric(page, "Network");
   await expect(beta).toContainText("3.0 MB/s");
+
+  // A folded group stays folded, also after another grouping.
+  await beta.getByRole("button", { expanded: true }).first().click();
+  await expect(beta.getByRole("listitem")).toHaveCount(0);
+  await page.getByLabel("Group").selectOption({ label: "By country" });
+  await expect(page.locator(".monRow")).toHaveCount(5);
+  await page.getByLabel("Group").selectOption({ label: "By provider" });
+  await expect(beta.getByRole("listitem")).toHaveCount(0);
+  await page.getByRole("button", { name: "Fold all groups" }).click();
+  await expect(page.locator(".monRow")).toHaveCount(0);
+  await page.getByRole("button", { name: "Open all groups" }).click();
+  await expect(beta.getByRole("listitem")).toHaveCount(3);
   await page.getByLabel("Find servers").fill("role:db");
   await expect(page.locator(".monRow")).toHaveCount(1);
   await expect(row(page, BERLIN)).toBeVisible();
@@ -309,7 +429,7 @@ test("a failed refresh keeps the curves and says from when they are", async ({
   await expect(curves).toHaveAccessibleName(reads([TOKYO, "91%"]));
   expect(await pageProblems(page)).toEqual([]);
   await controlHistories(page, { fail: "" });
-  await page.getByRole("button", { name: "Retry" }).click();
+  await page.getByRole("button", { name: "Try again" }).click();
   await expect(old).toHaveCount(0);
 
   await controlHistories(page, { fail: "tokyo-0001/monitoring" });
@@ -326,26 +446,30 @@ test("a view is saved, found again and sent as a link", async ({
 }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await openMonitoring(page, "#/monitoring");
-  await metric(page, "Memory");
+  await chooseMetric(page, "Memory");
   await range(page, "Last 7 days");
   await page.getByLabel("Group").selectOption({ label: "By provider" });
   const views = page.getByRole("dialog", { name: "Saved views" });
-  await page.getByRole("button", { name: "Views" }).click();
+  const open = page.getByRole("button", { exact: true, name: "Save view" });
+  await open.click();
   await views.getByLabel("Save what you see as").fill("Memory of a week");
   expect(await pageProblems(page)).toEqual([]);
-  await views.getByRole("button", { name: "Save view" }).click();
+  await views.getByRole("button", { exact: true, name: "Save" }).click();
   await expect(toast(page)).toContainText('View "Memory of a week" saved');
+  const view = page.getByLabel("View", { exact: true });
+  await expect(view).toHaveValue("Memory of a week");
 
-  await metric(page, "CPU");
+  await chooseMetric(page, "CPU");
   await range(page, "Last day");
   await page.getByLabel("Group").selectOption({ label: "No groups" });
-  await page.getByRole("button", { name: "Views" }).click();
-  await views.getByRole("button", { name: "Memory of a week" }).first().click();
+  // One choice on the page brings all of it back.
+  await expect(view).toHaveValue("");
+  await view.selectOption("Memory of a week");
   await expect(page).toHaveURL(/metric=memory/);
   await expect(page.getByLabel("Group")).toHaveValue("provider");
   await expectRange(page, "Last 7 days");
 
-  await page.getByRole("button", { name: "Views" }).click();
+  await open.click();
   await views.getByRole("button", { name: "Copy link" }).click();
   await expect(
     views.getByRole("button", { name: "Link copied" }),
@@ -391,6 +515,13 @@ test("the values of a chart can be read as a table and exported", async ({
     OSLO,
   ]);
   await expect(table.getByRole("row").nth(1)).toContainText("91%");
+
+  // The page shows tables until somebody asks for a chart again.
+  await chooseMetric(page, "Memory");
+  await expect(table.getByRole("row").nth(1)).toContainText("88%");
+  await goTo(page, "#/server/tokyo-0001");
+  await goTo(page, "#/monitoring");
+  await expect(table.getByRole("row").nth(1)).toBeVisible();
 });
 
 test("links of the former dashboards open the same view", async ({ page }) => {
@@ -422,14 +553,67 @@ test("links of the former dashboards open the same view", async ({ page }) => {
 
 /* Tunnels -------------------------------------------------------------------------- */
 
-test("tunnels are compared, and one alone shows both of its ends", async ({
+test("three charts keep their height in a low window", async ({
+  isMobile,
+  page,
+}) => {
+  test.skip(isMobile, "a phone scrolls the whole page");
+  await openConsole(page, "#/monitoring/tunnels");
+  await expect(chart(page, "Speed by tunnel")).toBeVisible();
+  for (const [width, height] of [
+    [1440, 789],
+    [1366, 650],
+    [1920, 1080],
+  ]) {
+    await page.setViewportSize({ height, width });
+    const cards = await page.locator(".monChart > .chartCard").evaluateAll((all) =>
+      all.map((card) => {
+        const { bottom, top } = card.getBoundingClientRect();
+        return { bottom, drawnTo: top + card.scrollHeight, top };
+      }),
+    );
+    expect(cards).toHaveLength(3);
+    for (const [index, card] of cards.entries()) {
+      expect(card.drawnTo, `${width}x${height}`).toBeLessThanOrEqual(
+        card.bottom + 1,
+      );
+      if (index > 0) {
+        expect(card.top).toBeGreaterThanOrEqual(cards[index - 1].bottom);
+      }
+    }
+  }
+});
+
+test("tunnels are compared by latency, loss and speed at once", async ({
+  isMobile,
   page,
 }) => {
   await openConsole(page, "#/monitoring/tunnels");
   const tunnel = page.locator(".monRow").filter({ hasText: "sfo-fra-gre" });
-  await expect(tunnel).toContainText("12.4 ms");
+  // Every value stands in the list, whatever it is ordered by.
+  for (const value of ["12.4 ms", "100%", "10.1 Mbps", "of 100 Mbps"]) {
+    await expect(tunnel).toContainText(value);
+  }
+  if (!isMobile) {
+    await expect(
+      tunnel.getByRole("meter", { name: "Share of the set bandwidth" }),
+    ).toHaveAttribute("aria-valuenow", /^10/);
+  }
+  const charts = page.getByRole("group", { exact: true, name: "Charts" });
+  if (isMobile) {
+    // A phone begins with one, so that the list is not out of sight.
+    await expect(chart(page, "Packet loss by tunnel")).toHaveCount(0);
+    await charts.getByRole("button", { exact: true, name: "All" }).tap();
+  }
+  for (const label of ["Latency", "Packet loss", "Speed"]) {
+    await expect(chart(page, `${label} by tunnel`)).toBeVisible();
+  }
+  await expect(chart(page, "Speed by tunnel")).toHaveAccessibleName(
+    /10\.1 Mbps/,
+  );
   expect(await pageProblems(page)).toEqual([]);
 
+  // One alone shows both of its ends.
   await tunnel.getByRole("checkbox").check();
   await expect(page).toHaveURL(new RegExp(`tunnels=${TUNNEL}`));
   await expect(
@@ -439,17 +623,17 @@ test("tunnels are compared, and one alone shows both of its ends", async ({
     /From edge-sfo-01/,
   );
 
-  await metric(page, "Packet loss");
-  await expect(tunnel).toContainText("100%");
-  await metric(page, "Speed");
-  await expect(tunnel).toContainText("10.1 Mbps");
-  await expect(
-    tunnel.getByRole("meter", { name: "Share of the set bandwidth" }),
-  ).toHaveAttribute("aria-valuenow", /^10/);
+  // A large chart of one of them, and all three again.
+  await charts.getByRole("button", { exact: true, name: "Speed" }).click();
+  await expect(chart(page, "Latency by tunnel")).toHaveCount(0);
   await expect(chart(page, "Speed by tunnel")).toHaveAccessibleName(
     /10\.1 Mbps/,
   );
+  await expect(tunnel.getByRole("checkbox")).toBeChecked();
+  await charts.getByRole("button", { exact: true, name: "All" }).click();
+  await expect(chart(page, "Latency by tunnel")).toBeVisible();
   expect(await pageProblems(page)).toEqual([]);
+
   await tunnel.getByRole("link", { name: "sfo-fra-gre" }).click();
   await expect(page).toHaveURL(new RegExp(`#/network/tunnel/${TUNNEL}`));
 });
@@ -462,12 +646,13 @@ test("a link to the former network metrics opens the same metric", async ({
     "?network_metric=throughput#/observability/network-metrics",
   );
   await expect(page).toHaveURL(/\?metric=speed#\/monitoring\/tunnels$/);
+  await expect(chart(page, "Speed by tunnel")).toBeVisible();
   await expect(
-    page.getByRole("button", { exact: true, name: "Speed" }),
+    page.getByRole("button", { name: "Order by speed" }),
   ).toHaveAttribute("aria-pressed", "true");
   // Tests belong to the page of a tunnel; here nothing can be started.
   await expect(
-    page.getByRole("button", { name: /Run|Apply|Delete|Create/ }),
+    page.getByRole("main").getByRole("button", { name: /Run|Apply|Delete|Create/ }),
   ).toHaveCount(0);
 });
 
@@ -527,19 +712,6 @@ function tick(page: Page, name: string): Locator {
 
 function chart(page: Page, label: string): Locator {
   return page.getByRole("figure", { name: new RegExp(`^${label}`) });
-}
-
-/** Chooses a metric: from buttons, or from a list where those do not fit. */
-async function metric(page: Page, label: string) {
-  const list = page
-    .locator("select")
-    .and(page.getByLabel("Metric", { exact: true }));
-  const buttons = page
-    .getByRole("group", { name: /^(?:Main metrics|Metric)$/ })
-    .last();
-  await expect(list.or(buttons)).toBeVisible();
-  if ((await list.count()) > 0) await list.selectOption({ label });
-  else await buttons.getByRole("button", { exact: true, name: label }).click();
 }
 
 function rangeButton(page: Page, name: string): Locator {

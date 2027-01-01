@@ -1,5 +1,5 @@
 import { CalendarRange, Check, ChevronDown } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { Button, Field, Popover, TextInput, Tooltip } from "../../ui/controls";
 import "../../ui/pages/charts.css";
 import { getPreferredTimeZone } from "../../utils";
@@ -13,34 +13,34 @@ import {
   type PresetWindow,
 } from "./range";
 
-/** Everyday ranges stay in view; the long ones wait behind "More". */
-const COMMON: readonly PresetWindow[] = ["15m", "1h", "8h", "1d", "7d", "30d"];
-
 /**
- * The one time control for charts. A custom span is a draft until Apply, so
+ * The one time control for charts: every range in view, one click away. Only
+ * the dates of a custom span open a form, which is a draft until Apply, so
  * nothing loads while a date is half typed.
  */
 export function RangePicker({
-  common = COMMON,
-  label = "Time range",
+  common,
   maxDays = 3_650,
   onChange,
+  tight,
   value,
 }: {
-  /** Ranges to keep in view, for narrow places. */
+  /** Only these stay in view, for places with little room. */
   common?: readonly PresetWindow[];
-  label?: string;
   /** Longest custom span the data source accepts. */
   maxDays?: number;
   onChange: (range: ChartRange) => void;
+  /** Leaves the word off the button for a custom span, where room is short. */
+  tight?: boolean;
   value: ChartRange;
 }) {
   const [open, setOpen] = useState(false);
+  const strip = useRef<HTMLDivElement>(null);
   const timeZone = getPreferredTimeZone();
-  const inView = RANGE_OPTIONS.filter((option) =>
-    common.includes(option.value),
-  );
-  const rest = RANGE_OPTIONS.filter((option) => !common.includes(option.value));
+  const inView = common
+    ? RANGE_OPTIONS.filter((option) => common.includes(option.value))
+    : RANGE_OPTIONS;
+  const rest = RANGE_OPTIONS.filter((option) => !inView.includes(option));
   const tucked = !inView.some((option) => option.value === value.window);
   // With no pinned presets, one menu shows the selected range. A long
   // custom span stays readable in the open form and the accessible name.
@@ -50,15 +50,27 @@ export function RangePicker({
       "Custom")
     : tucked
       ? rangeName(value, timeZone)
-      : "More";
+      : rest.length > 0
+        ? "More"
+        : "Custom";
+  const iconOnly = tight && !tucked && rest.length === 0;
   const pick = (range: ChartRange) => {
     setOpen(false);
     onChange(range);
   };
+  // Where not all of them fit, the row scrolls and starts at the chosen one.
+  useLayoutEffect(() => {
+    const row = strip.current;
+    const chosen = row?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (!row || !chosen || row.scrollWidth <= row.clientWidth) return;
+    const box = chosen.getBoundingClientRect();
+    const frame = row.getBoundingClientRect();
+    row.scrollLeft += box.left - frame.left - (frame.width - box.width) / 2;
+  }, [value.window]);
   return (
-    <div aria-label={label} className="rangePicker" role="group">
+    <div aria-label="Time range" className="rangePicker" role="group">
       {!compact && (
-        <div className="segmented">
+        <div className="segmented" ref={strip}>
           {inView.map((option) => (
             // "8h" is quick to see and unclear to hear, so it is named in full.
             <Tooltip content={option.name} key={option.value}>
@@ -81,7 +93,7 @@ export function RangePicker({
       <Popover
         align="end"
         className="rangePopover"
-        label="More time ranges"
+        label={rest.length > 0 ? "More time ranges" : "Custom time range"}
         onOpenChange={setOpen}
         open={open}
         trigger={
@@ -89,31 +101,37 @@ export function RangePicker({
             aria-label={
               compact
                 ? `${triggerText}, ${rangeName(value, timeZone)}`
-                : undefined
+                : triggerText
             }
-            icon={tucked ? CalendarRange : undefined}
-            iconRight={ChevronDown}
+            data-icon-only={iconOnly ? "" : undefined}
+            icon={tucked || rest.length === 0 ? CalendarRange : undefined}
+            iconRight={rest.length > 0 ? ChevronDown : undefined}
             pressed={tucked || undefined}
+            tooltip={iconOnly ? "Custom time range" : undefined}
           >
-            {triggerText}
+            {iconOnly ? null : triggerText}
           </Button>
         }
       >
-        <div className="rangeLong">
-          {rest.map((option) => (
-            <button
-              aria-pressed={value.window === option.value}
-              className="menuItem"
-              key={option.value}
-              onClick={() => pick({ window: option.value })}
-              type="button"
-            >
-              <span className="menuItemText">{option.name}</span>
-              {value.window === option.value && <Check aria-hidden />}
-            </button>
-          ))}
-        </div>
-        <hr />
+        {rest.length > 0 && (
+          <>
+            <div className="rangeLong">
+              {rest.map((option) => (
+                <button
+                  aria-pressed={value.window === option.value}
+                  className="menuItem"
+                  key={option.value}
+                  onClick={() => pick({ window: option.value })}
+                  type="button"
+                >
+                  <span className="menuItemText">{option.name}</span>
+                  {value.window === option.value && <Check aria-hidden />}
+                </button>
+              ))}
+            </div>
+            <hr />
+          </>
+        )}
         <CustomRangeForm
           initial={value}
           maxDays={maxDays}

@@ -1,3 +1,5 @@
+import { dateFormat } from "../../dateFormat";
+
 const MINUTE = 60;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
@@ -90,8 +92,7 @@ export function spokenStep(stepSecs: number): string {
 
 /** "09:05" where a day has 24 hours, "9:05 AM" where it has twice 12. */
 function clock(): Intl.DateTimeFormatOptions {
-  const twelve = formatter(undefined, { hour: "numeric" }).resolvedOptions()
-    .hour12;
+  const twelve = dateFormat({ hour: "numeric" }).resolvedOptions().hour12;
   return { hour: twelve ? "numeric" : "2-digit", minute: "2-digit" };
 }
 
@@ -106,16 +107,19 @@ export type WallParts = {
 
 /** The clock on the wall in a time zone. Null means the browser's zone. */
 export function wallParts(unix: number, timeZone: string | null): WallParts {
-  const parts = formatter("en-GB", {
-    day: "2-digit",
-    hour: "2-digit",
-    hourCycle: "h23",
-    minute: "2-digit",
-    month: "2-digit",
-    second: "2-digit",
-    year: "numeric",
-    ...(timeZone ? { timeZone } : {}),
-  }).formatToParts(new Date(unix * 1000));
+  const parts = dateFormat(
+    {
+      day: "2-digit",
+      hour: "2-digit",
+      hourCycle: "h23",
+      minute: "2-digit",
+      month: "2-digit",
+      second: "2-digit",
+      year: "numeric",
+      ...(timeZone ? { timeZone } : {}),
+    },
+    "en-GB",
+  ).formatToParts(new Date(unix * 1000));
   const read = (type: Intl.DateTimeFormatPartTypes) =>
     Number(parts.find((part) => part.type === type)?.value ?? 0);
   return {
@@ -133,24 +137,8 @@ function format(
   options: Intl.DateTimeFormatOptions,
   timeZone: string | null,
 ): string {
-  return formatter(undefined, {
+  return dateFormat({
     ...options,
     ...(timeZone ? { timeZone } : {}),
   }).format(new Date(unix * 1000));
-}
-
-/** Creating a formatter is slow; an axis needs the same few again and again. */
-const formatters = new Map<string, Intl.DateTimeFormat>();
-
-function formatter(
-  locale: string | undefined,
-  options: Intl.DateTimeFormatOptions,
-): Intl.DateTimeFormat {
-  const key = `${locale ?? ""}${JSON.stringify(options)}`;
-  let cached = formatters.get(key);
-  if (!cached) {
-    cached = new Intl.DateTimeFormat(locale, options);
-    formatters.set(key, cached);
-  }
-  return cached;
 }

@@ -3,7 +3,7 @@ import { ServerPicker } from "../../components/ServerPicker";
 import { useConfirm } from "../../console/confirm";
 import { useInitialServers } from "../../console/useScopedServers";
 import { useConsole } from "../../console/ConsoleContext";
-import { useUnsavedGuard } from "../../console/navigation";
+import { useDiscard } from "../../hooks/useDiscard";
 import { useReviewGenerationGuard } from "../../hooks/useReviewGenerationGuard";
 import {
   createShareRequest,
@@ -19,8 +19,8 @@ import {
   shareDraftOf,
   shareProblems,
   shareRefusal,
+  shownVisibility,
   visibilityLabels,
-  withVisibility,
   type ShareChoice,
   type ShareDraft,
   type ShareProblems,
@@ -85,12 +85,16 @@ export function SharedPageForm({
   const formId = useId();
   const formRef = useRef<HTMLFormElement>(null);
   const changed = !sameShareDraft(draft, first);
-  useUnsavedGuard(
-    changed,
-    original
+  const discard = useDiscard({
+    detail: original ? "The page stays as it is." : undefined,
+    dirty: changed,
+    title: original
+      ? `Discard the changes to ${original.name}?`
+      : "Discard this shared page?",
+    unsaved: original
       ? "The changes to this shared page have not been saved."
       : "The new shared page has not been created.",
-  );
+  });
 
   /** A review only ever covers what was on screen when it was asked for. */
   function change(patch: Partial<ShareDraft>) {
@@ -249,23 +253,11 @@ export function SharedPageForm({
     return message;
   }
 
-  async function close() {
-    if (
-      !changed ||
-      (await confirm({
-        cancelLabel: "Keep editing",
-        confirmLabel: "Discard",
-        run: () => undefined,
-        title: original
-          ? `Discard the changes to ${original.name}?`
-          : "Discard this shared page?",
-        tone: "warning",
-      }))
-    ) {
+  const close = () =>
+    void discard(() => {
       invalidateReviewGeneration();
       onClose();
-    }
-  }
+    });
 
   const { visibility } = draft;
   const check = (choice: ShareChoice) => (
@@ -275,7 +267,7 @@ export function SharedPageForm({
       key={choice.field}
       label={choice.label}
       onChange={(shown) =>
-        change({ visibility: withVisibility(visibility, choice.field, shown) })
+        change({ visibility: { ...visibility, [choice.field]: shown } })
       }
     />
   );
@@ -284,12 +276,12 @@ export function SharedPageForm({
     <Sheet
       footer={
         <>
-          <Button onClick={() => void close()}>Cancel</Button>
+          <Button onClick={close}>Cancel</Button>
           <Button
             busy={preparing}
             disabledReason={
               data.blockedReason ??
-              (original && !changed ? "Nothing has been changed" : null)
+              (original && !changed ? "Nothing has changed" : null)
             }
             form={formId}
             type="submit"
@@ -300,7 +292,7 @@ export function SharedPageForm({
         </>
       }
       keepOnOutsideClick
-      onClose={() => void close()}
+      onClose={close}
       open
       size="lg"
       title={original ? `Edit ${original.name}` : "New shared page"}
@@ -318,33 +310,35 @@ export function SharedPageForm({
             {failure}
           </Notice>
         )}
-        <Field
-          error={problems.name}
-          hint="Visitors see it as the title of the page."
-          label="Name"
-        >
-          <TextInput
-            maxLength={128}
-            onChange={(event) => change({ name: event.target.value })}
-            placeholder="Customer A"
-            value={draft.name}
-          />
-        </Field>
+        <div className="monFields">
+          <Field
+            error={problems.name}
+            hint="Visitors see it as the title of the page."
+            label="Name"
+          >
+            <TextInput
+              maxLength={128}
+              onChange={(event) => change({ name: event.target.value })}
+              placeholder="Customer A"
+              value={draft.name}
+            />
+          </Field>
+          {!original && (
+            <PeriodChoice
+              error={problems.expires}
+              label="The link works for"
+              onChange={(expiresInSecs) => change({ expiresInSecs })}
+              periods={SHARE_PERIODS}
+              value={draft.expiresInSecs}
+            />
+          )}
+        </div>
         <ServerPicker
           error={problems.servers}
           hint="The list is fixed when you save. You are told when other servers match later."
           onChange={(servers) => change({ servers })}
           value={draft.servers}
         />
-        {!original && (
-          <PeriodChoice
-            error={problems.expires}
-            label="The link works for"
-            onChange={(expiresInSecs) => change({ expiresInSecs })}
-            periods={SHARE_PERIODS}
-            value={draft.expiresInSecs}
-          />
-        )}
         <fieldset className="monVisible">
           <legend className="fieldLabel">Visitors see</legend>
           <p className="muted">
@@ -360,7 +354,7 @@ export function SharedPageForm({
             </div>
           </div>
           <Checkbox
-            checked={visibility.detail_history}
+            checked={shownVisibility(visibility).detail_history}
             disabled={!mayShowHistory(visibility)}
             hint={
               mayShowHistory(visibility)
@@ -369,9 +363,7 @@ export function SharedPageForm({
             }
             label="History"
             onChange={(shown) =>
-              change({
-                visibility: withVisibility(visibility, "detail_history", shown),
-              })
+              change({ visibility: { ...visibility, detail_history: shown } })
             }
           />
         </fieldset>
@@ -385,7 +377,7 @@ export function SharedPageForm({
 }
 
 function visibleText(visibility: ShareVisibility): string {
-  const { shown } = visibilityLabels(visibility);
+  const { shown } = visibilityLabels(shownVisibility(visibility));
   return shown.length > 0
     ? shown.join(" · ")
     : "Only names and whether they are online";

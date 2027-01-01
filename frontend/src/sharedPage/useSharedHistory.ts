@@ -28,7 +28,6 @@ export function useSharedHistory({
   serverKey: string | null;
   visitorId: string | null;
 }): {
-  busy: boolean;
   entry: ReadEntry<PublicMonitoringDetailView>;
   refresh: () => void;
 } {
@@ -81,7 +80,6 @@ export function useSharedHistory({
     requests,
   });
   return {
-    busy: reads.busy,
     entry: reads.entry("history"),
     refresh: reads.refresh,
   };

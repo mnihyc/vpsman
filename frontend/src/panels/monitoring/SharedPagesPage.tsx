@@ -7,7 +7,7 @@ import {
 import { ScopeEmpty } from "../../console/ScopeEmpty";
 import { useScopedAssignments } from "../../console/useScopedServers";
 import { useNavigation } from "../../console/navigation";
-import { useHistoryEntryState } from "../../historyEntryState";
+import { useListMemory, useTableMemory } from "../../listMemory";
 import {
   sharesByStatus,
   shareStatus,
@@ -33,7 +33,6 @@ import {
   type ShareLinks,
 } from "./useShareLinks";
 
-const HIDDEN_AT_FIRST = { created: false };
 const SHOWN: Record<ShareStatus, string> = {
   active: "Active",
   expired: "Expired",
@@ -51,16 +50,18 @@ export function SharedPagesPage() {
   const handed = useHandedServers("monitoring.shared");
   // Servers chosen elsewhere are for the first form only.
   const handedRef = useRef(handed);
-  const [status, setStatus] = useHistoryEntryState<ShareStatus>(
-    "monitoring.shared.status",
-    (shown = "active") => shown,
+  const [status, setStatus] = useListMemory<ShareStatus>(
+    "shared:status",
+    "active",
   );
+  const memory = useTableMemory("shared");
   const shareAgain = (share: MonitoringShareView) =>
     go("Observability", "shared_views", { item: share.id, tab: "copy" });
   const actions = useShareActions({
     data,
     onCopyLink: links.copy,
     onEdit: (share) => list.edit(share.id),
+    onOpenPage: links.open,
     onShareAgain: shareAgain,
     reason,
   });
@@ -79,10 +80,11 @@ export function SharedPagesPage() {
     (copying && opened !== null) ||
     (list.editing && opened !== null && shareStatus(opened) === "active");
 
-  const create = (
+  const create = (inHeader = false) => (
     <Button
       disabledReason={shareReason}
       icon={Plus}
+      iconOnPhone={inHeader}
       onClick={list.create}
       variant="primary"
     >
@@ -107,7 +109,7 @@ export function SharedPagesPage() {
           label="Refresh"
           onClick={() => void data.refresh()}
         />
-        {create}
+        {create(true)}
       </PageActions>
       {(data.error || data.blockedReason) && (
         <div className="pageNotice monNotices">
@@ -133,9 +135,9 @@ export function SharedPagesPage() {
         </div>
       )}
       <ConsoleDataGrid
+        {...memory}
         actions={actions.forRows}
         columns={columns}
-        defaultColumnVisibility={HIDDEN_AT_FIRST}
         defaultPageSize={100}
         empty={
           outsideScope && !data.error ? (
@@ -144,7 +146,7 @@ export function SharedPagesPage() {
             <Empty
               actions={
                 status === "active" && !data.error ? (
-                  create
+                  create()
                 ) : status !== "active" && !data.error ? (
                   <Button onClick={() => setStatus("active")}>
                     Show active pages
@@ -197,7 +199,7 @@ export function SharedPagesPage() {
         data={data}
         id={formOpen ? null : list.openId}
         links={links}
-        onClose={() => list.close()}
+        onClose={list.close}
         onEdit={(share) => list.edit(share.id)}
         onShareAgain={shareAgain}
         reason={reason}
@@ -209,13 +211,12 @@ export function SharedPagesPage() {
           key={`${list.openId}:${route.tab}`}
           onClose={() => {
             handedRef.current = null;
-            if (list.openId) list.open(list.openId, true);
-            else list.close(true);
+            list.closeForm();
           }}
           onCreated={(link) => {
             handedRef.current = null;
             setStatus("active");
-            list.close(true);
+            list.showList();
             links.show(link);
           }}
           template={copying ? opened : handedRef.current}
@@ -224,6 +225,11 @@ export function SharedPagesPage() {
       <ShareLinkDialog onClose={() => links.show(null)} shown={links.shown} />
     </>
   );
+}
+
+/** Less than a day is left. */
+function endsSoon(share: MonitoringShareView): boolean {
+  return timestampMillis(share.expires_at) - Date.now() < 86_400_000;
 }
 
 function useShareColumns(
@@ -248,7 +254,15 @@ function useShareColumns(
             width: "fit",
           }
         : {
-            cell: (share) => <Time value={share.expires_at} />,
+            cell: (share) => (
+              <span
+                className={
+                  status === "active" && endsSoon(share) ? "monSoon" : undefined
+                }
+              >
+                <Time value={share.expires_at} />
+              </span>
+            ),
             header: status === "active" ? "Expires" : "Expired",
             id: "expires",
             sortValue: (share) => timestampMillis(share.expires_at),
@@ -331,6 +345,7 @@ function useShareColumns(
       {
         cell: (share) => <Time value={share.created_at} />,
         header: "Created",
+        hideBelow: 1340,
         id: "created",
         sortValue: (share) => timestampMillis(share.created_at),
         tooltip: () => null,

@@ -1,4 +1,4 @@
-import { Ellipsis, Star } from "lucide-react";
+import { Star, Trash2 } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import {
   ConsoleDataGrid,
@@ -22,7 +22,7 @@ import type {
   PingTargetAssignmentView,
   PingTargetDetailView,
 } from "../../types";
-import { Button, IconButton, Menu } from "../../ui/controls";
+import { Button, IconButton } from "../../ui/controls";
 import {
   CopyValue,
   Empty,
@@ -72,17 +72,11 @@ export function PingTargetSheet({
     <Sheet
       actions={
         target && (
-          <Menu
-            items={[
-              {
-                disabledReason: reason,
-                label: "Delete…",
-                onSelect: () => actions.remove([target]),
-                tone: "danger",
-              },
-            ]}
-            label="More actions"
-            trigger={<IconButton icon={Ellipsis} label="More actions" />}
+          <IconButton
+            disabledReason={reason}
+            icon={Trash2}
+            label="Delete"
+            onClick={() => actions.remove([target])}
           />
         )
       }
@@ -218,6 +212,7 @@ function PingTargetDetail({
       chosen.every((entry) => entry.is_primary),
     label: "Show on cards",
     onSelect: (chosen) => void showOnCards(chosen),
+    quick: Star,
   };
 
   return (

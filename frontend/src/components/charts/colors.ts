@@ -14,7 +14,7 @@ export const SERIES_COLORS = [
 ] as const;
 
 /** Lines beyond those that can be told apart. They gain ink on hover. */
-const MUTED_COLOR = "--line-strong";
+export const MUTED_COLOR = "--line-strong";
 
 /** The same thing has the same color in every chart. */
 export const CHART_COLOR = {

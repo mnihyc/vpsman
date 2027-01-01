@@ -38,11 +38,11 @@ import {
   shareLink,
   shareProblems,
   shareStatus,
+  shownVisibility,
   supersedes,
   visibilityLabels,
   visibilityText,
   withRevisions,
-  withVisibility,
 } from "../src/monitoring/shares";
 import {
   DEFAULT_PING_COLORS,
@@ -276,7 +276,7 @@ test.describe("a ping target", () => {
     const cards = [
       card("a", { latency_avg_ms: 10 }),
       card("b", { latency_avg_ms: 30 }),
-      card("c", { latency_avg_ms: 90 }),
+      card("c", { latency_avg_ms: 90, loss_ratio: 0.75 }),
       card("d", { latency_avg_ms: null, state: "down" }),
       card("e", { target_id: "target-b" }),
       card("f", { checked_at: new Date(NOW - 600_000).toISOString() }),
@@ -285,6 +285,7 @@ test.describe("a ping target", () => {
     expect(pingNow(cards, "target-a", NOW)).toEqual({
       answered: 3,
       latencyMs: 30,
+      lossRatio: 0.25,
       silent: 1,
     });
     expect(pingNow(cards, "target-z", NOW)).toBeNull();
@@ -429,18 +430,21 @@ test.describe("a shared page", () => {
   });
 
   test("shows no history when there is nothing to show it of", () => {
-    let visibility = newShareDraft(null).visibility;
+    let wished = newShareDraft(null).visibility;
     for (const field of ["resources", "network", "traffic"] as const) {
-      visibility = withVisibility(visibility, field, false);
-      expect(visibility.detail_history).toBe(true);
+      wished = { ...wished, [field]: false };
+      expect(shownVisibility(wished).detail_history).toBe(true);
     }
-    visibility = withVisibility(visibility, "ping", false);
-    expect(visibility.detail_history).toBe(false);
-    expect(visibilityText(visibility)).toBeNull();
-    // The system alone is enough, the price is not.
-    expect(withVisibility(visibility, "billing", true).detail_history).toBe(
+    wished = { ...wished, ping: false };
+    expect(shownVisibility(wished).detail_history).toBe(false);
+    expect(visibilityText(shownVisibility(wished))).toBeNull();
+    // The price has no history. The system has one, and the wish comes back.
+    expect(shownVisibility({ ...wished, billing: true }).detail_history).toBe(
       false,
     );
+    expect(
+      shownVisibility({ ...wished, system_information: true }).detail_history,
+    ).toBe(true);
   });
 
   test("is created and changed with exactly what was reviewed", () => {

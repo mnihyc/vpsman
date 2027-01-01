@@ -4,8 +4,10 @@ import { installConsoleApiMock } from "./support/consoleLayoutFixtures";
 import {
   closeSheet,
   openConsoleSubpage,
+  rowBox,
   waitForConsoleShell,
 } from "./support/consoleNavigation";
+import { openFromSidebar } from "./support/networkHelpers";
 import { expectClosed, pageProblems } from "./support/pageChecks";
 import { gate, nextFrames } from "./support/requestGate";
 import {
@@ -243,8 +245,7 @@ test("servers are updated, then the page is edited, extended and revoked", async
   await expectClosed(save, form);
 
   const edited = page.getByRole("dialog", { name: "Customer status live" });
-  await edited.getByRole("button", { name: "More actions" }).click();
-  await page.getByRole("menuitem", { name: "Extend" }).click();
+  await edited.getByRole("button", { name: "Extend" }).click();
   const extend = page.getByRole("dialog", { name: /^Extend Customer/ });
   await expect(extend).toContainText("It then works until");
   await extend.getByRole("button", { name: "Other", exact: true }).click();
@@ -257,8 +258,7 @@ test("servers are updated, then the page is edited, extended and revoked", async
   await extend.getByRole("button", { name: "Extend" }).click();
   await expect(extend).toBeHidden();
 
-  await edited.getByRole("button", { name: "More actions" }).click();
-  await page.getByRole("menuitem", { name: "Revoke" }).click();
+  await edited.getByRole("button", { exact: true, name: "Revoke" }).click();
   await page
     .getByRole("dialog", { name: "Revoke Customer status live?" })
     .getByRole("button", { name: "Revoke link" })
@@ -308,6 +308,50 @@ test("servers are updated, then the page is edited, extended and revoked", async
   expect(api.requests).toHaveLength(6);
 });
 
+test("filter, search and what was typed stay through every switch", async ({
+  isMobile,
+  page,
+}) => {
+  await openSharedPages(page);
+  await showState(page, "Expired");
+  const search = page.getByRole("combobox", { name: /^Search / });
+  await search.fill("handoff");
+  await search.blur();
+  if (!isMobile) {
+    await openFromSidebar(page, "Monitoring", "Ping targets");
+    await expect(page).toHaveURL(/#\/monitoring\/ping$/);
+    await openFromSidebar(page, "Monitoring", "Shared pages");
+  }
+  await expect(page.getByRole("button", { name: /^Expired/ })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(search).toHaveValue("handoff");
+
+  await page.getByRole("button", { name: "New shared page" }).click();
+  const form = page.getByRole("dialog", { name: "New shared page" });
+  // A period of one's own comes back with "Other".
+  const other = form.getByRole("button", { exact: true, name: "Other" });
+  await other.click();
+  const own = form.getByLabel("The link works for, exactly");
+  await own.fill("5");
+  await form.getByRole("button", { exact: true, name: "1 week" }).click();
+  await expect(own).toHaveCount(0);
+  await other.click();
+  await expect(own).toHaveValue("5");
+
+  // History waits for the first metric that has one.
+  const history = form.getByRole("checkbox", { name: "History" });
+  const metrics = ["Resources", "Network speed", "Traffic", "Ping results"];
+  for (const name of metrics) {
+    await form.getByRole("checkbox", { name }).uncheck();
+  }
+  await expect(history).toBeDisabled();
+  await expect(history).not.toBeChecked();
+  await form.getByRole("checkbox", { name: "Traffic" }).check();
+  await expect(history).toBeChecked();
+});
+
 test("several pages are extended and revoked at once", async ({ page }) => {
   const second = "88888888-8888-4888-8888-888888888888";
   const records = [activeShareId, second].map((id, index) =>
@@ -327,7 +371,7 @@ test("several pages are extended and revoked at once", async ({ page }) => {
   });
   await openSharedPages(page);
   for (const id of [activeShareId, second]) {
-    await page.getByLabel(`Select Active shared pages row ${id}`).check();
+    await rowBox(page, id).check();
   }
   await selectionButton(page, "Extend").click();
   await page
@@ -466,7 +510,7 @@ test("servers that cannot be worked out are not offered as an update", async ({
   await answerList(page, () => [share]);
   await openSharedPages(page);
   await expect(rowOf(page, share.name)).not.toContainText("others match now");
-  await page.getByLabel(`Select Active shared pages row ${id}`).check();
+  await rowBox(page, id).check();
   const update = selectionButton(page, "Update servers");
   await expect(update).toHaveAttribute("aria-disabled", "true");
   await update.hover();
@@ -484,11 +528,15 @@ test("servers handed over by another page are used for one form", async ({
 }) => {
   await openSharedPages(page);
   await openConsoleSubpage(page, "Fleet", "instances");
-  await page.getByLabel(/^Select .* row agent-sfo-01$/).check();
-  await selectionMenu(page, "Share…");
+  await rowBox(page, "agent-sfo-01").check();
+  await selectionMenu(page, "Share");
   const form = page.getByRole("dialog", { name: "New shared page" });
   await expect(form.getByText("edge-sfo-01")).toBeVisible();
   await form.getByRole("button", { name: "Cancel" }).click();
+  // Back to where they were chosen, for something else with them.
+  await expect(page).toHaveURL(/#\/servers$/);
+  await expect(rowBox(page, "agent-sfo-01")).toBeChecked();
+  await openConsoleSubpage(page, "Observability", "shared_views");
   await page.getByRole("button", { name: "New shared page" }).first().click();
   await expect(form.getByText("Choose servers")).toBeVisible();
 });
@@ -567,7 +615,7 @@ async function selectionMenu(page: Page, name: string) {
   }
   await page
     .getByRole("toolbar", { name: "Selection" })
-    .getByRole("button", { name: "More" })
+    .getByRole("button", { exact: true, name: "More" })
     .click();
   await page.getByRole("menuitem", { exact: true, name }).click();
 }

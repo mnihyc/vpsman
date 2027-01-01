@@ -446,12 +446,15 @@ function bucketSecs(view: PlotView): number {
   return Number.isFinite(smallest) ? smallest : 60;
 }
 
-/** Room for the widest label the axis may draw: a time of day or a date. */
+/** Room for the widest label the axis may draw: a time, a day or a month. */
 function timeLabelWidth(plot: uPlot, view: PlotView): number {
-  const probe = view.frame.domain[0] + 60;
+  const [from, to] = view.frame.domain;
+  const steps = [60, 86_400];
+  // A month comes with its year, which only long periods have to make room for.
+  if (to - from > 60 * 86_400) steps.push(30 * 86_400);
   return Math.max(
-    ...[60, 86_400].flatMap((step) =>
-      formatTimeTicks([probe], step, view.timeZone).map((label) =>
+    ...steps.flatMap((step) =>
+      formatTimeTicks([from + 60], step, view.timeZone).map((label) =>
         textWidth(plot, view.font, label),
       ),
     ),

@@ -8,7 +8,6 @@ import {
   TimeSeriesChart,
   useSeriesLooks,
   type ChartSeries,
-  type ChartThreshold,
   type SeriesLook,
 } from "../../components/charts";
 import { spokenStep } from "../../components/charts/timeLabels";
@@ -22,13 +21,14 @@ import {
 } from "../../monitoring/historyQuery";
 import type { ReadRequest } from "../../monitoring/pageReader";
 import { useQueryParams } from "../../monitoring/queryState";
-import { MOST_COMPARED } from "../../monitoring/ranking";
+import { MOST_COMPARED, withTick } from "../../monitoring/ranking";
 import {
   compareTunnels,
   TUNNEL_METRICS,
   tunnelMetric,
   tunnelPingLines,
   type TunnelMetric,
+  type TunnelMetricId,
   type TunnelOrder,
 } from "../../monitoring/tunnelCompare";
 import { firstValueAt, usePageRange } from "../../monitoring/useFirstRange";
@@ -50,6 +50,7 @@ import { Button, IconButton, Segmented } from "../../ui/controls";
 import { Empty, LoadingRows, Notice } from "../../ui/display";
 import { PageActions, PageFill, PageSummary } from "../../ui/page";
 import { formatMoment } from "../../utils";
+import { LoadNotice } from "../network/LoadNotice";
 import { speedTests } from "../network/tunnelHistory";
 import { TunnelList } from "./TunnelList";
 
@@ -71,11 +72,17 @@ export function TunnelsPage() {
     settled,
   } = usePageRange("tunnels");
   const narrow = useMediaQuery("(max-width: 1100px)");
+  const phone = useMediaQuery("(max-width: 720px)");
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const metric =
     tunnelMetric(params.get("metric") ?? params.get("network_metric")) ??
     TUNNEL_METRICS[0];
   const order = orderOf(params.get("order"));
+  // A phone begins with one chart, so that the list is not out of sight.
+  const together = params.has("charts")
+    ? params.get("charts") === "all"
+    : !phone;
+  const shown = together ? TUNNEL_METRICS : [metric];
   const refreshMs = historyRefreshMs(range, LIVE_MS);
   const search = rangeQuery(range);
   const rangeKey = JSON.stringify(search);
@@ -91,8 +98,9 @@ export function TunnelsPage() {
   }, [changeParams, metric.id, params]);
 
   /* The tunnels and what is known about them ------------------------------------ */
-  const { apiToken, topologyLoadedAt, tunnelPlans } = dashboard;
+  const { apiToken, topologyError, topologyLoadedAt, tunnelPlans } = dashboard;
   const loaded = Boolean(topologyLoadedAt.tunnelPlans);
+  const unknown = !loaded && topologyError !== null;
   const plans = useMemo(() => {
     if (!scope.active) return tunnelPlans;
     const inScope = new Set(scope.agents.map((agent) => agent.id));
@@ -145,17 +153,22 @@ export function TunnelsPage() {
     );
   }, [byId, edges, graph.error, graph.view, name, plans]);
 
-  /* Tunnels in the chart ----------------------------------------------------------- */
-  const picked = useMemo(() => {
-    const known = new Set(plans.map((plan) => plan.id));
-    return (params.get("tunnels") ?? "")
-      .split(",")
-      .filter((id) => known.has(id))
-      .slice(0, MOST_COMPARED);
-  }, [params, plans]);
+  /* Tunnels in the charts ---------------------------------------------------------- */
+  const known = useMemo(() => new Set(plans.map((plan) => plan.id)), [plans]);
+  const ticked = useMemo(
+    () => (params.get("tunnels") ?? "").split(",").filter(Boolean),
+    [params],
+  );
+  const picked = useMemo(
+    () => ticked.filter((id) => known.has(id)).slice(0, MOST_COMPARED),
+    [known, ticked],
+  );
   const worst = useSteadyTop(
     compared
-      .filter((entry) => (order === "range" ? entry.range : entry.now) !== null)
+      .filter(
+        (entry) =>
+          entry[order === "range" ? "range" : "now"][metric.id] !== null,
+      )
       .map((entry) => entry.plan.id),
     MOST_COMPARED,
     `${metric.id}|${order}|${rangeKey}|${scope.fleetQuery}`,
@@ -165,97 +178,91 @@ export function TunnelsPage() {
     () => lineIds.flatMap((id) => plans.filter((plan) => plan.id === id)),
     [lineIds, plans],
   );
+  const withPings = together || metric.id !== "speed";
+  const withSpeed = together || metric.id === "speed";
   const history = usePageReads<TunnelMeasurements>({
-    parallel: 1,
+    parallel: 2,
     read: useCallback(
       (path: string) => readMeasurements(path, apiToken),
       [apiToken],
     ),
     refreshMs,
-    requests: useMemo(
-      () =>
-        lineIds.length === 0
-          ? new Map()
-          : new Map<string, ReadRequest>([
-              [
-                "lines",
-                {
-                  path: measurementsPath(metric, lineIds, rangeKey),
-                  subject: metric.id === "speed" ? "speed" : "pings",
-                },
-              ],
-            ]),
-      [lineIds, metric, rangeKey],
-    ),
+    requests: useMemo(() => {
+      const requests = new Map<string, ReadRequest>();
+      if (lineIds.length === 0) return requests;
+      if (withPings) {
+        requests.set("pings", {
+          path: pingsPath(lineIds, rangeKey),
+          subject: "pings",
+        });
+      }
+      if (withSpeed) {
+        requests.set("speed", {
+          path: speedTestsPath(lineIds, rangeKey),
+          subject: "speed",
+        });
+      }
+      return requests;
+    }, [lineIds, rangeKey, withPings, withSpeed]),
   });
-  const lines = history.entry("lines");
+  const asked = [
+    ...(withPings ? [history.entry("pings")] : []),
+    ...(withSpeed ? [history.entry("speed")] : []),
+  ];
+  const pings = history.entry("pings").view;
+  const speeds = history.entry("speed").view;
   const lookOf = useSeriesLooks(lineIds);
   const swatches = useMemo(
     () => new Map(lineIds.map((id) => [id, seriesSwatch(lookOf(id))])),
     [lineIds, lookOf],
   );
 
-  /* The picture ---------------------------------------------------------------------- */
+  /* The pictures --------------------------------------------------------------------- */
   const bounds = useMemo(() => {
     if (range.window === "custom") return range;
     return graph.view
       ? { endUnix: graph.view.end_unix, startUnix: graph.view.start_unix }
       : null;
   }, [graph.view, range]);
-  const picture = useMemo(() => {
-    if (!lines.view || !bounds) return null;
-    const single = charted.length === 1 ? charted[0] : null;
-    if (metric.id === "speed") {
-      return speedPicture(lines.view.observations, charted, lookOf, name);
-    }
-    const {
-      lines: drawn,
-      stepSecs,
-      times,
-    } = tunnelPingLines(
-      lines.view.trends,
-      charted,
-      metric.id,
-      bounds,
-      single ? DETAILED_POINTS : COMPARED_POINTS,
-    );
+  const pictures = useMemo((): Partial<Record<TunnelMetricId, Picture>> => {
+    if (!bounds) return {};
+    const pingPicture = (id: "latency" | "loss"): Picture | undefined =>
+      pings
+        ? pictureOfPings(pings.trends, charted, id, bounds, lookOf, name)
+        : undefined;
     return {
-      series: drawn.map((line): ChartSeries => {
-        const plan = charted.find((entry) => entry.id === line.planId);
-        return {
-          ...(line.side === null
-            ? lookOf(line.planId)
-            : { color: line.side === "left" ? "--c1" : "--c2" }),
-          id: line.id,
-          label:
-            line.side === null
-              ? (plan?.name ?? line.planId)
-              : `From ${name(plan?.[`${line.side}_client_id`] ?? "")}`,
-          values: line.values,
-        };
-      }),
-      stepSecs,
-      times,
+      latency: pingPicture("latency"),
+      loss: pingPicture("loss"),
+      speed: speeds
+        ? speedPicture(speeds.observations, charted, lookOf, name)
+        : undefined,
     };
-  }, [bounds, charted, lines.view, lookOf, metric.id, name]);
-  const threshold =
-    metric.id === "speed" && charted.length === 1
-      ? [{ label: "Set bandwidth", value: charted[0].plan.bandwidth_mbps }]
-      : undefined;
+  }, [bounds, charted, lookOf, name, pings, speeds]);
+  const single = charted.length === 1 ? charted[0] : null;
 
   const waiting =
-    !loaded ||
+    (!loaded && !unknown) ||
     graph.stale ||
     (!graph.view && !graph.error) ||
-    (lineIds.length > 0 && (lines.stale || (!lines.view && !lines.error)));
+    (lineIds.length > 0 &&
+      asked.some((entry) => entry.stale || (!entry.view && !entry.error)));
+  const firstAt = shown.reduce<number | null>((earliest, { id }) => {
+    const picture = pictures[id];
+    const at = picture ? firstValueAt(picture.times, picture.series) : null;
+    return earliest === null || (at !== null && at < earliest) ? at : earliest;
+  }, null);
+  const complete = !waiting && shown.every(({ id }) => pictures[id]);
   useEffect(() => {
-    if (picture && bounds && !waiting) {
-      found(firstValueAt(picture.times, picture.series), bounds.endUnix);
-    }
-  }, [bounds, found, picture, waiting]);
-  const drawn = settled ? picture : null;
-  const error = graph.error ?? lines.error;
-  const loadedAt = lines.error ? lines.loadedAt : graph.loadedAt;
+    if (complete && bounds) found(firstAt, bounds.endUnix);
+  }, [bounds, complete, firstAt, found]);
+  const failed = [graph, ...asked].filter((entry) => entry.error !== null);
+  const loadedAt = failed.reduce<number | null>(
+    (oldest, entry) =>
+      entry.loadedAt === null || oldest === null
+        ? null
+        : Math.min(oldest, entry.loadedAt),
+    Number.POSITIVE_INFINITY,
+  );
   const refresh = () => {
     graphs.refresh();
     history.refresh();
@@ -296,88 +303,125 @@ export function TunnelsPage() {
           label="Refresh"
           onClick={refresh}
         />
-        <RouteButton subpage="tunnel_plans" view="Network">
+        <RouteButton
+          icon={Waypoints}
+          iconOnPhone
+          subpage="tunnel_plans"
+          view="Network"
+        >
           Manage tunnels
         </RouteButton>
       </PageActions>
       <PageFill className="mon">
         <div className="toolbar monBar">
           <Segmented
-            label="Metric"
-            onChange={(id) => {
+            label="Charts"
+            onChange={(chosen) => {
               pinRange();
-              changeParams({ metric: id });
+              changeParams(
+                chosen === "all"
+                  ? { charts: "all" }
+                  : { charts: "one", metric: chosen },
+              );
             }}
-            options={TUNNEL_METRICS.map((entry) => ({
-              label: entry.label,
-              value: entry.id,
-            }))}
-            value={metric.id}
+            options={[
+              { label: "All", value: "all" },
+              ...TUNNEL_METRICS.map((entry) => ({
+                label: entry.label,
+                value: entry.id,
+              })),
+            ]}
+            value={together ? "all" : metric.id}
           />
           <span className="toolbarSpacer" />
           <RangePicker onChange={setRange} value={range} />
         </div>
-        <div className="monBody">
+        <div className="monBody monTunnels">
           <div className="monChart">
-            <ChartCard
-              info={metric.help}
-              meta={
-                drawn?.stepSecs
-                  ? `${spokenStep(drawn.stepSecs)} averages`
-                  : null
-              }
-              title={
-                charted.length === 1
-                  ? `${metric.label}, ${charted[0].name}`
-                  : metric.label
-              }
-            >
-              {error && (
-                <Notice
-                  action={
-                    <Button onClick={refresh} size="sm">
-                      Retry
-                    </Button>
+            <LoadNotice
+              error={topologyError}
+              loadedAt={topologyLoadedAt.tunnelPlans}
+              onRetry={() => void dashboard.loadTunnelPlans()}
+              what="The tunnels"
+            />
+            {failed.length > 0 && (
+              <Notice
+                action={
+                  <Button onClick={refresh} size="sm">
+                    Try again
+                  </Button>
+                }
+                title={
+                  loadedAt === null
+                    ? "The measurements could not be loaded"
+                    : `Could not refresh. Showing ${formatMoment(new Date(loadedAt).toISOString())}`
+                }
+                tone="bad"
+              >
+                {failed[0].error}
+              </Notice>
+            )}
+            {shown.map((entry) => {
+              const picture = pictures[entry.id];
+              const drawn = settled ? picture : undefined;
+              return (
+                <ChartCard
+                  info={entry.help}
+                  key={entry.id}
+                  meta={
+                    drawn?.stepSecs
+                      ? `${spokenStep(drawn.stepSecs)} averages`
+                      : null
                   }
                   title={
-                    loadedAt === null
-                      ? "The measurements could not be loaded"
-                      : `Could not refresh. Showing ${formatMoment(new Date(loadedAt).toISOString())}`
+                    single ? `${entry.label}, ${single.name}` : entry.label
                   }
-                  tone="bad"
                 >
-                  {error}
-                </Notice>
-              )}
-              <TimeSeriesChart
-                busy={waiting || (picture !== null && !settled)}
-                empty={error ? "No measurements to show" : emptyText(metric)}
-                exportName={`tunnels-${metric.id}-${range.window}`}
-                highlightId={charted.length === 1 ? undefined : highlightId}
-                kind={metric.id === "speed" ? "points" : "line"}
-                label={`${metric.label} by tunnel`}
-                legend={charted.length === 1 ? "auto" : "none"}
-                onHighlightChange={setHighlightId}
-                onRangeSelect={(startUnix, endUnix) =>
-                  setRange({ endUnix, startUnix, window: "custom" })
-                }
-                range={
-                  bounds
-                    ? {
-                        endUnix: bounds.endUnix,
-                        startUnix: bounds.startUnix,
-                        stepSecs: drawn?.stepSecs || undefined,
-                      }
-                    : undefined
-                }
-                series={drawn?.series ?? NO_SERIES}
-                size={narrow ? "md" : "fill"}
-                thresholds={threshold}
-                times={drawn?.times ?? NO_TIMES}
-                unit={metric.unit}
-                yScale="zero"
-              />
-            </ChartCard>
+                  <TimeSeriesChart
+                    busy={waiting || (picture !== undefined && !settled)}
+                    empty={
+                      unknown || failed.length > 0
+                        ? "No measurements to show"
+                        : emptyText(entry)
+                    }
+                    exportName={`tunnels-${entry.id}-${range.window}`}
+                    highlightId={single ? undefined : highlightId}
+                    kind={entry.id === "speed" ? "points" : "line"}
+                    label={`${entry.label} by tunnel`}
+                    legend={single ? "auto" : "none"}
+                    onHighlightChange={setHighlightId}
+                    onRangeSelect={(startUnix, endUnix) =>
+                      setRange({ endUnix, startUnix, window: "custom" })
+                    }
+                    range={
+                      bounds
+                        ? {
+                            endUnix: bounds.endUnix,
+                            startUnix: bounds.startUnix,
+                            stepSecs: drawn?.stepSecs || undefined,
+                          }
+                        : undefined
+                    }
+                    series={drawn?.series ?? NO_SERIES}
+                    size={narrow ? "md" : "fill"}
+                    syncGroup="tunnels"
+                    thresholds={
+                      single && entry.id === "speed"
+                        ? [
+                            {
+                              label: "Set bandwidth",
+                              value: single.plan.bandwidth_mbps,
+                            },
+                          ]
+                        : undefined
+                    }
+                    times={drawn?.times ?? NO_TIMES}
+                    unit={entry.unit}
+                    yScale="zero"
+                  />
+                </ChartCard>
+              );
+            })}
           </div>
           {loaded ? (
             <TunnelList
@@ -385,8 +429,21 @@ export function TunnelsPage() {
               highlightId={highlightId}
               metric={metric}
               onHighlight={setHighlightId}
+              onMetricChange={(id) =>
+                changeParams(
+                  {
+                    metric: id,
+                    // By name nothing is the worst, so this asks for an order.
+                    ...(order === "name" ? { order: null } : {}),
+                  },
+                  { replace: true },
+                )
+              }
               onOrderChange={(next) =>
                 changeParams({ order: next }, { replace: true })
+              }
+              onPick={(id, on) =>
+                setPicked(withTick(ticked, id, on, (other) => known.has(other)))
               }
               onPickedChange={setPicked}
               order={order}
@@ -396,7 +453,7 @@ export function TunnelsPage() {
               swatches={swatches}
             />
           ) : (
-            <LoadingRows label="Loading tunnels" rows={10} />
+            !unknown && <LoadingRows label="Loading tunnels" rows={10} />
           )}
         </div>
       </PageFill>
@@ -431,20 +488,22 @@ type TunnelMeasurements = {
   trends: NetworkObservationTrendRecord[];
 };
 
-function measurementsPath(
-  metric: TunnelMetric,
-  planIds: readonly string[],
-  rangeKey: string,
-): string {
-  const query = {
+/** Pings are kept as averages. Latency and loss come together. */
+function pingsPath(planIds: readonly string[], rangeKey: string): string {
+  return `/api/v1/network/observation-trends?${buildNetworkEvidenceSearch({ ...measuredBy(planIds, rangeKey), kind: "tunnel_reachability" })}`;
+}
+
+/** Speed tests are rare and kept one by one. */
+function speedTestsPath(planIds: readonly string[], rangeKey: string): string {
+  return `/api/v1/network/observations?${buildNetworkEvidenceSearch({ ...measuredBy(planIds, rangeKey), kind: "network_speed_test" })}&format=compact`;
+}
+
+function measuredBy(planIds: readonly string[], rangeKey: string) {
+  return {
     ...(JSON.parse(rangeKey) as ReturnType<typeof rangeQuery>),
     limit: SAMPLE_LIMIT,
     planIds: [...planIds].sort(),
   };
-  // Speed tests are rare and kept one by one; pings are kept as averages.
-  return metric.id === "speed"
-    ? `/api/v1/network/observations?${buildNetworkEvidenceSearch({ ...query, kind: "network_speed_test" })}&format=compact`
-    : `/api/v1/network/observation-trends?${buildNetworkEvidenceSearch({ ...query, kind: "tunnel_reachability" })}`;
 }
 
 async function readMeasurements(
@@ -465,12 +524,49 @@ async function readMeasurements(
   };
 }
 
+type Picture = { series: ChartSeries[]; stepSecs: number; times: number[] };
+
+function pictureOfPings(
+  trends: readonly NetworkObservationTrendRecord[],
+  plans: readonly TunnelPlanRecord[],
+  metric: "latency" | "loss",
+  bounds: { endUnix: number; startUnix: number },
+  lookOf: (id: string) => SeriesLook,
+  name: (clientId: string) => string,
+): Picture {
+  const { lines, stepSecs, times } = tunnelPingLines(
+    trends,
+    plans,
+    metric,
+    bounds,
+    plans.length === 1 ? DETAILED_POINTS : COMPARED_POINTS,
+  );
+  return {
+    series: lines.map((line): ChartSeries => {
+      const plan = plans.find((entry) => entry.id === line.planId);
+      return {
+        ...(line.side === null
+          ? lookOf(line.planId)
+          : { color: line.side === "left" ? "--c1" : "--c2" }),
+        id: line.id,
+        label:
+          line.side === null
+            ? (plan?.name ?? line.planId)
+            : `From ${name(plan?.[`${line.side}_client_id`] ?? "")}`,
+        values: line.values,
+      };
+    }),
+    stepSecs,
+    times,
+  };
+}
+
 function speedPicture(
   observations: TunnelMeasurements["observations"],
   plans: readonly TunnelPlanRecord[],
   lookOf: (id: string) => SeriesLook,
   name: (clientId: string) => string,
-): { series: ChartSeries[]; stepSecs: number; times: number[] } {
+): Picture {
   const tests = plans.flatMap((plan) =>
     speedTests(
       observations.filter((result) => result.plan_id === plan.id),

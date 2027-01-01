@@ -16,8 +16,8 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import { GripVertical } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { useConfirm } from "../../console/confirm";
-import { useServers, useUnsavedGuard } from "../../console/navigation";
+import { useServers } from "../../console/navigation";
+import { useDiscard } from "../../hooks/useDiscard";
 import {
   arrangementToSave,
   refreshArrangement,
@@ -48,7 +48,6 @@ export function ArrangePingTargets({
   onSave: (rows: ArrangedTarget[]) => Promise<void>;
   targets: PingTargetView[];
 }) {
-  const confirm = useConfirm();
   const { name } = useServers();
   const [{ base, draft }, setState] = useState<Arrangement>(() => {
     const saved = savedArrangement(targets);
@@ -69,10 +68,12 @@ export function ArrangePingTargets({
       coordinateGetter: sortableKeyboardCoordinates,
     }),
   );
-  useUnsavedGuard(
-    changed,
-    "The order and colors of the ping targets have not been saved.",
-  );
+  const discard = useDiscard({
+    detail: "The saved ones stay as they are.",
+    dirty: changed,
+    title: "Discard the new order and colors?",
+    unsaved: "The order and colors of the ping targets have not been saved.",
+  });
   useEffect(
     () => setState((current) => refreshArrangement(current, targets)),
     [targets],
@@ -109,20 +110,7 @@ export function ArrangePingTargets({
     onClose();
   }
 
-  async function close() {
-    if (
-      !changed ||
-      (await confirm({
-        cancelLabel: "Keep editing",
-        confirmLabel: "Discard",
-        run: () => undefined,
-        title: "Discard the new order and colors?",
-        tone: "warning",
-      }))
-    ) {
-      onClose();
-    }
-  }
+  const close = () => void discard(onClose);
 
   return (
     <Sheet
@@ -141,12 +129,12 @@ export function ArrangePingTargets({
               </Button>
             </span>
           )}
-          <Button disabled={saving} onClick={() => void close()}>
+          <Button disabled={saving} onClick={close}>
             Cancel
           </Button>
           <Button
             busy={saving}
-            disabledReason={changed ? null : "Nothing has been changed"}
+            disabledReason={changed ? null : "Nothing has changed"}
             onClick={() => void save()}
             variant="primary"
           >
@@ -155,7 +143,7 @@ export function ArrangePingTargets({
         </>
       }
       keepOnOutsideClick
-      onClose={() => void close()}
+      onClose={close}
       open
       title="Order and colors"
     >

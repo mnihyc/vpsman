@@ -1,3 +1,4 @@
+import { Pause, Pencil, Play } from "lucide-react";
 import type { ReactNode } from "react";
 import type { ConsoleDataGridAction } from "../../components/ConsoleDataGrid";
 import { useConfirm } from "../../console/confirm";
@@ -220,9 +221,10 @@ export function usePingActions({
       disabled: () => blocked,
       label: "Edit",
       onSelect: ([target]) => onEdit(target.id),
+      quick: Pencil,
     },
-    { ...forRows[0], hidden: ([target]) => !target.enabled },
-    { ...forRows[1], hidden: ([target]) => target.enabled },
+    { ...forRows[0], hidden: ([target]) => !target.enabled, quick: Pause },
+    { ...forRows[1], hidden: ([target]) => target.enabled, quick: Play },
     {
       ...forRows[2],
       hidden: ([target]) =>
