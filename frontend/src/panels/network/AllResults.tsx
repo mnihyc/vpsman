@@ -4,7 +4,8 @@ import { apiGet } from "../../api";
 import { ConsoleDataGrid } from "../../components/ConsoleDataGrid";
 import { RangePicker } from "../../components/charts";
 import { useConsole } from "../../console/ConsoleContext";
-import { RouteButton, useNavigation } from "../../console/navigation";
+import { RouteButton } from "../../console/navigation";
+import { useListMemory } from "../../listMemory";
 import { historyRefreshMs } from "../../monitoring/historyQuery";
 import { useChartRange, useQueryParams } from "../../monitoring/queryState";
 import { usePageReads } from "../../monitoring/usePageReads";
@@ -17,7 +18,7 @@ import {
 } from "../../networkEvidence";
 import { IconButton, Segmented } from "../../ui/controls";
 import { Notice } from "../../ui/display";
-import { PageActions, PageSummary, usePageHeading } from "../../ui/page";
+import { PageActions, PageSummary } from "../../ui/page";
 import { LoadNotice, NOT_LOADED } from "./LoadNotice";
 import { plural } from "./networkText";
 import {
@@ -26,6 +27,7 @@ import {
   useResultColumns,
   type StoredResult,
 } from "./resultColumns";
+import { newestFirst } from "./tunnelHistory";
 import { useScopedServers } from "../../console/useScopedServers";
 
 /** New pings arrive about once a minute. */
@@ -71,17 +73,13 @@ const VIEWS: readonly View[] = [
 /** The stored results of every tunnel in one list. */
 export function AllResults() {
   const { dashboard } = useConsole();
-  const { href } = useNavigation();
   const { apiToken, topologyLoadedAt, tunnelPlans } = dashboard;
   const [params, changeParams] = useQueryParams();
   const [range, setRange] = useChartRange();
+  const [words, setWords] = useListMemory("all-results:search", "");
   const servers = useScopedServers();
   const view =
     VIEWS.find((candidate) => candidate.id === params.get("show")) ?? VIEWS[0];
-  usePageHeading({
-    parent: { href: href("Network", "tunnel_plans"), label: "Tunnels" },
-    title: "Test results",
-  });
 
   const search = `${buildNetworkEvidenceSearch({ ...rangeQuery(range), ...view.query, limit: view.limit })}&format=compact`;
   const reads = usePageReads<StoredResult[]>({
@@ -112,13 +110,16 @@ export function AllResults() {
   const { error, loadedAt, view: loaded } = reads.entry("results");
   const results = useMemo(
     () =>
-      (loaded ?? []).filter(
-        (result) =>
-          !servers ||
-          servers.has(result.client_id) ||
-          (result.peer_client_id !== null &&
-            servers.has(result.peer_client_id)),
-      ),
+      (loaded ?? [])
+        .filter(
+          (result) =>
+            !servers ||
+            servers.has(result.client_id) ||
+            (result.peer_client_id !== null &&
+              servers.has(result.peer_client_id)),
+        )
+        // The newest one of every test comes first, then the second ones.
+        .sort(newestFirst),
     [loaded, servers],
   );
   const names = useMemo(
@@ -157,6 +158,7 @@ export function AllResults() {
         />
         <RouteButton
           icon={ChartLine}
+          iconOnPhone
           subpage="network_metrics"
           view="Observability"
         >
@@ -190,9 +192,11 @@ export function AllResults() {
         getRowId={(result) => result.id}
         itemLabel="results"
         loading={!loaded && !error}
+        onSearchChange={setWords}
         pageResetKey={search}
         renderExpandedRow={(result) => <ResultDetails result={result} />}
         rows={results}
+        search={words}
         searchPlaceholder="Filter by tunnel, server, result, test or job"
         storageKey="vpsman.network.results"
         title="Test results"
@@ -206,11 +210,7 @@ export function AllResults() {
               options={VIEWS.map(({ id, label }) => ({ label, value: id }))}
               value={view.id}
             />
-            <RangePicker
-              common={["1h", "1d", "7d"]}
-              onChange={setRange}
-              value={range}
-            />
+            <RangePicker onChange={setRange} value={range} />
           </>
         }
       />

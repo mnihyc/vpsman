@@ -74,9 +74,9 @@ export function usePool({
   }, [choosing, onChoosing]);
 
   /** The rows the lookup is about: the one it started from and its siblings. */
-  function lookupRows(value: PoolLookup, rows = draft.upstreams) {
-    const origin = rows.find((row) => row.id === value.rowId);
-    return rows.filter(
+  function lookupRows(value: PoolLookup) {
+    const origin = draft.upstreams.find((row) => row.id === value.rowId);
+    return draft.upstreams.filter(
       (row) =>
         row.id === value.rowId ||
         (origin?.hostname &&

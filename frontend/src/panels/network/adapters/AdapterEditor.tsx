@@ -21,7 +21,8 @@ import { CodeBlock, toast } from "../../../ui/display";
 import { Sheet } from "../../../ui/overlays";
 import { Disclosure } from "../../../ui/page";
 import { focusFirstMistake } from "../../../ui/firstMistake";
-import { FormNotice } from "../FormNotice";
+import { CommandLimits } from "../CommandLimits";
+import { FormNotice } from "../../../ui/FormNotice";
 import {
   ADAPTER_PURPOSES,
   argvOf,
@@ -210,7 +211,7 @@ export function AdapterEditor({
       children: (
         <div className="stack">
           <AdapterImpact resources={preview.affected_resources} />
-          <Disclosure label="Compare commands">
+          <Disclosure daily="adapter.compare" label="Compare commands">
             <DiffView
               before={commandText(latest.definition)}
               after={commandText(request.definition)}
@@ -283,7 +284,12 @@ export function AdapterEditor({
           <Button disabled={busy} onClick={close}>
             Cancel
           </Button>
-          <Button busy={busy} onClick={() => void save()} variant="primary">
+          <Button
+            busy={busy}
+            disabledReason={adapter && !dirty ? "Nothing has changed" : null}
+            onClick={() => void save()}
+            variant="primary"
+          >
             {edit.mode === "create"
               ? "Create adapter"
               : edit.mode === "details"
@@ -301,7 +307,7 @@ export function AdapterEditor({
           ? `New adapter: ${ADAPTER_PURPOSES[kind].label.toLowerCase()}`
           : edit.mode === "details"
             ? `Rename ${edit.adapter.name}`
-            : `Commands of ${edit.adapter.name}`
+            : `Edit ${edit.adapter.name}`
       }
     >
       <form
@@ -424,53 +430,37 @@ function CommandEditor({
         />
       </Field>
       {(field.required || hasCommand(commands, field.id)) && (
-        <Disclosure
-          label="Limits"
-          summary={`${timeout} s, ${output.toLocaleString()} bytes of output`}
-        >
-          <div className="netPairFields">
-            <Field label="Time limit">
-              <TextInput
-                max={120}
-                min={1}
-                onChange={(event) =>
-                  onChange(
-                    withCommandLimit(
-                      commands,
-                      field,
-                      "max_timeout_secs",
-                      Number(event.target.value),
-                    ),
-                  )
-                }
-                type="number"
-                unit="s"
-                value={timeout}
-              />
-            </Field>
-            <Field label="Output kept">
-              <TextInput
-                max={65_536}
-                min={1_024}
-                onChange={(event) =>
-                  onChange(
-                    withCommandLimit(
-                      commands,
-                      field,
-                      "max_output_bytes",
-                      Number(event.target.value),
-                    ),
-                  )
-                }
-                step={1_024}
-                type="number"
-                unit="bytes"
-                value={output}
-              />
-            </Field>
-          </div>
-        </Disclosure>
+        <CommandLimits
+          command={field.label}
+          onOutputChange={(value) =>
+            onChange(
+              withCommandLimit(
+                commands,
+                field,
+                "max_output_bytes",
+                Number(value),
+              ),
+            )
+          }
+          onTimeoutChange={(value) =>
+            onChange(
+              withCommandLimit(
+                commands,
+                field,
+                "max_timeout_secs",
+                Number(value),
+              ),
+            )
+          }
+          output={limitText(output)}
+          timeout={limitText(timeout)}
+        />
       )}
     </div>
   );
+}
+
+/** An emptied box stays empty; the problem below the command says so. */
+function limitText(limit: number): string {
+  return Number.isFinite(limit) && limit !== 0 ? String(limit) : "";
 }

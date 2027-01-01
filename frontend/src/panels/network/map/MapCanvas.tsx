@@ -9,6 +9,7 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from "react";
+import { useListMemory } from "../../../listMemory";
 import { IconButton } from "../../../ui/controls";
 import {
   insideWorld,
@@ -33,6 +34,7 @@ import {
   type MapView,
 } from "./mapView";
 import { MiniMap } from "./MiniMap";
+import type { MapPlaces } from "./useMapPlaces";
 import { useTextWidths } from "./useTextWidths";
 
 export type MapServer = {
@@ -60,6 +62,9 @@ export type MapTunnel = {
 
 export type MapSelection = { id: string; kind: "server" | "tunnel" } | null;
 
+/** A part of the map, and the filters it was the answer to. */
+type KeptView = { question: string; view: MapView };
+
 const NAME_SIZE = 13;
 const LABEL_SIZE = 12;
 /** A press that moves less than this is a click. */
@@ -84,23 +89,21 @@ type Drag = {
 
 /**
  * Servers and the tunnels between them. Moving a server only changes this
- * picture until it is reset; nothing on a server or in a tunnel changes.
+ * picture; nothing on a server or in a tunnel changes.
  */
 export function MapCanvas({
-  moved,
   onMove,
-  onReset,
   onSelect,
+  places,
   question,
   selection,
   servers,
   tunnels,
 }: {
-  /** Servers that were moved by hand. Kept while filters change. */
-  moved: Readonly<Record<string, Point>>;
-  onMove: (id: string, point: Point) => void;
-  onReset: () => void;
+  onMove: (id: string, place: Point) => void;
   onSelect: (selection: MapSelection) => void;
+  /** Servers that were moved by hand. */
+  places: MapPlaces;
   /** What is asked for. Another question shows its answer from the start. */
   question: string;
   selection: MapSelection;
@@ -168,12 +171,19 @@ export function MapCanvas({
   );
   const nodes = useMemo(
     () =>
-      placed.map((node): MapNode => ({
-        ...node,
-        ...insideWorld(moved[node.id] ?? node, node, world),
-      })),
-    [moved, placed, world],
+      placed.map((node): MapNode => {
+        const place = places[node.id];
+        const point = place
+          ? { x: place.x * world.width, y: place.y * world.height }
+          : node;
+        return { ...node, ...insideWorld(point, node, world) };
+      }),
+    [placed, places, world],
   );
+  const moveTo = (node: MapNode, point: Point) => {
+    const { x, y } = insideWorld(point, node, world);
+    onMove(node.id, { x: x / world.width, y: y / world.height });
+  };
   const nodeById = useMemo(
     () => new Map(nodes.map((node) => [node.id, node])),
     [nodes],
@@ -222,7 +232,14 @@ export function MapCanvas({
 
   /* What is in sight ------------------------------------------------------------ */
 
-  const [chosenView, setChosenView] = useState<MapView | null>(null);
+  // Coming back to the map shows the part that was being looked at.
+  const [kept, keep] = useListMemory<KeptView | null>("stays:map-view", null);
+  const [chosenView, setChosenView] = useState<MapView | null>(
+    kept?.question === question ? kept.view : null,
+  );
+  const shownView = useRef<KeptView | null>(null);
+  shownView.current = chosenView && { question, view: chosenView };
+  useEffect(() => () => keep(shownView.current), [keep]);
   const view = useMemo(
     () =>
       chosenView
@@ -230,7 +247,12 @@ export function MapCanvas({
         : startView(world, viewport),
     [chosenView, viewport, world],
   );
-  useEffect(() => setChosenView(null), [question]);
+  const asked = useRef(question);
+  useEffect(() => {
+    if (asked.current === question) return;
+    asked.current = question;
+    setChosenView(null);
+  }, [question]);
   const latest = useRef({ nodeById, tunnels, view, viewport, world });
   latest.current = { nodeById, tunnels, view, viewport, world };
   const zoomTo = useCallback((zoom: number, point?: Point) => {
@@ -350,17 +372,10 @@ export function MapCanvas({
       const node = nodeById.get(current.serverId);
       if (!node) return;
       setDragging(current.serverId);
-      onMove(
-        current.serverId,
-        insideWorld(
-          {
-            x: current.origin.x + dx / view.zoom,
-            y: current.origin.y + dy / view.zoom,
-          },
-          node,
-          world,
-        ),
-      );
+      moveTo(node, {
+        x: current.origin.x + dx / view.zoom,
+        y: current.origin.y + dy / view.zoom,
+      });
     } else {
       setChosenView({
         x: current.origin.x + dx,
@@ -388,14 +403,10 @@ export function MapCanvas({
     if (!direction) return;
     event.preventDefault();
     const step = event.shiftKey ? 1 : STEP;
-    onMove(
-      node.id,
-      insideWorld(
-        { x: node.x + direction[0] * step, y: node.y + direction[1] * step },
-        node,
-        world,
-      ),
-    );
+    moveTo(node, {
+      x: node.x + direction[0] * step,
+      y: node.y + direction[1] * step,
+    });
   }
 
   const chooseWithKey = (event: KeyboardEvent, next: MapSelection) => {
@@ -561,11 +572,8 @@ export function MapCanvas({
         />
         <IconButton
           icon={Maximize2}
-          label="Reset the map"
-          onClick={() => {
-            setChosenView(null);
-            onReset();
-          }}
+          label="Reset the view"
+          onClick={() => setChosenView(null)}
         />
       </div>
       {overflows && (

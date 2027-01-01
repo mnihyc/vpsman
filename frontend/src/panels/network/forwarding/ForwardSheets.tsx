@@ -21,9 +21,16 @@ import { ForwardEditor } from "./ForwardEditor";
 import { useForwardRows, type ForwardRow } from "./useForwardRows";
 
 /** What the address opens over the list: a rule, or the form for one. */
-export function ForwardSheets({ actions }: { actions: ForwardActions }) {
+export function ForwardSheets({
+  actions,
+  listTab,
+}: {
+  actions: ForwardActions;
+  /** The filter of the list behind the sheets. */
+  listTab: string | null;
+}) {
   const { dashboard } = useConsole();
-  const { go, route } = useNavigation();
+  const { go, leave, route } = useNavigation();
   const { name } = useServers();
   const [params] = useQueryParams();
   const { loaded, rows } = useForwardRows();
@@ -55,7 +62,12 @@ export function ForwardSheets({ actions }: { actions: ForwardActions }) {
           };
     },
   );
-  const close = () => go("Network", "port_forwards");
+  const close = () => leave("Network", "port_forwards", { tab: listTab });
+  const closeForm = () =>
+    leave("Network", "port_forwards", {
+      item: route.item,
+      tab: route.item ? null : listTab,
+    });
   // Whoever is editing it keeps the form and learns about it when saving.
   const gone = useGoneRow(row, loaded && !form ? route.item : null);
   useEffect(() => {
@@ -63,9 +75,8 @@ export function ForwardSheets({ actions }: { actions: ForwardActions }) {
     if (!actions.dropped(gone.id)) {
       toast({ title: `${gone.rule.name} was removed` });
     }
-    go("Network", "port_forwards", { replace: true });
+    close();
     // One message for one rule, however often the page renders meanwhile.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gone?.id]);
 
   function saved(response: PortForwardMutationResponse, isNew: boolean) {
@@ -88,7 +99,13 @@ export function ForwardSheets({ actions }: { actions: ForwardActions }) {
     } else {
       toast({ title: `${rule.name} ${done}` });
     }
-    go("Network", "port_forwards", { force: true, item: rule.id });
+    if (isNew) {
+      go("Network", "port_forwards", {
+        force: true,
+        item: rule.id,
+        replace: true,
+      });
+    } else closeForm();
   }
 
   if (form) {
@@ -97,11 +114,7 @@ export function ForwardSheets({ actions }: { actions: ForwardActions }) {
         editing={form.editing}
         initial={form.initial}
         key={form.key}
-        onClose={() =>
-          route.item === null
-            ? close()
-            : go("Network", "port_forwards", { item: route.item })
-        }
+        onClose={closeForm}
         onSaved={(response) => saved(response, form.editing === null)}
       />
     );

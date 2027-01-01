@@ -31,7 +31,7 @@ export function StartFields({ editor }: { editor: TunnelEditorState }) {
   const waiting =
     form.leftClientId && form.rightClientId
       ? undefined
-      : "Filled in once both servers are chosen";
+      : "Filled in for you";
   return (
     <div className="netEditorStart">
       <DraftServer

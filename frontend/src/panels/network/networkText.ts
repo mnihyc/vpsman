@@ -16,6 +16,14 @@ export function megabits(value: number | null | undefined): string | null {
   return measured(value, "mbps");
 }
 
+/** Every lost packet of the last test is worth a look, all of them alarm. */
+export function lossTone(
+  ratio: number | null | undefined,
+): "bad" | "warn" | undefined {
+  if (!ratio) return undefined;
+  return ratio >= 1 ? "bad" : "warn";
+}
+
 function measured(
   value: number | null | undefined,
   unit: ChartUnit,

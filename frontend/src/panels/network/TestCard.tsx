@@ -14,14 +14,11 @@ import { Notice, Status } from "../../ui/display";
 import { Disclosure, Panel } from "../../ui/page";
 import { HeldBack } from "../jobs/HeldBack";
 import { lossPercent, megabits, milliseconds } from "./networkText";
+import type { TestRun, TestRunJob } from "./testMemory";
 import type { PingResult, SpeedResult, TestResult } from "./testResults";
 import type { EndChoice, SpeedChoice, TunnelTest } from "./tunnelTest";
 import { useNetworkAccess } from "./useNetworkAccess";
-import type {
-  TestRun,
-  TestRunJob,
-  TunnelTestControls,
-} from "./useTunnelTest";
+import type { TunnelTestControls } from "./useTunnelTest";
 
 /** Measures a tunnel now. Results stay here and also land in the history. */
 export function TestCard({
@@ -100,6 +97,7 @@ export function TestCard({
           </Button>
         </div>
         <Disclosure
+          daily="tunnel.testOptions"
           label="Options"
           needed={
             Object.keys(controls.optionErrors).length > 0 &&
@@ -117,7 +115,7 @@ export function TestCard({
             {error.text}
           </Notice>
         )}
-        {run && run.planId === plan.id && (
+        {run && (
           <RunResults onStop={controls.stopWaiting} plan={plan} run={run} />
         )}
       </div>
@@ -555,7 +553,7 @@ function SpeedLine({
           <Sparkline
             label="Speed per second"
             unit="mbps"
-            values={result.intervals.map((interval) => interval.mbps)}
+            values={result.intervals}
           />
         )}
       </span>

@@ -231,7 +231,7 @@ export function buildTunnelTest({
         ? [...TUNNEL_SIDES]
         : [ends];
   const jobs = senders.map((from): TestJob => {
-    const { endpoint, operation } =
+    const { clientId, operation } =
       kind === "status"
         ? buildNetworkStatusOperation(plan.id, plan.plan, from)
         : kind === "ping"
@@ -255,7 +255,7 @@ export function buildTunnelTest({
     const clientIds =
       kind === "speed"
         ? [plan.left_client_id, plan.right_client_id]
-        : [endpoint.localClientId];
+        : [clientId];
     return {
       from,
       job: {

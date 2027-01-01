@@ -99,7 +99,6 @@ export function useTopologyData(
   const [topologyGraph, setTopologyGraph] =
     useState<TopologyGraph>(emptyTopologyGraph());
   const [topologyError, setTopologyError] = useState<string | null>(null);
-  const [topologyLoading, setTopologyLoading] = useState(false);
   const [topologySourceLoadingVersion, setTopologySourceLoadingVersion] =
     useState(0);
   /** When each source last answered. Missing means it has not loaded yet. */
@@ -160,7 +159,6 @@ export function useTopologyData(
       }
     }
     topologyPendingLoads.current.add(`${source}:${generation}`);
-    setTopologyLoading(true);
     setTopologySourceLoadingVersion((version) => version + 1);
     delete topologyErrors.current[source];
     setTopologyError(summarizeTopologyErrors(topologyErrors.current));
@@ -170,7 +168,6 @@ export function useTopologyData(
   const finishTopologyLoad = useCallback(
     (source: TopologySource, generation: number) => {
       topologyPendingLoads.current.delete(`${source}:${generation}`);
-      setTopologyLoading(topologyPendingLoads.current.size > 0);
       setTopologySourceLoadingVersion((version) => version + 1);
     },
     [],
@@ -663,7 +660,6 @@ export function useTopologyData(
     setTopologyGraph(emptyTopologyGraph());
     setTopologyError(null);
     setTopologyLoadedAt({});
-    setTopologyLoading(false);
     setTopologySourceLoadingVersion((version) => version + 1);
   }, []);
 
@@ -696,11 +692,9 @@ export function useTopologyData(
     updateNetworkAdapterDetails,
     updateTunnelPlanOspfCost,
     updateTunnelPlan,
-    topologyError,
     topologyGraph,
     topologyGraphQuery,
     topologyLoadedAt,
-    topologyLoading,
     topologySourcesError,
     topologySourcesLoading,
     tunnelPlans,

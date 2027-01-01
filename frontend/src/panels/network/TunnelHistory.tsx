@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { ConsoleDataGrid } from "../../components/ConsoleDataGrid";
 import {
   ChartCard,
@@ -7,12 +7,18 @@ import {
   TimeSeriesChart,
   type ChartRange,
 } from "../../components/charts";
-import { useServers } from "../../console/navigation";
+import { RouteLink, useServers } from "../../console/navigation";
+import { useListMemory } from "../../listMemory";
 import type { NetworkObservationRecord, TunnelPlanRecord } from "../../types";
 import { Segmented } from "../../ui/controls";
 import { Notice } from "../../ui/display";
 import { LoadNotice, NOT_LOADED } from "./LoadNotice";
-import { ResultDetails, resultKind, useResultColumns } from "./resultColumns";
+import {
+  ResultDetails,
+  resultKind,
+  ResultLines,
+  useResultColumns,
+} from "./resultColumns";
 import {
   inBounds,
   pingSeries,
@@ -150,7 +156,7 @@ export function TunnelCharts({
         what="The history"
       />
       {(history.loaded || !history.error) && (
-        <>
+        <div className="netCharts">
           <ChartCard
             info="Round trip of a ping through the tunnel, measured at each end."
             meta={meta}
@@ -191,9 +197,60 @@ export function TunnelCharts({
               `No speed test ${when}`,
             )}
           </ChartCard>
-        </>
+        </div>
       )}
     </div>
+  );
+}
+
+const NEWEST = 8;
+
+/**
+ * The last tests somebody started and everything that failed. The many pings
+ * that got through are in the charts.
+ */
+export function NewestResults({ history, plan, range }: HistoryProps) {
+  const bounds = useBounds(history, range);
+  const telling = useMemo(() => {
+    const telling = history.results.filter(
+      (result) =>
+        inBounds(result, bounds) &&
+        (result.source !== "automatic" || result.healthy === false),
+    );
+    // Both servers store the same transfer; the one that received it counts.
+    const received = new Set(
+      telling
+        .filter((result) => result.role === "server")
+        .map((result) => result.job_id),
+    );
+    return telling.filter(
+      (result) => result.role !== "client" || !received.has(result.job_id),
+    );
+  }, [bounds, history.results]);
+  if (!history.loaded) return null;
+  return (
+    <section aria-label="Tests by hand and failures" className="netNewest">
+      <div className="netHistoryHead">
+        <h2>Tests by hand and failures</h2>
+        <RouteLink
+          item={plan.id}
+          subpage="tunnel_plans"
+          tab="results"
+          view="Network"
+        >
+          {telling.length > NEWEST
+            ? `All results, ${telling.length - NEWEST} more of these`
+            : "All results"}
+        </RouteLink>
+      </div>
+      {telling.length > 0 ? (
+        <ResultLines results={telling.slice(0, NEWEST)} />
+      ) : (
+        <p className="muted">
+          No test by hand and no failure {rangeText(range)}.
+        </p>
+      )}
+    </section>
   );
 }
 
@@ -215,7 +272,12 @@ export function TunnelResults({
   plan,
   range,
 }: HistoryProps) {
-  const [filter, setFilter] = useState<ResultFilter>("all");
+  // The same for the next tunnel: whoever looks for failures goes on with it.
+  const [filter, setFilter] = useListMemory<ResultFilter>(
+    "tunnel-results:show",
+    "all",
+  );
+  const [search, setSearch] = useListMemory("tunnel-results:search", "");
   const bounds = useBounds(history, range);
   const columns = useResultColumns();
   const inRange = useMemo(
@@ -266,9 +328,11 @@ export function TunnelResults({
         getRowId={(result) => result.id}
         itemLabel="results"
         loading={!history.loaded && !history.error}
+        onSearchChange={setSearch}
         pageResetKey={filter}
         renderExpandedRow={(result) => <ResultDetails result={result} />}
         rows={inRange.filter(RESULT_FILTERS[filter].matches)}
+        search={search}
         searchPlaceholder="Filter by result, test, server or job"
         storageKey="vpsman.network.tunnelResults"
         title={`Results of ${plan.name}`}
@@ -288,11 +352,7 @@ export function TunnelResults({
               )}
               value={filter}
             />
-            <RangePicker
-              common={["1h", "1d", "7d"]}
-              onChange={onRangeChange}
-              value={range}
-            />
+            <RangePicker onChange={onRangeChange} value={range} />
           </>
         }
       />

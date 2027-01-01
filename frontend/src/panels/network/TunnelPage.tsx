@@ -31,7 +31,8 @@ import {
   type TunnelActions,
 } from "./tunnelActions";
 import { TunnelEnds } from "./TunnelEnds";
-import { TunnelCharts, TunnelResults } from "./TunnelHistory";
+import { NewestResults, TunnelCharts, TunnelResults } from "./TunnelHistory";
+import { TunnelNumbers } from "./TunnelNumbers";
 import { TunnelState, tunnelType } from "./TunnelParts";
 import {
   TunnelProblem,
@@ -39,6 +40,7 @@ import {
   useTunnelProblem,
 } from "./TunnelProblem";
 import { TunnelSettings } from "./TunnelSettings";
+import { useTunnelTraffic } from "./tunnelTraffic";
 import { useNetworkAccess } from "./useNetworkAccess";
 import { useTunnelHistory } from "./useTunnelHistory";
 import { useTunnelTest } from "./useTunnelTest";
@@ -124,22 +126,18 @@ function useEditedPlan(
 
 const TABS = [
   { id: "overview", label: "Overview", tab: null },
-  { id: "results", label: "Test results", tab: "results" },
-  { id: "settings", label: "Settings", tab: "settings" },
+  { id: "results", label: "All test results", tab: "results" },
 ] as const;
 
 function TunnelView({ row }: { row: TunnelRow }) {
-  const { dashboard } = useConsole();
-  const { go, href, route, setTab } = useNavigation();
+  const { href, leave, route, setTab } = useNavigation();
   const { edge, plan } = row;
   const [range, setRange] = useChartRange();
   const history = useTunnelHistory(plan, edge, range);
-  const test = useTunnelTest(plan, () => {
-    history.reload();
-    void dashboard.refreshTunnelResults();
-  });
+  const test = useTunnelTest(plan, history.reload);
+  const traffic = useTunnelTraffic()(plan);
   const actions = useTunnelActions({
-    onDeleted: () => go("Network", "tunnel_plans", { replace: true }),
+    onDeleted: () => leave("Network", "tunnel_plans"),
   });
   const [marking, setMarking] = useState<TunnelPlanRecord | null>(null);
   const tab = TABS.find((candidate) => candidate.tab === route.tab) ?? TABS[0];
@@ -200,26 +198,29 @@ function TunnelView({ row }: { row: TunnelRow }) {
               row={row}
             />
           )}
-          <Section>
-            <TunnelEnds
-              explained={problem !== null}
-              inTheWay={inTheWay}
-              row={row}
-            />
-          </Section>
-          <Section>
-            <div className="netOverview">
-              <div className="netSide">
-                <TestCard controls={test} plan={plan} />
-                <RoutingCard row={row} />
+          <div className="netTunnel">
+            {plan.enabled && (
+              <div className="netNumbers">
+                <TunnelNumbers row={row} traffic={traffic} />
               </div>
-              <TunnelCharts {...shared} />
+            )}
+            <TunnelCharts {...shared} />
+            <div className="netCards">
+              <TunnelEnds
+                explained={problem !== null}
+                inTheWay={inTheWay}
+                row={row}
+                traffic={traffic}
+              />
+              <TestCard controls={test} plan={plan} />
+              <RoutingCard row={row} />
             </div>
-          </Section>
+            <NewestResults {...shared} />
+          </div>
+          <TunnelSettings row={row} />
         </>
       )}
       {tab.id === "results" && <TunnelResults {...shared} />}
-      {tab.id === "settings" && <TunnelSettings row={row} />}
       {marking && (
         <MarkDialog onClose={() => setMarking(null)} plan={marking} />
       )}
@@ -300,7 +301,7 @@ function TunnelPageActions({
           },
           {
             disabledReason: writeReason,
-            label: "Delete tunnel",
+            label: "Delete",
             onSelect: () => void actions.remove(plan),
             tone: "danger",
           },

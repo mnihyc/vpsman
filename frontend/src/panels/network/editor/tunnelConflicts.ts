@@ -231,6 +231,28 @@ function formListeners(
   return [];
 }
 
+/** The first port from there on that no tunnel uses on any of the servers. */
+export function freePort(
+  from: number,
+  transport: "tcp" | "udp",
+  clientIds: readonly string[],
+  plans: readonly TunnelPlanRecord[],
+): number {
+  const taken = new Set(
+    plans
+      .flatMap(planListeners)
+      .filter(
+        (listener) =>
+          listener.transport === transport &&
+          clientIds.includes(listener.clientId),
+      )
+      .map(({ port }) => port),
+  );
+  let port = from;
+  while (taken.has(port)) port += 1;
+  return port;
+}
+
 /** Ports a saved tunnel listens on. They stay reserved while it is off. */
 function planListeners(plan: TunnelPlanRecord): Listener[] {
   const runtime = plan.plan.runtime_control;

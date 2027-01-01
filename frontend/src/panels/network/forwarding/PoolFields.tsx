@@ -10,7 +10,14 @@ import {
   type UpstreamDraft,
 } from "../../../portForwardPools";
 import type { PortForwardProtocol } from "../../../types";
-import { Button, Field, IconButton, Select, TextInput } from "../../../ui/controls";
+import {
+  Button,
+  Field,
+  HelpTip,
+  IconButton,
+  Select,
+  TextInput,
+} from "../../../ui/controls";
 import { Disclosure } from "../../../ui/page";
 import { plural } from "../networkText";
 import { distinctAddresses, groupedByName } from "./describeForward";
@@ -265,7 +272,9 @@ function PoolRow({
         </span>
       )}
       {children}
-      {excludes && <FailureFields change={change} row={row} />}
+      {excludes && (
+        <FailureFields change={change} number={number} row={row} />
+      )}
     </div>
   );
 }
@@ -276,67 +285,59 @@ const FAILURE_WORDS = {
   temporary: "Leave it out for a while",
 } as const;
 
+/** "If it fails: leave it out, after 3 failures, for 30 s", in one line. */
 function FailureFields({
   change,
+  number,
   row,
 }: {
   change: (values: Partial<UpstreamDraft>) => void;
+  number: number;
   row: UpstreamDraft;
 }) {
   return (
-    <Disclosure
-      label="When it fails"
-      summary={
-        row.failureMode === "temporary"
-          ? `After ${row.threshold} ${row.threshold === "1" ? "failure" : "failures"}, left out for ${row.window} s`
-          : FAILURE_WORDS[row.failureMode].toLowerCase()
-      }
-    >
-      <div className="netEditorQuad">
-        <Field label={`If ${row.address} fails`}>
-          <Select
-            onChange={(event) =>
-              change({
-                failureMode: event.target.value as UpstreamDraft["failureMode"],
-              })
-            }
-            value={row.failureMode}
-          >
-            {Object.entries(FAILURE_WORDS).map(([mode, label]) => (
-              <option key={mode} value={mode}>
-                {label}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        {row.failureMode === "temporary" && (
-          <>
-            <Field
-              help="Counted for each port on its own, within the time beside it."
-              label="After"
-            >
-              <TextInput
-                inputMode="numeric"
-                onChange={(event) => change({ threshold: event.target.value })}
-                unit="failures"
-                value={row.threshold}
-              />
-            </Field>
-            <Field
-              help="Failures are counted within this time, and the target is left out for as long. Then it is tried again."
-              label="Within and for"
-            >
-              <TextInput
-                inputMode="numeric"
-                onChange={(event) => change({ window: event.target.value })}
-                unit="s"
-                value={row.window}
-              />
-            </Field>
-          </>
-        )}
-      </div>
-    </Disclosure>
+    <div className="netSentence">
+      <span aria-hidden>If it fails</span>
+      <Select
+        aria-label={`If address ${number} fails`}
+        onChange={(event) =>
+          change({
+            failureMode: event.target.value as UpstreamDraft["failureMode"],
+          })
+        }
+        value={row.failureMode}
+      >
+        {Object.entries(FAILURE_WORDS).map(([mode, label]) => (
+          <option key={mode} value={mode}>
+            {label}
+          </option>
+        ))}
+      </Select>
+      {row.failureMode === "temporary" && (
+        <>
+          <span aria-hidden>after</span>
+          <TextInput
+            aria-label={`Failures of address ${number} before it is left out`}
+            inputMode="numeric"
+            onChange={(event) => change({ threshold: event.target.value })}
+            unit={row.threshold.trim() === "1" ? "failure" : "failures"}
+            value={row.threshold}
+          />
+          <span aria-hidden>within</span>
+          <TextInput
+            aria-label={`Seconds in which failures of address ${number} count, and for which it is left out`}
+            inputMode="numeric"
+            onChange={(event) => change({ window: event.target.value })}
+            unit="s"
+            value={row.window}
+          />
+          <HelpTip label={`failures of address ${number}`}>
+            Failures are counted for each port on its own within this time. The
+            target is then left out for as long, and tried again.
+          </HelpTip>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -358,6 +359,7 @@ function ConnectionFields({
     onChange({ ...draft, ...values });
   return (
     <Disclosure
+      daily="forward.connections"
       label="Connections"
       summary={
         [

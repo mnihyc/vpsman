@@ -1,4 +1,11 @@
-import { ListChecks, Plus, RefreshCw, Waypoints } from "lucide-react";
+import {
+  Gauge,
+  Pencil,
+  Power,
+  PowerOff,
+  RefreshCw,
+  Waypoints,
+} from "lucide-react";
 import { useMemo } from "react";
 import {
   ConsoleDataGrid,
@@ -6,15 +13,18 @@ import {
 } from "../../components/ConsoleDataGrid";
 import { RANGE_OPTIONS } from "../../components/charts";
 import { useConsole } from "../../console/ConsoleContext";
+import { useNavigation, useServers } from "../../console/navigation";
+import { useTableMemory } from "../../listMemory";
 import {
-  RouteButton,
-  useNavigation,
-  useServers,
-} from "../../console/navigation";
-import { Button, IconButton, Segmented, Select } from "../../ui/controls";
+  Button,
+  IconButton,
+  Segmented,
+  ToolbarSelect,
+} from "../../ui/controls";
 import { Empty, Notice } from "../../ui/display";
 import { PageActions, PageSummary } from "../../ui/page";
 import { LoadNotice, NOT_LOADED } from "./LoadNotice";
+import { NewTunnelButton } from "./NewTunnelButton";
 import { ScopeEmpty } from "../../console/ScopeEmpty";
 import { hasReplaceableKeys, plural } from "./networkText";
 import {
@@ -23,48 +33,23 @@ import {
   type TunnelActions,
 } from "./tunnelActions";
 import { HIDDEN_TUNNEL_COLUMNS, useTunnelColumns } from "./tunnelColumns";
+import { TunnelPanel } from "./TunnelPanel";
+import { LIST_FILTERS, useTunnelQuestion } from "./tunnelQuestion";
+import { useTunnelTraffic } from "./tunnelTraffic";
 import { useNetworkAccess } from "./useNetworkAccess";
 import { useNetworkRange } from "./useNetworkRange";
 import {
   matchesTunnelFilter,
   useTunnelRows,
-  type TunnelFilter,
   type TunnelRow,
 } from "./useTunnelRows";
 
-/** Filters live in the URL, so a link can open "Problems" directly. */
-const FILTERS: ReadonlyArray<{
-  empty: string;
-  id: TunnelFilter;
-  label: string;
-  tab: string | null;
-}> = [
-  { empty: "No tunnels yet", id: "all", label: "All", tab: null },
-  {
-    empty: "No tunnel has a problem",
-    id: "problems",
-    label: "Problems",
-    tab: "problems",
-  },
-  {
-    empty: "Every tunnel that is on has been confirmed",
-    id: "unconfirmed",
-    label: "Not confirmed",
-    tab: "unconfirmed",
-  },
-  {
-    empty: "No routing cost waits for you",
-    id: "cost",
-    label: "Cost to approve",
-    tab: "routing",
-  },
-  { empty: "No tunnel is off", id: "off", label: "Off", tab: "off" },
-];
-
 export function TunnelList() {
   const { dashboard } = useConsole();
-  const { go, href, route, setTab } = useNavigation();
+  const { go, href } = useNavigation();
   const { writeReason } = useNetworkAccess();
+  const { choose, filter, showAll } = useTunnelQuestion(LIST_FILTERS);
+  const table = useTableMemory("tunnels");
   const {
     error,
     inScope: rows,
@@ -75,9 +60,7 @@ export function TunnelList() {
     rows: everywhere,
   } = useTunnelRows();
   const actions = useTunnelActions();
-  const columns = useTunnelColumns();
-  const filter =
-    FILTERS.find((candidate) => candidate.tab === route.tab) ?? FILTERS[0];
+  const columns = useTunnelColumns(useTunnelTraffic());
   const shown = useMemo(
     () => rows.filter((row) => matchesTunnelFilter(row, filter.id)),
     [filter.id, rows],
@@ -86,16 +69,6 @@ export function TunnelList() {
   const on = rows.filter((row) => row.plan.enabled).length;
   const healthy = rows.filter((row) => row.status.group === "healthy").length;
   const broken = dashboard.tunnelPlanCorruptions;
-  const create = (
-    <Button
-      disabledReason={writeReason}
-      icon={Plus}
-      onClick={() => go("Network", "tunnel_plans", { tab: "new" })}
-      variant="primary"
-    >
-      New tunnel
-    </Button>
-  );
 
   return (
     <>
@@ -112,15 +85,7 @@ export function TunnelList() {
           label="Refresh"
           onClick={() => void dashboard.loadTunnelNetwork()}
         />
-        <RouteButton
-          icon={ListChecks}
-          subpage="tunnel_plans"
-          tab="results"
-          view="Network"
-        >
-          Test results
-        </RouteButton>
-        {create}
+        <NewTunnelButton inHeader />
       </PageActions>
       {(actions.report || error || broken.length > 0) && (
         <div className="netNotices">
@@ -138,24 +103,29 @@ export function TunnelList() {
         </div>
       )}
       <ConsoleDataGrid
+        {...table}
         actions={bulkActions(actions, writeReason)}
         columns={columns}
         defaultColumnVisibility={HIDDEN_TUNNEL_COLUMNS}
         defaultPageSize={100}
+        detailSize="md"
+        detailTitle={(row) => row.plan.name}
         empty={
           !known ? (
             NOT_LOADED
           ) : rows.length === 0 && everywhere.length > 0 ? (
             <ScopeEmpty title="No tunnel on these servers" />
           ) : filter.id === "all" ? (
-            <Empty actions={create} icon={Waypoints} title={filter.empty}>
+            <Empty
+              actions={<NewTunnelButton />}
+              icon={Waypoints}
+              title={filter.empty}
+            >
               A tunnel connects two of your servers over a private link.
             </Empty>
           ) : (
             <Empty
-              actions={
-                <Button onClick={() => setTab(null)}>Show all tunnels</Button>
-              }
+              actions={<Button onClick={showAll}>Show all tunnels</Button>}
               title={filter.empty}
             />
           )
@@ -166,25 +136,23 @@ export function TunnelList() {
         loading={!known && !error}
         onOpenRow={(row) => go("Network", "tunnel_plans", { item: row.id })}
         pageResetKey={filter.id}
-        rowActions={rowActions(actions, writeReason, (row) =>
+        renderExpandedRow={(row) => (
+          <TunnelPanel key={row.id} row={row} testFirst />
+        )}
+        rowActions={tunnelRowActions(actions, writeReason, (row) =>
           go("Network", "tunnel_plans", { item: row.id, tab: "edit" }),
         )}
         rowHref={(row) => href("Network", "tunnel_plans", { item: row.id })}
         rows={known ? shown : []}
-        searchPlaceholder="Filter by tunnel, server, address or status"
+        searchPlaceholder="Filter by tunnel, server, tag, address or status"
         storageKey="vpsman.network.tunnels"
         title="Tunnels"
         toolbarActions={
           <>
             <Segmented
               label="Show"
-              onChange={(next) =>
-                setTab(
-                  FILTERS.find((candidate) => candidate.id === next)?.tab ??
-                    null,
-                )
-              }
-              options={FILTERS.map((candidate) => ({
+              onChange={choose}
+              options={LIST_FILTERS.map((candidate) => ({
                 count: knows(candidate.id)
                   ? rows.filter((row) => matchesTunnelFilter(row, candidate.id))
                       .length
@@ -206,26 +174,23 @@ export function TunnelList() {
 function RangeSelect() {
   const [range, setRange] = useNetworkRange();
   return (
-    <Select
-      aria-label="Measurements from"
-      className="netRange"
-      onChange={(event) => {
-        const next = RANGE_OPTIONS.find(
-          (option) => option.value === event.target.value,
-        );
-        if (next) setRange({ window: next.value });
+    <ToolbarSelect<string>
+      label="Period"
+      onChange={(next) => {
+        const chosen = RANGE_OPTIONS.find((option) => option.value === next);
+        if (chosen) setRange({ window: chosen.value });
       }}
+      options={[
+        ...(range.window === "custom"
+          ? [{ label: "Range of the map", value: "custom" }]
+          : []),
+        ...RANGE_OPTIONS.map((option) => ({
+          label: option.name,
+          value: option.value as string,
+        })),
+      ]}
       value={range.window}
-    >
-      {range.window === "custom" && (
-        <option value="custom">Range of the map</option>
-      )}
-      {RANGE_OPTIONS.map((option) => (
-        <option key={option.value} value={option.value}>
-          {option.name}
-        </option>
-      ))}
-    </Select>
+    />
   );
 }
 
@@ -300,7 +265,8 @@ function bulkActions(
   ];
 }
 
-function rowActions(
+/** What can be done with one tunnel, in every list that has it. */
+export function tunnelRowActions(
   actions: TunnelActions,
   writeReason: string | null,
   edit: (row: TunnelRow) => void,
@@ -317,15 +283,24 @@ function rowActions(
     ...extra,
   });
   return [
-    change("Edit", edit),
+    {
+      expandRow: true,
+      label: "Test",
+      // The sheet it opens has the tests.
+      onSelect: () => undefined,
+      quick: Gauge,
+    },
+    change("Edit", edit, { quick: Pencil }),
     change("Send again", (row) => void actions.sendAgain(row.plan), {
       hidden: ([row]) => !row.status.resend,
     }),
     change("Turn on", (row) => void actions.turnOn([row.plan]), {
       hidden: ([row]) => row.plan.enabled,
+      quick: Power,
     }),
     change("Turn off", (row) => void actions.turnOff([row.plan]), {
       hidden: ([row]) => !row.plan.enabled,
+      quick: PowerOff,
       tone: "danger",
     }),
     {
@@ -346,7 +321,7 @@ function rowActions(
       (row) => void actions.clearResults([row.plan], "all"),
       { tone: "danger" },
     ),
-    change("Delete tunnel", (row) => void actions.remove(row.plan), {
+    change("Delete", (row) => void actions.remove(row.plan), {
       tone: "danger",
     }),
   ];

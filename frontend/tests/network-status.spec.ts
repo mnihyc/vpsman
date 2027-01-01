@@ -445,7 +445,6 @@ test("each end tells its own story", () => {
   expect(left).toMatchObject({
     clientId: "a",
     label: "Up",
-    peerId: "b",
     reach: { label: "Ping fails", reason: "No reply" },
   });
   expect(right).toMatchObject({
@@ -481,15 +480,11 @@ test("only a recent change is followed closely", () => {
 
 /* Routing cost -------------------------------------------------------------- */
 
-function update(
-  status: string,
-  extra: Partial<NetworkOspfUpdatePlanRecord> = {},
-): NetworkOspfUpdatePlanRecord {
+function update(status: string): NetworkOspfUpdatePlanRecord {
   return {
     control_mode: "reviewed",
     evidence: { healthy_probe_streak: 1, required_healthy_probe_streak: 2 },
     status,
-    ...extra,
   } as NetworkOspfUpdatePlanRecord;
 }
 

@@ -12,13 +12,23 @@ import { wasRefused } from "../../runRequest";
 import type {
   JobOutputRecord,
   JobTargetRecord,
-  TunnelEndpointSide,
   TunnelPlanRecord,
 } from "../../types";
-import { readTestResults, type TestResult } from "./testResults";
+import {
+  isLatestRun,
+  isWatched,
+  nextRun,
+  rememberTest,
+  useTestMemory,
+  useTestOptions,
+  watchTest,
+  type TestProblem,
+  type TestRun,
+  type TestRunJob,
+} from "./testMemory";
+import { readTestResults } from "./testResults";
 import {
   buildTunnelTest,
-  readTestOptions,
   storeTestOptions,
   testNeedsUnlock,
   testOptionErrors,
@@ -27,24 +37,8 @@ import {
   type SpeedChoice,
   type TestKind,
   type TestOption,
-  type TestOptions,
   type TunnelTest,
 } from "./tunnelTest";
-
-export type TestRunJob = {
-  finished: boolean;
-  from: TunnelEndpointSide;
-  jobId: string;
-  sentAt: number;
-  targets: JobTargetRecord[];
-};
-
-/** Why a test, or its second half, did not get going. */
-export type TestProblem = {
-  /** Nobody said no, so it may run all the same. */
-  mayRun: boolean;
-  text: string;
-};
 
 function problemOf(failure: unknown): TestProblem {
   return {
@@ -54,19 +48,6 @@ function problemOf(failure: unknown): TestProblem {
     text: errorText(failure),
   };
 }
-
-/** A test that was started here, from the first job to the last result. */
-export type TestRun = {
-  /** Why the rest could not start. What was measured before stays. */
-  error: TestProblem | null;
-  finished: boolean;
-  jobs: TestRunJob[];
-  kind: TestKind;
-  planId: string;
-  results: TestResult[];
-  /** How many jobs this test has in total. */
-  total: number;
-};
 
 const UNLOCK_REASONS: Record<TestKind, string> = {
   ping: "to run a ping test",
@@ -80,7 +61,8 @@ const UNLOCK_REASONS: Record<TestKind, string> = {
  */
 export function useTunnelTest(
   plan: TunnelPlanRecord,
-  onFinished: () => void,
+  /** Called for a test that ends while it is on screen. */
+  onFinished?: () => void,
 ) {
   const { dashboard, privilege } = useConsole();
   const {
@@ -88,31 +70,28 @@ export function useTunnelTest(
     invalidateReviewGeneration,
     isReviewGenerationCurrent,
   } = useReviewGenerationGuard();
-  const [options, setOptions] = useState<TestOptions>(readTestOptions);
+  const { ends, run, speed } = useTestMemory(plan.id);
+  const [options, setOptions] = useTestOptions();
   const [optionErrors, setOptionErrors] = useState<
     Partial<Record<TestOption, string>>
   >({});
-  const [ends, setEnds] = useState<EndChoice>("both");
-  const [speed, setSpeed] = useState<SpeedChoice>("both");
   const [error, setError] = useState<TestProblem | null>(null);
   const [preparing, setPreparing] = useState<TestKind | null>(null);
   const [review, setReview] = useState<TunnelTest | null>(null);
   const [starting, setStarting] = useState(false);
-  const [run, setRun] = useState<TestRun | null>(null);
-  const finishedRef = useRef(onFinished);
-  finishedRef.current = onFinished;
   /** The tunnel can change while somebody types the super password. */
   const latestPlan = useRef(plan);
   latestPlan.current = plan;
-  const mounted = useRef(true);
+  useEffect(() => watchTest(plan.id), [plan.id]);
+
+  const running = run !== null && !run.finished;
+  const finishedRef = useRef(onFinished);
+  finishedRef.current = onFinished;
+  const wasRunning = useRef(false);
   useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-  /** Counts up with every run, so one that was given up stops by itself. */
-  const runNumber = useRef(0);
+    if (wasRunning.current && !running) finishedRef.current?.();
+    wasRunning.current = running;
+  }, [running]);
 
   const closeReview = useCallback(() => {
     invalidateReviewGeneration();
@@ -184,27 +163,29 @@ export function useTunnelTest(
       ? await privilege.ensure(UNLOCK_REASONS[test.kind])
       : null;
     if (testNeedsUnlock(test.kind) && !material) return;
-    runNumber.current += 1;
-    const number = runNumber.current;
+    const { planId } = test;
+    const number = nextRun(planId);
     const startedAt = Date.now();
-    // Whoever leaves the page still gets both directions of a speed test, but
-    // a job can also wait for days until its server is back.
+    // Whoever looks at something else finds the results on coming back, but a
+    // job can also wait for days until its server is there.
     const followed = () =>
-      number === runNumber.current &&
-      (mounted.current ||
-        (test.kind === "speed" && Date.now() - startedAt < FOLLOW_AWAY_MS));
+      isLatestRun(planId, number) &&
+      (isWatched(planId) || Date.now() - startedAt < FOLLOW_AWAY_MS);
     let current: TestRun = {
       error: null,
       finished: false,
       jobs: [],
       kind: test.kind,
-      planId: test.planId,
       results: [],
       total: test.jobs.length,
     };
     const publish = (change: Partial<TestRun>) => {
       current = { ...current, ...change };
-      if (mounted.current && number === runNumber.current) setRun(current);
+      if (isLatestRun(planId, number)) rememberTest(planId, { run: current });
+    };
+    /** Nobody knows how it went on, so nothing is said about it. */
+    const giveUp = () => {
+      if (isLatestRun(planId, number)) rememberTest(planId, { run: null });
     };
     const follow = async (job: TestRunJob, expected: number) => {
       const update = (change: Partial<TestRunJob>) =>
@@ -230,7 +211,7 @@ export function useTunnelTest(
     };
     const following: Promise<void>[] = [];
     for (const [index, { from, job }] of test.jobs.entries()) {
-      if (!followed()) return;
+      if (!followed()) return giveUp();
       let response;
       try {
         response = await sendPatiently(
@@ -261,9 +242,9 @@ export function useTunnelTest(
       else following.push(done);
     }
     await Promise.all(following);
-    if (!followed()) return;
+    if (!followed()) return giveUp();
     publish({ finished: true });
-    finishedRef.current();
+    void dashboard.refreshTunnelResults();
   }
 
   return {
@@ -277,22 +258,22 @@ export function useTunnelTest(
     preparing,
     review,
     run,
-    running: run !== null && !run.finished,
+    running,
     setEnds: (next: EndChoice) => {
       closeReview();
-      setEnds(next);
+      rememberTest(plan.id, { ends: next });
     },
     setSpeed: (next: SpeedChoice) => {
       closeReview();
-      setSpeed(next);
+      rememberTest(plan.id, { speed: next });
     },
     speed,
     start: (kind: TestKind) => void start(kind),
     starting,
     /** Its jobs stay and run when their servers are ready. */
     stopWaiting: () => {
-      runNumber.current += 1;
-      setRun(null);
+      nextRun(plan.id);
+      rememberTest(plan.id, { run: null });
     },
   };
 }

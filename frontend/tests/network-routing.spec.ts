@@ -51,7 +51,7 @@ test("the suggestion that is shown is approved, whatever arrives meanwhile", asy
   });
   // The filter shows what waits for a decision, with both costs.
   await expectRows(page, "Tunnels", [GRE.id]);
-  await expect(row(page, "Tunnels", GRE.id)).toContainText("suggested L110/R45");
+  await expect(row(page, "Tunnels", GRE.id)).toContainText("approve L110/R45");
   await row(page, "Tunnels", GRE.id).getByRole("link").first().click();
 
   await button(page, "Set cost to 110 and 45").click();

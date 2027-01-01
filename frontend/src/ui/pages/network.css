@@ -25,15 +25,74 @@
   font-weight: var(--fw);
 }
 
-.netPair {
+/* Two lines fill a row; a little air keeps the rows apart. */
+.gridCellContent:has(> .netWhole) {
+  padding-block: 3px;
+}
+
+/* A sentence that would lose its end gets both lines. */
+.netWhole {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 1.35;
+  white-space: normal;
+}
+
+.netWhole > .status {
+  align-items: baseline;
+  white-space: normal;
+}
+
+.netServerId {
   white-space: nowrap;
 }
 
-@media (max-width: 720px) {
-  .netPair {
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
+/* What is wrong with it, as far as two more lines carry it. */
+.netReason {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+}
+
+/* A value that needs a look says so by itself. */
+.netValue[data-tone="warn"] {
+  color: var(--warn-ink);
+  font-weight: var(--fw-bold);
+}
+
+.netValue[data-tone="bad"] {
+  color: var(--bad-ink);
+  font-weight: var(--fw-bold);
+}
+
+.netEndName {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+/* Two servers below each other, far enough apart to press the right one. */
+.netEndName > a {
+  min-width: 0;
+  overflow: hidden;
+  line-height: 24px;
+  text-overflow: ellipsis;
+}
+
+.netCellCurve {
+  display: block;
+  width: 64px;
+}
+
+/* A number that waits for a yes. */
+.netWaits {
+  color: var(--warn-ink);
+  font-weight: var(--fw-bold);
 }
 
 .netInline {
@@ -68,10 +127,6 @@
 /* Placeholders inside a form line up with the text around them. */
 :is(.netLookup, .netFoldBody) .loadingRows > div {
   padding-inline: 0;
-}
-
-.select.netRange {
-  width: auto;
 }
 
 /* One tunnel ----------------------------------------------------------------- */
@@ -122,28 +177,127 @@
   font-size: var(--fs-lg);
 }
 
-/* What can be done comes first on a phone, and beside the charts elsewhere. */
-.netOverview {
+/* One tunnel: its numbers, its history, and below what can be done. A phone
+   has what can be done before the history. */
+.netTunnel {
+  container: tunnel-page / inline-size;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(280px, 360px);
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s5);
+  padding: var(--s4) var(--gutter) var(--s5);
+}
+
+.netNumbers > .stats {
+  gap: var(--s3) var(--s7);
+}
+
+.netNumbers .stat > strong {
+  font-size: var(--fs-xl);
+}
+
+.netNumbers .stat > strong > small {
+  color: var(--ink-3);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw);
+}
+
+.netCharts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s4) var(--s5);
+}
+
+.netCards {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-items: start;
-  gap: var(--s6);
-}
-
-.netSide {
-  display: grid;
-  grid-area: 1 / 2;
   gap: var(--s4);
-  min-width: 0;
 }
 
-@media (max-width: 1100px) {
-  .netOverview {
+.netNewest {
+  display: grid;
+  gap: var(--s2);
+}
+
+.netLinesTable {
+  width: 100%;
+  font-size: var(--fs-sm);
+}
+
+.netLinesTable td {
+  height: 30px;
+  padding: 3px var(--s4) 3px 0;
+  border-top: 1px solid var(--line);
+}
+
+.netLinesTable td:not(:nth-child(3), :nth-child(4)) {
+  white-space: nowrap;
+}
+
+@container tunnel-page (min-width: 700px) {
+  .netCards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .netCards > .netEnds {
+    grid-column: 1 / -1;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .netCharts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .netCharts > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
+
+@container tunnel-page (min-width: 1000px) {
+  .netCards {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .netCards > .netEnds {
+    grid-column: auto;
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .netSide {
-    grid-area: auto;
+  .netCharts {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .netCharts > :last-child:nth-child(odd) {
+    grid-column: auto;
+  }
+}
+
+@media (max-width: 720px) {
+  .netTunnel > .netHistory {
+    order: 1;
+  }
+
+  .netTunnel > .netNewest {
+    order: 2;
+  }
+
+  /* A result reads as two lines: what and when, then where and how. */
+  .netLinesTable tr {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--s3);
+    padding: 6px 0;
+    border-top: 1px solid var(--line);
+  }
+
+  .netLinesTable td {
+    height: auto;
+    padding: 0;
+    border: 0;
+  }
+
+  .netLinesTable td:empty {
+    display: none;
   }
 }
 
@@ -151,6 +305,23 @@
 .netRouting {
   display: grid;
   gap: var(--s3);
+}
+
+.netTest {
+  container: tunnel-test / inline-size;
+}
+
+.netTestOptions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--s3);
+}
+
+@container tunnel-test (min-width: 460px) {
+  .netTestOptions {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 .netTestRow {
@@ -164,13 +335,6 @@
 
 .netTestRow > .btn {
   flex: none;
-}
-
-.netTestOptions {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: start;
-  gap: var(--s3);
 }
 
 .netResults {
@@ -246,7 +410,7 @@
   break-inside: avoid;
 }
 
-.netSettings h2 {
+.netSettings h3 {
   margin-bottom: var(--s2);
   font-size: var(--fs-md);
 }
@@ -266,13 +430,6 @@
 .netCommandTitle {
   margin-bottom: var(--s2);
   font-size: var(--fs-md);
-}
-
-.netPairFields {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
-  align-items: start;
-  gap: var(--s3);
 }
 
 .netWord {
@@ -322,12 +479,21 @@
   margin-inline: 0;
 }
 
-.netEditorStart,
 .netEditorPair {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: start;
-  gap: var(--s4);
+  gap: var(--s3) var(--s4);
+}
+
+/* What every tunnel needs, in one line where there is room. */
+.netEditorStart {
+  display: grid;
+  grid-template-columns:
+    minmax(0, 1.25fr) minmax(0, 1.25fr) minmax(0, 1.2fr) minmax(0, 0.7fr)
+    minmax(0, 1.4fr);
+  align-items: start;
+  gap: var(--s3) var(--s4);
 }
 
 .netEditorAddress {
@@ -364,6 +530,64 @@
   padding-top: var(--s5);
 }
 
+/* Labels, boxes and remarks of fields side by side stand in line, also when
+   one of them takes two lines. The fourth row is for what is wrong. */
+:is(
+  .netEditorStart,
+  .netEditorPair,
+  .netEditorAddress,
+  .netEditorQuad,
+  .netDirection,
+  .netTestOptions
+):has(> .field) {
+  row-gap: 5px;
+}
+
+:is(
+    .netEditorStart,
+    .netEditorPair,
+    .netEditorAddress,
+    .netEditorQuad,
+    .netDirection,
+    .netTestOptions
+  )
+  > :is(.field, .netEditorCheck) {
+  grid-row: span 4;
+  grid-template-rows: subgrid;
+}
+
+/* The networks free addresses come from, and the button that asks for them. */
+.netEditorPick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--s3);
+}
+
+.netEditorPick > .field {
+  flex: 1 1 170px;
+  max-width: 280px;
+}
+
+.netDirection {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--s1) var(--s3);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.netDirection > legend {
+  grid-column: 1 / -1;
+  padding: 0 0 var(--s1);
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
 .netEditorCost strong {
   font-size: var(--fs-lg);
 }
@@ -373,20 +597,98 @@
   gap: var(--s1);
 }
 
-.netFolds {
-  margin-top: var(--s5);
-  border-top: 1px solid var(--line);
+/* The parts of the form: one below the other, in two columns or in three.
+   A part that grows only moves what is below it in its own column. */
+.netEditor > .section {
+  container: tunnel-editor / inline-size;
+}
+
+.netParts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0 var(--s6);
+  margin-top: var(--s4);
+}
+
+.netParts > div {
+  container: tunnel-part / inline-size;
+  min-width: 0;
+}
+
+.netParts .netFoldBody {
+  padding-left: 0;
+}
+
+.netParts .netEditorQuad {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@container tunnel-part (min-width: 500px) {
+  .netParts .netEditorQuad {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@container tunnel-editor (min-width: 940px) {
+  .netParts {
+    grid-template-areas:
+      "way speed"
+      "way cost"
+      "run cost";
+    grid-template-rows: auto auto 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .netParts > :nth-child(1) {
+    grid-area: way;
+  }
+
+  .netParts > :nth-child(2) {
+    grid-area: run;
+  }
+
+  .netParts > :nth-child(3) {
+    grid-area: speed;
+  }
+
+  .netParts > :nth-child(4) {
+    grid-area: cost;
+  }
+}
+
+@container tunnel-editor (min-width: 1480px) {
+  .netParts {
+    grid-template-areas:
+      "way run cost"
+      "way speed cost";
+    grid-template-rows: auto 1fr;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container tunnel-editor (max-width: 1000px) {
+  .netEditorStart {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  .netEditorStart > * {
+    grid-column: span 2;
+  }
+
+  .netEditorStart > :nth-child(-n + 2) {
+    grid-column: span 3;
+  }
 }
 
 .netFold {
-  border-bottom: 1px solid var(--line);
+  border-top: 1px solid var(--line);
 }
 
 .netFold > summary {
   display: flex;
   align-items: center;
   gap: var(--s2);
-  min-height: 44px;
+  min-height: 40px;
   padding: 6px 0;
   font-size: var(--fs-sm);
   cursor: pointer;
@@ -415,26 +717,33 @@
 
 .netFold > summary > strong {
   flex: none;
-  width: 190px;
+  font-size: var(--fs-md);
 }
 
+/* What is set inside. The open part shows it itself. */
 .netFoldSummary {
   flex: 1;
   min-width: 0;
+  padding-left: var(--s2);
   color: var(--ink-3);
   overflow-wrap: anywhere;
+}
+
+.netFold[open] > summary > .netFoldSummary {
+  display: none;
 }
 
 .netFoldProblem {
   display: inline-flex;
   flex: none;
+  margin-left: auto;
   align-items: center;
   gap: 6px;
   color: var(--bad-ink);
 }
 
 .netFoldBody {
-  padding: var(--s2) 0 var(--s5) 24px;
+  padding: var(--s1) 0 var(--s4) 24px;
 }
 
 /* What was, and what will be. */
@@ -477,20 +786,21 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .netEditorStart > :nth-child(n) {
+    grid-column: auto;
+  }
+
   .netFold > summary {
     flex-wrap: wrap;
     row-gap: 2px;
     padding-block: var(--s2);
   }
 
-  .netFold > summary > strong {
-    width: auto;
-  }
-
   .netFoldSummary {
     flex-basis: 100%;
     padding-left: 24px;
   }
+
 
   .netFoldBody {
     padding-left: 0;
@@ -596,6 +906,24 @@
   padding: 6px 0;
 }
 
+/* A sentence with boxes in it. */
+.netSentence {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s2);
+  color: var(--ink-3);
+  font-size: var(--fs-sm);
+}
+
+.netSentence > .select {
+  width: auto;
+}
+
+.netSentence > .inputShell {
+  width: 124px;
+}
+
 .netPoolGroup + .netPoolGroup {
   border-top: 1px solid var(--line);
 }
@@ -603,7 +931,7 @@
 /* A name owns the addresses below it. Only those move in, so that the columns
    stay in line. */
 .netPoolGroup[data-named] .netPoolCell:first-child,
-.netPoolGroup[data-named] .disclosure {
+.netPoolGroup[data-named] .netSentence {
   padding-left: var(--s4);
 }
 
@@ -726,7 +1054,7 @@
   }
 
   .netPoolGroup[data-named] .netPoolCell:first-child,
-  .netPoolGroup[data-named] .disclosure {
+  .netPoolGroup[data-named] .netSentence {
     padding-left: 0;
   }
 
@@ -787,6 +1115,10 @@
   padding: var(--s4);
 }
 
+.overlayBody > .netMapPanel {
+  padding: 0;
+}
+
 .netMapRows {
   margin: 0;
   padding: 0;
@@ -801,9 +1133,9 @@
 .netMapRows button {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
+  gap: 1px;
   width: 100%;
-  padding: 10px var(--s4);
+  padding: 7px var(--s4);
   border: 0;
   border-bottom: 1px solid var(--line);
   background: none;
@@ -1073,8 +1405,10 @@
   padding-block: var(--s2);
 }
 
-.netMapBar[data-compact] > .select {
+.netMapBar[data-compact] > .toolbarSelect,
+.netMapBar[data-compact] > .toolbarSelect > select {
   width: 100%;
+  max-width: none;
 }
 
 .netMapBar[data-compact] > .btn {

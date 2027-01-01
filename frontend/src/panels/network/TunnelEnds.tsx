@@ -6,20 +6,23 @@ import type { TunnelEnd } from "../../tunnelEnds";
 import type { TelemetryTunnelRecord } from "../../types";
 import { CopyValue, Facts, Status, Time } from "../../ui/display";
 import { Disclosure, Panel } from "../../ui/page";
-import { milliseconds, tunnelManager } from "./networkText";
+import { megabits, milliseconds, tunnelManager } from "./networkText";
 import type { InTheWay } from "./TunnelProblem";
+import type { TunnelTraffic } from "./tunnelTraffic";
 import type { TunnelRow } from "./useTunnelRows";
 
-/** Both ends side by side: does it run there, and does it reach the other? */
+/** Both ends: does it run there, and does it reach the other? */
 export function TunnelEnds({
   explained,
   inTheWay,
   row,
+  traffic,
 }: {
   /** The notice above the cards says already what an end waits for. */
   explained: boolean;
   inTheWay: InTheWay;
   row: TunnelRow;
+  traffic: TunnelTraffic | null;
 }) {
   const { dashboard } = useConsole();
   return (
@@ -38,6 +41,7 @@ export function TunnelEnds({
               tunnel.interface === row.plan.plan.interface_name,
           )}
           row={row}
+          sends={traffic?.[index] ?? null}
           waitsFor={inTheWay[index]}
         />
       ))}
@@ -50,12 +54,15 @@ function EndPanel({
   explained,
   report,
   row: { plan },
+  sends,
   waitsFor,
 }: {
   end: TunnelEnd;
   explained: boolean;
   report: TelemetryTunnelRecord | undefined;
   row: TunnelRow;
+  /** What this end puts into the tunnel right now, in Mbps. */
+  sends: number | null;
   /** The job that has to finish before this end gets its settings. */
   waitsFor: ReactNode;
 }) {
@@ -122,6 +129,10 @@ function EndPanel({
               mtu !== null && wantedMtu !== null && mtu !== wantedMtu
                 ? `${mtu}, should be ${wantedMtu}`
                 : String(mtu ?? wantedMtu),
+          },
+          sends !== null && {
+            label: "Sends now",
+            value: <span className="num">{megabits(sends)}</span>,
           },
           traffic !== "" && { label: "Traffic", value: traffic },
           Boolean(script) && {

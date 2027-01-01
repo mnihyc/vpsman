@@ -43,7 +43,7 @@ test("an adapter change waits for the affected end only and links its own job", 
   await expect(usage).toContainText("Off, stays off");
   await expect(usage).toContainText("Peer core-fra-02");
   await button(sheet, "Edit commands").click();
-  const form = dialog(page, "Commands of Tunnel lifecycle v1");
+  const form = dialog(page, "Edit Tunnel lifecycle v1");
   const start = field(form, "Start").first();
   await start.fill((await start.inputValue()) + "\n--change");
   await button(form, "Review changes").click();
@@ -51,7 +51,6 @@ test("an adapter change waits for the affected end only and links its own job", 
   const review = dialog(page, "Change the commands of Tunnel lifecycle v1?");
   await expect(review).toContainText("1 tunnel on 1 server");
   await expect(review).toContainText("Off, stays off");
-  await review.getByText("Compare commands").click();
   await expect(review.getByRole("group", { name: "Changes" })).toContainText(
     "--change",
   );
@@ -81,7 +80,7 @@ test("a concurrent edit prevents signing a comparison with an old command", asyn
   page,
 }) => {
   await button(dialog(page, /^Tunnel lifecycle v1/), "Edit commands").click();
-  const form = dialog(page, "Commands of Tunnel lifecycle v1");
+  const form = dialog(page, "Edit Tunnel lifecycle v1");
   const start = field(form, "Start").first();
   await start.fill((await start.inputValue()) + "\n--draft");
   await answerWith(

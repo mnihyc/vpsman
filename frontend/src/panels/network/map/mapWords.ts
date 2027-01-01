@@ -125,26 +125,3 @@ function placeOf(tags: readonly string[]): string | null {
   }
   return null;
 }
-
-export function searchText(
-  { plan, status }: TunnelRow,
-  describe: (clientId: string) => string,
-): string {
-  return [
-    plan.name,
-    plan.id,
-    plan.kind,
-    plan.plan.interface_name,
-    plan.plan.ipv4_tunnel?.left,
-    plan.plan.ipv4_tunnel?.right,
-    plan.plan.ipv6_tunnel?.left,
-    plan.plan.ipv6_tunnel?.right,
-    status.label,
-    status.detail,
-    describe(plan.left_client_id),
-    describe(plan.right_client_id),
-  ]
-    .filter(Boolean)
-    .join(" ")
-    .toLowerCase();
-}

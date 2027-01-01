@@ -306,7 +306,7 @@ function RoutingDetails({
       ? `${speed} average, capped at the configured bandwidth for routing`
       : `${speed} average, excluded from this cost`;
   return (
-    <Disclosure label="How it is worked out">
+    <Disclosure daily="tunnel.costReasons" label="How it is worked out">
       <Facts
         items={[
           {

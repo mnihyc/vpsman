@@ -37,7 +37,7 @@ async function openTunnel(page: Page, options: MockOptions = {}) {
 }
 
 function card(page: Page) {
-  return page.locator(".netSide");
+  return page.getByRole("region", { exact: true, name: "Test" });
 }
 
 const SEND_JOB = { method: "POST", path: /\/api\/v1\/jobs$/ };
@@ -56,10 +56,6 @@ function expectRepeats(tries: SubmittedJob[], count: number) {
   expect(new Set(signatures).size).toBe(count);
 }
 
-async function openOptions(page: Page) {
-  await card(page).locator("summary", { hasText: /^Options/ }).click();
-}
-
 test("checking works while locked, a ping asks for the unlock and is signed", async ({
   page,
 }) => {
@@ -67,7 +63,6 @@ test("checking works while locked, a ping asks for the unlock and is signed", as
   await card(page)
     .getByLabel("Test from")
     .selectOption({ label: `From ${SFO_NAME}` });
-  await openOptions(page);
   await field(page, "Give up after").fill("90");
   await page.getByLabel("Pings", { exact: true }).fill("21");
   await button(card(page), "Check").click();
@@ -155,7 +150,6 @@ test("a speed test says what it will do, runs one way after the other, and compa
 }) => {
   await openTunnel(page);
   await unlockPrivilegeFromTop(page);
-  await openOptions(page);
   await field(page, "Speed test runs for").fill("5");
   await field(page, "Send at most").fill("1.5");
   await field(page, "Not faster than").fill("1.0001");
@@ -218,7 +212,6 @@ test("the speed review explains the cost impact of a capped test", async ({ page
   const plan = { ...GRE, input: { ...GRE.input, dynamic_bandwidth: true } };
   await openTunnel(page, { adapterTunnelPlans: [plan] });
   await unlockPrivilegeFromTop(page);
-  await openOptions(page);
   await field(page, "Not faster than").fill("5");
   await button(card(page), "Speed test").click();
   const review = dialog(page, REVIEW);
@@ -231,17 +224,16 @@ test("changing an option while the review is being prepared throws that review a
 }) => {
   await openTunnel(page);
   await unlockPrivilegeFromTop(page);
-  await openOptions(page);
   const limit = field(page, "Give up after");
   await limit.fill("90");
   // Both in one step, before the review has a chance to appear.
   await page.evaluate(() => {
     const find = (text: string) =>
-      [...document.querySelectorAll<HTMLButtonElement>(".netSide button")].find(
+      [...document.querySelectorAll<HTMLButtonElement>(".netTest button")].find(
         (element) => element.textContent === text,
       );
     const field = [
-      ...document.querySelectorAll<HTMLInputElement>(".netSide input"),
+      ...document.querySelectorAll<HTMLInputElement>(".netTest input"),
     ].find((input) => input.value === "90");
     find("Speed test")?.click();
     if (!field) throw new Error("The time limit is not there");

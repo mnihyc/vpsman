@@ -18,7 +18,6 @@ import { RolloutNotice } from "./RolloutNotice";
 export function AdapterSelect({
   emptyLabel = "Choose an adapter",
   error,
-  hint,
   id,
   kind,
   label,
@@ -28,7 +27,6 @@ export function AdapterSelect({
   /** What no choice means, for example a preset that applies instead. */
   emptyLabel?: string;
   error?: ReactNode;
-  hint?: ReactNode;
   id: string;
   kind: NetworkAdapterKind;
   label: string;
@@ -45,7 +43,7 @@ export function AdapterSelect({
   const chosen = adapters.find((adapter) => adapter.id === value);
   return (
     <div className="netAdapterSelect">
-      <Field error={error} hint={hint} label={label}>
+      <Field error={error} label={label}>
         <Select
           id={id}
           onChange={(event) => onChange(event.target.value)}

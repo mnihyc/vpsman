@@ -3,10 +3,11 @@ import type { ConsoleDataGridColumn } from "../../../components/ConsoleDataGrid"
 import { ServerLink, useServers } from "../../../console/navigation";
 import {
   destinationText,
+  familyLabel,
   FORWARD_MODES,
   incomingText,
 } from "../../../portForwardStatus";
-import { Status, Time } from "../../../ui/display";
+import { Status, Time, TwoLines } from "../../../ui/display";
 import { Missing } from "../TunnelParts";
 import { useSettingNames } from "../useSettingNames";
 import {
@@ -14,16 +15,14 @@ import {
   forwardLines,
   lookedUpNames,
   repliesText,
+  shortReplies,
 } from "./describeForward";
 import type { ForwardRow } from "./useForwardRows";
 
-/** Off until somebody wants them. */
+/** Off until somebody wants them: they repeat a second line. */
 export const HIDDEN_FORWARD_COLUMNS = {
   domain: false,
-  matches: false,
   mode: false,
-  replies: false,
-  updated: false,
 };
 
 export function useForwardColumns(): ConsoleDataGridColumn<ForwardRow>[] {
@@ -32,15 +31,20 @@ export function useForwardColumns(): ConsoleDataGridColumn<ForwardRow>[] {
   return useMemo(() => {
     return [
       {
-        cell: ({ rule }) => rule.name,
+        cell: ({ rule }) => (
+          <TwoLines below={FORWARD_MODES[rule.mode].label} whole>
+            {rule.name}
+          </TwoLines>
+        ),
         header: "Rule",
         id: "rule",
-        minSize: 150,
+        minSize: 120,
         mobilePrimary: true,
         searchValue: ({ rule }) => rule.name,
-        size: 220,
+        size: 180,
         sortValue: ({ rule }) => rule.name,
-        width: "fit",
+        tooltip: ({ rule }) => rule.name,
+        width: "grow",
       },
       {
         cell: ({ rule }) => <ServerLink id={rule.client_id} />,
@@ -53,7 +57,15 @@ export function useForwardColumns(): ConsoleDataGridColumn<ForwardRow>[] {
         width: "fit",
       },
       {
-        cell: ({ rule }) => incomingText(rule),
+        cell: ({ rule }) => (
+          <TwoLines
+            below={
+              rule.mode !== "custom_adapter" && familyLabel(rule.address_family)
+            }
+          >
+            {incomingText(rule)}
+          </TwoLines>
+        ),
         header: "Comes in",
         id: "incoming",
         minSize: 110,
@@ -64,10 +76,24 @@ export function useForwardColumns(): ConsoleDataGridColumn<ForwardRow>[] {
         width: "fit",
       },
       {
-        cell: ({ rule }) => destinationText(rule),
+        cell: ({ rule }) => (
+          <TwoLines
+            below={
+              lookedUpNames(rule).length > 0 &&
+              (rule.pool
+                ? `from ${lookedUpNames(rule).join(", ")}`
+                : `now ${rule.target_ip}`)
+            }
+            whole
+          >
+            {destinationText(rule)}
+          </TwoLines>
+        ),
         header: "Goes to",
+        hideBelow: 763,
         id: "target",
-        minSize: 160,
+        minSize: 110,
+        mobileValue: true,
         // Every address of a list can be found, not just what fits the cell.
         searchValue: ({ rule }) =>
           `${destinationText(rule)} ${forwardLines({ ...rule, pool: rule.pool ?? null }, names)
@@ -76,23 +102,46 @@ export function useForwardColumns(): ConsoleDataGridColumn<ForwardRow>[] {
             .join(" ")}`,
         size: 260,
         sortValue: ({ rule }) => destinationText(rule),
+        tooltip: ({ rule }) =>
+          forwardLines({ ...rule, pool: rule.pool ?? null }, names)
+            .filter((line) => ["domain", "script", "target"].includes(line.id))
+            .map((line) => line.value)
+            .join("\n"),
         width: "grow",
       },
       {
-        cell: ({ status }) => (
-          <Status detail={status.detail} pulse={status.busy} tone={status.tone}>
-            {status.label}
-          </Status>
-        ),
+        cell: ({ status }) =>
+          status.group === "active" ? (
+            <Status detail={status.detail} tone={status.tone}>
+              {status.label}
+            </Status>
+          ) : (
+            <TwoLines
+              below={
+                status.detail && (
+                  <span className="netReason">{status.detail}</span>
+                )
+              }
+              whole
+            >
+              <Status pulse={status.busy} tone={status.tone}>
+                {status.label}
+              </Status>
+            </TwoLines>
+          ),
         header: "Status",
         id: "status",
-        minSize: 130,
+        minSize: 110,
         mobileState: true,
         searchValue: ({ status }) =>
           `${status.label} ${status.detail ?? ""}`,
-        size: 210,
+        size: 340,
         sortValue: ({ status }) => status.label,
-        width: "fit",
+        tooltip: ({ status }) =>
+          status.group === "active"
+            ? null
+            : [status.label, status.detail].filter(Boolean).join("\n"),
+        width: "grow",
       },
       {
         cell: ({ rule }) => FORWARD_MODES[rule.mode].label,
@@ -117,19 +166,22 @@ export function useForwardColumns(): ConsoleDataGridColumn<ForwardRow>[] {
         width: "fit",
       },
       {
-        cell: ({ rule }) => repliesText(rule),
+        cell: ({ rule }) => shortReplies(rule),
         header: "Replies",
+        hideBelow: 1160,
         id: "replies",
-        minSize: 160,
+        minSize: 120,
         searchValue: ({ rule }) => repliesText(rule),
-        size: 260,
-        width: "grow",
+        size: 170,
+        tooltip: ({ rule }) => repliesText(rule),
+        width: "fit",
       },
       {
         align: "end",
         cell: ({ rule }) => connectionCount(rule) ?? <Missing />,
         header: "Connections",
         headerTitle: "New connections since the server applied its rules last",
+        hideBelow: 960,
         id: "matches",
         minSize: 100,
         size: 120,
@@ -141,6 +193,7 @@ export function useForwardColumns(): ConsoleDataGridColumn<ForwardRow>[] {
         align: "end",
         cell: ({ rule }) => <Time value={rule.updated_at} />,
         header: "Changed",
+        hideBelow: 1340,
         id: "updated",
         minSize: 90,
         size: 110,

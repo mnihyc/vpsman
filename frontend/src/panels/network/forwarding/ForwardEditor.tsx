@@ -25,10 +25,9 @@ import {
 } from "../../../ui/controls";
 import { Notice } from "../../../ui/display";
 import { Sheet } from "../../../ui/overlays";
-import { Disclosure } from "../../../ui/page";
 import { AdapterSelect } from "../adapters/AdapterSelect";
 import { saveLabel } from "../editor/TunnelReview";
-import { FormNotice } from "../FormNotice";
+import { FormNotice } from "../../../ui/FormNotice";
 import { plural } from "../networkText";
 import { useNetworkAccess } from "../useNetworkAccess";
 import {
@@ -444,12 +443,8 @@ function AddressFields({ editor }: { editor: ForwardEditorState }) {
 function RepliesField({ editor }: { editor: ForwardEditorState }) {
   const { change, draft } = editor;
   return (
-    <Disclosure
-      label="Replies"
-      summary={
-        draft.masquerade ? "come back through this server" : "keep the client's address"
-      }
-    >
+    <div className="field netChoices">
+      <span className="fieldLabel">Replies</span>
       <ChoiceCards<"masquerade" | "preserve">
         label="Replies"
         onChange={(value) => change({ masquerade: value === "masquerade" })}
@@ -469,6 +464,6 @@ function RepliesField({ editor }: { editor: ForwardEditorState }) {
         ]}
         value={draft.masquerade ? "masquerade" : "preserve"}
       />
-    </Disclosure>
+    </div>
   );
 }

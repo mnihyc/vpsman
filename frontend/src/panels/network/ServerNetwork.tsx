@@ -14,10 +14,15 @@ import { Button, followInApp, LinkButton } from "../../ui/controls";
 import { Empty } from "../../ui/display";
 import { Section } from "../../ui/page";
 import "../../ui/pages/network.css";
+import { useForwardActions } from "./forwarding/forwardActions";
 import { useForwardColumns } from "./forwarding/forwardColumns";
+import { forwardRowActions } from "./forwarding/ForwardList";
 import { useForwardRows, type ForwardRow } from "./forwarding/useForwardRows";
 import { LoadNotice, NOT_LOADED } from "./LoadNotice";
+import { ReportNotice, useTunnelActions } from "./tunnelActions";
 import { useTunnelColumns } from "./tunnelColumns";
+import { tunnelRowActions } from "./TunnelList";
+import { TunnelPanel } from "./TunnelPanel";
 import { useNetworkAccess } from "./useNetworkAccess";
 import { useOpenWithServer } from "./useOpenWithServer";
 import { useTunnelRows, type TunnelRow } from "./useTunnelRows";
@@ -45,6 +50,7 @@ function ServerTunnels({ clientId }: { clientId: string }) {
   const { writeReason } = useNetworkAccess();
   const openWith = useOpenWithServer();
   const { error, loaded, loadedAt, rows } = useTunnelRows();
+  const actions = useTunnelActions();
   const all = useTunnelColumns();
   const own = useMemo(
     () =>
@@ -103,6 +109,7 @@ function ServerTunnels({ clientId }: { clientId: string }) {
       }
       title="Tunnels"
     >
+      <ReportNotice onDismiss={actions.clearReport} report={actions.report} />
       <LoadNotice
         error={error}
         loadedAt={loadedAt}
@@ -112,6 +119,8 @@ function ServerTunnels({ clientId }: { clientId: string }) {
       <ConsoleDataGrid
         columns={columns}
         defaultPageSize={25}
+        detailSize="md"
+        detailTitle={(row) => row.plan.name}
         empty={
           loaded ? (
             <Empty compact title="No tunnel to another server yet" />
@@ -123,6 +132,12 @@ function ServerTunnels({ clientId }: { clientId: string }) {
         itemLabel="tunnels"
         loading={!loaded && !error}
         onOpenRow={(row) => go("Network", "tunnel_plans", { item: row.id })}
+        renderExpandedRow={(row) => (
+          <TunnelPanel key={row.id} row={row} testFirst />
+        )}
+        rowActions={tunnelRowActions(actions, writeReason, (row) =>
+          go("Network", "tunnel_plans", { item: row.id, tab: "edit" }),
+        )}
         rowHref={(row) => href("Network", "tunnel_plans", { item: row.id })}
         rows={own}
         searchable={own.length > SEARCH_FROM}
@@ -140,6 +155,7 @@ function ServerForwards({ clientId }: { clientId: string }) {
   const { writeReason } = useNetworkAccess();
   const openWith = useOpenWithServer();
   const { error, loaded, loadedAt, rows } = useForwardRows();
+  const actions = useForwardActions();
   const all = useForwardColumns();
   const own = useMemo(
     () => rows.filter(({ rule }) => rule.client_id === clientId),
@@ -165,6 +181,7 @@ function ServerForwards({ clientId }: { clientId: string }) {
       }
       title="Port forwarding"
     >
+      <ReportNotice onDismiss={actions.clearReport} report={actions.report} />
       <LoadNotice
         error={error}
         loadedAt={loadedAt}
@@ -181,6 +198,9 @@ function ServerForwards({ clientId }: { clientId: string }) {
         itemLabel="rules"
         loading={!loaded && !error}
         onOpenRow={(row) => go("Network", "port_forwards", { item: row.id })}
+        rowActions={forwardRowActions(actions, writeReason, (row, tab) =>
+          go("Network", "port_forwards", { item: row.id, tab }),
+        )}
         rowHref={(row) => href("Network", "port_forwards", { item: row.id })}
         rows={own}
         searchable={own.length > SEARCH_FROM}

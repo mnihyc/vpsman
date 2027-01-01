@@ -11,9 +11,14 @@ import {
   dialog,
   expectRows,
   grid,
+  openFromSidebar,
   openRowMenu,
+  quickAction,
   row,
+  searchBox,
+  searchFor,
   selectRows,
+  selectionBar,
 } from "./support/networkHelpers";
 import { answerWith, holdRequests } from "./support/runHelpers";
 import { goTo, openConsole, sent, toast, visit } from "./support/serverHelpers";
@@ -54,6 +59,80 @@ test("the list puts problems first, counts them, and opens a tunnel", async ({
   await expect(
     page.getByRole("heading", { level: 1, name: /sfo-fra-gre/ }),
   ).toBeVisible();
+});
+
+test("a row says what is needed every day without opening anything", async ({
+  page,
+}) => {
+  await openConsole(page, "#/network/tunnels");
+  const tunnel = row(page, "Tunnels", GRE.id);
+  for (const fact of [
+    "GRE",
+    GRE.plan.interface_name,
+    "edge-sfo-01 (fo01)",
+    "core-fra-02 (ra02)",
+    "of 100 Mbps",
+    "avg",
+  ]) {
+    await expect(tunnel).toContainText(fact);
+  }
+  await expect(tunnel.locator('[data-column="cost"]')).toContainText("approve");
+  await expect(row(page, "Tunnels", WATCHED.id)).toContainText("only watched");
+});
+
+test("a tunnel is tested, edited and turned off from its row", async ({
+  page,
+}) => {
+  await openConsole(page, "#/network/tunnels");
+  await quickAction(page, "Tunnels", GRE.id, "Test").click();
+  const panel = dialog(page, GRE.name);
+  await expect(button(panel, "Ping")).toBeVisible();
+  await expect(panel.getByLabel("Pings", { exact: true })).toBeVisible();
+  await panel.getByLabel("Pings", { exact: true }).fill("7");
+  await button(panel, "Check").click();
+  const jobs = panel.getByRole("link", { name: "Open job" });
+  await expect(jobs).toHaveCount(2);
+  // The next tunnel is tested the same way. What was found out about the
+  // first one is still there afterwards.
+  await button(panel, "Next").click();
+  const next = dialog(page, WATCHED.name);
+  await expect(next.getByLabel("Pings", { exact: true })).toHaveValue("7");
+  await expect(next.getByRole("link", { name: "Open job" })).toHaveCount(0);
+  await button(next, "Previous").click();
+  await expect(jobs).toHaveCount(2);
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/#\/network\/tunnels$/);
+
+  await quickAction(page, "Tunnels", GRE.id, "Turn off").click();
+  await button(dialog(page, `Turn off ${GRE.name}?`), "Turn off").click();
+  await expect(quickAction(page, "Tunnels", GRE.id, "Turn on")).toBeVisible();
+  await quickAction(page, "Tunnels", GRE.id, "Edit").click();
+  await expect(page).toHaveURL(new RegExp(`#/network/tunnel/${GRE.id}/edit$`));
+});
+
+test("ticked tunnels and the search stay while the list changes", async ({
+  page,
+}) => {
+  await openConsole(page, "#/network/tunnels");
+  await searchFor(page, "Tunnels", "fra");
+  await selectRows(page, "Tunnels", [GRE.id]);
+  await choice(page, "Show", /^Problems/).click();
+  await expect(selectionBar(page)).toContainText("1 selected");
+  await expect(searchBox(page, "Tunnels")).toHaveValue("fra");
+  await row(page, "Tunnels", GRE.id)
+    .getByRole("link", { name: GRE.name })
+    .click();
+  await expect(
+    page.getByRole("heading", { level: 1, name: GRE.name }),
+  ).toBeVisible();
+  // By the way that is there, not only with Back.
+  await openFromSidebar(page, "Network", "Tunnels");
+  await expect(page).toHaveURL(/#\/network\/tunnels\/problems$/);
+  await expect(searchBox(page, "Tunnels")).toHaveValue("fra");
+  await expect(selectionBar(page)).toContainText("1 selected");
+  // The same entry once more means everything.
+  await openFromSidebar(page, "Network", "Tunnels");
+  await expect(page).toHaveURL(/#\/network\/tunnels$/);
 });
 
 test("several tunnels are turned off in one request, with the revisions that were shown", async ({
@@ -136,7 +215,7 @@ test("a deleted tunnel leaves the list at once, by the revision that was shown",
   page,
 }) => {
   await openConsole(page, `#/network/tunnel/${GRE.id}`);
-  await chooseOnPage(page, "Delete tunnel");
+  await chooseOnPage(page, "Delete");
   const review = dialog(page, "Delete sfo-fra-gre?");
   await expect(review).toContainText(
     "is removed from edge-sfo-01 (fo01) and core-fra-02 (ra02)",
@@ -149,6 +228,22 @@ test("a deleted tunnel leaves the list at once, by the revision that was shown",
   await expect(page).toHaveURL(/#\/network\/tunnels$/);
   await expectRows(page, "Tunnels", [WATCHED.id]);
   expect(await sent(page, "tunnelPlanDeletes")).toEqual(revisions(GRE));
+});
+
+test("a deleted tunnel closes to the list it was opened from", async ({
+  page,
+}) => {
+  await openConsole(page, "#/run");
+  await goTo(page, "#/network/tunnels");
+  await row(page, "Tunnels", GRE.id).getByRole("link").first().click();
+  await expect(page).toHaveURL(new RegExp(`#/network/tunnel/${GRE.id}$`));
+  await chooseOnPage(page, "Delete");
+  const review = dialog(page, "Delete sfo-fra-gre?");
+  await button(review, "Delete tunnel").click();
+  await expectRows(page, "Tunnels", [WATCHED.id]);
+  // The list is there once, so Back leads on from it.
+  await page.goBack();
+  await expect(page).toHaveURL(/#\/run$/);
 });
 
 test("each end keeps its own ping state and sample while history loads", async ({
@@ -402,10 +497,8 @@ test("a server's own page has its tunnels and rules, and nothing it only runs", 
   await expect(grid(page, "Forwarding rules")).not.toContainText(
     "Staged SSH alternate",
   );
-  // A WireGuard interface somebody made by hand is no tunnel of vpsman.
-  await expect(grid(page, "Tunnels")).not.toContainText("wg-import");
   await page.getByRole("link", { name: "Show on the map" }).click();
-  await expect(page).toHaveURL(new RegExp(`server=${SFO}.*#/network$`));
+  await expect(page).toHaveURL(new RegExp(`server=${SFO}.*#/network/map$`));
   await expect(
     page.getByRole("complementary", { name: "Tunnels" }),
   ).toContainText("sfo-fra-gre");
@@ -428,6 +521,68 @@ test("without the right to change the network everything can still be looked at"
   await expect(grid(page, "Tunnels")).toContainText("sfo-fra-gre");
 });
 
+test("test results are a page of their own and come back as they were left", async ({
+  page,
+}) => {
+  await openConsole(page, "#/network/tunnels/problems");
+  await expectRows(page, "Tunnels", [GRE.id]);
+  await expect(
+    page.getByRole("main").getByRole("link", { name: "Test results" }),
+  ).toHaveCount(0);
+
+  await openFromSidebar(page, "Network", "Test results");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Test results" }),
+  ).toBeVisible();
+  await choice(page, "Show", /^Failed/).click();
+  await searchFor(page, "Test results", "sfo");
+  await expect(grid(page, "Test results")).toContainText("No reply");
+
+  // The filter of the tunnels waits there as well.
+  await openFromSidebar(page, "Network", "Tunnels");
+  await expect(page).toHaveURL(/#\/network\/tunnels\/problems$/);
+  await openFromSidebar(page, "Network", "Test results");
+  await expect(choice(page, "Show", /^Failed/)).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(searchBox(page, "Test results")).toHaveValue("sfo");
+  await expect(grid(page, "Test results").locator("[data-row-id]")).toHaveCount(
+    1,
+  );
+});
+
+test("the newest result stands first, in whatever order they arrive", async ({
+  page,
+}) => {
+  await openConsole(page, "#/servers");
+  await page.evaluate(() => {
+    const mock = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const answer = await mock(input, init);
+      const url = input instanceof Request ? input.url : String(input);
+      if (!url.includes("/api/v1/network/observations?")) return answer;
+      const { fields, rows } = (await answer.json()) as {
+        fields: string[];
+        rows: string[][];
+      };
+      const at = fields.indexOf("observed_at");
+      rows.sort((left, right) => left[at].localeCompare(right[at]));
+      return new Response(JSON.stringify({ fields, rows }), {
+        headers: { "content-type": "application/json" },
+      });
+    };
+  });
+  await openFromSidebar(page, "Network", "Test results");
+  await choice(page, "Show", "All").click();
+  const lines = grid(page, "Test results").locator("[data-row-id]");
+  await expect(lines.nth(2)).toBeVisible();
+  const shown = await lines
+    .locator("time")
+    .evaluateAll((all) => all.map((time) => time.getAttribute("datetime")!));
+  expect(shown).toEqual([...shown].sort().reverse());
+});
+
 test("results of all tunnels open with those that were run by hand", async ({
   page,
 }) => {
@@ -447,6 +602,28 @@ test("results of all tunnels open with those that were run by hand", async ({
   await expect(results).toContainText("12.4 ms");
   await results.getByText("sfo-fra-gre").first().click();
   await expect(page).toHaveURL(new RegExp(`#/network/tunnel/${GRE.id}`));
+});
+
+test("a tunnel and the results open with the period of the list", async ({
+  page,
+}) => {
+  await openConsole(page, "#/network/tunnels");
+  await page
+    .getByLabel("Period", { exact: true })
+    .selectOption({ label: "Last 7 days" });
+  const range = page.getByRole("group", { name: "Time range" }).first();
+  const week = range.getByRole("button", { name: /^7d/ });
+  const day = range.getByRole("button", { name: /^1d/ });
+  await row(page, "Tunnels", GRE.id)
+    .getByRole("link", { name: /sfo-fra-gre/ })
+    .click();
+  await expect(week).toHaveAttribute("aria-pressed", "true");
+  // Another one chosen there goes along from then on.
+  await day.click();
+  await openFromSidebar(page, "Network", "Test results");
+  await expect(day).toHaveAttribute("aria-pressed", "true");
+  await openFromSidebar(page, "Network", "Tunnels");
+  await expect(page.getByLabel("Period", { exact: true })).toHaveValue("7d");
 });
 
 test("a changed period never presents a different window of measurements", async ({
@@ -475,7 +652,7 @@ test("a changed period never presents a different window of measurements", async
 test("a result of a deleted tunnel keeps its name, but leads nowhere", async ({
   page,
 }) => {
-  await openConsole(page, "#/preferences");
+  await openConsole(page, "#/home");
   await answerWith(
     page,
     { method: "GET", path: /\/api\/v1\/tunnel-plans$/, times: 100 },

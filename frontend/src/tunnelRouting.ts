@@ -1,3 +1,4 @@
+import { words } from "./tunnelReasons";
 import type { NetworkOspfUpdatePlanRecord, TunnelPlanRecord } from "./types";
 import type { Tone } from "./ui/display";
 
@@ -56,7 +57,7 @@ export function routingState(
         caution: "There are no recent tests. The suggestion uses the values planned for this tunnel.",
       });
     default:
-      return state("off", sentence(update.status));
+      return state("off", words(update.status));
   }
 }
 
@@ -102,7 +103,7 @@ export function endCostLabel(status: string): { label: string; tone: Tone } {
     case "disabled":
       return { label: "Off", tone: "off" };
     default:
-      return { label: sentence(status), tone: "off" };
+      return { label: words(status), tone: "off" };
   }
 }
 
@@ -124,9 +125,4 @@ export function updaterSourceLabel(
 ): string {
   if (source === "configuration_preset") return "Server preset";
   return source === "plan_override" ? "This tunnel's own adapter" : "Not set";
-}
-
-function sentence(code: string): string {
-  const text = code.replace(/[_-]+/g, " ").trim();
-  return text ? text[0].toUpperCase() + text.slice(1) : "Unknown";
 }

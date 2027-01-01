@@ -118,6 +118,7 @@ export function RolloutNotice({
       )}
       {count > 3 ? (
         <Disclosure
+          daily="adapter.rollout"
           label="Server results"
           summary={`${count} servers`}
           needed={needs.length}

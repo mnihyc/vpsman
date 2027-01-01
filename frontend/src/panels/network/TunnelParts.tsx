@@ -1,13 +1,17 @@
 import type { ReactNode } from "react";
 import { ServerLink } from "../../console/navigation";
+import type { TunnelEnd } from "../../tunnelEnds";
 import { costText } from "../../tunnelRouting";
 import type { TunnelStatus } from "../../tunnelStatus";
 import type { TunnelPlanRecord } from "../../types";
-import { Status } from "../../ui/display";
+import { Dot, Status, TwoLines, type Tone } from "../../ui/display";
 import { TUNNEL_KIND_LABELS } from "./networkText";
 import type { TunnelRow } from "./useTunnelRows";
 
 /** Small pieces that look the same wherever a tunnel is mentioned. */
+
+/** "web-1 (v-12)": the ID of a server could break at its hyphen. */
+const SERVER_ID = /(\([^\s()]+\))/;
 
 export function TunnelState({
   status,
@@ -23,19 +27,44 @@ export function TunnelState({
       pulse={status.busy}
       tone={status.tone}
     >
-      {status.label}
+      {status.label.split(SERVER_ID).map((part, index) =>
+        index % 2 === 1 ? (
+          <span className="netServerId" key={index}>
+            {part}
+          </span>
+        ) : (
+          part
+        ),
+      )}
     </Status>
   );
 }
 
-export function TunnelServers({ plan }: { plan: TunnelPlanRecord }) {
-  return (
-    <span className="netPair">
-      <ServerLink id={plan.left_client_id} />
-      <span aria-label="and"> ↔ </span>
-      <ServerLink id={plan.right_client_id} />
+/** Both servers below each other, each with the state of its own end. */
+export function TunnelEndNames({ ends }: { ends: readonly TunnelEnd[] }) {
+  const [first, second] = ends.map((end) => (
+    <span className="netEndName" key={end.side}>
+      <Dot pulse={end.busy} tone={endTone(end)} />
+      <ServerLink id={end.clientId} />
     </span>
+  ));
+  return (
+    <TwoLines below={second} equal>
+      {first}
+    </TwoLines>
   );
+}
+
+/** The interface can be up although nothing answers through it. */
+function endTone({ reach, tone }: TunnelEnd): Tone {
+  return tone === "ok" ? reach.tone : tone;
+}
+
+/** "Up, reaches the other end" */
+export function endText({ label, reach }: TunnelEnd): string {
+  return reach.label === "Off"
+    ? label
+    : `${label}, ${reach.label.toLowerCase()}`;
 }
 
 /** "WireGuard wg1" */

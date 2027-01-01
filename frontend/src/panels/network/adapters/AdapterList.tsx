@@ -1,4 +1,4 @@
-import { Ellipsis, Plus, SquareTerminal } from "lucide-react";
+import { Pencil, Plus, SquareTerminal, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import {
   ConsoleDataGrid,
@@ -9,6 +9,7 @@ import { useConfirm } from "../../../console/confirm";
 import { useConsole } from "../../../console/ConsoleContext";
 import { useNavigation } from "../../../console/navigation";
 import { useRecordById } from "../../../hooks/useRecordById";
+import { useTableMemory } from "../../../listMemory";
 import { AdapterImpact, impactSummary } from "./AdapterImpact";
 import type {
   AdapterUsageRecord,
@@ -24,6 +25,7 @@ import {
   LoadingRows,
   Time,
   toast,
+  TwoLines,
 } from "../../../ui/display";
 import { Sheet } from "../../../ui/overlays";
 import { Disclosure, PageActions } from "../../../ui/page";
@@ -52,9 +54,10 @@ import { RolloutNotice } from "./RolloutNotice";
 
 export function AdapterList() {
   const { dashboard } = useConsole();
-  const { go, href, route } = useNavigation();
+  const { go, href, leave, route } = useNavigation();
   const { writeReason } = useNetworkAccess();
   const confirm = useConfirm();
+  const table = useTableMemory("adapters");
   const [edit, setEdit] = useState<AdapterEdit | null>(null);
   const [rollout, setRollout] = useState<AdapterRollout | null>(null);
   const {
@@ -66,7 +69,7 @@ export function AdapterList() {
   const loadedAt = topologyLoadedAt.networkAdapterDefinitions;
   const useKnown = Boolean(topologyLoadedAt.tunnelPlans);
   const open = adapters.find((adapter) => adapter.id === route.item) ?? null;
-  const close = () => go("Network", "adapters");
+  const close = () => leave("Network", "adapters");
 
   async function remove(adapter: NetworkAdapterDefinitionRecord) {
     const removed = await confirm({
@@ -97,12 +100,9 @@ export function AdapterList() {
     () => [
       {
         cell: (adapter) => (
-          <>
+          <TwoLines below={adapter.description} whole>
             {adapter.name}
-            {adapter.description && (
-              <span className="netAside">{adapter.description}</span>
-            )}
-          </>
+          </TwoLines>
         ),
         header: "Adapter",
         id: "name",
@@ -112,6 +112,8 @@ export function AdapterList() {
           `${adapter.name} ${adapter.description ?? ""}`,
         size: 420,
         sortValue: (adapter) => adapter.name,
+        tooltip: (adapter) =>
+          [adapter.name, adapter.description].filter(Boolean).join("\n"),
         width: "grow",
       },
       {
@@ -124,18 +126,43 @@ export function AdapterList() {
         width: "fit",
       },
       {
+        cell: (adapter) => commandNames(adapter),
+        header: "Commands",
+        hideBelow: 900,
+        id: "commands",
+        minSize: 160,
+        searchValue: commandNames,
+        size: 240,
+        tooltip: commandNames,
+        width: "grow",
+      },
+      {
         cell: (adapter) =>
-          useKnown ? usedByText(adapter, tunnelPlans) : <Missing />,
+          useKnown ? (
+            <TwoLines
+              below={tunnelsUsing(adapter.id, tunnelPlans)
+                .map((plan) => plan.name)
+                .join(", ")}
+            >
+              {usedByText(adapter, tunnelPlans)}
+            </TwoLines>
+          ) : (
+            <Missing />
+          ),
         header: "Used by",
         id: "used_by",
-        minSize: 120,
+        minSize: 160,
         searchValue: (adapter) =>
           tunnelsUsing(adapter.id, tunnelPlans)
             .map((plan) => plan.name)
             .join(" "),
-        size: 190,
+        size: 260,
         sortValue: (adapter) => useCount(adapter, tunnelPlans),
-        width: "fit",
+        tooltip: (adapter) =>
+          tunnelsUsing(adapter.id, tunnelPlans)
+            .map((plan) => plan.name)
+            .join("\n") || null,
+        width: "grow",
       },
       {
         cell: (adapter) => <Time value={adapter.updated_at} />,
@@ -156,6 +183,7 @@ export function AdapterList() {
       disabled: () => Boolean(writeReason),
       label: "Edit commands",
       onSelect: ([adapter]) => setEdit({ adapter, mode: "commands" }),
+      quick: Pencil,
     },
     {
       description: () => writeReason ?? "",
@@ -166,15 +194,16 @@ export function AdapterList() {
     {
       description: ([adapter]) => deleteReason(adapter) ?? "",
       disabled: ([adapter]) => deleteReason(adapter) !== null,
-      label: "Delete adapter",
+      label: "Delete",
       onSelect: ([adapter]) => void remove(adapter),
       separatorBefore: true,
       tone: "danger",
     },
   ];
 
-  const create = (
+  const create = (inHeader = false) => (
     <NewAdapterMenu
+      inHeader={inHeader}
       onChoose={(kind) => setEdit({ kind, mode: "create" })}
       reason={writeReason}
     />
@@ -182,7 +211,7 @@ export function AdapterList() {
 
   return (
     <>
-      <PageActions>{create}</PageActions>
+      <PageActions>{create(true)}</PageActions>
       {(error || (rollout && open?.id !== rollout.adapterId)) && (
         <div className="netNotices">
           <LoadNotice
@@ -200,11 +229,12 @@ export function AdapterList() {
         </div>
       )}
       <ConsoleDataGrid
+        {...table}
         columns={columns}
         empty={
           loadedAt ? (
             <Empty
-              actions={create}
+              actions={create()}
               icon={SquareTerminal}
               title="No adapters yet"
             >
@@ -230,34 +260,34 @@ export function AdapterList() {
       <Sheet
         actions={
           open && (
-            <Menu
-              items={[
-                {
-                  disabledReason: writeReason,
-                  label: "Rename",
-                  onSelect: () => setEdit({ adapter: open, mode: "details" }),
-                },
-                {
-                  disabledReason: deleteReason(open),
-                  label: "Delete adapter",
-                  onSelect: () => void remove(open),
-                  tone: "danger",
-                },
-              ]}
-              label={`More actions for ${open.name}`}
-              trigger={<IconButton icon={Ellipsis} label="More actions" />}
+            <IconButton
+              disabledReason={deleteReason(open)}
+              icon={Trash2}
+              label="Delete"
+              onClick={() => void remove(open)}
             />
           )
         }
         description={open?.description}
         footer={
           open && (
-            <Button
-              disabledReason={writeReason}
-              onClick={() => setEdit({ adapter: open, mode: "commands" })}
-            >
-              Edit commands
-            </Button>
+            <>
+              <span data-align="start">
+                <Button
+                  disabledReason={writeReason}
+                  onClick={() => setEdit({ adapter: open, mode: "details" })}
+                >
+                  Rename
+                </Button>
+              </span>
+              <Button
+                disabledReason={writeReason}
+                onClick={() => setEdit({ adapter: open, mode: "commands" })}
+                variant="primary"
+              >
+                Edit commands
+              </Button>
+            </>
           )
         }
         onClose={close}
@@ -290,6 +320,15 @@ export function AdapterList() {
   );
 }
 
+/** "Check, Start, Stop" */
+function commandNames(adapter: NetworkAdapterDefinitionRecord): string {
+  const commands = editableCommands(adapter);
+  return COMMAND_FIELDS[adapter.adapter_kind]
+    .filter((field) => hasCommand(commands, field.id))
+    .map((field) => field.label)
+    .join(", ");
+}
+
 function usedByText(
   adapter: NetworkAdapterDefinitionRecord,
   plans: Parameters<typeof tunnelsUsing>[1],
@@ -306,15 +345,22 @@ function usedByText(
 }
 
 function NewAdapterMenu({
+  inHeader,
   onChoose,
   reason,
 }: {
+  inHeader: boolean;
   onChoose: (kind: (typeof ADAPTER_KINDS)[number]) => void;
   reason: string | null;
 }) {
   if (reason) {
     return (
-      <Button disabledReason={reason} icon={Plus} variant="primary">
+      <Button
+        disabledReason={reason}
+        icon={Plus}
+        iconOnPhone={inHeader}
+        variant="primary"
+      >
         New adapter
       </Button>
     );
@@ -330,7 +376,7 @@ function NewAdapterMenu({
       }))}
       label="Purpose of the new adapter"
       trigger={
-        <Button icon={Plus} variant="primary">
+        <Button icon={Plus} iconOnPhone={inHeader} variant="primary">
           New adapter
         </Button>
       }
@@ -369,7 +415,10 @@ function AdapterDetails({
         <h3>If the commands change</h3>
         {loading && <LoadingRows label="Loading affected resources" rows={2} />}
         {error && (
-          <Notice tone="warn" action={<Button onClick={retry}>Retry</Button>}>
+          <Notice
+            tone="warn"
+            action={<Button onClick={retry}>Try again</Button>}
+          >
             {error}
           </Notice>
         )}

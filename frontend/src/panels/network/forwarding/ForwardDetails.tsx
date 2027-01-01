@@ -1,4 +1,4 @@
-import { Ellipsis, Pencil, Power, PowerOff } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import { useState } from "react";
 import { ConfirmationPrompt } from "../../../components/ConfirmationPrompt";
 import {
@@ -18,7 +18,6 @@ import {
   Button,
   Field,
   IconButton,
-  Menu,
   TextInput,
 } from "../../../ui/controls";
 import { CopyValue, Facts, Notice, Status, Time } from "../../../ui/display";
@@ -52,46 +51,38 @@ export function ForwardDetails({
     <Sheet
       actions={
         !removing && (
-          <Menu
-            items={[
-              {
-                disabledReason: writeReason,
-                label: "Duplicate",
-                onSelect: () => open("copy"),
-              },
-              {
-                disabledReason: writeReason,
-                label: "Send again",
-                onSelect: () => void actions.run("reapply", [rule]),
-              },
-              {
-                disabledReason: writeReason,
-                label: "Delete rule",
-                onSelect: () => void actions.run("delete", [rule]),
-                separatorBefore: true,
-                tone: "danger",
-              },
-            ]}
-            label={`More actions for ${rule.name}`}
-            trigger={<IconButton icon={Ellipsis} label="More actions" />}
+          <IconButton
+            disabledReason={writeReason}
+            icon={Trash2}
+            label="Delete"
+            onClick={() => void actions.run("delete", [rule])}
           />
         )
       }
       footer={
         !removing && (
           <>
-            <Button
-              disabledReason={writeReason}
-              icon={rule.enabled ? PowerOff : Power}
-              onClick={() =>
-                void actions.run(rule.enabled ? "disable" : "enable", [rule])
-              }
-            >
-              {rule.enabled ? "Turn off" : "Turn on"}
+            <span className="btnRow" data-align="start">
+              <Button
+                disabledReason={writeReason}
+                onClick={() =>
+                  void actions.run(rule.enabled ? "disable" : "enable", [rule])
+                }
+              >
+                {rule.enabled ? "Turn off" : "Turn on"}
+              </Button>
+              <Button
+                disabledReason={writeReason}
+                onClick={() => void actions.run("reapply", [rule])}
+              >
+                Send again
+              </Button>
+            </span>
+            <Button disabledReason={writeReason} onClick={() => open("copy")}>
+              Duplicate
             </Button>
             <Button
               disabledReason={writeReason}
-              icon={Pencil}
               onClick={() => open("edit")}
               variant="primary"
             >

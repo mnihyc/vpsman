@@ -1,14 +1,11 @@
-import {
-  useNavigation,
-  useServers,
-  useUnsavedGuard,
-} from "../../../console/navigation";
+import { useNavigation, useServers } from "../../../console/navigation";
+import { useDiscard } from "../../../hooks/useDiscard";
 import { useQueryParams } from "../../../monitoring/queryState";
 import type { TunnelPlanRecord } from "../../../types";
 import { Button } from "../../../ui/controls";
 import { Notice, toast } from "../../../ui/display";
 import { SaveBar, Section, usePageHeading } from "../../../ui/page";
-import { FormNotice } from "../FormNotice";
+import { FormNotice } from "../../../ui/FormNotice";
 import { plural } from "../networkText";
 import { undeliveredText } from "../tunnelActions";
 import { useNetworkAccess } from "../useNetworkAccess";
@@ -26,7 +23,7 @@ import { useTunnelEditor } from "./useTunnelEditor";
 
 /**
  * Creates or changes a tunnel. Two servers and a type are enough for most;
- * everything else is filled in, folded, and says in one line what it is.
+ * everything else is filled in, and in view to be checked or changed.
  */
 export function TunnelEditor({
   plan = null,
@@ -36,9 +33,11 @@ export function TunnelEditor({
 }) {
   // Already chosen when the editor is opened from a server.
   const [params] = useQueryParams();
-  const { go, href } = useNavigation();
+  const { go, href, leave } = useNavigation();
   const { name } = useServers();
   const { writeReason } = useNetworkAccess();
+  const close = () =>
+    leave("Network", "tunnel_plans", { item: plan?.id ?? null });
   const editor = useTunnelEditor({
     firstServer: params.get("server"),
     onSaved: ({ plan: saved, sync }) => {
@@ -53,16 +52,24 @@ export function TunnelEditor({
             }
           : { title: done },
       );
-      go("Network", "tunnel_plans", { force: true, item: saved.id });
+      if (plan) close();
+      else {
+        go("Network", "tunnel_plans", {
+          force: true,
+          item: saved.id,
+          replace: true,
+        });
+      }
     },
     plan,
   });
-  useUnsavedGuard(
-    editor.dirty,
-    plan
+  const discard = useDiscard({
+    dirty: editor.dirty,
+    title: plan ? "Discard your changes?" : "Discard this tunnel?",
+    unsaved: plan
       ? `Your changes to ${plan.name} have not been saved.`
       : "The new tunnel has not been saved.",
-  );
+  });
   usePageHeading(
     plan
       ? {
@@ -115,15 +122,25 @@ export function TunnelEditor({
           }
         }}
       >
-        <Section reading>
+        <Section>
           <StartFields editor={editor} />
-          <div className="netFolds">
-            <PathFields editor={editor} />
-            <AddressFields editor={editor} />
-            <TypeFields editor={editor} />
-            <SpeedFields editor={editor} />
-            <RoutingFields editor={editor} />
-            <RunFields editor={editor} />
+          <div className="netParts">
+            <div>
+              <PathFields editor={editor} />
+              <AddressFields editor={editor} />
+              <TypeFields editor={editor} />
+            </div>
+            <div>
+              <RunFields editor={editor} />
+            </div>
+            <div>
+              <SpeedFields editor={editor} />
+            </div>
+            <div>
+              <RoutingFields editor={editor} />
+            </div>
+          </div>
+          <div>
             <CommandFields editor={editor} />
             <ServerPreview editor={editor} />
           </div>
@@ -145,15 +162,7 @@ export function TunnelEditor({
           }
           open
         >
-          <Button
-            onClick={() =>
-              plan
-                ? go("Network", "tunnel_plans", { item: plan.id })
-                : go("Network", "tunnel_plans")
-            }
-          >
-            Cancel
-          </Button>
+          <Button onClick={() => void discard(close)}>Cancel</Button>
           {saveButton(false, false)}
           {saveButton(true, true)}
         </SaveBar>

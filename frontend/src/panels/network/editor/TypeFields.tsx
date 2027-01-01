@@ -26,6 +26,11 @@ export function TypeFields({ editor }: { editor: TunnelEditorState }) {
   return null;
 }
 
+const WIREGUARD_ENDS = [
+  { side: "left", suffix: "Left" },
+  { side: "right", suffix: "Right" },
+] as const;
+
 function WireguardFields({ editor }: { editor: TunnelEditorState }) {
   const { form, names } = editor;
   const ports = [form.wireguardLeftListenPort, form.wireguardRightListenPort];
@@ -50,27 +55,26 @@ function WireguardFields({ editor }: { editor: TunnelEditorState }) {
           ))}
         </DraftSelect>
         <div className="netEditorPair">
-          {(["Left", "Right"] as const).map((suffix) => {
-            const server = names[suffix === "Left" ? "left" : "right"];
-            return (
-              <div className="netForm" key={suffix}>
-                <DraftInput
-                  editor={editor}
-                  field={`wireguard${suffix}ListenPort`}
-                  inputMode="numeric"
-                  label={`UDP port on ${server}`}
-                />
-                <DraftInput
-                  editor={editor}
-                  field={`wireguard${suffix}KeepaliveSecs`}
-                  help="Keeps the way open through NAT and firewalls. 25 suits most of them, 0 switches it off."
-                  inputMode="numeric"
-                  label={asLabel(`${server} sends a keepalive every`)}
-                  unit="s"
-                />
-              </div>
-            );
-          })}
+          {WIREGUARD_ENDS.map(({ side, suffix }) => (
+            <DraftInput
+              editor={editor}
+              field={`wireguard${suffix}ListenPort`}
+              inputMode="numeric"
+              key={side}
+              label={`UDP port on ${names[side]}`}
+            />
+          ))}
+          {WIREGUARD_ENDS.map(({ side, suffix }) => (
+            <DraftInput
+              editor={editor}
+              field={`wireguard${suffix}KeepaliveSecs`}
+              help="Keeps the way open through NAT and firewalls. 25 suits most of them, 0 switches it off."
+              inputMode="numeric"
+              key={side}
+              label={asLabel(`${names[side]} sends a keepalive every`)}
+              unit="s"
+            />
+          ))}
         </div>
       </div>
     </EditorFold>

@@ -19,8 +19,7 @@ import { answerWith, holdRequests } from "./support/runHelpers";
 import { openConsole, sent, toast } from "./support/serverHelpers";
 import { unlockPrivilegeFromTop } from "./support/consoleNavigation";
 
-/** Port forwarding rules. Which drafts are complete, and what they send, was
-    compared with the former form in bulk; here is what people see and do. */
+/** Port forwarding rules: what people see and do, and what is sent for it. */
 
 const WEB = "4f000000-0000-4000-8000-000000000001";
 const RANGE = "4f000000-0000-4000-8000-000000000002";
@@ -118,7 +117,9 @@ test("another kind of target keeps what was typed for the first one", async ({
   await both.click();
   await goesTo(page, "One address").check();
   await expect(form.getByLabel("Address or name")).toHaveValue("app.internal");
-  await expect(form).toContainText("come back through this server");
+  await expect(
+    form.getByRole("radio", { name: /^Come back through this server/ }),
+  ).toBeChecked();
   await goesTo(page, "A port on this server").check();
   await expect(both).toHaveAttribute("aria-pressed", "true");
   await button(form, "Save and apply").click();
@@ -402,7 +403,7 @@ test("a rule stays until its server confirms that it is gone", async ({
   page,
 }) => {
   await openConsole(page, RULES);
-  await chooseForRow(page, "Forwarding rules", WEB, "Delete rule");
+  await chooseForRow(page, "Forwarding rules", WEB, "Delete");
   const known = dialog(page, "Delete Public web ingress?");
   await expect(known).toContainText(
     "stays in the list as being removed until edge-sfo-01 (fo01) confirms it",
@@ -411,7 +412,7 @@ test("a rule stays until its server confirms that it is gone", async ({
   await expect(row(page, "Forwarding rules", WEB)).toContainText("Being removed");
 
   // Nothing was ever sent for a draft, so there is nothing to wait for.
-  await chooseForRow(page, "Forwarding rules", STAGED, "Delete rule");
+  await chooseForRow(page, "Forwarding rules", STAGED, "Delete");
   const draft = dialog(page, "Delete Staged SSH alternate?");
   await expect(draft).toContainText("It was never turned on");
   await button(draft, "Delete rule").click();

@@ -13,20 +13,18 @@ export type PingResult = {
   maximumMs: number | null;
   minimumMs: number | null;
   ok: boolean;
-  peerId: string | null;
   reason: string | null;
   received: number | null;
   sent: number | null;
   target: string | null;
 };
 
-export type SpeedInterval = { atMs: number; mbps: number };
-
 export type SpeedResult = {
   averageMbps: number | null;
   bytes: number | null;
   elapsedMs: number | null;
-  intervals: SpeedInterval[];
+  /** Megabits per second, once a second. */
+  intervals: number[];
   jobId: string;
   kind: "speed";
   maximumMbps: number | null;
@@ -35,10 +33,8 @@ export type SpeedResult = {
   messages: string[];
   minimumMbps: number | null;
   rateLimitKbps: number | null;
-  receiverId: string | null;
   /** The servers that sent a report about it. */
   reporters: string[];
-  senderId: string | null;
   senderMbps: number | null;
   state: "failed" | "ok" | "partial";
 };
@@ -83,7 +79,6 @@ export function readTestResults(outputs: JobOutputRecord[]): TestResult[] {
           maximumMs: number(ping.latency_max_ms),
           minimumMs: number(ping.latency_min_ms),
           ok: ping.healthy === true || report.success === true,
-          peerId: text(report.peer_client_id),
           reason: pingReason(text(report.reason)),
           received: number(ping.received),
           sent: number(ping.transmitted),
@@ -155,17 +150,7 @@ function speedResults(reports: Report[]): SpeedResult[] {
         ],
         minimumMbps: number(main.report.throughput_min_mbps),
         rateLimitKbps: number(main.report.rate_limit_kbps),
-        receiverId:
-          text(main.report.receiver_client_id) ??
-          (receiver
-            ? (text(receiver.report.client_id) ?? receiver.output.client_id)
-            : text(sender?.report.peer_client_id)),
         reporters: entries.map(({ output }) => output.client_id),
-        senderId:
-          text(main.report.sender_client_id) ??
-          (sender
-            ? (text(sender.report.client_id) ?? sender.output.client_id)
-            : text(receiver?.report.peer_client_id)),
         senderMbps:
           sender && receiver ? number(sender.report.throughput_mbps) : null,
         state: complete ? "ok" : succeeded > 0 ? "partial" : "failed",
@@ -186,7 +171,7 @@ function speedDirection(
   return receiver === "left" ? "right_to_left" : null;
 }
 
-function speedIntervals(value: unknown): SpeedInterval[] {
+function speedIntervals(value: unknown): number[] {
   if (!Array.isArray(value)) return [];
   // A test lasts at most 30 seconds, measured once a second.
   return value.slice(0, 30).flatMap((candidate) => {
@@ -202,7 +187,7 @@ function speedIntervals(value: unknown): SpeedInterval[] {
       bytes >= 0 &&
       mbps !== null &&
       mbps >= 0
-      ? [{ atMs: endMs, mbps }]
+      ? [mbps]
       : [];
   });
 }

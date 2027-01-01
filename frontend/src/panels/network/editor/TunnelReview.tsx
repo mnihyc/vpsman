@@ -1,10 +1,10 @@
 import { useMemo, useRef } from "react";
 import { ConfirmationPrompt } from "../../../components/ConfirmationPrompt";
 import { useServers } from "../../../console/navigation";
-import { Facts } from "../../../ui/display";
 import { Disclosure } from "../../../ui/page";
 import { changedSettings, describeTunnel } from "../describeTunnel";
 import { SettingChanges } from "../SettingChanges";
+import { SettingGroups } from "../TunnelSettings";
 import { useSettingNames } from "../useSettingNames";
 import type { TunnelEditorState, TunnelReviewState } from "./useTunnelEditor";
 
@@ -36,17 +36,7 @@ export function TunnelReview({ editor }: { editor: TunnelEditorState }) {
   const turnsOff = plan?.enabled && !request.enabled;
   const all = (
     <div className="netSettings">
-      {groups.after.map((group) => (
-        <div key={group.id}>
-          <h3>{group.title}</h3>
-          <Facts
-            items={group.lines.map((line) => ({
-              label: line.label,
-              value: line.value,
-            }))}
-          />
-        </div>
-      ))}
+      <SettingGroups groups={groups.after} />
     </div>
   );
   return (

@@ -109,11 +109,11 @@ test("a new name restarts nothing, and an adapter in use cannot be deleted", asy
     name: "SFO routing daemon",
   });
 
-  await chooseForRow(page, "Adapters", LIFECYCLE, "Delete adapter");
+  await chooseForRow(page, "Adapters", LIFECYCLE, "Delete");
   await button(dialog(page, "Delete Tunnel lifecycle v1?"), "Delete adapter").click();
   await expect(row(page, "Adapters", LIFECYCLE)).toHaveCount(0);
   const menu = await openRowMenu(page, "Adapters", ROUTING);
-  const remove = menu.getByRole("menuitem", { name: /^Delete adapter/ });
+  const remove = menu.getByRole("menuitem", { name: /^Delete/ });
   await expect(remove).toHaveAttribute("aria-disabled", "true");
   await expect(menu).toContainText("Used by 1 tunnel");
 });
@@ -122,8 +122,8 @@ test("commands are compared, signed and saved exactly as they were reviewed", as
   page,
 }) => {
   await chooseForRow(page, "Adapters", ROUTING, "Edit commands");
-  const form = dialog(page, "Commands of SFO routing cost");
-  const command = form.getByLabel("Set the cost");
+  const form = dialog(page, "Edit SFO routing cost");
+  const command = form.getByLabel("Set the cost", { exact: true });
   const first = `${await command.inputValue()}\n--reviewed`;
   await command.fill(first);
   await button(form, "Review changes").click();
@@ -133,7 +133,6 @@ test("commands are compared, signed and saved exactly as they were reviewed", as
   await expect(review).toContainText("edge-sfo-01 (fo01)");
   // Only what runs a tunnel or a rule is stopped and started again.
   await expect(review).toContainText("Nothing runs right now.");
-  await review.getByText("Compare commands").click();
   await expect(review.getByRole("group", { name: "Changes" })).toContainText(
     "--reviewed",
   );
@@ -164,8 +163,15 @@ test("commands that did not change need no review and no unlock", async ({
   page,
 }) => {
   await chooseForRow(page, "Adapters", LIFECYCLE, "Edit commands");
-  const form = dialog(page, "Commands of Tunnel lifecycle v1");
-  await button(form, "Review changes").click();
+  const form = dialog(page, "Edit Tunnel lifecycle v1");
+  const review = button(form, "Review changes");
+  await expect(review).toBeDisabled();
+  // Typed and taken back again.
+  const check = form.getByLabel("Check", { exact: true });
+  const stored = await check.inputValue();
+  await check.fill(`${stored}\n--verbose`);
+  await check.fill(stored);
+  await review.click();
   await expect(form).toContainText("The commands are the same as before");
   await expect(page.getByRole("dialog")).toHaveCount(1);
   expect((await mutations(page)).map(({ action }) => action)).toEqual([
@@ -177,7 +183,7 @@ test("commands of an older version are saved in the current form", async ({
   page,
 }) => {
   await chooseForRow(page, "Adapters", FORWARDING, "Edit commands");
-  const form = dialog(page, "Commands of Forwarding service");
+  const form = dialog(page, "Edit Forwarding service");
   const changed = {
     ...forwardingCommands.apply_command,
     argv: [
@@ -189,9 +195,7 @@ test("commands of an older version are saved in the current form", async ({
     max_timeout_secs: 90,
   };
   await form.getByLabel("Apply", { exact: true }).fill(changed.argv.join("\n"));
-  const limits = form.locator("details").filter({ hasText: "Limits" }).first();
-  await limits.locator("summary").click();
-  await limits.getByLabel("Time limit").fill("90");
+  await form.getByLabel("Time limit of Apply").fill("90");
   await button(form, "Review changes").click();
   await unlockWhenAsked(page);
   const review = dialog(page, "Change the commands of Forwarding service?");
@@ -261,7 +265,7 @@ test("an empty line in a command is refused before anything is sent", async ({
   await page.getByRole("menuitem", { name: /^Sets a routing cost/ }).click();
   const form = dialog(page, "New adapter: sets a routing cost");
   await form.getByLabel("Name", { exact: true }).fill("Direct routing cost");
-  const read = form.getByLabel("Read the cost");
+  const read = form.getByLabel("Read the cost", { exact: true });
   const example = await read.inputValue();
   await read.fill("/opt/operator/routing-cost\nstatus\n\n--plan-id\n{plan_id}");
   await button(form, "Create adapter").click();

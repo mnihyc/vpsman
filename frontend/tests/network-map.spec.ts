@@ -6,6 +6,9 @@ import {
   button,
   choice,
   dialog,
+  expectRows,
+  openFromSidebar,
+  searchBox,
 } from "./support/networkHelpers";
 import { installConsoleApiMock } from "./support/consoleLayoutFixtures";
 import { pageProblems } from "./support/pageChecks";
@@ -72,7 +75,7 @@ test.describe("on a desk", () => {
   test("a tunnel is named with its routing cost and opens beside the map", async ({
     page,
   }) => {
-    await openMap(page, "#/network");
+    await openMap(page, "#/network/map");
     await expect(drawn(page, "sfo-fra-gre · 14")).toHaveAttribute(
       "data-state",
       "problem",
@@ -99,7 +102,7 @@ test.describe("on a desk", () => {
   test("what is chosen stays chosen through a reload and the way back", async ({
     page,
   }) => {
-    await openMap(page, "#/network");
+    await openMap(page, "#/network/map");
     await side(page)
       .getByRole("button", { name: /external-openvpn/ })
       .click();
@@ -121,7 +124,7 @@ test.describe("on a desk", () => {
   test("a server that has no tunnel never shows another one in its place", async ({
     page,
   }) => {
-    await openMap(page, `?server=agent-without-tunnels#/network`);
+    await openMap(page, `?server=agent-without-tunnels#/network/map`);
     await expect(side(page)).toContainText("This server was deleted.");
     await expect(side(page)).toContainText("No tunnel of this server is on");
     await expect(map(page).locator('[aria-pressed="true"]')).toHaveCount(0);
@@ -140,14 +143,15 @@ test.describe("on a desk", () => {
   test("the filter and the state narrow the map and the list together", async ({
     page,
   }) => {
-    await openMap(page, "#/network");
-    await page.getByLabel("Filter the map").fill("openvpn");
+    await openMap(page, "#/network/map");
+    const words = page.getByRole("combobox", { name: "Filter the map" });
+    await words.fill("openvpn");
     await expect(drawn(page, "sfo-fra-gre")).toHaveCount(0);
     await expect(drawn(page, "external-openvpn-observed")).toHaveCount(1);
     await expect(side(page)).not.toContainText("sfo-fra-gre");
-    await page.getByLabel("Filter the map").fill("");
+    await words.fill("");
     await choice(page, "Show", /^Problems/).click();
-    await expect(page).toHaveURL(/#\/network\/problems$/);
+    await expect(page).toHaveURL(/#\/network\/map\/problems$/);
     await expect(drawn(page, "external-openvpn-observed")).toHaveCount(0);
     await choice(page, "Show", /^Not confirmed/).click();
     await expect(page.locator(".netMapBody")).toContainText(
@@ -163,10 +167,65 @@ test.describe("on a desk", () => {
     await expect(drawn(page, "external-openvpn-observed")).toHaveCount(1);
   });
 
-  test("servers can be moved by hand and by key, and put back", async ({
+  test("the list and the map ask the same question", async ({ page }) => {
+    await openMap(page, "#/network/tunnels");
+    await choice(page, "Show", /^Problems/).click();
+    await searchBox(page, "Tunnels").fill("sfo");
+    await openFromSidebar(page, "Network", "Map");
+    await expect(page).toHaveURL(/#\/network\/map\/problems$/);
+    const words = page.getByRole("combobox", { name: "Filter the map" });
+    await expect(words).toHaveValue("sfo");
+    await expect(drawn(page, "sfo-fra-gre")).toHaveCount(1);
+    await expect(drawn(page, "external-openvpn-observed")).toHaveCount(0);
+
+    await words.fill("");
+    await choice(page, "Show", /^Healthy/).click();
+    await openFromSidebar(page, "Network", "Tunnels");
+    await expect(page).toHaveURL(/#\/network\/tunnels\/healthy$/);
+    await expectRows(page, "Tunnels", [WATCHED.id]);
+    // The map has nothing for tunnels that are off. They come back here.
+    await choice(page, "Show", /^Off/).click();
+    await openFromSidebar(page, "Network", "Map");
+    await expect(page).toHaveURL(/#\/network\/map$/);
+    await expect(drawn(page, "sfo-fra-gre")).toHaveCount(1);
+    await openFromSidebar(page, "Network", "Tunnels");
+    await expect(page).toHaveURL(/#\/network\/tunnels\/off$/);
+
+    // Back shows every step as it was.
+    await page.goBack();
+    await expect(page).toHaveURL(/#\/network\/map$/);
+    await page.goBack();
+    await page.goBack();
+    await expect(page).toHaveURL(/#\/network\/tunnels\/healthy$/);
+    await page.goBack();
+    await page.goBack();
+    await expect(page).toHaveURL(/#\/network\/map\/problems$/);
+    await page.goBack();
+    await expect(page).toHaveURL(/#\/network\/tunnels\/problems$/);
+    await expect(searchBox(page, "Tunnels")).toHaveValue("sfo");
+  });
+
+  test("the search understands the same words as the list", async ({
     page,
   }) => {
-    await openMap(page, "#/network");
+    await openMap(page, "#/network/map");
+    const words = page.getByRole("combobox", { name: "Filter the map" });
+    await words.fill("sfo && !openvpn");
+    await expect(drawn(page, "sfo-fra-gre")).toHaveCount(1);
+    await expect(drawn(page, "external-openvpn-observed")).toHaveCount(0);
+    await words.fill("country:de");
+    await expect(drawn(page, "sfo-fra-gre")).toHaveCount(1);
+    await words.fill("sfo &&");
+    await words.blur();
+    await expect(page.locator(".netCanvas")).toContainText(
+      "Write a condition after && or ||.",
+    );
+  });
+
+  test("servers can be moved by hand and by key, stay there, and go back", async ({
+    page,
+  }) => {
+    await openMap(page, "#/network/map");
     const before = await placeOf(page, "edge-sfo-01");
     const box = await drawn(page, "edge-sfo-01").boundingBox();
     if (!box) throw new Error("The server is not on the map");
@@ -181,9 +240,22 @@ test.describe("on a desk", () => {
     await expect(page).not.toHaveURL(/server=/);
 
     await drawn(page, "edge-sfo-01").press("ArrowLeft");
-    expect((await placeOf(page, "edge-sfo-01")).x).toBeLessThan(after.x);
-    await button(page, "Reset the map").click();
+    // The frame of a focused server is a little wider.
+    await drawn(page, "edge-sfo-01").blur();
+    const arranged = await placeOf(page, "edge-sfo-01");
+    expect(arranged.x).toBeLessThan(after.x);
+    // Looking at another part of the map moves no server.
+    await button(page, "Zoom in").click();
+    await button(page, "Reset the view").click();
+    expect(await placeOf(page, "edge-sfo-01")).toEqual(arranged);
+    await reload(page);
+    await expect(drawn(page, "edge-sfo-01")).toHaveCount(1);
+    await expect.poll(() => placeOf(page, "edge-sfo-01")).toEqual(arranged);
+
+    await button(page, "Put them back").click();
     expect(await placeOf(page, "edge-sfo-01")).toEqual(before);
+    await toast(page).getByRole("button", { name: "Undo" }).click();
+    expect(await placeOf(page, "edge-sfo-01")).toEqual(arranged);
   });
 
   test("a tunnel that is off leaves the map, not the list of tunnels", async ({
@@ -193,7 +265,7 @@ test.describe("on a desk", () => {
     await button(page, "Turn off").click();
     await button(dialog(page, /^Turn off external/), "Turn off").click();
     await expect(toast(page)).toContainText("turned off");
-    await goTo(page, "#/network");
+    await goTo(page, "#/network/map");
     await expect(drawn(page, "sfo-fra-gre")).toHaveCount(1);
     await expect(drawn(page, "external-openvpn-observed")).toHaveCount(0);
     await expect(page.locator(".pageSummary")).toHaveText(
@@ -207,7 +279,7 @@ test("a phone starts with the list and opens a tunnel over it", async ({
   page,
 }) => {
   test.skip(!isMobile, "only where there is no room for both");
-  await openMap(page, "#/network");
+  await openMap(page, "#/network/map");
   await expect(map(page)).toHaveCount(0);
   await page.getByRole("button", { name: /^sfo-fra-gre/ }).click();
   const sheet = dialog(page, "sfo-fra-gre");
@@ -218,17 +290,29 @@ test("a phone starts with the list and opens a tunnel over it", async ({
   await choice(page, "View", "Map").click();
   await drawn(page, "sfo-fra-gre").press("Enter");
   await expect(sheet).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // A server that was moved can be put back here too.
+  const putBack = button(page, "Put them back");
+  await expect(putBack).toHaveCount(0);
+  const before = await placeOf(page, "edge-sfo-01");
+  await drawn(page, "edge-sfo-01").press("ArrowDown");
+  await drawn(page, "edge-sfo-01").blur();
+  expect(await placeOf(page, "edge-sfo-01")).not.toEqual(before);
+  expect(await pageProblems(page)).toEqual([]);
+  await putBack.click();
+  await expect.poll(() => placeOf(page, "edge-sfo-01")).toEqual(before);
 });
 
 test("compact maps keep endpoint labels and zoom above navigation in either orientation", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 320, height: 568 });
-  await openMap(page, "#/network");
+  await openMap(page, "#/network/map");
   const show = page.getByRole("combobox", { name: "Show", exact: true });
   await expect(show.getByRole("option")).toHaveCount(5);
   await show.selectOption("problems");
-  await expect(page).toHaveURL(/#\/network\/problems$/);
+  await expect(page).toHaveURL(/#\/network\/map\/problems$/);
   await choice(page, "View", "Map").click();
   for (const [width, height] of [
     [320, 568],

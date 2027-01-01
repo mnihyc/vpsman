@@ -36,7 +36,6 @@ export type TunnelEnd = {
   delivery: string;
   jobId: string | null;
   label: string;
-  peerId: string;
   /** What is wrong at this end and what to do about it, in words. */
   problem: string | null;
   /** The same word for word as the server reported it. */
@@ -52,8 +51,6 @@ export type TunnelEnd = {
     tone: Tone;
   };
   resend: boolean;
-  /** Last report about the interface. */
-  seenAt: string | null;
   side: TunnelEndpointSide;
   tone: Tone;
 };
@@ -124,7 +121,6 @@ function tunnelEnd(
     delivery,
     jobId: about ? config.job_id : null,
     label: shown.label,
-    peerId: plan[`${otherSide(side)}_client_id`],
     problem:
       refused && !(own?.done && !own.problem) && given !== "loading"
         ? refusalText(own, config.error, name(clientId), plan.enabled)
@@ -132,7 +128,6 @@ function tunnelEnd(
     raw: own?.problem?.raw || null,
     reach: reachability(plan.enabled, side, edge),
     resend: state.resend ?? false,
-    seenAt: edge?.[`${side}_observed_at`] ?? null,
     side,
     tone: shown.tone,
   };

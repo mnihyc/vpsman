@@ -336,6 +336,48 @@ test("two servers are enough for a name, an interface and the way between them",
   });
 });
 
+test("a port that another tunnel listens on is not suggested again", () => {
+  const taken = {
+    ...world,
+    plans: [
+      tunnel("ring", {
+        interfaceName: "wg1",
+        kind: "wireguard",
+        leftClientId: "b",
+        rightClientId: "c",
+      }),
+      tunnel("tcp", {
+        interfaceName: "ovpn1",
+        kind: "openvpn",
+        leftClientId: "b",
+        openvpnTransport: "tcp",
+        rightClientId: "c",
+      }),
+    ],
+  };
+  let draft = newTunnelDraft("wireguard", "a", taken);
+  draft = editDraft(draft, { rightClientId: "b" }, taken);
+  expect(draft.form).toMatchObject({
+    wireguardLeftListenPort: "51820",
+    wireguardRightListenPort: "51821",
+  });
+  // Another server, another port, unless somebody typed one.
+  draft = editDraft(draft, { rightClientId: "d" }, taken);
+  expect(draft.form.wireguardRightListenPort).toBe("51820");
+  draft = editDraft(draft, { wireguardRightListenPort: "4000" }, taken);
+  draft = editDraft(draft, { rightClientId: "b" }, taken);
+  expect(draft.form.wireguardRightListenPort).toBe("4000");
+  // UDP and TCP do not get in each other's way.
+  draft = editDraft(
+    draft,
+    { kind: "openvpn", openvpnListenerSide: "right" },
+    taken,
+  );
+  expect(draft.form.openvpnPort).toBe("1194");
+  draft = editDraft(draft, { openvpnTransport: "tcp" }, taken);
+  expect(draft.form.openvpnPort).toBe("1195");
+});
+
 test("a name that is taken gets a number", () => {
   const taken = { ...world, plans: [tunnel("alpha-bravo", {})] };
   let draft = newTunnelDraft("gre", "a", taken);

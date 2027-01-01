@@ -1,24 +1,15 @@
 import { ArrowLeft, Plus } from "lucide-react";
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { agentDisplayState } from "../../../agentDisplayState";
-import { Sparkline } from "../../../components/charts";
-import { useConsole } from "../../../console/ConsoleContext";
-import {
-  RouteButton,
-  ServerLink,
-  useNavigation,
-  useServers,
-} from "../../../console/navigation";
+import { useNavigation, useServers } from "../../../console/navigation";
 import { Button } from "../../../ui/controls";
-import { Empty, Facts, Status, Tag, Time } from "../../../ui/display";
-import { lossPercent, megabits, milliseconds } from "../networkText";
-import { RoutingCard } from "../RoutingCard";
-import { TestCard } from "../TestCard";
-import { Missing, TunnelCost, TunnelState, tunnelType } from "../TunnelParts";
+import { Empty, Status, Tag } from "../../../ui/display";
+import { lossPercent, lossTone, megabits, milliseconds } from "../networkText";
+import { TunnelPanel } from "../TunnelPanel";
+import { TunnelCost, TunnelState } from "../TunnelParts";
 import { useNetworkAccess } from "../useNetworkAccess";
 import { useOpenWithServer } from "../useOpenWithServer";
 import type { TunnelRow } from "../useTunnelRows";
-import { useTunnelTest } from "../useTunnelTest";
 import type { MapSelection } from "./MapCanvas";
 
 /** The tunnels of the map as a list, those that need a look first. */
@@ -55,7 +46,7 @@ export function TunnelRows({
             </span>
             <span className="netMapRowState">
               <TunnelState status={row.status} withDetail={false} />
-              <span className="num">{measuredText(row)}</span>
+              <Measured row={row} />
             </span>
           </button>
         </li>
@@ -64,15 +55,28 @@ export function TunnelRows({
   );
 }
 
-function measuredText({ edge }: TunnelRow): string {
-  return [
+/** "44.2 ms, 0.4% loss, 608 Mbps", with a loss that stands out. */
+function Measured({ row: { edge } }: { row: TunnelRow }) {
+  const loss = edge?.latest_packet_loss_ratio;
+  const values = [
     milliseconds(edge?.latest_latency_avg_ms),
-    edge?.latest_packet_loss_ratio
-      ? `${lossPercent(edge.latest_packet_loss_ratio)} loss`
-      : null,
-  ]
-    .filter(Boolean)
-    .join(", ");
+    loss == null ? null : (
+      <span className="netValue" data-tone={lossTone(loss)} key="loss">
+        {lossPercent(loss)} loss
+      </span>
+    ),
+    megabits(edge?.latest_speed_mbps),
+  ].filter((value) => value !== null);
+  return (
+    <span className="num">
+      {values.map((value, index) => (
+        <Fragment key={index}>
+          {index > 0 && ", "}
+          {value}
+        </Fragment>
+      ))}
+    </span>
+  );
 }
 
 export function SideHead({
@@ -92,7 +96,7 @@ export function SideHead({
   );
 }
 
-/** One tunnel beside the map: how it is, a test, and its routing cost. */
+/** One tunnel beside the map. */
 export function MapTunnelPanel({
   onOnly,
   only,
@@ -103,74 +107,15 @@ export function MapTunnelPanel({
   only: boolean;
   row: TunnelRow;
 }) {
-  const { dashboard } = useConsole();
-  const { edge, ends, plan, status } = row;
-  const test = useTunnelTest(plan, () => void dashboard.refreshTunnelResults());
-  const curve = edge?.latency_series_ms ?? [];
   return (
-    <div className="netMapPanel">
-      <div>
-        <TunnelState status={status} withDetail={false} />
-        {status.detail && <p className="muted">{status.detail}</p>}
-      </div>
-      <Facts
-        items={[
-          { label: "Type", value: tunnelType(plan) },
-          ...ends.map((end, index) => ({
-            label: index === 0 ? "Between" : "And",
-            value: (
-              <>
-                <span className="netTarget">
-                  <ServerLink id={end.clientId} />
-                </span>
-                <span className="netFactNote">
-                  {plan.enabled
-                    ? `${end.label}, ${end.reach.label.toLowerCase()}`
-                    : end.label}
-                </span>
-              </>
-            ),
-          })),
-          {
-            label: "Latency",
-            value: (
-              <span className="netCurve">
-                {milliseconds(edge?.latest_latency_avg_ms) ?? <Missing />}
-                {curve.length > 1 && (
-                  <Sparkline
-                    label={`Latency of ${plan.name}`}
-                    unit="ms"
-                    values={curve}
-                  />
-                )}
-              </span>
-            ),
-          },
-          {
-            label: "Loss",
-            value: lossPercent(edge?.latest_packet_loss_ratio) ?? <Missing />,
-          },
-          {
-            label: "Speed",
-            value: megabits(edge?.latest_speed_mbps) ?? <Missing />,
-          },
-          Boolean(edge?.latest_observed_at) && {
-            label: "Last result",
-            value: <Time value={edge?.latest_observed_at ?? null} />,
-          },
-        ]}
-      />
-      <div className="btnRow">
-        <RouteButton item={plan.id} subpage="tunnel_plans" view="Network">
-          Open tunnel
-        </RouteButton>
+    <TunnelPanel
+      actions={
         <Button onClick={onOnly} pressed={only} variant="quiet">
           {only ? "Show all tunnels" : "Show only this one"}
         </Button>
-      </div>
-      <TestCard controls={test} plan={plan} />
-      <RoutingCard row={row} />
-    </div>
+      }
+      row={row}
+    />
   );
 }
 

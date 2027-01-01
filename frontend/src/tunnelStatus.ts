@@ -240,7 +240,7 @@ function status(
 
 function measured(edge: TopologyGraphEdge | undefined): string {
   if (edge?.health === "healthy") return "Tests agree: it works both ways.";
-  return "Not confirmed by a test.";
+  return "No test has checked it yet.";
 }
 
 type LineProblem = {

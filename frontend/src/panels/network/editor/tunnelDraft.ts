@@ -1,4 +1,7 @@
 import {
+  DEFAULT_RUNTIME_FOU_OPTIONS,
+  DEFAULT_RUNTIME_OPENVPN_OPTIONS,
+  DEFAULT_RUNTIME_WIREGUARD_OPTIONS,
   defaultAgentTunnelMtu,
   isDerivedAgentTunnelMtu,
   MAX_TUNNEL_PLAN_NAME_BYTES,
@@ -17,6 +20,7 @@ import {
   type TunnelPlanForm,
 } from "../tunnelForm";
 import { iproute2UnderlayFamily, observedPeerAddress } from "../tunnelPrefill";
+import { freePort } from "./tunnelConflicts";
 
 /**
  * A tunnel being written. Suggestions follow from what the person chose, and
@@ -25,14 +29,19 @@ import { iproute2UnderlayFamily, observedPeerAddress } from "../tunnelPrefill";
  */
 export type SuggestedField =
   | "bandwidthMbps"
+  | "fouPeerPort"
+  | "fouPort"
   | "interfaceName"
   | "ipv4"
   | "ipv6"
   | "leftMtu"
   | "leftRemoteUnderlay"
   | "name"
+  | "openvpnPort"
   | "rightMtu"
-  | "rightRemoteUnderlay";
+  | "rightRemoteUnderlay"
+  | "wireguardLeftListenPort"
+  | "wireguardRightListenPort";
 
 export type TunnelDraft = {
   form: TunnelPlanForm;
@@ -51,6 +60,8 @@ export type DraftWorld = {
 
 const OWNER: Partial<Record<keyof TunnelPlanForm, SuggestedField>> = {
   bandwidthMbps: "bandwidthMbps",
+  fouPeerPort: "fouPeerPort",
+  fouPort: "fouPort",
   interfaceName: "interfaceName",
   ipv4Prefix: "ipv4",
   ipv6Prefix: "ipv6",
@@ -59,10 +70,13 @@ const OWNER: Partial<Record<keyof TunnelPlanForm, SuggestedField>> = {
   leftMtu: "leftMtu",
   leftRemoteUnderlay: "leftRemoteUnderlay",
   name: "name",
+  openvpnPort: "openvpnPort",
   rightIpv4: "ipv4",
   rightIpv6: "ipv6",
   rightMtu: "rightMtu",
   rightRemoteUnderlay: "rightRemoteUnderlay",
+  wireguardLeftListenPort: "wireguardLeftListenPort",
+  wireguardRightListenPort: "wireguardRightListenPort",
 };
 
 export function newTunnelDraft(
@@ -124,6 +138,7 @@ export function editDraft(
   if (typeChanged) suggestMtu(form, owned);
   if (draft.isNew) {
     suggestOuterAddresses(form, before, owned, world);
+    suggestPorts(form, owned, world);
     const serversChanged = TUNNEL_SIDES.some(
       (side) => form[`${side}ClientId`] !== before[`${side}ClientId`],
     );
@@ -179,6 +194,48 @@ function suggestOuterAddresses(
   ) {
     form.rightRemoteUnderlay = seenAt(form.leftClientId);
   }
+}
+
+/** The usual port of the type, or the next one that is free there. */
+function suggestPorts(
+  form: TunnelPlanForm,
+  owned: ReadonlySet<SuggestedField>,
+  { plans }: DraftWorld,
+) {
+  const suggest = (
+    fields: ReadonlyArray<SuggestedField & keyof TunnelPlanForm>,
+    usual: number,
+    transport: "tcp" | "udp",
+    clientIds: readonly string[],
+  ) => {
+    const free = String(freePort(usual, transport, clientIds, plans));
+    for (const field of fields) {
+      if (!owned.has(field)) Object.assign(form, { [field]: free });
+    }
+  };
+  const { leftClientId: left, rightClientId: right } = form;
+  suggest(
+    ["wireguardLeftListenPort"],
+    DEFAULT_RUNTIME_WIREGUARD_OPTIONS.left_listen_port,
+    "udp",
+    [left],
+  );
+  suggest(
+    ["wireguardRightListenPort"],
+    DEFAULT_RUNTIME_WIREGUARD_OPTIONS.right_listen_port,
+    "udp",
+    [right],
+  );
+  suggest(
+    ["openvpnPort"],
+    DEFAULT_RUNTIME_OPENVPN_OPTIONS.port,
+    form.openvpnTransport,
+    [form.openvpnListenerSide === "left" ? left : right],
+  );
+  suggest(["fouPort", "fouPeerPort"], DEFAULT_RUNTIME_FOU_OPTIONS.port, "udp", [
+    left,
+    right,
+  ]);
 }
 
 function suggestName(

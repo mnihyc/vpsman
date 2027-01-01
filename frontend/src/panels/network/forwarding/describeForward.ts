@@ -191,6 +191,16 @@ export function repliesText(
     : "The target sees the client's address and must reply through this server";
 }
 
+/** Whose address the target sees, short enough for a table. */
+export function shortReplies(
+  rule: Pick<PortForwardRuleRecord, "masquerade" | "mode">,
+): string {
+  if (rule.mode === "custom_adapter") return "By the script";
+  return rule.mode === "dnat" && rule.masquerade
+    ? "Through this server"
+    : "Client's address kept";
+}
+
 /** Unknown until the server has reported once; a script never counts them. */
 export function connectionCount(rule: PortForwardRuleRecord): string | null {
   return rule.mode === "custom_adapter" ||

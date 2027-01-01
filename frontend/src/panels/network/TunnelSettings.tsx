@@ -11,6 +11,22 @@ import { managedByVpsman } from "./networkText";
 import { useSettingNames } from "./useSettingNames";
 import type { TunnelRow } from "./useTunnelRows";
 
+/** All settings of a tunnel by what they are about. */
+export function SettingGroups({
+  groups,
+}: {
+  groups: ReturnType<typeof describeTunnel>;
+}) {
+  return groups.map((group) => (
+    <div key={group.id}>
+      <h3>{group.title}</h3>
+      <Facts
+        items={group.lines.map(({ label, value }) => ({ label, value }))}
+      />
+    </div>
+  ));
+}
+
 /** What is set for this tunnel, in the words of the editor. */
 export function TunnelSettings({ row }: { row: TunnelRow }) {
   const { agents } = useConsole();
@@ -31,22 +47,12 @@ export function TunnelSettings({ row }: { row: TunnelRow }) {
           </Notice>
         </div>
       )}
-      <Section>
+      <Section title="Settings">
         <div className="netSettings">
-          {groups.map((group) => (
-            <div key={group.id}>
-              <h2>{group.title}</h2>
-              <Facts
-                items={group.lines.map((line) => ({
-                  label: line.label,
-                  value: line.value,
-                }))}
-              />
-            </div>
-          ))}
+          <SettingGroups groups={groups} />
           {drivers.length > 0 && (
             <div>
-              <h2>Support on the servers</h2>
+              <h3>Support on the servers</h3>
               <Facts items={drivers} />
             </div>
           )}

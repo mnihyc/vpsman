@@ -4,6 +4,7 @@ import { useServers } from "../../../console/navigation";
 import { buildTunnelAllocationRequest } from "../../../topologyRuntime";
 import { otherSide, TUNNEL_SIDES } from "../../../tunnelEnds";
 import { tunnelEdges } from "../../../tunnelStatus";
+import { isFolded, rememberFolded } from "../../../ui/folds";
 import type {
   CreateTunnelPlanRequest,
   TunnelPlanMutationResponse,
@@ -22,6 +23,7 @@ import {
   tunnelPlanPreviewRequest,
   type TunnelPlanForm,
 } from "../tunnelForm";
+import { commandCounts } from "./commandCounts";
 import { adapterProblems, conflictProblems } from "./tunnelConflicts";
 import {
   draftOfTunnel,
@@ -55,6 +57,18 @@ const FIRST_QUESTIONS: ReadonlySet<string> = new Set([
 ]);
 
 export const fieldId = (field: string) => `tunnel-${field.replace(/\./g, "-")}`;
+
+/** What people set for a tunnel. Commands and extra routes are rare. */
+const DAILY: readonly EditorSection[] = [
+  "path",
+  "addresses",
+  "type",
+  "run",
+  "speed",
+  "routing",
+];
+
+const foldName = (section: EditorSection) => `tunnel.${section}`;
 
 /**
  * State of the tunnel editor. `plan` is the tunnel as it was when the editor
@@ -108,7 +122,12 @@ export function useTunnelEditor({
   const [tried, setTried] = useState(false);
   const moved = useMovedServers(plan, form);
   const [open, setOpen] = useState<ReadonlySet<EditorSection>>(
-    () => new Set(moved.length > 0 ? ["path"] : []),
+    () =>
+      new Set([
+        ...DAILY.filter((section) => !isFolded(foldName(section))),
+        ...(moved.length > 0 ? (["path"] as const) : []),
+        ...(commandCounts(form).total > 0 ? (["commands"] as const) : []),
+      ]),
   );
   const [review, setReview] = useState<TunnelReviewState | null>(null);
   const [saving, setSaving] = useState(false);
@@ -131,6 +150,11 @@ export function useTunnelEditor({
       return next;
     });
   }, []);
+
+  /** Only by hand: a part that opened to show a problem is not remembered. */
+  const rememberFold = (section: EditorSection, folded: boolean) => {
+    if (DAILY.includes(section)) rememberFolded(foldName(section), folded);
+  };
 
   function change(patch: Partial<TunnelPlanForm>) {
     setReview(null);
@@ -352,6 +376,7 @@ export function useTunnelEditor({
     problemAt,
     problems: shown,
     refusal,
+    rememberFold,
     review,
     save: () => void save(),
     saving,

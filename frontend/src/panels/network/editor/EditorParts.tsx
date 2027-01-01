@@ -1,5 +1,5 @@
 import { ChevronRight } from "lucide-react";
-import type { InputHTMLAttributes, ReactNode } from "react";
+import { useRef, type InputHTMLAttributes, type ReactNode } from "react";
 import { NumberedTextarea } from "../../../components/NumberedTextarea";
 import { VpsCombobox } from "../../../components/VpsCombobox";
 import { useConsole } from "../../../console/ConsoleContext";
@@ -166,8 +166,9 @@ export function DraftServer({
 }
 
 /**
- * A folded group of settings. Its line says what is set inside, so it only has
- * to be opened to change something. It opens by itself when something is wrong.
+ * One part of the form under its own heading. What people set for a tunnel is
+ * there without a click. A part that somebody folded says in one line what is
+ * set inside, and opens by itself when something in it is wrong.
  */
 export function EditorFold({
   children,
@@ -182,6 +183,7 @@ export function EditorFold({
   summary: ReactNode;
   title: string;
 }) {
+  const fold = useRef<HTMLDetailsElement>(null);
   const wrong = editor.sectionHasProblem(section);
   return (
     <details
@@ -190,8 +192,14 @@ export function EditorFold({
         editor.openSection(section, event.currentTarget.open)
       }
       open={editor.open.has(section)}
+      ref={fold}
     >
-      <summary>
+      <summary
+        onClick={() => {
+          // The browser opens or closes it right after this.
+          if (fold.current) editor.rememberFold(section, fold.current.open);
+        }}
+      >
         <ChevronRight aria-hidden />
         <strong>{title}</strong>
         <span className="netFoldSummary">{summary}</span>

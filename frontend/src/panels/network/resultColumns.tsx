@@ -33,6 +33,16 @@ function resultSource(result: StoredResult): string {
   return result.source === "automatic" ? "Automatic" : "By hand";
 }
 
+/**
+ * Which way it went. A speed test is reported by the server that received the
+ * data, everything else by the one that asked.
+ */
+function resultWay(result: StoredResult): { from: string; to: string | null } {
+  return result.role === "server" && result.peer_client_id
+    ? { from: result.peer_client_id, to: result.client_id }
+    : { from: result.client_id, to: result.peer_client_id };
+}
+
 /** Passed, or the reason why not. */
 function resultText(result: StoredResult): string {
   if (result.healthy) return "Passed";
@@ -139,19 +149,20 @@ export function useResultColumns({
         width: "fit",
       },
       {
-        cell: (result) => (
-          <>
-            <ServerLink id={result.client_id} />
-            {result.peer_client_id && (
-              <span className="netAside">
-                to {name(result.peer_client_id)}
-              </span>
-            )}
-          </>
-        ),
+        cell: (result) => {
+          const { from, to } = resultWay(result);
+          return (
+            <>
+              <ServerLink id={from} />
+              {to && <span className="netAside">to {name(to)}</span>}
+            </>
+          );
+        },
         header: "From",
+        hideBelow: 820,
         id: "from",
         minSize: 140,
+        mobileValue: true,
         searchValue: (result) =>
           `${name(result.client_id)} ${result.client_id}${result.peer_client_id ? ` ${name(result.peer_client_id)} ${result.peer_client_id}` : ""}`,
         size: 240,
@@ -163,12 +174,21 @@ export function useResultColumns({
         (result) => result.latency_avg_ms,
         milliseconds,
       ),
-      measured("loss", "Loss", (result) => result.packet_loss_ratio, lossPercent),
+      {
+        ...measured(
+          "loss",
+          "Loss",
+          (result) => result.packet_loss_ratio,
+          lossPercent,
+        ),
+        hideBelow: 680,
+        mobileValue: true,
+      },
       measured("speed", "Speed", (result) => result.throughput_mbps, megabits),
       {
         cell: resultSource,
         header: "Started",
-        hideBelow: 760,
+        hideBelow: 1250,
         id: "source",
         minSize: 80,
         searchValue: resultSource,
@@ -179,7 +199,7 @@ export function useResultColumns({
         cell: (result) =>
           result.job_id ? <JobLink id={result.job_id} /> : <Missing />,
         header: "Job",
-        hideBelow: 760,
+        hideBelow: 1330,
         id: "job",
         minSize: 80,
         searchValue: (result) => result.job_id,
@@ -190,9 +210,63 @@ export function useResultColumns({
   }, [name, tunnelOf]);
 }
 
+function wayText(
+  { from, to }: { from: string; to: string | null },
+  name: (clientId: string) => string,
+): string {
+  return to ? `${name(from)} to ${name(to)}` : name(from);
+}
+
+/** A few results without the tools of a table: when, what, where, how. */
+export function ResultLines({ results }: { results: readonly StoredResult[] }) {
+  const { name } = useServers();
+  return (
+    <table className="netLinesTable">
+      <thead className="srOnly">
+        <tr>
+          <th scope="col">When</th>
+          <th scope="col">Test</th>
+          <th scope="col">From</th>
+          <th scope="col">Result</th>
+          <th scope="col">Measured</th>
+          <th scope="col">Job</th>
+        </tr>
+      </thead>
+      <tbody>
+        {results.map((result) => (
+          <tr key={result.id}>
+            <td className="muted">
+              <Time value={result.observed_at} />
+            </td>
+            <td>{resultKind(result)}</td>
+            <td>{wayText(resultWay(result), name)}</td>
+            <td>
+              <Status tone={resultTone(result)}>{resultText(result)}</Status>
+            </td>
+            <td className="num">
+              {[
+                milliseconds(result.latency_avg_ms),
+                result.packet_loss_ratio
+                  ? `${lossPercent(result.packet_loss_ratio)} loss`
+                  : null,
+                megabits(result.throughput_mbps),
+              ]
+                .filter(Boolean)
+                .join(", ")}
+            </td>
+            <td>{result.job_id && <JobLink id={result.job_id} />}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 /** Everything one result says, for the sheet beside the list. */
 export function ResultDetails({ result }: { result: StoredResult }) {
   const formatBytes = useByteCountFormatter();
+  const { name } = useServers();
+  const way = resultWay(result);
   const packets =
     result.received !== null && result.transmitted !== null
       ? `${result.received} of ${result.transmitted} answered`
@@ -212,10 +286,10 @@ export function ResultDetails({ result }: { result: StoredResult }) {
             ),
           },
           { label: "Measured", value: formatFullTime(result.observed_at) },
-          { label: "From", value: <ServerLink id={result.client_id} /> },
-          result.peer_client_id !== null && {
+          { label: "From", value: <ServerLink id={way.from} /> },
+          way.to !== null && {
             label: "To",
-            value: <ServerLink id={result.peer_client_id} />,
+            value: <ServerLink id={way.to} />,
           },
           result.target !== null && {
             label: "Address",
@@ -234,13 +308,8 @@ export function ResultDetails({ result }: { result: StoredResult }) {
             value: `${megabits(result.throughput_mbps)}${result.bytes ? `, ${formatBytes(result.bytes)}` : ""}`,
           },
           result.role !== null && {
-            label: "Role",
-            value:
-              result.role === "server"
-                ? "Received the data"
-                : result.role === "client"
-                  ? "Sent the data"
-                  : result.role,
+            label: "Measured by",
+            value: `${name(result.client_id)}, which ${result.role === "server" ? "received" : "sent"} the data`,
           },
           { label: "Started", value: resultSource(result) },
           result.job_id !== null && {

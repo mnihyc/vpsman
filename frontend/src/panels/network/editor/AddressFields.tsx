@@ -3,7 +3,7 @@ import { useConsole } from "../../../console/ConsoleContext";
 import { RouteLink } from "../../../console/navigation";
 import { additionalAddressLines } from "../../../topologyRuntime";
 import { TUNNEL_SIDES } from "../../../tunnelEnds";
-import { Button, Checkbox, Field } from "../../../ui/controls";
+import { Button, Checkbox, Field, HelpTip } from "../../../ui/controls";
 import { Notice } from "../../../ui/display";
 import { Disclosure } from "../../../ui/page";
 import { plural } from "../networkText";
@@ -19,7 +19,8 @@ const FAMILIES = [
 /** The addresses inside the tunnel. Free ones are picked without asking. */
 export function AddressFields({ editor }: { editor: TunnelEditorState }) {
   const { permissions } = useConsole();
-  const { change, form, names, pickRefusal, picking } = editor;
+  const { change, draft, form, names, pickRefusal, picking } = editor;
+  const builtin = form.runtimeManager === "agent_builtin";
   const chosen = FAMILIES.filter(({ key }) =>
     key === "ipv4" ? form.includeIpv4 : form.includeIpv6,
   );
@@ -43,16 +44,19 @@ export function AddressFields({ editor }: { editor: TunnelEditorState }) {
             label="IPv6"
             onChange={(includeIpv6) => change({ includeIpv6 })}
           />
-          <Button
-            busy={picking}
-            disabledReason={
-              chosen.length === 0 ? "Choose IPv4, IPv6 or both first" : null
-            }
-            onClick={editor.pickAddresses}
-            tooltip="Takes addresses no other tunnel uses. What you typed yourself is kept."
-          >
-            Pick free addresses
-          </Button>
+          {builtin && (
+            <span className="switchWithHelp">
+              <Checkbox
+                checked={form.manageLinkLocal}
+                label="Stable IPv6 link-local address"
+                onChange={(manageLinkLocal) => change({ manageLinkLocal })}
+              />
+              <HelpTip label="the link-local address">
+                Both ends keep the same one. Off leaves the link-local addresses
+                to the system.
+              </HelpTip>
+            </span>
+          )}
         </div>
         {editor.problemAt("includeIpv4") && (
           <span className="fieldError" role="alert">
@@ -77,6 +81,13 @@ export function AddressFields({ editor }: { editor: TunnelEditorState }) {
             <DraftInput
               editor={editor}
               field={`left${suffix}`}
+              hint={
+                draft.isNew &&
+                !draft.owned.has(key) &&
+                form[`left${suffix}`].trim()
+                  ? "Picked for you"
+                  : undefined
+              }
               label={`${label} of ${names.left}`}
             />
             <DraftInput
@@ -92,43 +103,42 @@ export function AddressFields({ editor }: { editor: TunnelEditorState }) {
             />
           </div>
         ))}
-        {form.includeIpv4 && form.includeIpv6 && (
-          <DraftSelect
-            editor={editor}
-            field="latencyPrimaryFamily"
-            help="The tunnel is pinged all the time to know whether it works."
-            label="Ping over"
+        <div className="netEditorPick">
+          {chosen.map(({ key, label, poolExample }) => (
+            <DraftInput
+              editor={editor}
+              field={`${key}Pool`}
+              help={`A network such as ${poolExample}. Leave it empty for the one set for all tunnels.`}
+              key={key}
+              label={`Pick ${label} from`}
+              placeholder="The network set for all tunnels"
+            />
+          ))}
+          <Button
+            busy={picking}
+            disabledReason={
+              chosen.length === 0 ? "Choose IPv4, IPv6 or both first" : null
+            }
+            onClick={editor.pickAddresses}
+            tooltip="Takes addresses no other tunnel uses. What you typed yourself is kept."
           >
-            <option value="ipv4">IPv4</option>
-            <option value="ipv6">IPv6</option>
-          </DraftSelect>
-        )}
-        <Disclosure
-          label="Pick from another network"
-          needed={pickRefusal?.poolMissing && pickRefusal}
-          summary={
-            chosen
-              .map(({ key }) => form[`${key}Pool`].trim())
-              .filter(Boolean)
-              .join(", ") || "The one set for all tunnels"
-          }
-        >
+            Pick free addresses
+          </Button>
+        </div>
+        {form.includeIpv4 && form.includeIpv6 && (
           <div className="netEditorPair">
-            {chosen.map(({ key, label, poolExample }) => (
-              <DraftInput
-                editor={editor}
-                field={`${key}Pool`}
-                key={key}
-                label={`${label} network`}
-                optional
-                placeholder={poolExample}
-              />
-            ))}
+            <DraftSelect
+              editor={editor}
+              field="latencyPrimaryFamily"
+              help="The tunnel is pinged all the time to know whether it works."
+              label="Ping over"
+            >
+              <option value="ipv4">IPv4</option>
+              <option value="ipv6">IPv6</option>
+            </DraftSelect>
           </div>
-        </Disclosure>
-        {form.runtimeManager === "agent_builtin" && (
-          <MoreAddresses editor={editor} />
         )}
+        {builtin && <MoreAddresses editor={editor} />}
       </div>
     </EditorFold>
   );
@@ -147,69 +157,59 @@ function MoreAddresses({ editor }: { editor: TunnelEditorState }) {
     FAMILIES.some(({ key }) => problemAt(extraField(side, key))),
   );
   return (
-    <>
-      <Checkbox
-        checked={form.manageLinkLocal}
-        hint="Off leaves the link-local addresses to the system."
-        label="Give both ends a stable IPv6 link-local address"
-        onChange={(manageLinkLocal) => change({ manageLinkLocal })}
-      />
-      <Disclosure
-        label="More addresses"
-        needed={wrong || count > 0}
-        summary={count === 0 ? "None" : plural(count, "address", "addresses")}
-      >
-        <div className="netEditorPair">
-          {TUNNEL_SIDES.map((side) => (
-            <div className="netForm" key={side}>
-              {FAMILIES.map(({ key, label }) => (
-                <Field
-                  error={problemAt(extraField(side, key))}
-                  hint="One per line, with its prefix"
-                  key={key}
-                  label={`More ${label} on ${names[side]}`}
-                  optional
-                >
-                  <NumberedTextarea
-                    id={fieldId(extraField(side, key))}
-                    onChange={(event) =>
-                      change({
-                        additionalAddresses: {
-                          ...form.additionalAddresses,
-                          [side]: {
-                            ...form.additionalAddresses[side],
-                            [key]: event.target.value,
-                          },
+    <Disclosure
+      label="More addresses"
+      needed={wrong || count > 0}
+      summary={count === 0 ? "None" : plural(count, "address", "addresses")}
+    >
+      <div className="netEditorPair">
+        {TUNNEL_SIDES.map((side) => (
+          <div className="netForm" key={side}>
+            {FAMILIES.map(({ key, label }) => (
+              <Field
+                error={problemAt(extraField(side, key))}
+                hint="One per line, with its prefix"
+                key={key}
+                label={`More ${label} on ${names[side]}`}
+                optional
+              >
+                <NumberedTextarea
+                  id={fieldId(extraField(side, key))}
+                  onChange={(event) =>
+                    change({
+                      additionalAddresses: {
+                        ...form.additionalAddresses,
+                        [side]: {
+                          ...form.additionalAddresses[side],
+                          [key]: event.target.value,
                         },
-                      })
-                    }
-                    placeholder={
-                      key === "ipv4" ? "192.0.2.10/32" : "fd00::10/128"
-                    }
-                    rows={3}
-                    spellCheck={false}
-                    value={form.additionalAddresses[side][key]}
-                  />
-                </Field>
-              ))}
-            </div>
-          ))}
-        </div>
-      </Disclosure>
-    </>
+                      },
+                    })
+                  }
+                  placeholder={
+                    key === "ipv4" ? "192.0.2.10/32" : "fd00::10/128"
+                  }
+                  rows={3}
+                  spellCheck={false}
+                  value={form.additionalAddresses[side][key]}
+                />
+              </Field>
+            ))}
+          </div>
+        ))}
+      </div>
+    </Disclosure>
   );
 }
 
-function addressSummary({ draft, form, picking }: TunnelEditorState): string {
+function addressSummary({ form, picking }: TunnelEditorState): string {
   if (picking) return "Looking for free addresses";
   const pairs = FAMILIES.flatMap(({ key, suffix }) => {
     const included = key === "ipv4" ? form.includeIpv4 : form.includeIpv6;
     const left = form[`left${suffix}`].trim();
     const right = form[`right${suffix}`].trim();
     return included && (left || right)
-      ? [
-          `${left || "?"} and ${right || "?"} /${form[`${key}Prefix`]}${draft.isNew && !draft.owned.has(key) ? ", picked for you" : ""}`,
-        ]
+      ? [`${left || "?"} and ${right || "?"} /${form[`${key}Prefix`]}`]
       : [];
   });
   if (pairs.length > 0) return pairs.join("; ");

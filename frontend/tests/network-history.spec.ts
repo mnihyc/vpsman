@@ -329,14 +329,14 @@ test("one transfer counts once, as the receiving server saw it", () => {
 
 /* The answer of a test --------------------------------------------------------- */
 
-function output(client: string, report: object, job = "job"): JobOutputRecord {
+function output(client: string, report: object): JobOutputRecord {
   return {
     client_id: client,
     created_at: at(0),
     data_base64: btoa(JSON.stringify(report)),
     done: true,
     exit_code: 0,
-    job_id: job,
+    job_id: "job",
     seq: 0,
     stream: "status",
   };
@@ -375,9 +375,7 @@ test("a ping, a check and a speed test read the same whoever answers first", () 
       averageMbps: 90,
       kind: "speed",
       measuredBy: "receiver",
-      receiverId: "right",
       reporters: ["left", "right"],
-      senderId: "left",
       senderMbps: 95,
       state: "ok",
     },

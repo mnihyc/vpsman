@@ -42,13 +42,12 @@ test("two servers fill in the rest, and what is reviewed is what is sent", async
     "edge-sfo-01-core-fra-02",
   );
   // The slower of both servers limits the tunnel.
-  await expect(
-    page.locator("details", { hasText: "Speed and limits" }),
-  ).toContainText("400 Mbps");
+  await expect(page.getByLabel("Bandwidth", { exact: true })).toHaveValue(
+    "400",
+  );
   await page.getByLabel("Interface", { exact: true }).fill("gre70");
   const path = page.locator("details", { hasText: "How they reach each other" });
-  await expect(path).toContainText("from their last connection");
-  await unfold(page, "How they reach each other");
+  await expect(path).toContainText("From its last connection");
   await expect(
     field(page, `${SFO_NAME} finds ${FRA_NAME} at`),
   ).toHaveValue("203.0.113.20");
@@ -103,6 +102,77 @@ test("two servers fill in the rest, and what is reviewed is what is sent", async
   expectNoSecrets(request);
 });
 
+test("everything that is set for a tunnel is in view, and a part can be put away", async ({
+  page,
+}) => {
+  await openConsole(page, "#/network/tunnels/new");
+  await chooseBothServers(page);
+  await page.getByLabel("Type", { exact: true }).selectOption("wireguard");
+  for (const label of [
+    `${SFO_NAME} finds ${FRA_NAME} at`,
+    `IPv4 of ${SFO_NAME}`,
+    "Prefix",
+    "Pick IPv4 from",
+    `UDP port on ${FRA_NAME}`,
+    `${SFO_NAME} sends a keepalive every`,
+    "Bandwidth",
+    `MTU on ${SFO_NAME}`,
+    "Let in at most",
+    "Short bursts up to",
+  ]) {
+    await expect(field(page, label), label).toBeVisible();
+  }
+  await expect(
+    page.getByRole("radio", { name: /^My own script/ }),
+  ).toBeVisible();
+  // Rare parts say that there is nothing in them.
+  await expect(field(page, "Routes to set")).toBeHidden();
+  await expect(
+    page.locator("summary", { hasText: "Commands and routes" }),
+  ).toContainText("None");
+
+  const speed = page.locator("details", { hasText: "Speed and limits" });
+  await speed.locator("summary").click();
+  await expect(speed.locator("summary")).toContainText(
+    "100 Mbps, MTU 1420, no limits",
+  );
+  await page.reload();
+  await expect(field(page, "Bandwidth")).toBeHidden();
+  await expect(page.getByRole("radio", { name: /^vpsman/ })).toBeVisible();
+  await unfold(page, "Speed and limits");
+  await expect(field(page, "Bandwidth")).toBeVisible();
+});
+
+test("another type keeps what was typed for the first one", async ({
+  page,
+}) => {
+  await openConsole(page, "#/network/tunnels/new");
+  await chooseBothServers(page);
+  const type = page.getByLabel("Type", { exact: true });
+  await type.selectOption("wireguard");
+  await field(page, `UDP port on ${SFO_NAME}`).fill("4000");
+  await type.selectOption("openvpn");
+  await field(page, "Port").fill("4001");
+  await type.selectOption("gre");
+  await expect(field(page, `UDP port on ${SFO_NAME}`)).toHaveCount(0);
+  await type.selectOption("wireguard");
+  await expect(field(page, `UDP port on ${SFO_NAME}`)).toHaveValue("4000");
+  await type.selectOption("openvpn");
+  await expect(field(page, "Port")).toHaveValue("4001");
+});
+
+test("the commands of both servers stand side by side", async ({ page }) => {
+  await openConsole(page, "#/network/tunnels/new");
+  await chooseBothServers(page);
+  await unfold(page, "Commands and routes");
+  await expect(page.getByLabel(/^Before start on edge/)).toBeVisible();
+  const there = page.getByLabel(/^Before start on core/);
+  await there.fill("no/full/path");
+  await button(page, "Save turned off").click();
+  await expect(there).toBeFocused();
+  await expect(page.getByLabel(/^Before start on edge/)).toBeVisible();
+});
+
 test("a watched tunnel with a routing cost sends only what it needs", async ({
   page,
 }) => {
@@ -110,7 +180,6 @@ test("a watched tunnel with a routing cost sends only what it needs", async ({
   await chooseBothServers(page);
   await page.getByLabel("Name", { exact: true }).fill("external-openvpn-ospf");
   await page.getByLabel("Type", { exact: true }).selectOption("openvpn");
-  await unfold(page, "Who runs it");
   await page.getByRole("radio", { name: /^Someone else, watch only/ }).check();
   // Its interface exists already, so only a person knows what it is called.
   const interfaceField = page.getByLabel("Interface", { exact: true });
@@ -120,10 +189,8 @@ test("a watched tunnel with a routing cost sends only what it needs", async ({
     page.getByText("sfo-fra-gre already uses this interface on edge-sfo-01"),
   ).toBeVisible();
   await interfaceField.fill("ovpn70");
-  await unfold(page, "Speed and limits");
   await expect(page.getByLabel(`MTU on ${SFO_NAME}`)).toHaveCount(0);
 
-  await unfold(page, "Routing cost");
   await page
     .getByRole("checkbox", { name: /^Look after the OSPF cost/ })
     .check();
@@ -137,17 +204,18 @@ test("a watched tunnel with a routing cost sends only what it needs", async ({
   await page.getByLabel("Bandwidth", { exact: true }).fill("10000");
   await field(page, "Expected latency").fill("48");
   const start = page.locator(".netEditorCost");
-  await page.locator("summary", { hasText: "Fine tuning" }).click();
-  await field(page, `Add, ${SFO_NAME} to ${FRA_NAME}`).fill("28");
-  await field(page, `Multiply, ${SFO_NAME} to ${FRA_NAME}`).fill("1.49");
+  const thereTo = page.getByRole("group", { name: `${SFO_NAME} to ${FRA_NAME}` });
+  const backTo = page.getByRole("group", { name: `${FRA_NAME} to ${SFO_NAME}` });
+  await field(thereTo, "Add").fill("28");
+  await field(thereTo, "Multiply by").fill("1.49");
   await expect(start).toHaveText("Starts at L110/R45");
   // A value that cannot be used never shows up as a cost.
-  await field(page, `Multiply, ${FRA_NAME} to ${SFO_NAME}`).fill("0");
+  await field(backTo, "Multiply by").fill("0");
   await expect(start).toHaveText("Starts at L110/R?");
   await button(page, "Save turned off").click();
   await expect(page.getByText("Enter a number above 0")).toBeVisible();
   await expect(page.getByText("1 field needs a look")).toBeVisible();
-  await field(page, `Multiply, ${FRA_NAME} to ${SFO_NAME}`).fill("1");
+  await field(backTo, "Multiply by").fill("1");
 
   await button(page, "Save turned off").click();
   const review = dialog(page, "Create external-openvpn-ospf, turned off?");
@@ -191,7 +259,6 @@ test("a review that was closed is written again from the form", async ({
   await page.getByLabel("Name", { exact: true }).fill("managed-edge-link");
   const interfaceField = page.getByLabel("Interface", { exact: true });
   await interfaceField.fill("tun-old");
-  await unfold(page, "Who runs it");
   await page.getByRole("radio", { name: /^My own script/ }).check();
   for (const server of [SFO_NAME, FRA_NAME]) {
     await page
@@ -228,10 +295,8 @@ test("a suggestion that arrives late leaves typed values alone", async ({
     portSpeedRulesDelayMs: 400,
   });
   await chooseBothServers(page);
-  await unfold(page, "Speed and limits");
   const bandwidth = page.getByLabel("Bandwidth", { exact: true });
   await bandwidth.fill("777");
-  await unfold(page, "How they reach each other");
   const address = field(page, `${SFO_NAME} finds ${FRA_NAME} at`);
   await address.fill("");
   await page.waitForTimeout(700);
@@ -243,7 +308,6 @@ test("what somebody else saved meanwhile is neither lost nor overwritten", async
   page,
 }) => {
   await openConsole(page, `#/network/tunnel/${GRE.id}/edit`);
-  await unfold(page, "Speed and limits");
   await page.getByLabel("Bandwidth", { exact: true }).fill("250");
   const newer = { ...GRE, revision: GRE.revision + 1 };
   await answerWith(
@@ -288,6 +352,10 @@ test("leaving with unsaved work asks first", async ({ page }) => {
   await openConsole(page, "#/network/tunnels/new");
   await pickServer(page, "First server", "edge-sfo-01");
   await button(page, "Cancel").click();
+  const discard = page.getByRole("dialog", { name: "Discard this tunnel?" });
+  await button(discard, "Keep editing").click();
+  // Another page asks as well, and says what it is about.
+  await page.evaluate(() => (window.location.hash = "#/network/map"));
   const question = page.getByRole("dialog");
   await expect(question).toContainText("The new tunnel has not been saved.");
   await expect(button(question, "Leave without saving")).toBeVisible();

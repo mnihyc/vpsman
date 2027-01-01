@@ -1,31 +1,32 @@
-import { PanelRight, Plus, RefreshCw, Waypoints, X } from "lucide-react";
+import { PanelRight, RefreshCw, Waypoints, X } from "lucide-react";
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { agentDisplayState } from "../../../agentDisplayState";
-import { useMediaQuery } from "../../../components/dataGrid/gridState";
 import { RangePicker } from "../../../components/charts";
+import { useMediaQuery } from "../../../components/dataGrid/gridState";
+import { SearchExpressionInput } from "../../../components/SearchExpressionInput";
 import { useConsole } from "../../../console/ConsoleContext";
 import {
   RouteButton,
   ServerLink,
-  useNavigation,
   useServers,
 } from "../../../console/navigation";
-import { useHistoryEntryState } from "../../../historyEntryState";
+import { useListMemory } from "../../../listMemory";
 import { useQueryParams } from "../../../monitoring/queryState";
+import { searchProblem } from "../../../searchProblem";
 import {
   Button,
   IconButton,
-  SearchInput,
   Segmented,
-  Select,
+  ToolbarSelect,
 } from "../../../ui/controls";
-import { Empty, LoadingRows } from "../../../ui/display";
+import { Empty, LoadingRows, toast } from "../../../ui/display";
 import { Sheet } from "../../../ui/overlays";
 import { PageActions, PageFill, PageSummary } from "../../../ui/page";
 import { LoadNotice, NOT_LOADED } from "../LoadNotice";
+import { NewTunnelButton } from "../NewTunnelButton";
 import { plural } from "../networkText";
 import { ScopeEmpty } from "../../../console/ScopeEmpty";
-import { useNetworkAccess } from "../useNetworkAccess";
+import { MAP_FILTERS, useTunnelQuestion } from "../tunnelQuestion";
 import { useNetworkRange } from "../useNetworkRange";
 import {
   matchesTunnelFilter,
@@ -33,36 +34,23 @@ import {
   type TunnelFilter,
   type TunnelRow,
 } from "../useTunnelRows";
+import { useTunnelSearch } from "../useTunnelSearch";
 import { MapCanvas, type MapSelection } from "./MapCanvas";
-import type { Point } from "./mapLayout";
 import {
   MapServerPanel,
   MapTunnelPanel,
   SideHead,
   TunnelRows,
 } from "./MapSide";
-import { longestName, mapServer, mapTunnel, searchText } from "./mapWords";
-
-const FILTERS: ReadonlyArray<{
-  id: TunnelFilter;
-  label: string;
-  tab: string | null;
-}> = [
-  { id: "all", label: "All", tab: null },
-  { id: "problems", label: "Problems", tab: "problems" },
-  { id: "unconfirmed", label: "Not confirmed", tab: "unconfirmed" },
-  { id: "healthy", label: "Healthy", tab: "healthy" },
-  { id: "cost", label: "Cost to approve", tab: "routing" },
-];
+import { longestName, mapServer, mapTunnel } from "./mapWords";
+import { useMapPlaces } from "./useMapPlaces";
 
 const LIST_KEY = "vpsman.network.mapList";
 
 /** Every tunnel that is on, drawn between its servers, and as a list. */
 export function NetworkMap() {
   const { dashboard } = useConsole();
-  const { go, route, setTab } = useNavigation();
   const { byId, name } = useServers();
-  const { writeReason } = useNetworkAccess();
   const {
     error,
     inScope,
@@ -74,13 +62,16 @@ export function NetworkMap() {
   } = useTunnelRows();
   const [params, changeParams] = useQueryParams();
   const [range, setRange] = useNetworkRange();
-  const [search, setSearch] = useHistoryEntryState("network.map.search", "");
-  const [only, setOnly] = useState<string | null>(null);
-  const [moved, setMoved] = useState<Record<string, Point>>({});
+  const { choose, filter, search, setSearch, showAll } =
+    useTunnelQuestion(MAP_FILTERS);
+  const [only, setOnly] = useListMemory<string | null>("tunnels:only", null);
+  const { arranged, move, places, reset } = useMapPlaces();
   const [listShown, setListShown] = useState(
     () => window.localStorage.getItem(LIST_KEY) !== "hidden",
   );
-  const [mapFirst, setMapFirst] = useState(false);
+  const [mapFirst, setMapFirst] = useListMemory("stays:map-first", false);
+  const roomy = useMediaQuery("(min-width: 1540px)");
+  const tight = useMediaQuery("(min-width: 1420px)");
   const narrow = useMediaQuery("(max-width: 900px)");
   // Keep the five counts in one picker when they would wrap across the
   // drawing or push it below a short phone's navigation bar.
@@ -94,20 +85,17 @@ export function NetworkMap() {
     () => inScope.filter((row) => row.plan.enabled),
     [inScope],
   );
-  const filter =
-    FILTERS.find((candidate) => candidate.tab === route.tab) ?? FILTERS[0];
-  const query = search.trim().toLowerCase();
+  const query = search.trim();
+  const found = useTunnelSearch(on, search);
+  const problem = searchProblem(found.error);
   const onlyRow = only ? on.find((row) => row.id === only) : undefined;
-  const rows = useMemo(() => {
-    if (onlyRow) return [onlyRow];
-    const describe = (id: string) =>
-      `${name(id)} ${id} ${(byId.get(id)?.tags ?? []).join(" ")}`;
-    return on.filter(
-      (row) =>
-        matchesTunnelFilter(row, filter.id) &&
-        (!query || searchText(row, describe).includes(query)),
-    );
-  }, [byId, filter.id, name, on, onlyRow, query]);
+  const rows = useMemo(
+    () =>
+      onlyRow
+        ? [onlyRow]
+        : found.items.filter((row) => matchesTunnelFilter(row, filter.id)),
+    [filter.id, found.items, onlyRow],
+  );
   // The control plane leaves out tunnels of suspended servers.
   const drawn = useMemo(() => rows.filter((row) => row.edge), [rows]);
   const tunnels = useMemo(
@@ -172,16 +160,6 @@ export function NetworkMap() {
   /* Parts ------------------------------------------------------------------------- */
 
   const healthy = on.filter((row) => row.status.group === "healthy").length;
-  const create = (
-    <Button
-      disabledReason={writeReason}
-      icon={Plus}
-      onClick={() => go("Network", "tunnel_plans", { tab: "new" })}
-      variant="primary"
-    >
-      New tunnel
-    </Button>
-  );
   const notYet = error ? (
     <Empty compact title={NOT_LOADED} />
   ) : (
@@ -191,19 +169,11 @@ export function NetworkMap() {
     notYet
   ) : (
     <Empty
-      actions={
-        <Button
-          onClick={() => {
-            setSearch("");
-            setOnly(null);
-            setTab(null);
-          }}
-        >
-          Show all tunnels
-        </Button>
-      }
+      actions={<Button onClick={showAll}>Show all tunnels</Button>}
       compact
-      title={query ? "No tunnel matches" : "No tunnel is in this state"}
+      title={
+        problem ?? (query ? "No tunnel matches" : "No tunnel is in this state")
+      }
     />
   );
   const header = (
@@ -221,7 +191,7 @@ export function NetworkMap() {
           label="Refresh"
           onClick={() => void dashboard.loadTunnelNetwork()}
         />
-        {create}
+        <NewTunnelButton inHeader />
       </PageActions>
     </>
   );
@@ -299,7 +269,11 @@ export function NetworkMap() {
             The map shows tunnels as soon as they are on.
           </Empty>
         ) : (
-          <Empty actions={create} icon={Waypoints} title="No tunnels yet">
+          <Empty
+            actions={<NewTunnelButton />}
+            icon={Waypoints}
+            title="No tunnels yet"
+          >
             A tunnel connects two of your servers over a private link. All of
             them appear here on a map.
           </Empty>
@@ -317,25 +291,27 @@ export function NetworkMap() {
     />
   );
   const showsMap = !narrow || mapFirst;
-  const filters = FILTERS.map(({ id, label }) => ({
+  const filters = MAP_FILTERS.map(({ id, label }) => ({
     count: knows(id)
       ? on.filter((row) => matchesTunnelFilter(row, id)).length
       : undefined,
     label,
     value: id,
   }));
-  function filterBy(next: string) {
+  const filterBy = (next: TunnelFilter) => {
     setOnly(null);
-    setTab(FILTERS.find(({ id }) => id === next)?.tab ?? null);
-  }
+    choose(next);
+  };
   return (
     <>
       {header}
       <PageFill className="netMapWorkspace" scrollPage>
         <div className="toolbar netMapBar" data-compact={compact || undefined}>
           <span data-grow="">
-            <SearchInput
-              label="Filter the map"
+            <SearchExpressionInput
+              ariaLabel="Filter the map"
+              className="gridSearch"
+              finds={rows.length > 0}
               onChange={(value) => {
                 setOnly(null);
                 setSearch(value);
@@ -343,24 +319,24 @@ export function NetworkMap() {
               placeholder={
                 compact
                   ? "Filter the map"
-                  : "Filter by tunnel, server, tag or address"
+                  : "Filter by tunnel, server, tag, address or status"
               }
+              showVerificationMessage
+              suggestions={found.suggestions}
+              suggestValuesOnly
               value={search}
+              verification={problem ? "invalid" : "neutral"}
+              verificationMessage={problem}
             />
           </span>
           {compact ? (
-            <Select
-              aria-label="Show"
+            <ToolbarSelect
+              idle="all"
+              label="Show"
+              onChange={filterBy}
+              options={filters}
               value={filter.id}
-              onChange={(event) => filterBy(event.target.value)}
-            >
-              {filters.map(({ count, label, value }) => (
-                <option key={value} value={value}>
-                  {label}
-                  {count === undefined ? "" : ` (${count})`}
-                </option>
-              ))}
-            </Select>
+            />
           ) : (
             <Segmented
               label="Show"
@@ -381,8 +357,11 @@ export function NetworkMap() {
           )}
           {!compact && <span className="toolbarSpacer" />}
           <RangePicker
-            common={compact ? [] : ["1h", "1d", "7d"]}
+            common={
+              compact ? [] : roomy || tight ? undefined : ["1h", "1d", "7d"]
+            }
             onChange={setRange}
+            tight={!roomy}
             value={range}
           />
           {narrow ? (
@@ -431,12 +410,9 @@ export function NetworkMap() {
           {showsMap &&
             (tunnels.length > 0 ? (
               <MapCanvas
-                moved={moved}
-                onMove={(id, point) =>
-                  setMoved((known) => ({ ...known, [id]: point }))
-                }
-                onReset={() => setMoved({})}
+                onMove={move}
                 onSelect={select}
+                places={places}
                 question={`${filter.id}|${query}|${only ?? ""}`}
                 selection={selection}
                 servers={servers}
@@ -456,7 +432,22 @@ export function NetworkMap() {
               </div>
             ))}
         </div>
-        {!narrow && <MapKey />}
+        {showsMap && (!narrow || arranged) && (
+          <MapKey
+            kinds={!narrow}
+            onReset={
+              arranged
+                ? () => {
+                    const undo = reset();
+                    toast({
+                      action: { label: "Undo", onClick: undo },
+                      title: "Every server is back in its place",
+                    });
+                  }
+                : undefined
+            }
+          />
+        )}
       </PageFill>
       {narrow && detail && (
         <Sheet onClose={() => select(null)} open title={detail.title}>
@@ -467,16 +458,23 @@ export function NetworkMap() {
   );
 }
 
-function MapKey() {
+const LINE_KINDS = [
+  ["healthy", "Healthy"],
+  ["problem", "Problem"],
+  ["unconfirmed", "Not confirmed"],
+] as const;
+
+function MapKey({
+  kinds,
+  onReset,
+}: {
+  /** Explains the lines too. */
+  kinds: boolean;
+  onReset?: () => void;
+}) {
   return (
-    <ul aria-label="Kinds of lines" className="netMapKey">
-      {(
-        [
-          ["healthy", "Healthy"],
-          ["problem", "Problem"],
-          ["unconfirmed", "Not confirmed"],
-        ] as const
-      ).map(([state, label]) => (
+    <ul aria-label="About the map" className="netMapKey">
+      {(kinds ? LINE_KINDS : []).map(([state, label]) => (
         <li key={state}>
           <svg aria-hidden height={8} width={28}>
             <path className="netLineShown" d="M0 4 H28" data-state={state} />
@@ -484,7 +482,14 @@ function MapKey() {
           {label}
         </li>
       ))}
-      <li>Drag servers to arrange them. Your arrangement is not saved.</li>
+      <li>
+        Drag servers to arrange them.
+        {onReset && (
+          <Button onClick={onReset} size="sm" variant="link">
+            Put them back
+          </Button>
+        )}
+      </li>
     </ul>
   );
 }

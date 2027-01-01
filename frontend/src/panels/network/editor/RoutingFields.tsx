@@ -12,27 +12,21 @@ import type { ConfigurationSourceView } from "../../../types";
 import { Checkbox, ChoiceCards } from "../../../ui/controls";
 import { Disclosure } from "../../../ui/page";
 import { AdapterSelect } from "../adapters/AdapterSelect";
+import { asLabel } from "../networkText";
 import { numberOr, ospfPolicyFromForm, type TunnelPlanForm } from "../tunnelForm";
 import { DraftInput, EditorFold } from "./EditorParts";
 import { fieldId, type TunnelEditorState } from "./useTunnelEditor";
 
-const TUNING_DEFAULTS = {
+/** How the parts of a cost are weighed against each other. */
+const WEIGHT_DEFAULTS = {
   bandwidthWeight: "10",
-  healthyWindows: "2",
   latencyWeight: "1",
-  leftCostMultiplier: "1",
-  leftCostOffset: "0",
   lossWeight: "400",
-  maxCost: "65535",
-  minCost: "5",
-  minCostDelta: "5",
   preferenceBias: "1",
-  rightCostMultiplier: "1",
-  rightCostOffset: "0",
 } as const satisfies Partial<Record<keyof TunnelPlanForm, string>>;
 
-const TUNING_FIELDS = Object.keys(TUNING_DEFAULTS) as Array<
-  keyof typeof TUNING_DEFAULTS
+const WEIGHT_FIELDS = Object.keys(WEIGHT_DEFAULTS) as Array<
+  keyof typeof WEIGHT_DEFAULTS
 >;
 
 /** Lets vpsman keep the OSPF cost of this tunnel in line with its quality. */
@@ -50,7 +44,6 @@ export function RoutingFields({ editor }: { editor: TunnelEditorState }) {
     if (ospfEnabled) void loadConfigurationSources();
   }, [loadConfigurationSources, ospfEnabled]);
   const cost = plannedCost(form);
-  const tuningWrong = TUNING_FIELDS.some((field) => problemAt(field));
   return (
     <EditorFold
       editor={editor}
@@ -152,22 +145,25 @@ export function RoutingFields({ editor }: { editor: TunnelEditorState }) {
                 label="Steps of"
               />
             </div>
-            <p aria-live="polite" className="netEditorCost num">
-              Starts at <strong>{costText(cost.left, cost.right)}</strong>
-            </p>
+            <Directions editor={editor} />
+            <CostLimits editor={editor} />
             <Disclosure
-              label="Fine tuning"
-              needed={tuningWrong}
+              daily="tunnel.weights"
+              label="Weights"
+              needed={WEIGHT_FIELDS.some((field) => problemAt(field))}
               summary={
-                TUNING_FIELDS.every(
-                  (field) => form[field] === TUNING_DEFAULTS[field],
+                WEIGHT_FIELDS.every(
+                  (field) => form[field] === WEIGHT_DEFAULTS[field],
                 )
                   ? "Standard values"
                   : "Changed"
               }
             >
-              <FineTuning editor={editor} />
+              <Weights editor={editor} />
             </Disclosure>
+            <p aria-live="polite" className="netEditorCost num">
+              Starts at <strong>{costText(cost.left, cost.right)}</strong>
+            </p>
           </>
         )}
       </div>
@@ -175,84 +171,100 @@ export function RoutingFields({ editor }: { editor: TunnelEditorState }) {
   );
 }
 
-function FineTuning({ editor }: { editor: TunnelEditorState }) {
+/** Corrects the cost of one direction, for lines that differ both ways. */
+function Directions({ editor }: { editor: TunnelEditorState }) {
   const { names } = editor;
   return (
-    <div className="netForm">
+    <div className="netEditorPair">
       {TUNNEL_SIDES.map((side) => (
-        <div className="netEditorPair" key={side}>
+        <fieldset className="netDirection" key={side}>
+          <legend>
+            {asLabel(names[side])} to {names[otherSide(side)]}
+          </legend>
           <DraftInput
             editor={editor}
             field={`${side}CostOffset`}
             help="Added to the cost in this direction, before it is multiplied. May be negative."
             inputMode="decimal"
-            label={`Add, ${names[side]} to ${names[otherSide(side)]}`}
+            label="Add"
           />
           <DraftInput
             editor={editor}
             field={`${side}CostMultiplier`}
             help="The cost in this direction is multiplied by this, before it is rounded."
             inputMode="decimal"
-            label={`Multiply, ${names[side]} to ${names[otherSide(side)]}`}
+            label="Multiply by"
           />
-        </div>
+        </fieldset>
       ))}
-      <div className="netEditorQuad">
-        <DraftInput
-          editor={editor}
-          field="minCostDelta"
-          help="Smaller differences are ignored, so the routing stays calm."
-          inputMode="numeric"
-          label="Smallest change"
-        />
-        <DraftInput
-          editor={editor}
-          field="healthyWindows"
-          help="Automatic changes wait for this many good tests in a row."
-          inputMode="numeric"
-          label="Good tests needed"
-        />
-        <DraftInput
-          editor={editor}
-          field="minCost"
-          inputMode="numeric"
-          label="Lowest cost"
-        />
-        <DraftInput
-          editor={editor}
-          field="maxCost"
-          inputMode="numeric"
-          label="Highest cost"
-        />
-        <DraftInput
-          editor={editor}
-          field="latencyWeight"
-          help="How much each millisecond counts."
-          inputMode="decimal"
-          label="Weight of latency"
-        />
-        <DraftInput
-          editor={editor}
-          field="lossWeight"
-          help="How much lost packets count. Higher avoids lossy paths more."
-          inputMode="decimal"
-          label="Weight of loss"
-        />
-        <DraftInput
-          editor={editor}
-          field="bandwidthWeight"
-          help="How much a slower line counts."
-          inputMode="decimal"
-          label="Weight of bandwidth"
-        />
-        <DraftInput
-          editor={editor}
-          field="preferenceBias"
-          help="Multiplies the whole cost before the preference is applied."
-          inputMode="decimal"
-          label="Overall factor"
-        />
-      </div>
+    </div>
+  );
+}
+
+function CostLimits({ editor }: { editor: TunnelEditorState }) {
+  return (
+    <div className="netEditorQuad">
+      <DraftInput
+        editor={editor}
+        field="minCostDelta"
+        help="Smaller differences are ignored, so the routing stays calm."
+        inputMode="numeric"
+        label="Smallest change"
+      />
+      <DraftInput
+        editor={editor}
+        field="healthyWindows"
+        help="Automatic changes wait for this many good tests in a row."
+        inputMode="numeric"
+        label="Good tests needed"
+      />
+      <DraftInput
+        editor={editor}
+        field="minCost"
+        inputMode="numeric"
+        label="Lowest cost"
+      />
+      <DraftInput
+        editor={editor}
+        field="maxCost"
+        inputMode="numeric"
+        label="Highest cost"
+      />
+    </div>
+  );
+}
+
+function Weights({ editor }: { editor: TunnelEditorState }) {
+  return (
+    <div className="netEditorQuad">
+      <DraftInput
+        editor={editor}
+        field="latencyWeight"
+        help="How much each millisecond counts."
+        inputMode="decimal"
+        label="Weight of latency"
+      />
+      <DraftInput
+        editor={editor}
+        field="lossWeight"
+        help="How much lost packets count. Higher avoids lossy paths more."
+        inputMode="decimal"
+        label="Weight of loss"
+      />
+      <DraftInput
+        editor={editor}
+        field="bandwidthWeight"
+        help="How much a slower line counts."
+        inputMode="decimal"
+        label="Weight of bandwidth"
+      />
+      <DraftInput
+        editor={editor}
+        field="preferenceBias"
+        help="Multiplies the whole cost before the preference is applied."
+        inputMode="decimal"
+        label="Overall factor"
+      />
     </div>
   );
 }

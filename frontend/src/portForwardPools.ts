@@ -42,7 +42,6 @@ export type UpstreamDraft = {
   hostname: string | null;
   id: string;
   ports: string;
-  retryAfter: string;
   role: "backup" | "primary";
   threshold: string;
   weight: string;
@@ -66,7 +65,6 @@ export function newUpstream(values: Partial<UpstreamDraft> = {}): UpstreamDraft 
     hostname: null,
     id: crypto.randomUUID(),
     ports: "",
-    retryAfter: "10",
     role: "primary",
     threshold: "1",
     weight: "1",
@@ -101,7 +99,6 @@ export function poolDraftFromSaved(pool: PortForwardPool): PoolDraft {
         hostname: row.target_hostname ?? null,
         id: row.id,
         ports: formatPortRange(row.ports),
-        retryAfter: String(row.failure_policy?.retry_after_secs ?? 10),
         role: row.role,
         threshold: String(row.failure_policy?.threshold ?? 1),
         weight: String(row.weight),

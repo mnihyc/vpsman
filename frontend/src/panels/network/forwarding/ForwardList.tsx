@@ -1,10 +1,19 @@
-import { ArrowRightLeft, Plus, RefreshCw } from "lucide-react";
+import {
+  ArrowRightLeft,
+  Copy,
+  Pencil,
+  Plus,
+  Power,
+  PowerOff,
+  RefreshCw,
+} from "lucide-react";
 import {
   ConsoleDataGrid,
   type ConsoleDataGridAction,
 } from "../../../components/ConsoleDataGrid";
 import { useConsole } from "../../../console/ConsoleContext";
 import { useNavigation, useServers } from "../../../console/navigation";
+import { useAskedChoice, useTableMemory } from "../../../listMemory";
 import type { PortForwardBulkAction } from "../../../types";
 import { Button, IconButton, Segmented } from "../../../ui/controls";
 import { Empty, Notice } from "../../../ui/display";
@@ -54,19 +63,27 @@ export function ForwardList() {
   const columns = useForwardColumns();
   const { damaged, error, inScope: rows, loaded, loadedAt, rows: everywhere } =
     useForwardRows();
-  const filter =
-    FILTERS.find((candidate) => !route.item && candidate.tab === route.tab) ??
-    FILTERS[0];
+  const table = useTableMemory("forwards");
+  // While a rule or its form is open, the address names that one instead. The
+  // list behind it stays as it is, and is there again afterwards.
+  const asked = FILTERS.find(({ tab }) => tab === route.tab);
+  const view = useAskedChoice<string | null>(
+    "forwards:view",
+    route.item ? undefined : asked?.tab,
+    null,
+  );
+  const filter = FILTERS.find(({ tab }) => tab === view) ?? FILTERS[0];
   const matching = (candidate: (typeof FILTERS)[number]) =>
     rows.filter(
       ({ status }) =>
         !candidate.groups || candidate.groups.includes(status.group),
     );
   const problems = matching(FILTERS[1]).length;
-  const create = (
+  const create = (inHeader = false) => (
     <Button
       disabledReason={writeReason}
       icon={Plus}
+      iconOnPhone={inHeader}
       onClick={() => go("Network", "port_forwards", { tab: "new" })}
       variant="primary"
     >
@@ -87,7 +104,7 @@ export function ForwardList() {
           label="Refresh"
           onClick={() => void dashboard.loadPortForwardRules()}
         />
-        {create}
+        {create(true)}
       </PageActions>
       {(actions.report || error || damaged.length > 0) && (
         <div className="netNotices">
@@ -105,6 +122,7 @@ export function ForwardList() {
         </div>
       )}
       <ConsoleDataGrid
+        {...table}
         actions={bulkActions(actions, writeReason)}
         columns={columns}
         defaultColumnVisibility={HIDDEN_FORWARD_COLUMNS}
@@ -117,12 +135,14 @@ export function ForwardList() {
           ) : filter.groups ? (
             <Empty
               actions={
-                <Button onClick={() => setTab(null)}>Show all rules</Button>
+                <Button onClick={() => setTab(null, { fresh: true })}>
+                  Show all rules
+                </Button>
               }
               title={filter.empty}
             />
           ) : (
-            <Empty actions={create} icon={ArrowRightLeft} title={filter.empty}>
+            <Empty actions={create()} icon={ArrowRightLeft} title={filter.empty}>
               A rule sends what arrives on a port of one server to another
               address, another port or your own script.
             </Empty>
@@ -134,7 +154,7 @@ export function ForwardList() {
         loading={!loaded && !error}
         onOpenRow={(row) => go("Network", "port_forwards", { item: row.id })}
         pageResetKey={filter.tab ?? "all"}
-        rowActions={rowActions(actions, writeReason, (row, tab) =>
+        rowActions={forwardRowActions(actions, writeReason, (row, tab) =>
           go("Network", "port_forwards", { item: row.id, tab }),
         )}
         rowHref={(row) => href("Network", "port_forwards", { item: row.id })}
@@ -160,7 +180,7 @@ export function ForwardList() {
           />
         }
       />
-      <ForwardSheets actions={actions} />
+      <ForwardSheets actions={actions} listTab={filter.tab} />
     </>
   );
 }
@@ -237,7 +257,8 @@ function bulkActions(
   ];
 }
 
-function rowActions(
+/** What can be done with one rule, in every list that has it. */
+export function forwardRowActions(
   actions: ForwardActions,
   writeReason: string | null,
   open: (row: ForwardRow, tab: "copy" | "edit") => void,
@@ -262,19 +283,21 @@ function rowActions(
     };
   };
   return [
-    change("Edit", (row) => open(row, "edit")),
-    change("Duplicate", (row) => open(row, "copy")),
+    change("Edit", (row) => open(row, "edit"), { quick: Pencil }),
+    change("Duplicate", (row) => open(row, "copy"), { quick: Copy }),
     change("Turn on", (row) => void actions.run("enable", [row.rule]), {
+      quick: Power,
       separatorBefore: true,
       shown: (row) => !row.rule.enabled,
     }),
     change("Turn off", (row) => void actions.run("disable", [row.rule]), {
+      quick: PowerOff,
       separatorBefore: true,
       shown: (row) => row.rule.enabled,
       tone: "danger",
     }),
     change("Send again", (row) => void actions.run("reapply", [row.rule])),
-    change("Delete rule", (row) => void actions.run("delete", [row.rule]), {
+    change("Delete", (row) => void actions.run("delete", [row.rule]), {
       separatorBefore: true,
       tone: "danger",
     }),

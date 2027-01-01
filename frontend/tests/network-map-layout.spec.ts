@@ -18,10 +18,10 @@ import {
 
 const VIEWPORT = { height: 700, width: 1000 };
 
-const servers = (count: number, width = 150) =>
+const servers = (count: number) =>
   Array.from({ length: count }, (_, index) => ({
     id: `server-${String(index).padStart(3, "0")}`,
-    width,
+    width: 150,
   }));
 const line = (id: string, left: string, right: string): MapLine => ({
   id,
