@@ -108,7 +108,7 @@ cargo run -p vpsctl -- key-lifecycle-report
 
 In the console, the **Add server** sheet says **Connected** as soon as the agent
 reaches the gateway. Later, look under **Servers**, or for the connection itself
-under **Settings > Server keys > Connections**.
+under **Settings > Connections**.
 
 ## 5. Retire or delete safely
 

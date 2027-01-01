@@ -15,7 +15,7 @@ On a phone, open **Columns** in a list and choose **Table** to compare values
 across servers. Swipe across the table to see the other columns. **Cards**
 returns to one record per block. The browser remembers the choice per list.
 
-To combine two groups in **All servers**, search for the first group, check a
+To combine two groups in **Servers > List**, search for the first group, check a
 row and choose **Select all**. Change the search to the next group. If 12 more
 servers match, **Add 12 matches** adds just those servers, even if the groups overlap. The
 toolbar counts earlier choices outside this search. Deselect those choices
@@ -61,13 +61,19 @@ multiple VPSs. Explicit argv jobs remain the preferred frequent-use path.
 
 ### Reusing a command
 
-Use **Run > Save** to keep the operation, its time limit and a suggested
-server or tag. **Saved commands** finds entries by name, command or server
+Use **Save** on **Run > Command** to keep the operation, its time limit and a
+suggested server or tag. **Run > Saved commands** lists them beside the form; a
+narrow screen shows the list alone. What you have typed on **Run** waits there
+while you look at other pages, until it has run. A command asked for on a
+server, or from an earlier job, starts with a fresh form; the browser's Back
+button finds the draft before it. The list finds entries by name, command or server
 across the whole collection. A search for several words requires every word.
 **Load more saved commands** also works without a search. Select a command to
-edit or run it, or use its menu to schedule, rename or duplicate it.
+edit or run it, or use its menu to schedule, rename or duplicate it. What you
+ran last, with its result, is listed below the options.
 
-**Save changes** edits the version you opened. **Rename** moves that version
+**Save changes** edits the version you opened, and **Save as new** keeps both.
+**Rename** moves that version
 to a new name or scope in one transaction. When **Replace** appears, the exact
 destination is included in the review. If the command or its destination has
 changed, reopen it to compare, or save your work under another name. Existing
@@ -82,10 +88,11 @@ that list is sent as `target_client_ids`. In the CLI, preview/confirmation
 performs the same freeze. The API stores the selector for audit but dispatches
 only the fixed target list it receives.
 
-Fresh jobs start **All at once**. For a canary, choose **Run > Options >
-In stages** and set the first server, pause, batch size, delay and failure
-allowance. **Run > Files > Order** offers the same choice for writes sent
-as a single job. A speed limit or a file over 8 MiB uses multiple jobs and
+Fresh jobs start **All at once**. For a canary, choose **In stages** under
+**Order** on **Run > Command** and set the first server, pause, batch size,
+delay and failure allowance. An order you chose stays when you look at another kind of
+job. **Run > Files** offers the same choice for writes sent as a single job.
+A speed limit or a file over 8 MiB uses multiple jobs and
 cannot follow a rollout. If you already selected stages, change the file or
 speed limit, or choose **Use all at once**.
 
@@ -106,16 +113,16 @@ The list includes paused and alert-triggered schedules beyond the first
 Backup plans show their own timing even if the account cannot read other
 schedules.
 
-For a fleet-wide check, open **Settings > Maintenance > Saved server lists**. It
-lists every schedule (including backup plans), Ping target and active shared page
-whose saved servers are not the ones that match now, with the servers that join
-or leave. Select rows and use **Update servers**, or **Update all**, and check
-the review. A row with an invalid selector or command says so and must be
-corrected in its owning workflow. Each resource keeps its own reviewed write and
-audit boundary. For large selections, confirm once. The console sends up to
-1,000 updates per API request in review order. If a batch loses its response,
-check the unresolved items before retrying. Completed schedule changes are
-excluded from further attempts. Approval records remain immutable evidence.
+For a fleet-wide check, open **Settings > Saved server lists**. It lists every
+schedule (including backup plans), Ping target and active shared page whose
+saved servers are not the ones that match now, with the servers that join or
+leave. Select rows and use **Update servers**, or **Update all**, and check the
+review. A row with an invalid selector or command says so and must be corrected
+in its owning workflow. Each resource keeps its own reviewed write and audit
+boundary. For large selections, confirm once. The console sends up to 1,000
+updates per API request in review order. If a batch loses its response, check
+the unresolved items before retrying. Completed schedule changes are excluded
+from further attempts. Approval records remain immutable evidence.
 
 ## Inspect Jobs And Output
 
@@ -144,32 +151,34 @@ write through a temporary file before rename. They are not subject to the JSON
 API response cap; the server still enforces the configured
 `api.artifact_max_bytes` / `VPSMAN_ARTIFACT_MAX_BYTES` envelope.
 
-In the browser, **Jobs** lists every job. A job's page groups its servers by how
+In the browser, **Jobs > All jobs** lists every job. A job's page groups its servers by how
 they ended and by what they wrote, failures first with the error line they
 reported, and shows the output of the selected server. **Run again on … failed**
 repeats the job on those servers only, after the usual review. It does not have
 to wait for servers that are still at work. A repeat keeps compatible
 stages. Choose **Run all at once instead** in its review to remove them.
 
-Use **Compare results** to see groups, exit codes, failure reasons and
-completion times together. Search the previews or choose **Load all inline
-output** to search the returned text. Large stored files stay on the
-individual results. **Jobs > Artifacts** brings together saved files,
-backups and agent builds. **Activity > Sessions** links each terminal
-to its opening job, retained output and any matching recent login evidence
-your account can read. In Activity you can copy the selected event IDs or
+Switch to **Table** to see every server with its exit code, failure reason,
+duration and completion time in one list. Search the previews or choose **Load
+all output** to search the returned text. The search stays when you switch
+between the two views, and the console remembers which one you use. Large stored
+files stay on the individual results. **Jobs > Artifacts** brings together saved
+files, backups and agent builds. **Activity > Terminal sessions** links each
+terminal to its opening job, retained output and any matching recent login
+evidence your account can read. Activity can be narrowed to a person, a server,
+a period and to problems only; these filters stay while you look at another kind
+of activity or at the terminal sessions. You can copy the selected event IDs or
 command hashes.
 
-**Download all** saves the whole job as one archive. The menu beside it has the
-parts:
+**Download all** saves the whole job as one archive. **Download files** appears
+beside it for completed file-download jobs. That archive keeps each downloaded
+file at `<target>/<filename>` and adds per-target `<target>_status.json`
+file-download metadata at the archive root. A real downloaded file named
+`status.json` remains `<target>/status.json` and does not collide with
+metadata. The menu has the parts:
 
 - **Output only** contains what each server wrote, such as `stdout.bin` and
   `stderr.bin`, without status files.
-- **Files only** appears for completed file-download jobs. The archive keeps
-  each downloaded file at `<target>/<filename>` and adds per-target
-  `<target>_status.json` file-download metadata at the archive root. A real
-  downloaded file named `status.json` remains `<target>/status.json` and does
-  not collide with metadata.
 - **Results only** contains the state, exit code and times: root `targets.json`
   for all targets plus root-level `<target>_status.json` entries.
 
@@ -213,7 +222,7 @@ list:
   to change the width.
 - **Columns** shows, hides and orders the columns. **Reset to default** undoes
   this. The browser remembers columns, sorting and rows per page for each list.
-- Check rows to get the actions for them above the list. Hold Shift to check a
+- Check rows to get the actions for them below the list. Hold Shift to check a
   range. The box in the title row checks the current page. **Select all**, where
   it is offered, checks every match. Checked rows stay checked while you search
   or turn pages.
@@ -308,11 +317,11 @@ cargo run -p vpsctl -- history-export \
 In **Settings > Retention**, select one or several history types and choose
 **Export selected** or **Clean up selected**. The cleanup review shows each
 eligible manual batch. A changed set needs a fresh review. Completed batches
-are left out of retries. Use **Cleanup history** to find an earlier result and
-check what remains. Under **Advanced**, you can pause manual cleanup, preserve
+are left out of retries. Use **Earlier clean-ups** to find an earlier result and
+check what remains. Open a history type to pause manual cleanup, preserve
 stored files, change the batch size or leave a policy note.
 
-**Limit and filters** narrows an export to a server, a job or both. Job ID
+An export can be limited to a server, a job or both. Job ID
 applies to job output and activity. A server ID is supported for backup
 records, server status, connections, job output and per-server metrics.
 Use both filters together for one server's job output. Remove incompatible
@@ -377,14 +386,17 @@ cargo run -p vpsctl -- terminal-replay \
 ```
 
 In the browser, open **Remote > Terminal** and choose a server, or use the
-**Terminal** tab of a server page. **New terminal** opens a shell with the
-options of the last time; the arrow beside it changes shell, user, folder and
-time limits. Each shell is a tab and keeps running while you work on other
-pages. Everything you type goes to the shell, including Tab, Escape and Ctrl+C.
+**Terminal** tab of a server page. With **All servers** the servers stand
+beside the list of terminals: a click on one opens a terminal there, and
+**How it starts** below them sets shell, folder, user and time limits. The
+console remembers these choices. On a server, **New terminal** opens another
+shell the same way; the button beside it says how, and changes it. Each shell
+is a tab and keeps running while you work on other pages. Everything you type
+goes to the shell, including Tab, Escape and Ctrl+C.
 **Past terminals** shows earlier output. If a shell is open for someone else,
 **Open and past terminals** includes it for reading. Only the operator who
 opened the shell can type into it. Open and past sessions remain searchable
-even when hundreds of newer shells have closed. **Activity > Sessions** adds
+even when hundreds of newer shells have closed. **Activity > Terminal sessions** adds
 operator and audit information for accounts with those permissions.
 
 **Disconnect** leaves the shell running. Closing it asks once. An open shell
@@ -431,15 +443,19 @@ cargo run -p vpsctl -- file-transfer-handoff \
   --confirmed
 ```
 
-In the browser, uploads and downloads start under **Remote > Files** and go on
-in the background. **Remote > Transfers** shows progress. A transfer in
-parts can be stopped and continued within its tab. **Save** fetches a
+In the browser, uploads and downloads start under **Remote > Files** or in the
+form beside the list of **Remote > Transfers**, where a file can also be
+downloaded by its path. They go on in the background, and the list shows their
+progress. **Advanced transfer** starts with what that form says and adds several
+servers, the size of the parts and a resume token. A transfer in parts can be
+stopped and continued within its tab. **Save** fetches a
 finished download again from the control plane. When you select several,
 each file name includes the server and session. Files above 128 MiB
 require a browser that can stream to disk.
 
 When only recent transfers fit in the list, **Search history** finds retained
 multipart transfers by server, file name, path, session, SHA-256 or job ID.
+It goes on with the words and the direction you filtered the recent ones by.
 The history lists each destination separately. Check an older download's
 availability or open **Resume transfer** for an interrupted upload. **Recent
 transfers** returns to work in this tab, including small single-job transfers.
@@ -504,8 +520,9 @@ adding a saved file to an upload.
 
 ### Files of one server
 
-**Remote > Files** browses one server and edits its text files. Rename, move and
-copy never replace anything; deleting and changing whole folders ask first. The
+**Remote > Files** browses one server and edits its text files. Click beside the
+folders in the path to type one. Another server in the header opens at the same
+folder. Rename, move and copy never replace anything; deleting and changing whole folders ask first. The
 editor shows what a save changes. It names the SHA-256 revision that was opened,
 and the agent checks it again immediately before atomic placement. If a service,
 package manager, or local administrator changed the file meanwhile, nothing is
@@ -521,8 +538,10 @@ up to 16 MiB each, and says who has which version; compare two versions line by
 line, save them all, or use **Send to the others** to bring the rest in line.
 **Send a file**, copy, move, permissions, owner, folders, text files and delete
 are changes: the servers are resolved again, shown once, and exactly that list is
-used. The results keep their address and offer to run the same thing again where
-it failed.
+used. The path, the file and the servers stay when you choose another action;
+what could destroy something is asked anew for each. The results keep their
+address and offer to run the same thing again where it failed. Your last file
+jobs on several servers are listed below the options and open the same results.
 
 ## User Sessions And Processes
 
@@ -602,7 +621,7 @@ cargo run -p vpsctl -- jobs --limit 20
 ```
 
 In the browser, use **Automation > Schedules** for the same review flow; the
-runs are listed under **Jobs > Scheduled**. If tag changes make a schedule
+runs are listed on **Jobs > All jobs** under **Scheduled**. If tag changes make a schedule
 selector resolve to a different set of VPSs, use **Update servers** to
 deliberately replace the saved fixed snapshot. Select several changed schedules
 to review and update their snapshots together; each schedule still uses its own

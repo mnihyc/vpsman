@@ -286,9 +286,9 @@ ordinary tags. Resolver-only selectors such as `id:<client_id>` and
 
 Jobs and schedules execute fixed, reviewed target snapshots. Selector text is
 kept as audit context, but the submitted API payload contains the concrete VPS
-IDs that were reviewed. **Settings > Maintenance > Saved server lists**
-consolidates deliberate target refresh for mutable snapshots. An active shared
-page changes only through a reviewed **Edit** or through **Update servers**,
+IDs that were reviewed. **Settings > Saved server lists** consolidates
+deliberate target refresh for mutable snapshots. An active shared page
+changes only through a reviewed **Edit** or through **Update servers**,
 which resolves its saved selector again. Edit can change the name, selector,
 exact frozen targets, and visible-data scope; every revision retains immutable
 approval and audit evidence.
@@ -304,10 +304,11 @@ Read more in [docs/target-selectors.md](docs/target-selectors.md).
 
 ### Everyday jobs
 
-On **All servers**, check the rows and choose **Run command** or
-**Update agents** on the selection bar. The checked rows stay selected
-across searches. **Share** in the header follows the same selection.
-With nothing checked, Share uses the current matches.
+Under **Servers > List** or **Cards**, check the servers and choose
+**Run command** or **Update agents** on the selection bar. They stay selected
+across searches, filters and both pages. **Share** in the header follows the
+same selection. With nothing checked, Share uses the current matches. For one
+server, **Terminal**, **Files** and **Run command** are buttons in its row.
 
 New jobs start **All at once**. For eligible operations, choose **In stages**
 when you want a first server, a pause or smaller batches. A repeated job
@@ -322,29 +323,33 @@ uses its own reviewed package list. Reboots are separate.
 ### Expected-offline suspension
 
 A server that is offline, not responding, or has never connected can be marked
-**Suspended**: choose **Suspend…** in its menu under **Servers** or on its own
+**Suspended**: choose **Suspend** in its menu under **Servers** or on its own
 page, with a reason if you like. It stays in the list with its whole history,
 but nothing is measured or raised for it, alerts about it are not delivered, and
-new or unstarted work leaves it out as `target_suspended`. **Lift suspension…**
+new or unstarted work leaves it out as `target_suspended`. **Lift suspension**
 restores the state it had before; the suspension also ends by itself as soon as
 the server connects. See [Operator access scopes](docs/operator-access-scopes.md)
 for the exact API, authorization, and alert boundary.
 
 ### Monitoring and shared pages
 
-**Servers** shows every server as a table or as cards (**View**). Compact cards
-hold CPU, memory, disk, load, network speed, traffic and the primary Ping target;
-Detailed cards add short histories, connections, uptime, price and renewal.
+**Servers > List** and **Servers > Cards** show the same servers in the same
+order, with the same search, filters and selection. The numbers above them are
+the states, which are also filters, with the locations, the speed right now and
+the traffic of the period. Cards hold CPU, memory, disk, load, network speed,
+traffic against its quota, the last checks of the primary Ping target, uptime,
+connections, price and renewal. **Detailed** adds amounts and more histories.
 What is not known is shown as `–`, never as zero. A click opens the server; its
 **Metrics** tab has the charts for **15m**, **1h**, **8h**, **1d**, **7d**,
 **30d**, **90d**, **180d**, **1y**, **All** and any custom range.
 
 **Monitoring > Servers** compares servers in one chart, ranked by the value now
-or by the peak of the range: CPU, load, memory, disk, network speed, traffic and
-more. Speed and traffic can also be added up over all servers. Tick servers to
-compare just those, and keep a metric, range, order and choice of servers under
-**Views**. **Monitoring > Tunnels** does the same for latency, packet loss and
-speed of tunnels.
+or by the peak of the range: CPU, load, memory, disk, network speed, traffic,
+swap, connections, ping latency and packet loss. Speed and traffic can also be
+added up over all servers. Tick servers to compare just those. **Save view**
+keeps a metric, range, order and choice of servers under a name, one choice away
+in **View**. **Monitoring > Tunnels** shows latency, packet loss and speed of all
+tunnels at once, and a ticked tunnel from both of its ends.
 
 A sort by a metric compares only that value, highest first, puts servers
 without it last and breaks ties by name. **Needs attention first** is the order
@@ -360,9 +365,10 @@ through 3,650 days. Charts never fabricate fine points.
 of servers that run each one, the one target a server shows on its card, and one
 order and color for all charts.
 **Alerts** shows what is wrong now, what was wrong before (**History**), what is
-watched (**Rules**), and who is told (**Notifications**). A rule names the
-servers and one or more checks: what to watch, for how long or how often it must
-be true, and when the alert ends. Ongoing problems end by themselves; one-time
+watched (**Rules**), and who is told (**Webhooks** and **Manual sends**, with
+everything that was sent in the **Message log**). A rule names the servers and
+one or more checks: what to watch, for how long or how often it must be true,
+and when the alert ends. Ongoing problems end by themselves; one-time
 problems, such as a failed job, end after a set time or when someone closes them
 with a reason. Each alert emits one `alert.triggered` and one `alert.resolved`
 event. Webhooks and schedules can react to both; webhooks also to job, server,

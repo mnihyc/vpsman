@@ -9,11 +9,11 @@ the latest successful snapshot remains visible when a later attempt fails.
 
 | Surface | Purpose | Mutation boundary |
 | --- | --- | --- |
-| Remote > Processes, view **All** | Read the host process table from Linux procfs, the most memory first. | Read-only. It never sends signals or changes priorities; **Stop with a command…** only fills in the `kill` command under Run. |
+| Remote > Processes, view **All** | Read the host process table from Linux procfs, the most memory first. | Read-only. It never sends signals or changes priorities; **Stop with a command** only fills in the `kill` command under Run. |
 | Remote > Processes, view **Managed** | Operate only processes explicitly started through the vpsman process supervisor, on one server or, with **All servers**, wherever they run. | **Start process** is a form whose button starts it. Restart and stop ask once. Restart rules and limits are set when a process is started. |
 | Remote > Services | Inventory, logs and actions of the one confirmed native init/service provider. | Every action asks once and carries the provider plus the active and boot states on screen; provider or state drift rejects the action. |
 | Remote > Storage | Filesystems by how full they are, the disks below them, and all mounts, from a confirmed `lsblk` output contract. | Read-only. No format, partition, mount, unmount, resize, or repair operation exists. |
-| Automation > OS updates | See which servers have pending updates, check any number of them at once, and review installations for one server or a selection together. | A check reads the package lists the server already has; fetching new lists needs the unlock and is offered only where it is safe. Installing carries the exact provider and SHA-256 plan hash. Drift rejects the update. No reboot is automatic. |
+| Automation > OS updates | See which servers have pending updates, check any number of them at once, and review installations for one server or a selection together. | A check reads the existing package lists of a server; fetching new ones needs the unlock and is offered only where it is safe. Installing carries the exact provider and SHA-256 plan hash. Drift rejects the update. No reboot is automatic. |
 | Jobs > In stages | Observe and control canary/batch delivery for jobs that were explicitly started in stages. | Pause is immediate; resume is reviewed; cancel is terminal. Stages are never inferred from the number of servers. |
 
 The same tools are tabs of every server page. Each of them shows the latest
@@ -21,7 +21,9 @@ snapshot at once and says when it was updated. An old one is read again by
 itself, except the states of managed processes, which need the unlock. An empty
 table is never presented as success: a line above it says when a server is
 unsupported, ambiguous, could not be probed, is offline, or did not answer the
-last refresh. Provider and version are under **Technical details**.
+last refresh. The service manager is named beside the title, and its version is
+under **Technical details**. A search, a filter and the open view stay when you
+choose another server or come back from another tool.
 
 ### Managed process coverage
 
@@ -105,9 +107,9 @@ never reboots the VPS.
 
 Select rows or use **Install on … servers** for the current filtered list.
 Expand a server to see all candidate versions. A new review starts with
-**All at once**. **Options** sets a per-server time limit and, if needed, a
-first server, pause, failure allowance, delay and batch size. A single
-`package_update_batch` job stores the reviewed list for each exact server ID
+**All at once** and has **Time limit per server** beside it. **In stages** asks
+for a first server, a pause, a failure allowance, a delay and a batch size. A
+single `package_update_batch` job stores the reviewed list for each exact server ID
 and runs independently of the browser. It belongs to that one review, so it
 cannot be scheduled or saved as a command. The dispatcher sends each agent the
 existing `package_update_apply` command for its provider and list hash. Its
@@ -120,8 +122,9 @@ Restart decisions stay separate.
 
 ### Storage
 
-Storage inventory probes the installed `lsblk --help` and chooses exactly one
-advertised machine format:
+Storage inventory reads the formats and columns of the installed `lsblk` from
+its `--help`, or the columns from `--list-columns` where util-linux 2.40 and
+later print them, and chooses exactly one advertised machine format:
 
 - JSON (`--json`) when advertised.
 - Legacy key/value pairs (`--pairs`) only when JSON is not advertised.

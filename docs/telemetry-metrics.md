@@ -162,9 +162,12 @@ naturally. A failure limited to optional `/proc/stat` utilization resets its
 delta baseline and leaves that field unavailable without discarding otherwise
 valid telemetry.
 
-Cards pair exact CPU, RAM, disk, and load values with proportional tracks or
-small histories. Neutral colors stay stable; warning and danger states come from
-explicit backend alert or data state, not hidden browser thresholds.
+Cards, lists and shared pages pair exact CPU, RAM, disk, load, and traffic
+values with proportional tracks and small histories. A track turns amber from
+80 % and red from 90 %. Load is counted per core, and load and traffic turn red
+above 100 %. These colors only help to find a value. Whether a server needs
+attention follows from its connection, missing data, open alerts, exceeded
+quotas, pings, and its last backup.
 
 ## Session-Reported System Information
 
@@ -529,20 +532,20 @@ bandwidth as evidence, not as automatic discovery of link capacity.
 - **Export CSV** contains only the visible series of the chosen range, in the
   units the API stores.
 
-**Monitoring > Servers > Chart settings** has independent line counts for
-resource and network rankings, up to 16. From the ninth line on, the colors
-return as dashed lines. A server is left out with its menu in the list, several
-together by a tag, a part of the name or the start of the ID. The preference
+**Monitoring > Servers** has independent line counts for resource and network
+rankings, up to 16; the number stands above the list. From the ninth line on, the
+colors return as dashed lines. A server is left out with its menu in the list,
+several together with **Leave servers out of charts** by a tag, a part of the
+name or the start of the ID. The preference
 stores `exact:ID` for one server, `keep:ID` for an exception to a broader rule,
 and `tag:`, `name:` or `id:` with the text. `exact:` and `keep:` respect case.
 Stored `provider:` and `country:` rules still apply. Exclusions affect
 automatic ranking. They leave totals and accounting intact.
 
 **Snapshot** shows grouped health, active alerts, running jobs and backups
-for the selected range. **Export JSON** saves that response. Use all servers,
-one unambiguous server or one tag. Complex scopes cannot be summarized by the
-overview API. **Customize Home** sets a separate card refresh interval in
-the current browser.
+for the selected range. **Export JSON** saves that response. It covers the
+pinned servers or, with no pins, those the fleet filter leaves. **Customize
+Home** sets a separate card refresh interval in the current browser.
 
 Shared pages reuse these definitions but expose only what the page currently
 includes. Price and system information are separate, opt-in groups. A group that

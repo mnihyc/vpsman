@@ -345,20 +345,20 @@ plane is authoritative.
 ### Going back to an earlier release
 
 `./update.sh rollback` is enough if the update did not upgrade the database.
-Otherwise the earlier release does not start. For example, v0.5.44 refuses a
-database that v0.6.0 has upgraded. The updater then waits, gives up and
-restores the newer release.
+Otherwise the earlier release does not start. v0.6.0 and v0.6.2 upgrade the
+database, so v0.6.1 refuses one that v0.6.2 has upgraded, and v0.5.44 refuses
+both. The updater then waits, gives up and restores the newer release.
 
 To go back in that case, first restore the database dump the updater saved
 before the update. Its name has the time of the update and the new release,
-such as `pre-update-20261231T010203Z-v0.6.0.dump`. Everything recorded since
+such as `pre-update-20270102T010203Z-v0.6.2.dump`. Everything recorded since
 then is lost. `./update.sh backup` below saves the present database in case
 you need it again.
 
 ```sh
 set -Eeuo pipefail
 cd /path/to/the/versioned-deployment
-dump=runtime/update-backups/pre-update-20261231T010203Z-v0.6.0.dump
+dump=runtime/update-backups/pre-update-20270102T010203Z-v0.6.2.dump
 
 ./update.sh backup
 docker compose stop frontend gateway worker api

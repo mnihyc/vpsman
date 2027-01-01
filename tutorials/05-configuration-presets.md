@@ -57,8 +57,10 @@ Preset**. Then:
    fixed for that review. In a mixed selection the control plane skips servers
    that already use the requested assignment.
 
-Use **Agent settings** to change individual values. **Metrics interval** and
-other shortcuts add a field to the same editor. **Preset** keeps a link to
+Use **Agent settings** to change individual values. Every setting has a button
+that adds its field to the change or takes it off again. **Text** shows the same
+change as TOML, and what you write there is in the fields when you go back, as
+long as every line has one. **Preset** keeps a link to
 the saved definition. **Template** and **Text** apply a one-time patch. A
 server added to the filter later receives none of these assignments.
 **Traffic & billing** changes the control plane's accounting only.

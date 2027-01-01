@@ -63,12 +63,13 @@ previous delivery order explicitly shows **All at once** in the review.
 
 ### Approval decisions and dispatch
 
-**Jobs > Approvals** lists requests that still need action first. The badge
-includes both pending decisions and saved approvals awaiting dispatch.
-Use the status filter to separate them, or combine a server, requester,
-reviewer, time and reason in the search box. A fleet selection narrows the
-list by exact server ID. A decision still covers the **entire** original
-request, including targets outside the filter.
+**Jobs > Approvals** lists requests that still need action first. While there
+are any, **All jobs** says so above its list. The number includes both pending
+decisions and saved approvals awaiting dispatch. Use the status filter to
+separate them, or combine a server, requester, reviewer, time and reason in the
+search box. A fleet selection narrows the list by exact server ID. A decision
+still covers the **entire** original request, including targets outside the
+filter.
 
 If the response to a decision is interrupted, the console reads that
 approval by ID. An approved request without a job offers **Retry dispatch**

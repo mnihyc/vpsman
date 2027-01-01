@@ -182,11 +182,12 @@ without exposing operator or sign-in records. **Remote > Transfers** uses
 `jobs:read` for `POST /api/v1/file-transfers/search` and saved files.
 Transfers retain the usual per-action permission checks.
 
-**Activity > Sessions** searches retained terminals with `terminal:read` and
-`audit:read`. Each result follows the opening job. A successful sign-in with
-the same operator and session is visible here only to administrators. A later
-control event never identifies the opener. Opening the job uses the usual
-`fleet:read` permission. The exact events for a job use `audit:read`.
+**Activity > Terminal sessions** searches retained terminals with
+`terminal:read` and `audit:read`. Each result follows the opening job. A
+successful sign-in with the same operator and session is visible here only to
+administrators. A later control event never identifies the opener. Opening the
+job uses the usual `fleet:read` permission. The exact events for a job use
+`audit:read`.
 
 **Jobs > Artifacts** returns only the sources the operator can read. A user
 with `backups:read` sees backup metadata, one with `jobs:read` sees saved files
@@ -259,11 +260,12 @@ share-management records.
 
 ## User And Session Management
 
-Admins manage accounts, roles, permissions and sessions under **Settings >
-Team**. **Sessions** lists all open sessions, including idle sessions that
-can still renew. Select one or several to end them. The current browser is
-excluded. Use **Show ended** to search retained history by name, address,
-time or session ID. The operator sheet links to that account’s sessions.
+Admins manage accounts, roles and permissions under **Settings > Team**.
+**Settings > Sign-in sessions** lists all open sessions, including idle
+sessions that can still renew. Select one or several to end them. The current
+browser is excluded. Use **Show ended** to search retained history by name,
+address, time or session ID. The operator sheet links to that account’s
+sessions.
 
 The last sign-in comes from each operator’s most recent retained success.
 An origin is shown for an exact match between the account and session. A
@@ -282,8 +284,8 @@ cannot be reused for a later TOTP mutation. Reopening the same pending
 enrollment returns the same QR/setup key instead of silently replacing it.
 
 Settings > Server keys assigns and revokes the keys of servers and lists retired
-keys and connections. The key sheet checks active connections separately
-from retained history. **Connections** supports filters such as `state = active`,
+keys. The key sheet checks active connections separately from retained history.
+**Settings > Connections** supports filters such as `state = active`,
 `build = 301` or `connected >= now-24h`. Versions and build numbers are recorded
 at the start of each new connection. A prior connection with no such record
 shows an unknown version.
@@ -306,7 +308,7 @@ Identity registration, key rotation, key revocation, and VPS deletion separate
 the durable identity change from follow-up work. The API returns explicit
 gateway-disconnect and terminal-reconciliation outcomes after the committed
 record. The console says so when an old gateway session may remain active; it is
-listed under Settings > Server keys > Connections. VPS deletion also names every
+listed under Settings > Connections. VPS deletion also names every
 surviving tunnel peer whose cleanup apply could not be queued. Operators must
 not repeat the primary mutation merely because a follow-up outcome failed.
 

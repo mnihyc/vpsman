@@ -132,10 +132,10 @@ VPSMAN_BACKUP_OBJECT_STORE_DIR=.tmp/objects/backups \
 
 Backups are deleted from the storage they were written to, a folder or S3.
 Give the worker the same storage settings as the API. For a preview or
-one-off cleanup, use **Clean up old backups** in the console or the
+one-off cleanup, use **Clean up** under **Backups > Plans** in the console or the
 explicit API, CLI or VTY prune action.
 
-**Settings > Maintenance > Stored files** lists protected archives alongside
+**Settings > Stored files** lists protected archives alongside
 other matches. **To free** counts bytes eligible for deletion. **Download
 full list** saves the complete review, including exclusions. In the CLI or
 VTY, use `artifact-cleanup-preview --include-all` with the same expression
@@ -396,7 +396,7 @@ server-side state intact while replacing the VPS.
 
 ## In The Console
 
-**Backups** has the same sequence in four tabs:
+**Backups** in the sidebar has a page for each of these steps:
 
 1. **Servers** says for every VPS whether it is protected: a backup exists that
    can be restored, and it is recent enough for the plan. **Back up now** backs
@@ -405,34 +405,35 @@ server-side state intact while replacing the VPS.
    allows one missed run plus one hour after the following due time. For a
    server without an active plan the window is seven days.
 2. **Plans** are the backup policies. **New plan** asks what, where, when, and
-   how long to keep. **Clean up old backups** counts first and then deletes
+   how long to keep. **Clean up** counts first and then deletes
    exactly what it has counted.
 3. **History** searches retained requests and files before paging. Paste a
    server name, file path, hash or ID, or use an expression such as
    `state = ready && made >= now-7d`. Stopped jobs are separate from failures.
-   If a file is missing or has been cleaned up, **More** can offer **Recover
-   the file** from retained output or **Upload the file** from a copy.
+   **Restore** and **Download** have a button in the row of every backup that
+   is ready. If a file is missing or has been cleaned up, its details can offer
+   **Recover the file** from retained output or **Upload the file** from a copy.
    The coverage view looks up each server’s newest attempt and its newest
    usable copy separately. The two can be many backups apart.
 4. Under **Restore**, choose a backup and click **Restore**. Confirm the
    destination, paths, optional command and time limit. The console copies
    the archive if needed after confirmation. **Copy and test** is an optional
-   rehearsal. **Contents and destination** lets you select individual paths,
+   rehearsal. You can select individual paths,
    include agent settings and change the default separate folder
    `/var/lib/vpsman/restores/<backup>/<vps>`. A custom destination can
    replace existing files. **Open files there** opens the destination directly.
 
-**Restore > Recent restores** searches all retained tests, restores and undos
+**Backups > Recent restores** searches all retained tests, restores and undos
 by server, job or backup ID. Try `kind = test && state = failed` to find
 rehearsals that failed before reporting any files. Open a row or choose
 **Restore report** on the job to inspect the result for that server. A job
 reader can see its report while the output is retained. **Undo restore**
 uses the recorded file list, excluding prior successful and pending undos.
 
-To plan without copying data, choose the original or another VPS, expand
-**Save draft**, and add an optional note. **Save restore draft** records
-only the plan. Reopen that exact plan from **Restore > Prepared**. A server
-filter includes drafts that name a matching source or destination. In the CLI
+To plan without copying data, choose the original or another VPS and add an
+optional note under **Restore later**. **Save restore draft** records
+only the plan. Reopen that exact plan from **Backups > Prepared restores**. A
+server filter includes drafts that name a matching source or destination. In the CLI
 and VTY, specifying a backup, draft or transfer ID looks up that record
 independently of its age. Recording a replacement is a separate decision. Console drafts use a separate folder.
 A plan created by another client may target a custom folder or original paths.

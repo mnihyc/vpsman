@@ -25,7 +25,7 @@ tag-derived version that appears in `version.json`, so an agent reports
 
 ## Update a selection now
 
-On **All servers**, check one or more rows and choose **Update agent** or
+On **Servers > List**, check one or more rows and choose **Update agent** or
 **Update agents** directly on the selection bar. On **Automation > Agent
 updates**, use **Update selected**. The final review defaults to
 installing a newer build and restarting the agent, with all selected
@@ -104,7 +104,7 @@ sha256sum ./target/x86_64-unknown-linux-musl/release/vpsman-agent
 ```
 
 Record the external release metadata in the private API, here or with
-**Automation > Agent updates > Registered builds > Register build**:
+**Automation > Agent builds > Register build**:
 
 ```sh
 cargo run -p vpsctl -- agent-update-release-record \
@@ -162,10 +162,12 @@ that account’s existing permissions.
 **Agent updates** groups the servers by the version of their agent, oldest
 first. Search for a version or a server to narrow the list. With no checked
 rows, **Update agents** names the number of matches across all pages.
-The review lists eligible servers, offline servers that will wait, and any
-exclusions. An explicit selection takes precedence over search. **Recent
-updates** follows the same scope. To enter a different selector, use
-**More update options > Choose servers in Run**.
+**Only** narrows the list to older versions or to servers that did not report
+one. The review lists eligible servers, offline servers that will wait, and any
+exclusions. An explicit selection takes precedence over search and filter.
+**Recent updates**, beside the list on a wide screen, shows the jobs of the
+checked servers, or of those listed when none is checked. To enter a different selector,
+use **Update** under **Run**.
 
 After automatic restart the job waits for the agent to reconnect with the
 approved file. The result shows the previous version, candidate, file size
@@ -179,10 +181,10 @@ then select the first server, batch size and pause policy. **Update options**
 opens the same selected servers in **Run** for a different manifest, restart
 choice or time limit. **Use server settings** checks the source configured
 on each agent. Editing an existing job preserves that choice. You can
-change the order under **Options** before confirming. **Run again** keeps
+change the **Order** on **Run** before confirming. **Run again** keeps
 the original order when the selection still supports it. Choose
 **Run all at once instead** to drop the stages, or
-**Change it first** to edit the order.
+**Change and run** to edit the order.
 
 Manifest-check jobs are privileged mutating jobs when activation is enabled. They
 read the supplied external `version.json`, use the explicit release asset URLs in
@@ -206,13 +208,13 @@ newer** to keep just the download, or clear **Restart the agent, so it is
 used at once** to handle the restart yourself.
 
 Manual update jobs download from the supplied external HTTPS URL, verify
-SHA-256, stage the binary, and create local rollback material. Use **Run >
-Download agent build** or the CLI when the operator wants to pin an exact
+SHA-256, stage the binary, and create local rollback material. Use **Download
+build** under **Run** or the CLI when the operator wants to pin an exact
 artifact URL and digest instead of using the release manifest. The release
 registry stores URL hashes for admission/audit and does not expose raw artifact
-URLs back into Run. **Use on servers > Download this build** fills in the
-registered file hash. Enter the HTTPS address. **Switch servers to it**
-applies to agents with that file already downloaded.
+URLs back into Run. **Download to servers**, in the row of a registered build,
+fills in the registered file hash. Enter the HTTPS address. **Switch servers to
+it** applies to agents with that file already downloaded.
 
 ```sh
 cargo run -p vpsctl -- agent-update \
@@ -239,7 +241,7 @@ cargo run -p vpsctl -- job-follow --job-id <job_uuid>
 Activation and rollback are explicit privileged jobs. Dispatch them to the
 operator-reviewed targets just like any other mutating job. In the console,
 **Roll back agents** is in the selection bar of **Automation > Agent updates**,
-and a build under **Registered builds** offers both with **Use on servers**.
+and every build under **Automation > Agent builds** offers both in its row.
 
 The server selection uses the previous binary kept on each agent. When
 registration is required, choose the matching registered rollback hash.

@@ -3,8 +3,10 @@
 Port forwarding is an explicit per-VPS desired-state workflow under **Network >
 Port forwarding**. It is intended for direct TCP/UDP requests addressed to the
 VPS itself. It does not discover, import, or manage Docker, system-firewall,
-iptables, or third-party nftables rules. In the console a rule **goes to** one
-of these:
+iptables, or third-party nftables rules. The list says for every rule where it
+comes in, where it goes, whether it works and why not, how replies return and how
+many connections it had; its row edits, copies and turns it on or off. In the
+console a rule **goes to** one of these:
 
 | In the console | In the CLI, the API and this document |
 | --- | --- |

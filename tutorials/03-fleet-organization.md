@@ -13,8 +13,8 @@ from another page takes precedence.
 A saved schedule, backup plan, ping target or shared page appears if any
 of its assigned servers matches. Its saved server list stays intact, even
 when some members are outside the filter. Review the targets before running
-or editing. **Settings > Maintenance** also shows lists that would add a
-matching server. Direct links still open the record they name.
+or editing. **Settings > Saved server lists** also shows lists that would add
+a matching server. Direct links still open the record they name.
 
 Alert rules follow the servers that match now. A rule about the outcome of
 a whole job covers the fleet because the job itself has no single server.
@@ -22,7 +22,7 @@ Team, deployment and other installation-wide settings remain global.
 
 ## Create Tags
 
-Tick servers under **Servers** and choose **Edit tags…**. Type a tag to
+Tick servers under **Servers** and choose **Edit tags**. Type a tag to
 create it and add it to all of them. **Remove** takes the tag off those that
 have it. Either action offers **Undo**. If the change affects which servers
 match a schedule, the console shows that impact before you apply it.
@@ -83,27 +83,35 @@ cargo run -p vpsctl -- gateway-sessions
 
 ### Find what needs attention
 
-**Servers** lists every server, problems first. The status says what is wrong,
-such as "Offline for 2 h" or "Last backup failed". **Needs attention**,
-**Online**, and **Offline** above the list narrow it down; the search finds
-names, IDs, addresses, and tags, and takes the same expressions as the shell.
+**Servers > List** has every server, problems first. The status says what is
+wrong, such as "Offline for 2 h" or "Last backup failed". The numbers above the
+list are filters: **Need attention**, **Online**, and **Offline** narrow it
+down, and a second click shows all servers again. The search finds names, IDs,
+addresses, and tags, and takes the same expressions as the shell, such as
+`name:ams* && status:offline`.
 
-**View** switches between the table and cards, groups by tag, location, or
-provider, and sorts by any value. Columns can be added, moved, and resized. Cards
-are compact, or detailed with short histories, connections, uptime, price, and
-renewal. The list opens the way it was left, and the filter, search, and scroll
-position come back with the browser's Back button.
+**Tag**, **Provider**, **Country**, **Group**, and **Sort** are beside the
+search. Columns can be added, moved, and resized. **Servers > Cards** shows the
+same servers as cards. Going from one to the other keeps the search, the
+filters, the order, and the selected servers, and so does a look at a server or
+at the tags. Other areas work the same way: what you searched for and filtered
+by stays until you leave the area. To see everything again, click the entry of
+the open list once more. The browser's Back button brings back each step with
+its scroll position.
 
-A value that is not known is shown as `–`, never as zero, and colors come only
-from alerts and exceeded quotas, not from a threshold in the browser. Traffic
-needs counted interfaces and a reset day under **Configuration > Traffic &
-billing**; a quota is optional.
+A value that is not known is shown as `–`, never as zero. Bars turn amber from
+80 % and red from 90 %, load and traffic above 100 %. That is only a color: a
+server needs attention when it is offline or sends no metrics, when it has an
+open warning or critical alert, an exceeded quota or a ping that fails or loses
+packets, and when its last backup failed. Traffic needs counted interfaces and a
+reset day under **Configuration > Traffic & billing**; a quota is optional.
 
-A click opens the server. Its page starts with what is wrong, each problem linked
-to its cause, then shows what it is doing now, and has a tab for metrics,
-terminal, files, processes, services, storage, network, configuration, backups,
-and activity. **Actions** has what the menu of the row has: rename, tags,
-suspend, restart, delete.
+A click opens the server, and the buttons in its row lead straight to its
+terminal and files or run a command. Its page starts with what is wrong, each
+problem linked to its cause, then shows what it is doing now, and has a tab for
+metrics, terminal, files, processes, services, storage, network, configuration,
+backups, and activity. **Actions** has what the menu of the row has: rename,
+tags, suspend, restart, delete.
 
 ### Work with a part of the fleet
 
@@ -120,8 +128,8 @@ filter, including exclusions. **Servers to include** lets you switch between
 pins, all matches and matches after chart exclusions. A hidden chart line
 still counts toward the totals unless you choose the last option.
 
-**Included servers** lists the exact IDs behind the summary. **Export JSON**
-keeps that list and the period with the result. Unavailable servers and
+**Included servers** at the end lists the exact IDs behind the summary. **Export
+JSON** keeps that list and the period with the result. Unavailable servers and
 incomplete evidence are marked. A job touching two members of a group counts
 once. A server with multiple tags can appear in more than one group.
 
@@ -139,17 +147,18 @@ reports any truncation in `groups_truncated`.
 ## Manage Ping Targets
 
 **Monitoring > Ping targets** holds reusable ICMP or TCP checks that are
-independent from tunnel tests. **New ping target** asks for the host, whether to
-ping it or to connect to a TCP port, a name, and the servers that check it, at
-first all of them. The list of servers is fixed when you save. Changing other
-fields keeps the list; changing the choice of servers works it out again.
+independent from tunnel tests. The buttons in each row edit and pause it. **New
+ping target** asks for the host, whether to ping it or to connect to a TCP port,
+a name, and the servers that check it, at first all of them. The list of servers
+is fixed when you save. Changing other fields keeps the list; changing the choice
+of servers works it out again.
 
 When tags change later, a target says **others match now**. **Update servers**
 shows exactly which servers would be added and removed before anything changes.
-Open a target to see its servers; select some and use **Show on cards** to make
-it the one target they show on their card. Every target that checks a server is
-in its charts, under **Metrics > Ping**. **Order and colors** arranges all
-targets once for everyone.
+Open a target to see its servers; the star in a row, or **Show on cards** for
+several, makes it the one target they show on their card. Every target that
+checks a server is in its charts, under **Metrics > Ping**. **Order and colors**
+arranges all targets once for everyone.
 
 Changing the address starts a new history. The state of a target says whether
 every server has the change yet. A server checks at most 16 active targets, with
@@ -164,7 +173,7 @@ account. **New shared page** asks for a name, the servers, how long the link
 works, and what visitors see: resources, network speed, traffic, ping results,
 system, provider and location, price, and history. The names of the servers and
 whether they are online are always visible. To start from a choice of servers,
-select them under **Servers** and use **Share…**.
+select them under **Servers** and use **Share**.
 
 A link works for one day unless you choose another time, from one minute to 365
 days. It is shown once the page exists, and **Copy link** gets it again later.
@@ -172,10 +181,11 @@ Whoever has it can open the page, so treat it like a password. The servers stay
 as they were reviewed until **Update servers** or **Edit** changes them. **Edit**
 also changes the name and what visitors see, and keeps the link.
 
-Active, expired and revoked pages have their own lists. Select active pages to
-update their servers, to extend them, up to 365 days from then, or to revoke them
-at once and for good. An expired or revoked link never works again; **Share
-again** fills in a new page like it. Each distinct visitor creates one
+Active, expired and revoked pages have their own lists. The buttons in each row
+copy the link, edit the page and extend it. Select active pages to update their
+servers, to extend them, up to 365 days from then, or to revoke them at once and
+for good. An expired or revoked link never works again; **Share again** fills in
+a new page like it. Each distinct visitor creates one
 `monitoring_share.visitor_opened` event with source IP and bounded User-Agent
 evidence. Later polling updates the last visit without creating another event
 for that visitor.
@@ -209,8 +219,11 @@ cargo run -p vpsctl -- fleet-alerts --client-id edge-01 --limit 20
 An alert says which rule raised it and what was measured. Use this to adjust the
 rule deliberately instead of muting useful warnings. In the console, **Alerts**
 starts with what needs attention. **Acknowledge** takes one click and can be
-undone; **Mute**, **Mark urgent**, and **Reopen** are in the menu of each row
-and in the bar that appears once rows are selected.
+undone, and **Mute** and **Close** have a button in each row; **Mark urgent**
+and **Reopen** are in the menu of the row and, like the others, in the bar that
+appears once rows are selected. Severity, kind, and grouping stand above the
+list with the number of alerts for each choice. They and the search stay while
+you change between the views and **History**.
 
 Change the state of an alert without changing its rule:
 
@@ -273,7 +286,8 @@ nearly used**:
    the webhooks that react. Then choose **Create rule**.
 
 **Write as text** shows the condition as an expression, for everything the
-choices cannot say:
+choices cannot say. **Use choices** goes back; a text that says more than the
+choices waits until you choose **Write as text** again:
 
 ```text
 Raise the alert: traffic.cycle_percent >= 80
@@ -284,7 +298,7 @@ A missing or stale quota or counter is **No data**: it pauses the waiting time
 and never counts as back to normal.
 
 A server's page shows its counters, period, and quota under **Configuration >
-Traffic and billing**, and its alerts under **Activity > Alerts**.
+Traffic & billing**, and its alerts under **Activity > Alerts**.
 
 A new alert emits only `alert.triggered`, its end only `alert.resolved`;
 nothing is emitted while it lasts or has no data. Webhook payloads use `alert`,
@@ -363,7 +377,7 @@ for failures at that destination even when newer successes filled the log.
 **Show older messages** goes back further. A missing record cannot establish
 whether a notification was attempted before history was cleaned up.
 
-**Retry message** prepares one delivery. Under **Notifications > Log** select
+**Retry message** prepares one delivery. Under **Alerts > Message log** select
 individual rows or search and use **Retry matching**. A selection is bound to
 its recorded IDs, state and attempt counts. The worker can claim one in the
 meantime. A message that has exhausted its attempts is left out. A queued
@@ -371,8 +385,8 @@ message can be sent now. With no filters, **Retry failed** reviews up to 50
 failures from each source.
 
 Webhooks send by themselves. Destinations for manual sends get the current
-alerts only when someone chooses **Send now** under **Alerts > Notifications >
-Manual sends**, or from the CLI:
+alerts only when someone chooses **Send now** under **Alerts > Manual sends**,
+or from the CLI:
 
 ```sh
 cargo run -p vpsctl -- fleet-alert-notification-channel-upsert \
@@ -432,10 +446,11 @@ error details, and the next retry timestamp until they are delivered or become
 permanently failed. Normal audit records remain the durable evidence trail for
 channel changes, dispatches, and processing.
 
-**Alerts > Notifications** has webhooks, manual sends, and one **Log** of all
-messages. From the log, failed messages can be retried, waiting ones sent at
-once, and old ones cleaned up. A webhook can be tested with a recent alert before
-anyone relies on it.
+**Alerts** also has **Webhooks**, **Manual sends**, and one **Message log** for
+both. From the log, failed messages can be retried, waiting ones sent at once,
+and old ones cleaned up. A webhook can be tested with a recent alert before
+anyone relies on it. Its form keeps what was chosen for each kind of event, and
+the servers stay the same for all of them.
 
 ## Operator Rules
 

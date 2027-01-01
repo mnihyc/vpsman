@@ -27,25 +27,33 @@ removes the command or routing stack it controls.
 
 **Network > Tunnels** lists every saved tunnel, those with a problem first. Each
 row says how the tunnel is, which servers it connects, its latency, loss and
-speed, and its routing cost. Select several to turn them on or off, or to clear
-their results. **Clear all results** discards retained observations, also from
-earlier addresses or interfaces, without changing a tunnel; automatic monitoring
-resumes, and later tests add new results normally. **Test results** lists the
-stored tests of all tunnels, and **Cost to approve** the suggested costs that
-wait for you.
+speed with their averages, and its routing cost; a wide screen adds the speed
+right now, the addresses and the MTU. The buttons in the row test, edit and turn
+the tunnel on or off. Select several to turn them on or off, or to clear their
+results. **Clear all results** discards retained observations, also from earlier
+addresses or interfaces, without changing a tunnel; automatic monitoring
+resumes, and later tests add new results normally. The filters above the list
+count what needs you: **Problems**, **Not confirmed**, and **New cost** for
+suggested costs that wait for your approval. **Network > Test results** lists the
+stored tests of all tunnels: those run by hand, failed ones, or all.
 
 **New tunnel** asks for the two VPSs first and suggests a name, an interface, the
-outer addresses and free tunnel addresses; whatever you type stays as it is.
-**Who runs it** selects the ownership mode, and **Routing cost** turns OSPF on,
-with the resulting cost shown beside its settings. Before anything is sent, a
-review names both servers and every setting.
+outer addresses, free tunnel addresses and, for WireGuard, OpenVPN and FOU, a
+free port; whatever you type stays as it is, also while you look at another type.
+The settings stand on the page. Only **More addresses** and **Commands and
+routes**, which few tunnels need, start folded. Fold a part you never need, and
+this browser keeps it folded. **Who runs it** selects the ownership mode, and **Routing cost**
+turns OSPF on, with the resulting cost shown beside its settings. Before anything
+is sent, a review names both servers and every setting.
 
 A tunnel's own page shows for each end whether the settings arrived, the
 interface is up and pings get through, what is wrong and what to do about it. It
-holds the history, a ping, a check and a speed test, and the buttons **Edit** and
-**Turn off**; replacing keys, exporting and deleting are in the menu beside them.
-Editing keeps the identity of the tunnel, also when it gets another name. If
-someone else changed it in the meantime, saving is refused and your draft stays.
+holds latency, loss and speed over time, a ping, a check and a speed test with
+their options, the newest tests and failures, the routing cost and how it is
+worked out, and all settings. **Edit** and **Turn off** are buttons; replacing
+keys, exporting and deleting are in the menu beside them. Editing keeps the
+identity of the tunnel, also when it gets another name. If someone else changed
+it in the meantime, saving is refused and your draft stays.
 
 Your own commands live under **Network > Adapters**, or are written with **New
 adapter** in the form that needs them. Reusable VPS-level OSPF commands live
@@ -53,8 +61,11 @@ under **Configuration > Presets** as `ospf_update_command` presets. No OSPF
 implementation is built in.
 
 **Network > Map** draws the tunnels that are on, with their reported cost, and
-opens the same details beside it. VPSs without such a tunnel remain in
-**Servers** rather than appearing as inferred or disconnected nodes.
+opens the same details beside it. Search and filter are the same as on the list,
+so the problems you looked at there are the ones you see here. Drag the servers
+where you want them; this browser keeps the arrangement until you choose **Put
+them back**. VPSs without such a tunnel remain in **Servers** rather than
+appearing as inferred or disconnected nodes.
 
 ## Desired-State Convergence
 
@@ -149,7 +160,7 @@ separate: use the existing probe and observation evidence for connectivity.
 
 ### Managed link-local addresses
 
-**Give both ends a stable IPv6 link-local address** applies to each Agent
+**Stable IPv6 link-local address** applies to each Agent
 builtin endpoint independently of its primary or additional IPv4/IPv6 addresses.
 With the option on, the agent suppresses native automatic link-local generation
 and maintains one stable plan/endpoint link-local address plus explicitly
@@ -636,8 +647,8 @@ applied last, so a boundary may be off-grid. Neutral offsets/multipliers and
 step 1 reproduce the previous costs. For base 49, left +28 then ×1.49 and step 5
 produces 110; a neutral right endpoint produces 45.
 
-In the console, **Add** and **Multiply** under **Routing cost > Fine tuning** name
-their direction in each label, and **Starts at** shows both resulting costs. The
+In the console, **Routing cost** has **Add** and **Multiply by** once for each
+direction, named by its two servers, and **Starts at** shows both resulting costs. The
 settings of a tunnel remain separate from the costs its ends report: the list,
 the map and **Routing cost** on the tunnel's page show reported values, with the
 calculation under **How it is worked out**.
