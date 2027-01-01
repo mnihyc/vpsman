@@ -1339,9 +1339,16 @@ fn comparison_matches(
     let Some(values) = field_values(context, field) else {
         return false;
     };
-    values
-        .iter()
-        .any(|actual| compare_field_value(actual, operator, expected))
+    let any = |operator| {
+        values
+            .iter()
+            .any(|actual| compare_field_value(actual, operator, expected))
+    };
+    if matches!(operator, ComparisonOperator::NotEq) && canonical_field(field) == "vps.status" {
+        // Several names of one status, not several values.
+        return !any(ComparisonOperator::Eq);
+    }
+    any(operator)
 }
 
 fn membership_matches(
@@ -1785,7 +1792,7 @@ fn vps_field_values(vps: Option<&VpsMetadata>, field: &str) -> Option<Vec<FieldV
     match field {
         "vps.id" => Some(vec![FieldValue::String(vps.id.clone())]),
         "vps.display_name" => Some(vec![FieldValue::String(vps.display_name.clone())]),
-        "vps.status" => Some(vec![FieldValue::String(vps.status.clone())]),
+        "vps.status" => Some(status_names(&vps.status)),
         "vps.tag" => Some(
             vps.tags
                 .iter()
@@ -1810,6 +1817,19 @@ fn vps_field_values(vps: Option<&VpsMetadata>, field: &str) -> Option<Vec<FieldV
             .and_then(|extra| json_path_values(extra, field.trim_start_matches("vps."))),
         _ => None,
     }
+}
+
+/// A lost connection is reported at once, a silent server after a while.
+/// People see both as offline, so either word finds both.
+fn status_names(status: &str) -> Vec<FieldValue> {
+    let names = match status {
+        "offline" | "disconnected" => vec!["offline", "disconnected"],
+        other => vec![other],
+    };
+    names
+        .into_iter()
+        .map(|name| FieldValue::String(name.to_string()))
+        .collect()
 }
 
 fn tag_alias_values(tags: &[String], prefix: &str) -> Vec<FieldValue> {

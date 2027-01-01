@@ -77,7 +77,7 @@ export type AgentSearchContext = {
 };
 
 export const VPS_RULE_SEARCH_UNAVAILABLE_MESSAGE =
-  "Traffic and billing values are not loaded";
+  "Traffic & billing values are not loaded";
 
 export function parseSearchExpression(input: string): SearchParseResult {
   const tokenResult = tokenizeSearchExpression(input);
@@ -326,6 +326,17 @@ export function filterBySearchExpression<T>(
   };
 }
 
+/**
+ * What the status of a server is called. A lost connection is reported at
+ * once, a silent server after a while. People see both as offline, so either
+ * word finds both. The control plane matches them in the same way.
+ */
+export function statusNames(status: string): string[] {
+  return status === "offline" || status === "disconnected"
+    ? ["offline", "disconnected"]
+    : [status];
+}
+
 export function agentSearchFields(
   agent: AgentView,
   context?: AgentSearchContext,
@@ -344,13 +355,14 @@ export function agentSearchFields(
   );
   const countryValues = countryTags.map((tag) => tag.slice("country:".length));
   const regionValues = regionTags.map((tag) => tag.slice("region:".length));
+  const status = statusNames(agent.status);
   return {
     all: [agent.id, agent.display_name],
     fields: {
       "vps.id": [agent.id],
       "vps.display_name": [agent.display_name],
       "vps.name": [agent.display_name],
-      "vps.status": [agent.status],
+      "vps.status": status,
       "vps.tag": agent.tags,
       "vps.tags": agent.tags,
       "vps.provider": providerValues,
@@ -359,7 +371,7 @@ export function agentSearchFields(
       "vps.last_seen_at": agent.last_seen_at ? [agent.last_seen_at] : [],
       "vps.internal_build_number": [agent.internal_build_number ?? 0],
       last_seen: agent.last_seen_at ? [agent.last_seen_at] : [],
-      status: [agent.status],
+      status,
     },
     namespaces: {
       country: countryTags.concat(countryValues),
@@ -367,7 +379,7 @@ export function agentSearchFields(
       name: [agent.display_name],
       provider: providerTags.concat(providerValues),
       region: regionTags.concat(regionValues),
-      status: [agent.status],
+      status,
       tag: agent.tags,
       tags: agent.tags,
     },
@@ -529,9 +541,13 @@ function predicateMatchesFields(
       const matched = vpsRuleLiteralMatches(actual, expected);
       return predicate.operator === "=" ? matched : !matched;
     }
-    return values.some((actual) =>
-      compareValue(actual, predicate.operator, predicate.value),
-    );
+    const some = (operator: ComparisonOperator) =>
+      values.some((actual) => compareValue(actual, operator, predicate.value));
+    // A status can have several names, which are not several values.
+    return predicate.operator === "!=" &&
+      canonicalField(predicate.field) === "vps.status"
+      ? !some("=")
+      : some(predicate.operator);
   }
   if (canonicalField(predicate.field) === "vps.rules") {
     const matched = values.some((actual) =>

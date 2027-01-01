@@ -80,6 +80,41 @@ fn rule_context(values: &[(&str, &str, Value)]) -> VpsRuleContext {
 }
 
 #[test]
+fn offline_finds_lost_connections_and_silent_servers() {
+    let found = |input: &str| {
+        ["online", "offline", "disconnected", "stale"]
+            .into_iter()
+            .filter(|status| {
+                matches(
+                    input,
+                    &ExpressionContext::for_vps(VpsMetadata {
+                        status: status.to_string(),
+                        ..VpsMetadata::default()
+                    }),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    for input in [
+        "status:offline",
+        "vps.status = offline",
+        "status in [revoked, offline]",
+        "status:off*",
+        "status:Disconnected",
+    ] {
+        assert_eq!(found(input), ["offline", "disconnected"], "{input}");
+    }
+    for input in [
+        "status != offline",
+        "!(status:offline)",
+        "vps.status not in [offline]",
+        "status != disconnected",
+    ] {
+        assert_eq!(found(input), ["online", "stale"], "{input}");
+    }
+}
+
+#[test]
 fn partial_evidence_uses_strong_kleene_truth_tables() {
     let context = ExpressionContext::default()
         .with_json_root("evidence", serde_json::json!({"status": "failed"}));

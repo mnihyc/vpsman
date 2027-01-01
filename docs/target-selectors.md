@@ -51,7 +51,7 @@ because fleet metadata changed, **Update servers** is the deliberate action for
 one or many selected Ping definitions. It previews exact additions/removals and
 replaces assignments transactionally.
 
-**Settings > Maintenance > Saved server lists** is the consolidated repair
+**Settings > Saved server lists** is the consolidated repair
 surface for mutable saved snapshots. It compares every schedule (including
 backup plans), Ping definition, and active monitoring share with the current
 visible-fleet resolution and lists the ones that differ, with the servers that
@@ -178,6 +178,9 @@ Datetime ordering accepts RFC3339 timestamps and Unix seconds.
 Canonical VPS fields use `vps.<path>`.
 
 - `status:online`, `status = online`, and `vps.status = online` are equivalent.
+- `status:offline` finds every VPS that is shown as offline: after a lost
+  connection, which is stored as `disconnected`, and after a long silence.
+  `status:disconnected` finds the same.
 - `tag:edge`, `vps.tag in [edge]`, and `vps.tags in [edge]` are equivalent.
 - `provider:alpha` matches the tag `provider:alpha`.
 - `country:US` matches the tag `country:US`; `region:IAD` independently
@@ -788,8 +791,8 @@ quotes, backslash is removed only before `$`, backtick, `"`, `\`, or a newline;
 before any other character the backslash is preserved. Single-quoted
 text is literal until its closing quote. An unmatched quote or trailing
 backslash is rejected. There is no variable, glob, command, or shell expansion.
-**Run** shows every argument in its own box while you type. For example, console
-text
+**Run** and the schedule editor show every argument in its own box while you
+type. For example, console text
 
 ```text
 /usr/bin/printf '%s %s\n' 'hello world' tail

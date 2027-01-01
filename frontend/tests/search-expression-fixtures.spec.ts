@@ -4,9 +4,9 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   buildAgentSelectorSuggestionValues,
-  buildVpsRuleCompletionSuggestions,
   genericCallerSuggestions,
   shouldSuppressVpsRuleCompletionError,
+  vpsRuleCompletion,
   vpsRulesCategorySuggestion,
 } from "../src/components/SearchExpressionInput";
 import {
@@ -229,6 +229,13 @@ test("missing VPS-rule evidence cannot silently evaluate as all or zero", () => 
   );
 });
 
+/** What a search offers at its end, when it is about the values of a server. */
+const ruleOptions = (
+  value: string,
+  rows: readonly VpsRuleValueRecord[] = [],
+  available = true,
+) => vpsRuleCompletion(value, value.length, rows, available)?.options ?? [];
+
 test("VPS rule autocomplete progressively reveals scoped details only", () => {
   const category = vpsRulesCategorySuggestion();
   expect(category).toMatchObject({ label: "Traffic & billing…", value: "vps.rules:" });
@@ -253,19 +260,15 @@ test("VPS rule autocomplete progressively reveals scoped details only", () => {
       value.toLocaleLowerCase().includes("vps.rules"),
     ),
   ).toBe(false);
-  expect(buildVpsRuleCompletionSuggestions("vps", 3, [])).toEqual([]);
+  expect(ruleOptions("vps")).toEqual([]);
 
-  const scoped = buildVpsRuleCompletionSuggestions("vps.rules:", 10, []);
+  const scoped = ruleOptions("vps.rules:");
   for (const key of VPS_RULE_KEYS) {
     expect(scoped.map((option) => option.value)).toContain(`vps.rules:${key}`);
   }
   expect(scoped.map((option) => option.label)).toContain("Any value");
   expect(
-    buildVpsRuleCompletionSuggestions(
-      "status:online vps.rules:",
-      "status:online vps.rules:".length,
-      [],
-    ).map((option) => option.value),
+    ruleOptions("status:online vps.rules:").map((option) => option.value),
   ).toContain("vps.rules:traffic.reset_day");
 
   expect(
@@ -320,11 +323,7 @@ test("VPS rule autocomplete ranks canonical observed values and withholds them w
       "three",
     ),
   ];
-  const scoped = buildVpsRuleCompletionSuggestions(
-    "vps.rules:traffic.quota.total",
-    "vps.rules:traffic.quota.total".length,
-    rows,
-  );
+  const scoped = ruleOptions("vps.rules:traffic.quota.total", rows);
   const equalityValues = scoped.filter((option) =>
     option.value.includes(" = "),
   );
@@ -340,11 +339,7 @@ test("VPS rule autocomplete ranks canonical observed values and withholds them w
     json: { day: 15, month: 6, display: "06-15" },
   });
   expect(
-    buildVpsRuleCompletionSuggestions(
-      "vps.rules:billing.cycle",
-      "vps.rules:billing.cycle".length,
-      [billingCycle],
-    ).map((option) => option.value),
+    ruleOptions("vps.rules:billing.cycle", [billingCycle]).map((option) => option.value),
   ).toContain("vps.rules:billing.cycle = 06-15");
 
   const productName = vpsRuleRecord({
@@ -352,11 +347,7 @@ test("VPS rule autocomplete ranks canonical observed values and withholds them w
     raw: "Storage-Box 4",
     json: { display: "Storage-Box 4", name: "Storage-Box 4" },
   });
-  const productSuggestions = buildVpsRuleCompletionSuggestions(
-    "vps.rules:product.name",
-    "vps.rules:product.name".length,
-    [productName],
-  ).map((option) => option.value);
+  const productSuggestions = ruleOptions("vps.rules:product.name", [productName]).map((option) => option.value);
   expect(productSuggestions).toContain(
     'vps.rules:product.name = "Storage-Box 4"',
   );
@@ -365,12 +356,7 @@ test("VPS rule autocomplete ranks canonical observed values and withholds them w
     expect.stringMatching(/vps\.rules:product\.name\s+[<>]=?/),
   );
 
-  const unavailable = buildVpsRuleCompletionSuggestions(
-    "vps.rules:",
-    10,
-    rows,
-    false,
-  );
+  const unavailable = ruleOptions("vps.rules:", rows, false);
   expect(unavailable).toEqual([
     expect.objectContaining({
       disabled: true,
@@ -409,6 +395,35 @@ test("quoted name selector matches display names with spaces", () => {
       }),
     ),
   ).toBe(false);
+});
+
+test("offline finds lost connections and silent servers", () => {
+  const servers = ["online", "offline", "disconnected", "stale"].map(
+    (status) => ({ display_name: status, id: status, status, tags: [] }),
+  ) as unknown as AgentView[];
+  const found = (input: string) =>
+    agentsMatchingExpression(servers, input).map(({ id }) => id);
+  for (const input of [
+    "status:offline",
+    "vps.status = offline",
+    "status in [revoked, offline]",
+    "status:off*",
+    "status:Disconnected",
+  ]) {
+    expect(found(input), input).toEqual(["offline", "disconnected"]);
+  }
+  for (const input of [
+    "status != offline",
+    "!(status:offline)",
+    "vps.status not in [offline]",
+    "status != disconnected",
+  ]) {
+    expect(found(input), input).toEqual(["online", "stale"]);
+  }
+  // Only the word that the console uses is offered.
+  const offered = buildAgentSelectorSuggestionValues(servers);
+  expect(offered).toContain("status:offline");
+  expect(offered).not.toContain("status:disconnected");
 });
 
 test("agent selector autocomplete values parse and matching values rank before unmatched common values", () => {
