@@ -23,7 +23,7 @@ export function useDestinationActions() {
     deleteDetail: (destinations) =>
       [
         canceled(destinations),
-        "What was already sent stays in the log. This cannot be undone.",
+        "What was already sent stays in the message log. This cannot be undone.",
       ]
         .filter(Boolean)
         .join(" "),

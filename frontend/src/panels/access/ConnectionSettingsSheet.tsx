@@ -1,7 +1,7 @@
 import { useId, useState, type FormEvent } from "react";
-import { useConfirm } from "../../console/confirm";
 import { useConsole } from "../../console/ConsoleContext";
 import { errorText } from "../../errorText";
+import { useDiscard } from "../../hooks/useDiscard";
 import { Button, Field, Select } from "../../ui/controls";
 import { Notice, toast } from "../../ui/display";
 import { Sheet } from "../../ui/overlays";
@@ -29,7 +29,6 @@ export function ConnectionSettingsSheet({
 
 function ConnectionSettings({ onClose }: { onClose: () => void }) {
   const { dashboard } = useConsole();
-  const confirm = useConfirm();
   const formId = useId();
   const preferences = dashboard.operator?.preferences ?? null;
   const [saved] = useState(() => savedConnection(preferences));
@@ -42,6 +41,12 @@ function ConnectionSettings({ onClose }: { onClose: () => void }) {
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const changed = !sameConnection(connection, saved) || mode !== savedMode;
+  const discard = useDiscard({
+    dirty: changed,
+    title: "Discard your changes?",
+    unsaved: "The connection settings are not saved.",
+  });
+  const close = () => void discard(onClose);
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -66,33 +71,18 @@ function ConnectionSettings({ onClose }: { onClose: () => void }) {
     }
   }
 
-  async function close() {
-    if (
-      !changed ||
-      (await confirm({
-        cancelLabel: "Keep editing",
-        confirmLabel: "Discard changes",
-        run: () => undefined,
-        title: "Discard your changes to the connection settings?",
-        tone: "warning",
-      }))
-    ) {
-      onClose();
-    }
-  }
-
   return (
     <Sheet
       closeDisabled={busy}
       description="Filled into every install command. Servers that are already installed keep what they have."
       footer={
         <>
-          <Button disabled={busy} onClick={() => void close()}>
+          <Button disabled={busy} onClick={close}>
             Cancel
           </Button>
           <Button
             busy={busy}
-            disabledReason={!changed && "Nothing has been changed."}
+            disabledReason={!changed && "Nothing has changed"}
             form={formId}
             type="submit"
             variant="primary"
@@ -102,7 +92,7 @@ function ConnectionSettings({ onClose }: { onClose: () => void }) {
         </>
       }
       keepOnOutsideClick
-      onClose={() => void close()}
+      onClose={close}
       open
       title="Connection settings for new servers"
     >

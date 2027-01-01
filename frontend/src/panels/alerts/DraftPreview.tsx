@@ -63,7 +63,11 @@ export function DraftPreview({
   }
 
   return (
-    <Disclosure label="Preview" summary="Shows a message, sends nothing">
+    <Disclosure
+      daily="webhook.preview"
+      label="Preview"
+      summary="Shows a message, sends nothing"
+    >
       <div className="alertForm">
         <TestEventFields choice={choice} events={events} onChange={setChoice} />
         <div>

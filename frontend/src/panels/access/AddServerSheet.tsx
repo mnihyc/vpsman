@@ -1,9 +1,9 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { ApiResponseError } from "../../api";
 import { TagInput } from "../../components/TagInput";
-import { useConfirm } from "../../console/confirm";
 import { useConsole } from "../../console/ConsoleContext";
 import { useNavigation } from "../../console/navigation";
+import { useDiscard } from "../../hooks/useDiscard";
 import { NEW_SERVER_TAG_LIMITS, tagListError } from "../../tagNames";
 import { Button, Checkbox, Field, TextInput } from "../../ui/controls";
 import { Empty, Notice } from "../../ui/display";
@@ -77,7 +77,6 @@ export function AddServerSheet({
 function AddServer({ onClose }: { onClose: () => void }) {
   const { dashboard, privilege } = useConsole();
   const { openServer } = useNavigation();
-  const confirm = useConfirm();
   const formId = useId();
   const formRef = useRef<HTMLFormElement>(null);
   /** Kept after a failed attempt, together with the ID it was sent for. */
@@ -122,6 +121,14 @@ function AddServer({ onClose }: { onClose: () => void }) {
     draft.tags.length > 0 ||
     draft.serverId !== null ||
     draft.publicKeyHex.trim() !== "";
+  const discard = useDiscard({
+    detail: "It has not been added yet.",
+    dirty: changed && target === null,
+    // It lies over every page and stays open when another one is shown.
+    stays: () => true,
+    title: "Discard this server?",
+    unsaved: "The new server has not been added yet.",
+  });
 
   function edit(change: Partial<Draft>) {
     setDraft((current) => ({ ...current, ...change }));
@@ -245,21 +252,7 @@ function AddServer({ onClose }: { onClose: () => void }) {
   async function close() {
     if (target) {
       if (await install.confirmLeave()) onClose();
-      return;
-    }
-    if (
-      !changed ||
-      (await confirm({
-        cancelLabel: "Keep editing",
-        confirmLabel: "Discard",
-        detail: "It has not been added yet.",
-        run: () => undefined,
-        title: "Discard this server?",
-        tone: "warning",
-      }))
-    ) {
-      onClose();
-    }
+    } else await discard(onClose);
   }
 
   async function addAnother() {
@@ -387,6 +380,7 @@ function AddServer({ onClose }: { onClose: () => void }) {
               </Notice>
             )}
             <Disclosure
+              daily="server.identity"
               label="Server ID and key"
               needed={foldedProblems}
               summary={[
@@ -420,7 +414,7 @@ function AddServer({ onClose }: { onClose: () => void }) {
                   checked={draft.ownKey}
                   disabled={busy}
                   label="Use my own public key"
-                  onChange={(ownKey) => edit({ ownKey, publicKeyHex: "" })}
+                  onChange={(ownKey) => edit({ ownKey })}
                 />
                 {draft.ownKey && (
                   <Field error={problems.publicKeyHex} label="Public key">

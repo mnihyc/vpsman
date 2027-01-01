@@ -1,4 +1,4 @@
-import { Download, RefreshCw } from "lucide-react";
+import { Download, Eraser, RefreshCw } from "lucide-react";
 import { useMemo, useState } from "react";
 import {
   ConsoleDataGrid,
@@ -7,9 +7,10 @@ import {
 } from "../../components/ConsoleDataGrid";
 import { LoadProblem, NotLoaded } from "../../components/LoadProblem";
 import { useConsole } from "../../console/ConsoleContext";
+import { useTableMemory } from "../../listMemory";
 import type { HistoryRetentionPolicyRecord } from "../../types";
 import { Button, IconButton } from "../../ui/controls";
-import { Empty } from "../../ui/display";
+import { Empty, Status } from "../../ui/display";
 import { Sheet } from "../../ui/overlays";
 import { PageActions } from "../../ui/page";
 import { CleanupHistory } from "./CleanupHistory";
@@ -47,6 +48,7 @@ export function RetentionPage() {
     operator,
   } = dashboard;
   const item = useRouteItem("Audit", "retention_export", null);
+  const { onSelectedIdsChange, selectedIds } = useTableMemory("retention");
   const [history, setHistory] = useState(false);
   const [cleaning, setCleaning] = useState<{
     targets: HistoryRow[];
@@ -84,14 +86,16 @@ export function RetentionPage() {
   }
   const batchActions: ConsoleDataGridAction<HistoryRow>[] = [
     {
-      label: "Export selected…",
+      label: "Export selected",
+      sameAs: "Export",
       disabled: (chosen) =>
         !chosen.some((row) => !exportRefusal(operator, row.kind, row.policy)),
       description: () => "Choose at least one history you can export.",
       onSelect: (chosen) => setExporting(chosen.map((row) => row.kind.domain)),
     },
     {
-      label: "Clean up selected…",
+      label: "Clean up selected",
+      sameAs: "Clean up now",
       hidden: (chosen) => !chosen.some((row) => row.kind.removal === "manual"),
       disabled: (chosen) => !chosen.some(cleanable),
       description: () =>
@@ -107,16 +111,18 @@ export function RetentionPage() {
       disabled: ([row]) =>
         cleanupRefusal(operator, row.kind, row.policy) !== null,
       hidden: ([row]) => row.kind.removal !== "manual",
-      label: "Clean up now…",
+      label: "Clean up now",
       onSelect: ([row]) => review([row]),
+      quick: Eraser,
     },
     {
       description: ([row]) =>
         exportRefusal(operator, row.kind, row.policy) ?? "",
       disabled: ([row]) =>
         exportRefusal(operator, row.kind, row.policy) !== null,
-      label: "Export…",
+      label: "Export",
       onSelect: ([row]) => setExporting([row.policy.domain]),
+      quick: Download,
     },
   ];
 
@@ -130,11 +136,12 @@ export function RetentionPage() {
           onClick={refresh}
         />
         {hasPermission(operator?.scopes ?? [], "audit:read") && (
-          <Button onClick={() => setHistory(true)}>Cleanup history</Button>
+          <Button onClick={() => setHistory(true)}>Earlier clean-ups</Button>
         )}
         <Button
           disabledReason={policies.length === 0 && "Not loaded yet."}
           icon={Download}
+          iconOnPhone
           onClick={() => setExporting([])}
         >
           Export history
@@ -172,10 +179,12 @@ export function RetentionPage() {
         itemLabel="kinds of history"
         loading={auditLoading}
         onOpenRow={(row) => item.open(row.policy.domain)}
+        onSelectedIdsChange={onSelectedIdsChange}
         rowActions={rowActions}
         rowHref={(row) => item.href(row.policy.domain)}
         rows={rows}
         searchable={false}
+        selectedIds={selectedIds}
         storageKey="vpsman.grid.settings.retention"
         title="Retention"
       />
@@ -250,7 +259,7 @@ const COLUMNS: ConsoleDataGridColumn<HistoryRow>[] = [
     width: "fit",
   },
   {
-    cell: (row) => keptFor(row.policy.retention_days),
+    cell: (row) => <strong>{keptFor(row.policy.retention_days)}</strong>,
     header: "Kept for",
     id: "kept",
     mobileState: true,
@@ -258,7 +267,7 @@ const COLUMNS: ConsoleDataGridColumn<HistoryRow>[] = [
     width: "fit",
   },
   {
-    cell: (row) => <span className="muted">{row.kind.contains}</span>,
+    cell: (row) => row.kind.contains,
     header: "Contains",
     id: "contains",
     width: "grow",
@@ -273,7 +282,7 @@ const COLUMNS: ConsoleDataGridColumn<HistoryRow>[] = [
           "Stored files are kept",
       ].filter(Boolean);
       return notes.length > 0 ? (
-        <span className="muted">{notes.join(", ")}</span>
+        <Status tone="warn">{notes.join(", ")}</Status>
       ) : null;
     },
     header: "Notes",

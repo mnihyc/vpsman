@@ -4,6 +4,11 @@
   font-size: var(--fs-sm);
 }
 
+/* The accents stay on one line beside their name. */
+.setPreferences {
+  --cfg-value: 312px;
+}
+
 /* Pinned pages in the order of the sidebar. */
 .setPins {
   display: grid;
@@ -59,10 +64,6 @@
   margin-left: 12px;
 }
 
-.select.setRange {
-  width: auto;
-}
-
 .setRules {
   display: grid;
   gap: 6px;
@@ -70,10 +71,6 @@
   padding-left: 18px;
   font-size: var(--fs-sm);
   list-style: disc;
-}
-
-.setDetail {
-  width: 240px;
 }
 
 /* Maintenance: a question first, then its answer, then what was done before. */

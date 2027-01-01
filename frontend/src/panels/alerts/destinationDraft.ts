@@ -20,12 +20,16 @@ export type DestinationDraft = {
   /** Seconds before the same alert may be sent to it again. */
   repeatAfter: number | null;
   scope: DestinationScope;
-  scopeValue: string;
+  /** What each kind of scope names, also while another one is chosen. */
+  scopeValues: Record<NamedScope, string>;
   severity: string;
   states: string[];
 };
 
-export type DestinationScope = "client" | "global" | "provider" | "tag";
+export type DestinationScope = NamedScope | "global";
+type NamedScope = "client" | "provider" | "tag";
+
+const NO_SCOPE_VALUES = { client: "", provider: "", tag: "" };
 
 export const NEW_DESTINATION: DestinationDraft = {
   address: "",
@@ -36,7 +40,7 @@ export const NEW_DESTINATION: DestinationDraft = {
   notes: "",
   repeatAfter: 300,
   scope: "global",
-  scopeValue: "",
+  scopeValues: NO_SCOPE_VALUES,
   severity: "critical",
   states: [],
 };
@@ -44,6 +48,7 @@ export const NEW_DESTINATION: DestinationDraft = {
 export function draftFromDestination(
   destination: FleetAlertNotificationChannelRecord,
 ): DestinationDraft {
+  const scope = destination.scope_kind as DestinationScope;
   return {
     address: destination.target,
     categories: [...destination.categories],
@@ -52,8 +57,11 @@ export function draftFromDestination(
     name: destination.name,
     notes: destination.notes ?? "",
     repeatAfter: destination.cooldown_secs,
-    scope: destination.scope_kind as DestinationScope,
-    scopeValue: destination.scope_value ?? "",
+    scope,
+    scopeValues:
+      scope === "global"
+        ? NO_SCOPE_VALUES
+        : { ...NO_SCOPE_VALUES, [scope]: destination.scope_value ?? "" },
     severity: destination.min_severity,
     states: [...destination.operator_states],
   };
@@ -66,7 +74,8 @@ export function destinationRequest(
     id: draft.id ?? undefined,
     name: draft.name.trim(),
     scope_kind: draft.scope,
-    scope_value: draft.scope === "global" ? null : draft.scopeValue.trim(),
+    scope_value:
+      draft.scope === "global" ? null : draft.scopeValues[draft.scope].trim(),
     min_severity: draft.severity,
     categories: draft.categories,
     operator_states: draft.states,
@@ -94,7 +103,7 @@ export function destinationProblems(
   };
   put("name", labelProblem(draft.name, otherNames));
   put("address", addressProblem(draft.address));
-  if (draft.scope !== "global" && !draft.scopeValue.trim()) {
+  if (draft.scope !== "global" && !draft.scopeValues[draft.scope].trim()) {
     put("scopeValue", SCOPE_MISSING[draft.scope]);
   }
   put(
@@ -107,7 +116,7 @@ export function destinationProblems(
   return problems;
 }
 
-const SCOPE_MISSING: Record<Exclude<DestinationScope, "global">, string> = {
+const SCOPE_MISSING: Record<NamedScope, string> = {
   client: "Choose a server",
   provider: "Choose a provider",
   tag: "Choose a tag",

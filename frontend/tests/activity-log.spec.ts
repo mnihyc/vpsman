@@ -12,7 +12,6 @@ import {
   oldestResult,
   PEOPLE_ONLY,
   searchesFor,
-  shortDay,
   type ActivityEntry,
 } from "../src/panels/activity/activityLog";
 import { activityCsv } from "../src/panels/activity/exportActivity";
@@ -580,7 +579,7 @@ test("terminal grouping keeps the server and session together for matching event
   const entries = entriesOf(logs);
   expect(entries).toHaveLength(2);
   const scope=filtersFromTab("terminal:"+terminal_session_id+":Edge")!;
-  expect(searchesFor("all",scope)).toEqual([terminal_session_id]);
+  expect(searchesFor("all",scope)).toEqual([{ q: terminal_session_id }]);
   const exact=entries.filter(entry=>matchesFilters(entry,scope,null));
   expect(exact).toHaveLength(1);
   expect(exact[0].clientIds).toEqual(["Edge"]);
@@ -696,8 +695,6 @@ test("days have names a person would use", () => {
   expect(dayLabel("2026-05-31", "UTC", new Date("2026-06-01T01:00:00Z"))).toBe(
     "Yesterday",
   );
-  expect(shortDay("2026-05-31", now)).toBe("May 31");
-  expect(shortDay("2025-05-31", now)).toBe("May 31, 2025");
 });
 
 test("an address opens the log for one person, server or session", () => {
@@ -714,12 +711,20 @@ test("an address opens the log for one person, server or session", () => {
 
 test("a narrow question is also asked of the control plane", () => {
   expect(searchesFor("all", NO_FILTERS)).toEqual([]);
-  expect(searchesFor("terminal", NO_FILTERS)).toEqual(["terminal."]);
-  expect(searchesFor("jobs", { ...NO_FILTERS, person: OLGA })).toEqual([OLGA]);
+  // All kinds of one type are found by one request.
+  expect(searchesFor("terminal", NO_FILTERS)).toEqual([
+    { action: "terminal." },
+  ]);
+  expect(searchesFor("team", NO_FILTERS)).toEqual([
+    { action: "operator.,operator_totp" },
+  ]);
+  expect(searchesFor("jobs", { ...NO_FILTERS, person: OLGA })).toEqual([
+    { actor: OLGA },
+  ]);
   // Terminals are recorded under an address of their own.
   expect(searchesFor("all", { ...NO_FILTERS, server: "v-1" })).toEqual([
-    "client:v-1",
-    "terminal:v-1:",
+    { target: "client:v-1" },
+    { target: "terminal:v-1:" },
   ]);
   // "System" is a word of this console, not something the log contains.
   expect(searchesFor("all", { ...NO_FILTERS, person: "System" })).toEqual([]);
@@ -877,10 +882,10 @@ test("a cleanup deletes exactly what was shown", () => {
 });
 
 test("a cleanup says what goes, with the period the control plane used", () => {
-  const words = (change: Partial<HistoryRetentionPruneDomainRecord>, limit = 5000) =>
+  const words = (change: Partial<HistoryRetentionPruneDomainRecord>) =>
     cleanupWords(
       { preview: preview(change), request: cleanupPreviewRequest(policy) },
-      limit,
+      5000,
     ).join(" ");
   expect(words({ retention_days: 90 })).toBe(
     "They are older than 90 days. 2 stored files are deleted with them. This cannot be undone.",

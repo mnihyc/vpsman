@@ -15,7 +15,7 @@ export const BROWSER_DATA_GROUPS: ReadonlyArray<{
     label: "Table layouts",
   },
   {
-    detail: "Servers, filters and time ranges you used last",
+    detail: "Servers, filters and time ranges you used last, and folded parts",
     id: "choices",
     label: "Remembered choices",
   },

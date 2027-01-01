@@ -9,6 +9,8 @@ import {
 import { installConsoleApiMock } from "./support/consoleLayoutFixtures";
 import {
   fillUnlockDialog,
+  goTo,
+  rowBox,
   waitForConsoleShell,
   waitForPageReady,
 } from "./support/consoleNavigation";
@@ -84,7 +86,9 @@ test("a change to an account is shown with the old values, then signed", async (
 }) => {
   await open(page, `#/settings/operator/${NOC}`);
   const sheet = dialog(page, "noc-operator");
-  await expect(sheet.getByRole("button", { name: "Save changes" })).toHaveCount(0);
+  await expect(
+    sheet.getByRole("button", { name: "Save changes" }),
+  ).toHaveAttribute("aria-disabled", "true");
   await sheet.getByText("Admin", { exact: true }).click();
   await sheet.getByRole("button", { name: "Save changes" }).click();
   const review = dialog(page, "Save the changes to noc-operator?");
@@ -98,7 +102,11 @@ test("a change to an account is shown with the old values, then signed", async (
   await review.getByRole("button", { name: "Cancel" }).click();
   expect(await actions(page)).toEqual([]);
 
-  await sheet.getByRole("button", { name: "Undo changes" }).click();
+  await sheet.getByRole("button", { name: "Cancel" }).click();
+  await dialog(page, "Discard your changes to noc-operator?")
+    .getByRole("button", { name: "Discard" })
+    .click();
+  await goTo(page, `#/settings/operator/${NOC}`);
   await sheet.getByLabel("Backups: change").check();
   // Changing backups includes seeing them.
   await expect(sheet.getByLabel("Backups: view")).toBeChecked();
@@ -185,6 +193,23 @@ test("opening a form by tapping keeps the keyboard closed until requested", asyn
   await expect(field).not.toBeFocused();
   await field.tap();
   await expect(field).toBeFocused();
+});
+
+test("permissions ticked one by one outlive a look at those of the role", async ({
+  page,
+}) => {
+  await open(page, TEAM);
+  await main(page).getByRole("button", { name: "Add operator" }).click();
+  const form = dialog(page, "Add operator");
+  const own = form.getByLabel("Choose permissions one by one");
+  await own.check();
+  await form.getByLabel("Backups: change").uncheck();
+  await own.uncheck();
+  await expect(form.getByLabel("Backups: view")).toHaveCount(0);
+  await form.getByText("Viewer", { exact: true }).click();
+  await own.check();
+  await expect(form.getByLabel("Backups: view")).toBeChecked();
+  await expect(form.getByLabel("Backups: change")).not.toBeChecked();
 });
 
 test("a new operator starts with what the role is meant for", async ({
@@ -274,8 +299,8 @@ test("several accounts are changed in one request, and refusals stay selected", 
 }) => {
   test.skip(isMobile, "the request does not depend on the width");
   await open(page, TEAM, { accessBulkCoverage: true });
-  await main(page).getByLabel(`Select Team row ${ADMIN}`).check();
-  await main(page).getByLabel(`Select Team row ${NOC}`).check();
+  await rowBox(main(page), ADMIN).check();
+  await rowBox(main(page), NOC).check();
   const selection = page.getByRole("toolbar", { name: "Selection" });
   await selection.getByRole("button", { name: "Disable" }).click();
   const question = dialog(page, "Disable console-admin and noc-operator?");
@@ -287,10 +312,10 @@ test("several accounts are changed in one request, and refusals stay selected", 
   await expect(main(page)).toContainText("1 of 2 could not be disabled");
   await expect(main(page)).toContainText("console-admin: At least one active");
   await expect(person(page, "noc-operator")).toContainText("Disabled");
-  await expect(main(page).getByLabel(`Select Team row ${ADMIN}`)).toBeChecked();
-  await expect(main(page).getByLabel(`Select Team row ${NOC}`)).not.toBeChecked();
+  await expect(rowBox(main(page), ADMIN)).toBeChecked();
+  await expect(rowBox(main(page), NOC)).not.toBeChecked();
 
-  await main(page).getByLabel(`Select Team row ${NOC}`).check();
+  await rowBox(main(page), NOC).check();
   await selection
     .getByRole("button", { name: "Reset two-step sign-in" })
     .click();
@@ -340,9 +365,8 @@ test("a second try after an error is signed again", async ({ page }) => {
     };
   });
   await dialog(page, "noc-operator")
-    .getByRole("button", { exact: true, name: "Actions" })
+    .getByRole("button", { exact: true, name: "Disable" })
     .click();
-  await page.getByRole("menuitem", { name: "Disable" }).click();
   const question = dialog(page, "Disable noc-operator?");
   const confirm = question.getByRole("button", { name: "Disable" });
   await confirm.click();
@@ -378,17 +402,17 @@ test("sessions are ended in one request, but never the one in use", async ({
   await expect(main(page)).toContainText("This browser");
   expect(await problemsAtRest(page)).toEqual([]);
 
-  const current = main(page).locator(`[data-row-id="${SESSIONS[0]}"]`);
-  await current.hover();
-  await current.getByRole("button", { name: /^Actions for/ }).click();
-  await expect(
-    page.getByRole("menuitem", { name: /^End session/ }),
-  ).toHaveAttribute("aria-disabled", "true");
-  await page.keyboard.press("Escape");
+  // One click away in every row, but not for the browser in use.
+  const end = (id: string) =>
+    main(page)
+      .locator(`[data-row-id="${id}"]`)
+      .getByRole("button", { name: /^End session/ });
+  await expect(end(SESSIONS[0])).toHaveAttribute("aria-disabled", "true");
+  await expect(end(SESSIONS[1])).toBeEnabled();
 
   // Everything can be selected: the session in use is simply left out.
   for (const id of SESSIONS) {
-    await main(page).getByLabel(`Select Sessions row ${id}`).check();
+    await rowBox(main(page), id).check();
   }
   await page
     .getByRole("toolbar", { name: "Selection" })
@@ -439,9 +463,7 @@ test("a session that began after the page was opened can be ended", async ({
   await page.evaluate(() => Object.assign(window, { began: true }));
   await main(page).getByLabel("Show ended").check();
   const late = main(page).locator(`[data-row-id="${SESSIONS[2]}"]`);
-  await late.hover();
-  await late.getByRole("button", { name: /^Actions for/ }).click();
-  await page.getByRole("menuitem", { name: /^End session/ }).click();
+  await late.getByRole("button", { name: /^End session/ }).click();
   await dialog(page, "End the session of noc-operator?")
     .getByRole("button", { name: "End session" })
     .click();

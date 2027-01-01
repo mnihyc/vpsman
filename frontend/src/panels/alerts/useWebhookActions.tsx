@@ -20,7 +20,7 @@ export function useWebhookActions() {
     canManage: permissions.manageNotifications,
     deleteDetail: (webhooks) => (
       <>
-        {canceled(webhooks)} What was already sent stays in the log. This cannot
+        {canceled(webhooks)} What was already sent stays in the message log. This cannot
         be undone.
       </>
     ),

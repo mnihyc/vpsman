@@ -12,14 +12,17 @@ import {
   webhookFilterText,
   type WebhookFilter,
 } from "./webhookFilter";
+import type { WebhookAside } from "./webhookSwitches";
 
 /** A webhook while someone edits it. */
 export type WebhookDraft = {
   address: string;
+  /** What a switch took out of use, for when it is switched back. Never sent. */
+  aside: WebhookAside;
   enabled: boolean;
   filter: WebhookFilter;
   id: string | null;
-  /** Only events about some servers were asked for, chosen yet or not. */
+  /** Only events about the servers of the filter, which otherwise wait. */
   limited: boolean;
   /** Null: no lower limit between two messages. */
   minimumInterval: number | null;
@@ -40,6 +43,7 @@ export type Signing =
 export function newWebhookDraft(filter?: WebhookFilter): WebhookDraft {
   return {
     address: "",
+    aside: {},
     enabled: true,
     filter: filter ?? defaultWebhookFilter("alerts"),
     id: null,
@@ -57,6 +61,7 @@ export function draftFromWebhook(webhook: WebhookRuleRecord): WebhookDraft {
   const filter = readWebhookFilter(webhook.expression);
   return {
     address: webhook.target,
+    aside: {},
     enabled: webhook.enabled,
     filter,
     id: webhook.id,
@@ -78,8 +83,14 @@ export function duplicateWebhook(
   return { ...draftFromWebhook(webhook), enabled: false, id: null, name };
 }
 
-export function draftExpression(draft: WebhookDraft): string {
-  return webhookFilterText(draft.filter, draft.storedExpression).trim();
+export function draftExpression({
+  filter,
+  limited,
+  storedExpression,
+}: WebhookDraft): string {
+  const applied =
+    limited || filter.topic === "custom" ? filter : { ...filter, servers: "" };
+  return webhookFilterText(applied, storedExpression).trim();
 }
 
 export function webhookRequest(draft: WebhookDraft): WebhookRuleRequest {
@@ -176,10 +187,10 @@ function filterProblem({ filter, limited }: WebhookDraft): string | null {
       return expressionProblem(filter.text);
     default:
   }
-  if (limited && !filter.servers.trim()) {
-    return "Choose the servers, or switch back to any server";
-  }
-  return filter.servers.trim() ? expressionProblem(filter.servers) : null;
+  if (!limited) return null;
+  return filter.servers.trim()
+    ? expressionProblem(filter.servers)
+    : "Choose the servers, or switch back to any server";
 }
 
 function expressionProblem(text: string): string | null {

@@ -39,7 +39,11 @@ export function CleanupHistory({
     let active = true;
     setBusy(true);
     setError(null);
-    queryAuditLogs({ q: "history_retention.pruned", offset, limit: PAGE + 1 })
+    queryAuditLogs({
+      action: "history_retention.pruned",
+      offset,
+      limit: PAGE + 1,
+    })
       .then((events) => {
         if (active) setRows(events);
       })
@@ -53,13 +57,11 @@ export function CleanupHistory({
       active = false;
     };
   }, [queryAuditLogs, offset, revision]);
-  const receipts = rows
-    .slice(0, PAGE)
-    .filter((event) => event.action === "history_retention.pruned");
+  const receipts = rows.slice(0, PAGE);
   return (
     <Sheet
       open
-      title="Cleanup history"
+      title="Earlier clean-ups"
       onClose={onClose}
       description="Each check previews what remains under the current policy."
       footer={
@@ -85,7 +87,7 @@ export function CleanupHistory({
         <Notice
           tone="bad"
           action={
-            <Button onClick={() => setRevision((n) => n + 1)}>Retry</Button>
+            <Button onClick={() => setRevision((n) => n + 1)}>Try again</Button>
           }
         >
           {error}

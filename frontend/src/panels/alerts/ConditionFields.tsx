@@ -4,6 +4,7 @@ import { Select, TextInput } from "../../ui/controls";
 import {
   CONNECTION_STATES,
   JOB_RESULTS,
+  withCompare,
   type Compare,
   type Condition,
   type NumberCondition,
@@ -83,14 +84,12 @@ export function ConditionFields({
           />
           <Select
             aria-label="Which jobs"
-            onChange={(event) => {
-              const jobs = event.target.value as typeof condition.jobs;
+            onChange={(event) =>
               onChange({
                 ...condition,
-                jobs,
-                names: jobs === "any" ? [] : condition.names,
-              });
-            }}
+                jobs: event.target.value as typeof condition.jobs,
+              })
+            }
             options={[
               { label: "any job", value: "any" },
               { label: "only these jobs", value: "only" },
@@ -121,7 +120,7 @@ function NumberFields({
   invalid: boolean;
   onChange: (condition: Condition) => void;
 }) {
-  const { input, rising } = measureById(condition.measure);
+  const { input } = measureById(condition.measure);
   const unit = input === "percent" ? "%" : undefined;
   const sizes = input === "size" && (
     <Select
@@ -138,35 +137,6 @@ function NumberFields({
       value={condition.unit ?? "B"}
     />
   );
-
-  function changeCompare(compare: Compare | "between") {
-    if (compare === "between") {
-      if (condition.compare === "between") return;
-      const { value } = condition;
-      const top = input === "percent" ? "100" : "";
-      onChange({
-        compare,
-        from: rising ? value : "0",
-        fromIncluded: Boolean(rising),
-        measure: condition.measure,
-        to: rising ? top : value,
-        toIncluded: !rising,
-        unit: condition.unit,
-      });
-      return;
-    }
-    onChange({
-      compare,
-      measure: condition.measure,
-      unit: condition.unit,
-      value:
-        condition.compare === "between"
-          ? rising
-            ? condition.from
-            : condition.to
-          : condition.value,
-    });
-  }
 
   const number = (
     label: string,
@@ -190,7 +160,9 @@ function NumberFields({
       <Select
         aria-label="Comparison"
         onChange={(event) =>
-          changeCompare(event.target.value as Compare | "between")
+          onChange(
+            withCompare(condition, event.target.value as Compare | "between"),
+          )
         }
         options={COMPARE_OPTIONS}
         value={condition.compare}

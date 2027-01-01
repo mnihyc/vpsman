@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import { useCallback } from "react";
 import { useNavigation } from "../../console/navigation";
 import {
@@ -8,19 +7,17 @@ import {
 } from "./notificationRoute";
 
 export type NotificationPartProps = {
-  /** Switches between webhooks, manual sends and the log. */
-  parts: ReactNode;
   sheet: NotificationSheet | null;
 };
 
-/** Opens a part of the Notifications page, or a sheet on it. */
+/** Opens the webhooks, the manual sends or the message log, or a sheet there. */
 export function useOpenNotification() {
-  const { go, href } = useNavigation();
+  const { go, href, leave } = useNavigation();
   const open = useCallback(
     (
       target: NotificationPart | NotificationSheet,
-      /** Leaves a form that has asked about unsaved work already. */
-      options: { force?: boolean } = {},
+      /** In place of the form that made it. */
+      options: { force?: boolean; replace?: boolean } = {},
     ) =>
       go("Observability", "webhooks", {
         ...options,
@@ -28,10 +25,16 @@ export function useOpenNotification() {
       }),
     [go],
   );
+  /** Closes a sheet, back to where it was opened, else to the one named. */
+  const close = useCallback(
+    (target: NotificationPart | NotificationSheet) =>
+      leave("Observability", "webhooks", { tab: notificationTab(target) }),
+    [leave],
+  );
   const link = useCallback(
     (target: NotificationPart | NotificationSheet) =>
       href("Observability", "webhooks", { tab: notificationTab(target) }),
     [href],
   );
-  return { link, open };
+  return { close, link, open };
 }

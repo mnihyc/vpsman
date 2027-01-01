@@ -45,7 +45,7 @@ export function DeliveryAction({
           setReview(true);
         }}
       >
-        {status === "failed" ? "Retry message…" : "Send now…"}
+        {status === "failed" ? "Retry message" : "Send now"}
       </Button>
       {problem && (
         <Notice tone="warn" onDismiss={() => setProblem(null)}>

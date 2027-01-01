@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { openConsoleAt, goTo } from "./support/configActions";
+import { openConsoleAt, setAddress } from "./support/configActions";
 
 const updates = "#/automation/agent-updates/releases";
 const files = "#/settings/maintenance/files";
@@ -102,9 +102,9 @@ test("search older builds and use the registered rollback digest in Run", async 
     .getByPlaceholder("Filter by version, channel or SHA-256")
     .fill("0.2.0");
   await grid.getByRole("link", { name: "agent 0.2.0" }).click();
-  await page.getByRole("button", { name: "Use on servers" }).click();
   await page
-    .getByRole("menuitem", { name: /Roll servers back from it/ })
+    .getByRole("dialog", { name: "agent 0.2.0" })
+    .getByRole("button", { name: "Roll back" })
     .click();
   const run = page.getByRole("form", { name: "Run" });
   await expect(run.getByLabel(/SHA-256/)).toHaveValue("f".repeat(64));
@@ -146,7 +146,7 @@ test("a job issuer without a registry grant never attempts to read it", async ({
   await expect(page.getByRole("main")).toContainText(
     "Your account may not read registered builds",
   );
-  await goTo(page, "#/automation/agent-updates");
+  await setAddress(page, "#/automation/agent-updates");
   await expect(
     page.getByRole("button", { name: /Update agents \(/ }),
   ).toBeVisible();

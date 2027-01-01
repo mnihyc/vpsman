@@ -16,6 +16,7 @@ import {
   readCondition,
   type Condition,
 } from "./condition";
+import type { Aside } from "./checkSwitches";
 import { measureById, type MeasureId } from "./measures";
 
 /**
@@ -46,6 +47,8 @@ export type CheckLogic = {
 };
 
 export type CheckDraft = CheckLogic & {
+  /** What a switch took out of use, for when it is switched back. Never sent. */
+  aside: Aside;
   builtIn: boolean;
   category: string;
   /** The conditions as choices; null while they are written as text. */
@@ -110,6 +113,7 @@ export function checkFromRecord(record: PolicyRuleRecord): CheckDraft {
   const source = record.evidence_source;
   const clear = record.resolve_condition_expression ?? "";
   return {
+    aside: {},
     builtIn: record.system_seed_key !== null,
     category: record.category,
     choices: {
@@ -291,6 +295,7 @@ export function newCheck(measureId: MeasureId): CheckDraft {
   const clear = once ? null : defaultClear(measureId);
   const texts = defaultTexts(measureId);
   return {
+    aside: {},
     builtIn: false,
     category: measure.category,
     choices: { clear, when },
@@ -327,32 +332,6 @@ export function newCheck(measureId: MeasureId): CheckDraft {
   };
 }
 
-/**
- * Switches what a check measures. Values that belong to the old measure are
- * replaced; words the operator wrote and the severity they chose are kept.
- */
-export function withMeasure(check: CheckDraft, measureId: MeasureId): CheckDraft {
-  const next = newCheck(measureId);
-  const before = checkMeasure(check);
-  const written = before ? defaultTexts(before) : null;
-  const keep = (value: string, was: string | undefined, fallback: string) =>
-    value.trim() && value !== was ? value : fallback;
-  return {
-    ...next,
-    builtIn: check.builtIn,
-    detail: keep(check.detail, written?.detail, next.detail),
-    enabled: check.enabled,
-    id: check.id,
-    key: check.key,
-    name: keep(check.name, written?.name, next.name),
-    severity:
-      before && check.severity === newCheck(before).severity
-        ? next.severity
-        : check.severity,
-    title: keep(check.title, written?.title, next.title),
-  };
-}
-
 export function checkMeasure(check: CheckDraft): MeasureId | null {
   return check.choices.when?.measure ?? null;
 }
@@ -383,53 +362,6 @@ export function withText(
     ...check,
     choices: { ...check.choices, [part]: null },
     [part]: text,
-  };
-}
-
-/** The choices a written condition stands for, or null when it says more. */
-export function choicesOf(
-  check: CheckDraft,
-  part: ConditionPart,
-): Condition | null {
-  return readCondition(check.source, check[part]);
-}
-
-/** Ends the alert when it is no longer true, or on a condition of its own. */
-export function withOwnEnd(
-  check: CheckDraft,
-  own: boolean,
-  stored: string | null,
-): CheckDraft {
-  if (!own) {
-    return {
-      ...check,
-      choices: { ...check.choices, clear: null },
-      clear: "",
-      endsOwn: false,
-    };
-  }
-  const { when } = check.choices;
-  const clear = stored
-    ? readCondition(check.source, stored)
-    : when && (defaultClear(when.measure) ?? oppositeOf(when));
-  return {
-    ...check,
-    choices: { ...check.choices, clear },
-    clear: stored || (clear ? conditionText(clear, null) : ""),
-    endsOwn: true,
-  };
-}
-
-/** "At least 500 GB" ends below 500 GB: the plainest condition of its own. */
-function oppositeOf(condition: Condition): Condition | null {
-  if (!("compare" in condition)) return null;
-  const rising = measureById(condition.measure).rising;
-  const between = condition.compare === "between";
-  return {
-    compare: rising ? "below" : "above",
-    measure: condition.measure,
-    unit: condition.unit,
-    value: !between ? condition.value : rising ? condition.from : condition.to,
   };
 }
 

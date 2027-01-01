@@ -3,9 +3,10 @@ import { useRef } from "react";
 import { ExpressionCodeEditor } from "../../components/ExpressionCodeEditor";
 import { Segmented } from "../../ui/controls";
 import { Disclosure } from "../../ui/page";
+import { useLastOf } from "../../useLastOf";
 import { DEFAULT_WEBHOOK_BODY_TEMPLATE } from "../../webhookTemplate";
 import { FormRow } from "./FormRow";
-import { InsertMenu } from "./InsertMenu";
+import { insertInEditor, InsertMenu } from "./InsertMenu";
 import {
   messageKind,
   ownTextStart,
@@ -36,17 +37,9 @@ export function WebhookTextFields({
   topic: WebhookTopic;
 }) {
   const editor = useRef<EditorView | null>(null);
-  // Someone who only looks at the other texts gets their own one back.
-  const own = useRef<string | null>(null);
   const kind = messageKind(template);
-  if (kind === "own") own.current = template;
-
-  function insert(text: string) {
-    const view = editor.current;
-    if (!view) return;
-    view.dispatch(view.state.replaceSelection(text));
-    window.setTimeout(() => view.focus());
-  }
+  // Someone who only looks at the other texts gets their own one back.
+  const lastOf = useLastOf(template, kind);
 
   return (
     <FormRow
@@ -54,8 +47,7 @@ export function WebhookTextFields({
         kind === "own" && (
           <InsertMenu
             items={textValues(topic)}
-            label="Insert value"
-            onInsert={insert}
+            onInsert={(text) => insertInEditor(editor.current, text)}
           />
         )
       }
@@ -77,7 +69,7 @@ export function WebhookTextFields({
               ? DEFAULT_WEBHOOK_BODY_TEMPLATE
               : next === "short"
                 ? ""
-                : (own.current ?? ownTextStart(topic)),
+                : (lastOf(next) ?? ownTextStart(topic)),
           );
         }}
         options={KINDS}

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ActivityQuery } from "../../api";
 import { useConsole } from "../../console/ConsoleContext";
 import { errorText } from "../../errorText";
 import type { AuditLogRecord } from "../../types";
@@ -6,6 +7,9 @@ import { timestampMillis } from "../../utils";
 
 /** Rows asked for at once when searching or going further back. */
 const PAGE = 500;
+
+/** Stands for the plain log, without a question. */
+const PLAIN = JSON.stringify({} satisfies ActivityQuery);
 
 type Source = {
   /** How many rows the control plane has already given for this search. */
@@ -21,21 +25,21 @@ type Source = {
  * page only. New entries shift the pages of the control plane, so rows are
  * matched by their id.
  */
-export function useActivityLog(searches: readonly string[]) {
+export function useActivityLog(searches: readonly ActivityQuery[]) {
   const { dashboard } = useConsole();
   const { audits, auditsTruncated, queryAuditLogs } = dashboard;
-  // "" stands for the plain log, without a search.
+  /** What was read for each question, by its text. */
   const [sources, setSources] = useState<Record<string, Source>>({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const runRef = useRef(0);
-  const key = searches.join("\n");
-  const wanted = useMemo(() => (key ? key.split("\n") : [""]), [key]);
+  const key = searches.map((search) => JSON.stringify(search)).join("\n");
+  const wanted = useMemo(() => (key ? key.split("\n") : [PLAIN]), [key]);
 
   const sourceOf = useCallback(
     (search: string): Source =>
       sources[search] ??
-      (search === ""
+      (search === PLAIN
         ? { complete: !auditsTruncated, offset: audits.length, rows: [] }
         : { complete: false, offset: 0, rows: [] }),
     [audits.length, auditsTruncated, sources],
@@ -50,9 +54,9 @@ export function useActivityLog(searches: readonly string[]) {
       const results = await Promise.allSettled(
         requests.map(({ search, source }) =>
           queryAuditLogs({
+            ...(JSON.parse(search) as ActivityQuery),
             limit: PAGE,
             offset: source.offset,
-            q: search || undefined,
           }),
         ),
       );
@@ -83,18 +87,17 @@ export function useActivityLog(searches: readonly string[]) {
   useEffect(() => {
     void read(
       wanted
-        .filter((search) => search !== "" && !sources[search])
+        .filter((search) => search !== PLAIN && !sources[search])
         .map((search) => ({ search, source: sourceOf(search) })),
     );
     // A new question starts this, not the answer to the last one.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wanted, read]);
 
   const rows = useMemo(
     () =>
       uniqueRows([
         ...audits,
-        ...["", ...wanted].flatMap((search) => sources[search]?.rows ?? []),
+        ...[PLAIN, ...wanted].flatMap((search) => sources[search]?.rows ?? []),
       ]),
     [audits, sources, wanted],
   );
@@ -106,7 +109,7 @@ export function useActivityLog(searches: readonly string[]) {
     /** Nothing after this time is missing. Null: the log is complete. */
     completeSince: latest(
       pending.map(({ search, source }) =>
-        oldest(search === "" ? [...audits, ...source.rows] : source.rows),
+        oldest(search === PLAIN ? [...audits, ...source.rows] : source.rows),
       ),
     ),
     error,

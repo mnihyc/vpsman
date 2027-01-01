@@ -1,4 +1,5 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { LogOut } from "lucide-react";
+import { useMemo } from "react";
 import {
   ConsoleDataGrid,
   type ConsoleDataGridAction,
@@ -8,6 +9,7 @@ import { useEvidenceSearch } from "../../hooks/useEvidenceSearch";
 import { useNavigation } from "../../console/navigation";
 import { LoadProblem, NotLoaded } from "../../components/LoadProblem";
 import { useConsole } from "../../console/ConsoleContext";
+import { useListMemory, useTableMemory } from "../../listMemory";
 import type { OperatorSessionRecord } from "../../types";
 import { Button, Checkbox } from "../../ui/controls";
 import { CopyValue, Empty, Facts, Status, Time } from "../../ui/display";
@@ -28,17 +30,17 @@ export function SessionsTable({
   onEnd,
   finished,
   ownerId,
-  tabs,
 }: {
   loading: boolean;
   onEnd: (sessions: OperatorSessionRecord[]) => void;
   finished: FinishedAction | null;
   ownerId: string | null;
-  tabs: ReactNode;
 }) {
   const { dashboard } = useConsole();
-  const [showEnded, setShowEnded] = useState(false);
-  const [selection, setSelection] = useSelectionAfter(finished);
+  const [showEnded, setShowEnded] = useListMemory("team:ended", false);
+  // The people are searched by the same names.
+  const { onSearchChange, search } = useTableMemory("team");
+  const [selection, setSelection] = useSelectionAfter("sessions", finished);
   const all = dashboard.operatorSessions;
   const origins = useMemo(
     () => signInsBySession(dashboard.operatorAuthEvents),
@@ -75,6 +77,7 @@ export function SessionsTable({
     disabled: (sessions) => !sessions.some(canEnd),
     label: "End sessions",
     onSelect: (sessions) => onEnd(sessions.filter(canEnd)),
+    sameAs: "End session",
     tone: "danger",
   };
 
@@ -170,23 +173,30 @@ export function SessionsTable({
         loading={
           showEnded ? !history.available && !history.remote.error : loading
         }
+        onSearchChange={onSearchChange}
         onSelectedIdsChange={setSelection}
         renderExpandedRow={(session) => (
           <SessionDetails
-            onEnd={canEnd(session) ? () => onEnd([session]) : null}
             origin={sessionOrigin(session, origins)}
             session={session}
           />
         )}
-        rowActions={[{ ...end, label: "End session" }]}
+        rowActions={[
+          {
+            ...end,
+            hidden: ([session]) => !isSessionUsable(session),
+            label: "End session",
+            quick: LogOut,
+          },
+        ]}
         rows={rows}
         remote={remote}
+        search={search}
         selectedIds={selection}
         storageKey="vpsman.audit.operatorSessions"
         title="Sessions"
         toolbarActions={
           <>
-            {tabs}
             {ownerId && (
               <Button onClick={() => setTab("sessions")} size="sm">
                 {operator?.username ?? ownerId} · Show everyone
@@ -218,11 +228,9 @@ function SessionStatus({ session }: { session: OperatorSessionRecord }) {
 }
 
 function SessionDetails({
-  onEnd,
   origin,
   session,
 }: {
-  onEnd: (() => void) | null;
   origin: Parameters<typeof signInOrigin>[0];
   session: OperatorSessionRecord;
 }) {
@@ -256,11 +264,6 @@ function SessionDetails({
           },
         ]}
       />
-      {onEnd && (
-        <div className="btnRow">
-          <Button onClick={onEnd}>End session</Button>
-        </div>
-      )}
       {session.current && (
         <p className="muted">
           This is the browser you use now. To end it, sign out.

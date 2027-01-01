@@ -105,7 +105,6 @@ export function ResendDialog({
       generation.current += 1;
     };
     // The review belongs to the opening of this dialog, not to later renders.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function send({ manual, webhooks }: Reviewed) {

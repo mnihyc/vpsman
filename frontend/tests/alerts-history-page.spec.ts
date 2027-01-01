@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import {
   button,
   dialog,
+  filter,
   list,
   row,
   search,
@@ -77,10 +78,7 @@ test("a period and a filter ask for exactly that part", async ({ page }) => {
   const [{ start_unix: start }] = await asked(page);
   expect(Math.abs(Number(start) - (now - 30 * 86_400))).toBeLessThan(120);
 
-  await button(page, "Filter").click();
-  await dialog(page, "Filter alerts")
-    .getByLabel("Kind")
-    .selectOption("network");
+  await filter(page, HISTORY, "Kind").selectOption("network");
   await expect.poll(async () => (await asked(page)).length).toBe(2);
   expect((await asked(page))[1]).toMatchObject({ category: "network" });
 });

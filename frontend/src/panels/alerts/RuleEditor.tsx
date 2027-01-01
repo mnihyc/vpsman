@@ -2,9 +2,9 @@ import { AlertDefinitions } from "./AlertDefinitions";
 import { useMemo, useRef, useState, type FormEvent } from "react";
 import { useInitialServers } from "../../console/useScopedServers";
 import { useConsole } from "../../console/ConsoleContext";
-import { useUnsavedGuard } from "../../console/navigation";
 import { ConfirmationPrompt } from "../../components/ConfirmationPrompt";
 import { ServerPicker } from "../../components/ServerPicker";
+import { useDiscard } from "../../hooks/useDiscard";
 import type { FleetAlertPolicyRecord } from "../../types";
 import {
   Button,
@@ -15,7 +15,7 @@ import {
 } from "../../ui/controls";
 import { Empty } from "../../ui/display";
 import { Sheet } from "../../ui/overlays";
-import { Disclosure, ListRow } from "../../ui/page";
+import { ListRow } from "../../ui/page";
 import { focusFirstMistake } from "../../ui/firstMistake";
 import {
   alertErrorField,
@@ -23,11 +23,7 @@ import {
   alertProblemText,
 } from "./alertErrors";
 import { ChecksField } from "./ChecksField";
-import {
-  ChangedMeanwhile,
-  SaveProblem,
-  useDiscardQuestion,
-} from "./formHelpers";
+import { ChangedMeanwhile, SaveProblem } from "./formHelpers";
 import { RuleCheckResult } from "./RuleCheckResult";
 import {
   checkMeasure,
@@ -111,7 +107,6 @@ function RuleForm({
   rule: FleetAlertPolicyRecord | null;
 }) {
   const { dashboard } = useConsole();
-  const mayDiscard = useDiscardQuestion();
   const rules = dashboard.fleetAlertPolicies;
   const [base, setBase] = useState(rule);
   const otherNames = useMemo(
@@ -133,7 +128,7 @@ function RuleForm({
     () => start ?? newRuleDraft([newCheck("cpu")]),
   );
   const [attempted, setAttempted] = useState(false);
-  const [openKey, setOpenKey] = useState<string | null>(null);
+  const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
   const form = useRef<HTMLFormElement>(null);
   const save = useRuleSave({ base, onSaved });
 
@@ -142,7 +137,12 @@ function RuleForm({
     start !== null &&
     JSON.stringify(previewRequest(draft)) !==
       JSON.stringify(previewRequest(start));
-  useUnsavedGuard(dirty, "This rule has not been saved.");
+  const discard = useDiscard({
+    detail: base ? "The saved rule stays as it is." : undefined,
+    dirty,
+    title: base ? "Discard your changes?" : "Discard this rule?",
+    unsaved: "This rule has not been saved.",
+  });
 
   const problems = ruleProblems(draft, otherNames);
   const shown = withAnswers(
@@ -194,18 +194,19 @@ function RuleForm({
     setDraft(next);
   }
 
-  async function close() {
-    if (!(await mayDiscard(dirty, "rule", base !== null))) return;
-    save.cancel();
-    onClose();
-  }
+  const close = () =>
+    void discard(() => {
+      save.cancel();
+      onClose();
+    });
 
   /** Shows what has to be corrected first. True when there is nothing. */
   function complete(found: RuleProblems): boolean {
     if (!hasProblems(found)) return true;
     setAttempted(true);
-    const wrong = draft.checks.find(({ key }) => found.checks[key]);
-    if (wrong) setOpenKey(wrong.key);
+    setFolded(
+      (current) => new Set([...current].filter((key) => !found.checks[key])),
+    );
     focusFirstMistake(form.current);
     return false;
   }
@@ -254,11 +255,12 @@ function RuleForm({
                 }
               />
             </span>
-            <Button disabled={saving} onClick={() => void close()}>
+            <Button disabled={saving} onClick={close}>
               Cancel
             </Button>
             <Button
               busy={save.step === "preparing" || saving}
+              disabledReason={base && !dirty ? "Nothing has changed" : null}
               form="alert-rule-form"
               type="submit"
               variant="primary"
@@ -268,9 +270,9 @@ function RuleForm({
           </>
         }
         keepOnOutsideClick
-        onClose={() => void close()}
+        onClose={close}
         open
-        size="lg"
+        size="xl"
         title={base ? `Edit ${base.name}` : "New rule"}
       >
         <form
@@ -283,44 +285,57 @@ function RuleForm({
           {changedMeanwhile && (
             <ChangedMeanwhile noun="rule" onLoad={() => loadTheirs(stored)} />
           )}
-          <Field error={shown.problems.name} label="Name">
-            <TextInput
-              autoComplete="off"
-              autoFocus={!base}
-              onChange={(event) =>
-                change((current) => ({ ...current, name: event.target.value }))
+          <div className="columns">
+            <Field error={shown.problems.name} label="Name">
+              <TextInput
+                autoComplete="off"
+                autoFocus={!base}
+                onChange={(event) =>
+                  change((current) => ({
+                    ...current,
+                    name: event.target.value,
+                  }))
+                }
+                value={draft.name}
+              />
+            </Field>
+            <ServerPicker
+              error={shown.problems.servers}
+              onChange={(picked) =>
+                change((current) => ({
+                  ...current,
+                  servers: ruleSelector(picked),
+                }))
               }
-              value={draft.name}
+              value={draft.servers}
             />
-          </Field>
-          <ServerPicker
-            error={shown.problems.servers}
-            onChange={(picked) =>
-              change((current) => ({
-                ...current,
-                servers: ruleSelector(picked),
-              }))
-            }
-            value={draft.servers}
-          />
+          </div>
           <ChecksField
             checks={draft.checks}
-            onAdd={(check) => {
+            folded={folded}
+            onAdd={(check) =>
               change((current) => ({
                 ...current,
                 checks: [...current.checks, check],
-              }));
-              setOpenKey(check.key);
-            }}
+              }))
+            }
             onChange={changeCheck}
-            onOpen={setOpenKey}
+            onFold={(key, fold) =>
+              setFolded(
+                (current) =>
+                  new Set(
+                    fold
+                      ? [...current, key]
+                      : [...current].filter((entry) => entry !== key),
+                  ),
+              )
+            }
             onRemove={(key) =>
               change((current) => ({
                 ...current,
                 checks: current.checks.filter((check) => check.key !== key),
               }))
             }
-            openKey={openKey}
             problems={shown.problems.checks}
             stored={start.checks}
           />
@@ -346,12 +361,25 @@ function RuleForm({
               </p>
             )}
           </section>
-          <RuleListeners draft={draft} />
-          <NotesField
-            error={shown.problems.notes}
-            notes={draft.notes}
-            onChange={(notes) => change((current) => ({ ...current, notes }))}
-          />
+          <div className="columns">
+            <RuleListeners draft={draft} />
+            <Field
+              error={shown.problems.notes}
+              label="Notes for your team"
+              optional
+            >
+              <TextArea
+                onChange={(event) =>
+                  change((current) => ({
+                    ...current,
+                    notes: event.target.value,
+                  }))
+                }
+                rows={2}
+                value={draft.notes}
+              />
+            </Field>
+          </div>
           {Boolean(shownInForm) && (
             <SaveProblem
               text={alertErrorText(save.error)}
@@ -372,33 +400,15 @@ function RuleForm({
           onConfirm={save.confirm}
           open={save.step === "asking" || (saving && asksBefore(save.checked))}
           pending={saving}
-          title={`${base ? "Save" : "Create"} "${save.checked.request.name}"?`}
+          title={
+            base
+              ? `Save the changes to ${base.name}?`
+              : `Create ${save.checked.request.name}?`
+          }
           tone="warning"
         />
       )}
     </>
-  );
-}
-
-function NotesField({
-  error,
-  notes,
-  onChange,
-}: {
-  error: string | undefined;
-  notes: string;
-  onChange: (notes: string) => void;
-}) {
-  return (
-    <Disclosure label="Notes" needed={notes !== "" || Boolean(error)}>
-      <Field error={error} label="Notes for your team">
-        <TextArea
-          onChange={(event) => onChange(event.target.value)}
-          rows={3}
-          value={notes}
-        />
-      </Field>
-    </Disclosure>
   );
 }
 

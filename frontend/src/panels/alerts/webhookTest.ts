@@ -7,7 +7,7 @@ import type {
   WebhookRuleRecord,
 } from "../../types";
 import { alertDataSource, alertRule, alertSummary } from "./alertSummary";
-import { eventMatch, type AlertEdge, type Match } from "./eventMatch";
+import { eventMatch, type AlertEdge } from "./eventMatch";
 import { eventIdOfAlert } from "./messages";
 import type { WebhookFilter } from "./webhookFilter";
 
@@ -21,8 +21,6 @@ export type TestEvent = {
   /** Null: the control plane makes up a blank event. */
   id: string | null;
   kind: string;
-  /** Whether this webhook would react to it, as far as the console can tell. */
-  match: Match;
 };
 
 const EVENTS_OFFERED = 20;
@@ -65,7 +63,7 @@ export function alertTestEvents({
         const match = eventMatch(expression, alertFacts(alert, edge, servers));
         return match === "no"
           ? []
-          : [{ alert, at: eventTime(alert, edge), id, kind: edge, match }];
+          : [{ alert, at: eventTime(alert, edge), id, kind: edge }];
       });
     })
     .sort((left, right) => right.at - left.at || left.id.localeCompare(right.id))

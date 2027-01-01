@@ -573,7 +573,7 @@ test("a session shows where its sign-in came from", () => {
     attempt("10:00:00", { result: "failure", session_id: "session-1" }),
   ]);
   expect(signInOrigin(byId.get("session-1"))).toBe(
-    "Chrome on a computer, 198.51.100.7",
+    "198.51.100.7, Chrome on a computer",
   );
   // A session that renewed itself has no record of its own.
   expect(signInOrigin(byId.get("session-2"))).toBeNull();

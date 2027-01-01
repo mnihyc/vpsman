@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { GatewaySessionRecord, OperatorSessionRecord } from "../src/types";
+import { openListedPage } from "./support/consoleNavigation";
 import { openAt, goTo } from "./support/runHelpers";
 import { readsOf } from "./support/serverHelpers";
 import { pageProblems } from "./support/pageChecks";
@@ -133,7 +134,7 @@ test("connections use the build at connection time and all retired keys remain d
   await expect(key).toContainText("192.0.2.100");
   await expect(key).toContainText("Retirement 1000");
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Connections", exact: true }).click();
+  await openListedPage(page, "Connections");
   const grid = page.getByRole("group", { name: "Connections data grid" });
   await expect(page.getByRole("main")).toContainText("1 connected");
   await grid.getByRole("combobox", { name: /^Search/ }).fill("0.5.44");

@@ -150,7 +150,6 @@ test("a mixed deployment, a stale tab and safe exact release commands are distin
   await expect(deployment).toContainText(
     "This tab has an older or different console",
   );
-  await deployment.getByText("Prepare a release command").click();
   const tag = deployment.getByLabel("Release tag", { exact: true });
   await tag.fill("v1.2.3-rc.3");
   await expect(deployment).toContainText("./update.sh v1.2.3-rc.3");

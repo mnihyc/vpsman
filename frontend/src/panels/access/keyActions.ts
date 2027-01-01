@@ -1,5 +1,11 @@
 import { apiGet } from "../../api";
 import type { AuthSession } from "../../authSession";
+import {
+  bufferSource,
+  bytesToHex,
+  cryptoProvider,
+  hexToBytes,
+} from "../../bytes";
 import { generateNoiseKeypair } from "../../noiseKeygen";
 import {
   agentIdentityPayloadHashHex,
@@ -99,11 +105,9 @@ export async function isRegisteredWithKey(
 }
 
 async function publicKeyFingerprint(publicKeyHex: string): Promise<string> {
-  const key = Uint8Array.from(publicKeyHex.match(/../g) ?? [], (pair) =>
-    Number.parseInt(pair, 16),
+  const digest = await cryptoProvider().subtle.digest(
+    "SHA-256",
+    bufferSource(hexToBytes(publicKeyHex)),
   );
-  const digest = await globalThis.crypto.subtle.digest("SHA-256", key);
-  return Array.from(new Uint8Array(digest), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
+  return bytesToHex(new Uint8Array(digest));
 }

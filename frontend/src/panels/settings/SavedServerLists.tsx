@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { RefreshCw } from "lucide-react";
 import { isBackupPlan } from "../../backups/planSchedule";
 import { ConfirmationPrompt } from "../../components/ConfirmationPrompt";
 import {
@@ -9,6 +9,7 @@ import { ScopeEmpty } from "../../console/ScopeEmpty";
 import { useScopedServers } from "../../console/useScopedServers";
 import { ServerChoiceText } from "../../components/ServerChoiceText";
 import { RouteLink, useServers } from "../../console/navigation";
+import { useTableMemory } from "../../listMemory";
 import { ServerNames } from "../../servers/ServerNames";
 import { Button, HelpTip } from "../../ui/controls";
 import { Empty, Notice, Status, Time } from "../../ui/display";
@@ -22,8 +23,9 @@ import {
 } from "./useSavedServerLists";
 
 /** Schedules, ping targets and shared pages whose servers are out of date. */
-export function SavedServerLists({ views }: { views: ReactNode }) {
+export function SavedServerLists() {
   const state = useSavedServerLists();
+  const table = useTableMemory("settings:lists");
   const { name } = useServers();
   const { loaded, loading, reviewing } = state;
   const selected = useScopedServers();
@@ -46,6 +48,16 @@ export function SavedServerLists({ views }: { views: ReactNode }) {
           (lists.length === 0
             ? "All saved server lists are up to date"
             : `${listCount(lists.length)} out of date`)}
+        {lists.length > 0 && (
+          <>
+            {" "}
+            <HelpTip label="saved server lists">
+              Schedules, ping targets and shared pages keep the servers that
+              matched when they were saved, so nothing starts on a new server by
+              itself. Other servers match these by now.
+            </HelpTip>
+          </>
+        )}
       </PageSummary>
       <PageActions>
         {ready.length > 0 && (
@@ -61,6 +73,7 @@ export function SavedServerLists({ views }: { views: ReactNode }) {
       </PageActions>
       <Messages state={state} />
       <ConsoleDataGrid
+        {...table}
         actions={[
           {
             description: () => "Their problems have to be solved first",
@@ -96,24 +109,13 @@ export function SavedServerLists({ views }: { views: ReactNode }) {
             disabled: ([row]) => reviewing || row.blocked !== null,
             label: "Update servers",
             onSelect: state.openReview,
+            quick: RefreshCw,
           },
         ]}
         rows={lists}
-        searchable={lists.length > 10}
+        searchable={lists.length > 10 || table.search !== ""}
         storageKey="vpsman.grid.system.staleSelectors"
         title="Saved server lists that are out of date"
-        toolbarActions={
-          <>
-            {views}
-            {lists.length > 0 && (
-              <HelpTip label="saved server lists">
-                Schedules, ping targets and shared pages keep the servers that
-                matched when they were saved, so nothing starts on a new server
-                by itself. Other servers match these by now.
-              </HelpTip>
-            )}
-          </>
-        }
       />
       <ReviewDialog state={state} />
     </>
@@ -219,7 +221,6 @@ function columns(
       cell: (row) => <ServerChoiceText expression={row.expression} />,
       header: "Servers",
       headerTitle: "The filter that chooses the servers",
-      hideBelow: 900,
       id: "servers",
       searchValue: (row) => row.expression,
       size: 260,

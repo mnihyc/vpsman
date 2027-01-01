@@ -14,6 +14,7 @@ import {
   view,
   WEBHOOK,
 } from "./support/alertHelpers";
+import { openListedPage } from "./support/consoleNavigation";
 import { pageProblems } from "./support/pageChecks";
 import {
   forgetRequests,
@@ -37,11 +38,6 @@ const MESSAGE = {
   timerFailed: "webhook:abababab-2222-4222-8222-222222222222",
   timerWaiting: "webhook:abababab-3333-4333-8333-333333333333",
 };
-
-async function moreActions(page: Page, action: string) {
-  await button(page, "More actions").click();
-  await page.getByRole("menuitem", { name: action }).click();
-}
 
 /* The log --------------------------------------------------------------------------- */
 
@@ -143,13 +139,13 @@ test("a full log asks for the failed messages themselves", async ({ page }) => {
 
 for (const { action, dialogName, status, verb } of [
   {
-    action: (page: Page) => button(page, "Retry failed…").click(),
+    action: (page: Page) => button(page, "Retry failed").click(),
     dialogName: "Retry failed messages?",
     status: "failed",
     verb: "Retry 2 messages",
   },
   {
-    action: (page: Page) => moreActions(page, "Send waiting messages now…"),
+    action: (page: Page) => button(page, "Send waiting now").click(),
     dialogName: "Send waiting messages?",
     status: "queued",
     verb: "Send 2 messages",
@@ -189,7 +185,7 @@ test("cleaning up counts first and deletes exactly what was counted", async ({
 }) => {
   await openConsole(page, "#/alerts/notifications/log");
   await expect(row(page, LOG, MESSAGE.started)).toBeVisible();
-  await moreActions(page, "Clean up…");
+  await button(page, "Clean up").click();
   const cleaning = dialog(page, "Clean up webhook messages");
   await expect(button(cleaning, "Delete messages")).toBeDisabled();
   await button(cleaning, "Count messages").click();
@@ -260,7 +256,6 @@ test("a new webhook sends the standard message, and its key is not kept", async 
   await button(editor, "Critical").click();
 
   // The preview needs no saved webhook and sends nothing.
-  await unfold(editor, "Preview");
   await button(editor, "Show message").click();
   await expect(editor).toContainText("Everything that is sent");
   const [preview] = await sent<Record<string, unknown>>(
@@ -276,7 +271,6 @@ test("a new webhook sends the standard message, and its key is not kept", async 
   expect(await sent(page, "webhookRuleDispatches")).toEqual([]);
 
   const secret = "fixture-webhook-secret";
-  await unfold(editor, "Signature");
   const key = editor.getByLabel(/^Signing key/);
   await expect(key).toHaveAttribute("type", "password");
   await key.fill(secret);
@@ -339,7 +333,12 @@ test("a signing key is kept, or removed, but never touched by other changes", as
 
   await goTo(page, address);
   const again = dialog(page, "Edit Capacity");
-  await unfold(again, "Signature");
+  // Only looking at the other choices does not throw away what was typed.
+  await button(again, "Replace").click();
+  await again.getByLabel(/^New signing key/).fill("typed key");
+  await button(again, "Keep").click();
+  await button(again, "Replace").click();
+  await expect(again.getByLabel(/^New signing key/)).toHaveValue("typed key");
   await button(again, "Remove").click();
   await button(again, "Save webhook").click();
   await expect
@@ -367,12 +366,60 @@ test("a condition can be written as text and turned back into choices", async ({
 
   await button(editor, "Write as text").click();
   await text.fill("interval.5min || schedule.failed");
-  // Choices cannot say this, so they are not offered.
-  await expect(button(editor, "Use choices")).toHaveCount(0);
+  // Choices cannot say this: the ones from before come back, and so does the text.
+  await button(editor, "Use choices instead").click();
+  await expect(often).toHaveValue("5min");
+  await button(editor, "Write as text").click();
+  await expect(text).toHaveText("interval.5min || schedule.failed");
   await button(editor, "Save webhook").click();
   await expect(toast(page)).toContainText("Webhook saved");
   expect((await sent(page, "webhookRules")).at(-1)).toMatchObject({
     expression: "interval.5min || schedule.failed",
+  });
+});
+
+test("another kind of event keeps the servers, and going back what was chosen", async ({
+  page,
+}) => {
+  await openConsole(
+    page,
+    `#/alerts/notifications/webhook-edit-${WEBHOOK.alerts}`,
+  );
+  const editor = dialog(page, "Edit alert-lifecycle-webhook");
+  const about = editor.getByLabel("What happens");
+  await expect(about).toHaveValue("alerts");
+  // Everything that narrows it down is on the form.
+  await button(editor, "Critical").click();
+  await button(editor, "Traffic").click();
+  await button(editor, "Only some").click();
+  await button(editor, "Write as text").click();
+  const text = editor.getByRole("textbox", { name: "Condition", exact: true });
+  await text.fill(
+    "alert.triggered && alert.severity:critical && alert.category:traffic && tag:edge",
+  );
+  await button(editor, "Use choices").click();
+  await about.selectOption("jobs");
+  await expect(button(editor, "Only some")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await about.selectOption("alerts");
+  await expect(button(editor, "Critical")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(button(editor, "Traffic")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  // The servers wait while any server counts.
+  await button(editor, "Any").click();
+  await button(editor, "Only some").click();
+  await button(editor, "Save webhook").click();
+  await expect(toast(page)).toContainText("Webhook saved");
+  expect((await sent(page, "webhookRules")).at(-1)).toMatchObject({
+    expression:
+      "alert.triggered && alert.severity:critical && alert.category:traffic && tag:edge",
   });
 });
 
@@ -399,7 +446,7 @@ test("a test shows the message, then sends exactly that event once", async ({
   page,
 }) => {
   await openConsole(page, "#/alerts/notifications");
-  await chooseForRow(page, "Webhooks", WEBHOOK.timer, "Test…");
+  await chooseForRow(page, "Webhooks", WEBHOOK.timer, "Test");
   const sheet = dialog(page, "Test edge-interval-webhook");
   await expect(sheet).toContainText("Sends to hooks.example");
   await expect(sheet).toContainText("edge-interval-webhook interval.30sec");
@@ -450,7 +497,7 @@ test("the result of a test stays, although its event counts as sent now", async 
     event_id: event,
     rule_id: WEBHOOK.alerts,
   });
-  await button(sheet, "Open in the log").click();
+  await button(sheet, "Open in the message log").click();
   await expect(page).toHaveURL(/#\/alerts\/notifications\/message-webhook%3A/);
 });
 
@@ -458,16 +505,16 @@ test("a deleted webhook leaves its messages, and the waiting ones are canceled",
   page,
 }) => {
   await openConsole(page, "#/alerts/notifications");
-  await chooseForRow(page, "Webhooks", WEBHOOK.timer, "Delete…");
-  const question = dialog(page, 'Delete "edge-interval-webhook"?');
+  await chooseForRow(page, "Webhooks", WEBHOOK.timer, "Delete");
+  const question = dialog(page, "Delete edge-interval-webhook?");
   await expect(question).toContainText(
     "Cancels 2 messages that have not been delivered yet.",
   );
   await expect(question).toContainText(
-    "What was already sent stays in the log.",
+    "What was already sent stays in the message log.",
   );
   await button(question, "Delete webhook").click();
-  await expect(toast(page)).toContainText('"edge-interval-webhook" deleted');
+  await expect(toast(page)).toContainText("edge-interval-webhook deleted");
   await expect(row(page, "Webhooks", WEBHOOK.timer)).toHaveCount(0);
 
   // The worker cancels them at their next turn; the console reads that.
@@ -517,7 +564,6 @@ test("addresses can be read in full, what is typed never shows in a tooltip", as
   const editor = dialog(page, "New webhook");
   const draft = "https://draft-tooltip-sentinel.example.net/in";
   await editor.getByLabel("Address", { exact: true }).fill(draft);
-  await unfold(editor, "Signature");
   await editor.getByLabel(/^Signing key/).fill("key-tooltip-sentinel");
   const titles = await page
     .locator("[title]")
@@ -533,7 +579,7 @@ test("sending by hand lists every message and sends exactly those", async ({
   page,
 }) => {
   await openConsole(page, "#/alerts/notifications/manual");
-  await button(page, "Send now…").click();
+  await button(page, "Send now").click();
   const sheet = dialog(page, "Send current alerts");
   await expect(sheet).toContainText("2 messages");
   await expect(sheet).toContainText("to edge-webhook-channel, hooks.example");
@@ -567,6 +613,19 @@ test("a destination is saved as it was entered", async ({ page }) => {
     .getByLabel("Address", { exact: true })
     .fill("https://pager.example.net/in");
   await button(editor, "Critical only").click();
+  // Each kind of scope keeps what was chosen for it.
+  const scope = editor.getByLabel("Alerts about", { exact: true });
+  await scope.selectOption("provider");
+  const provider = editor.getByLabel("Provider", { exact: true });
+  const chosen = await provider.locator("option").nth(1).getAttribute("value");
+  await provider.selectOption(chosen);
+  await scope.selectOption("client");
+  await scope.selectOption("provider");
+  await expect(provider).toHaveValue(chosen ?? "");
+  await scope.selectOption("global");
+  // All filters are on the form.
+  await expect(button(editor, "Backups")).toBeVisible();
+  await expect(button(editor, "Muted")).toBeVisible();
   await button(editor, "Add destination").click();
   await expect(toast(page)).toContainText("Destination added");
   expect(await sent(page, "fleetAlertNotificationChannels")).toEqual([
@@ -586,6 +645,29 @@ test("a destination is saved as it was entered", async ({ page }) => {
     },
   ]);
   await expect(dialog(page, "On-call")).toContainText("Critical alerts");
+});
+
+test("one press saves, also while the last word is still being typed", async ({
+  page,
+}) => {
+  await openConsole(
+    page,
+    "#/alerts/notifications/destination-edit-fcfcfcfc-1111-4111-8111-111111111111",
+  );
+  const editor = dialog(page, "Edit edge-webhook-channel");
+  const save = button(editor, "Save destination");
+  await expect(save).toBeDisabled();
+  await editor.getByRole("combobox", { name: "Tag" }).fill("role:web");
+  // The field takes the word once it loses the focus, and only then there is
+  // something to save: in the middle of the press.
+  const box = (await save.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, {
+    delay: 80,
+  });
+  await expect(editor).toHaveCount(0);
+  expect(await sent(page, "fleetAlertNotificationChannels")).toEqual([
+    expect.objectContaining({ scope_kind: "tag", scope_value: "role:web" }),
+  ]);
 });
 
 test("a destination with unreadable settings can only be deleted", async ({
@@ -621,7 +703,7 @@ test("a destination with unreadable settings can only be deleted", async ({
   );
   await expect(broken.getByRole("switch")).toHaveCount(0);
   await broken.getByRole("button", { name: /^Actions for / }).click();
-  await expect(page.getByRole("menuitem")).toHaveText(["Delete…"]);
+  await expect(page.getByRole("menuitem")).toHaveText(["Delete"]);
   await page.keyboard.press("Escape");
 
   // Neither does its address open the editor.
@@ -631,7 +713,7 @@ test("a destination with unreadable settings can only be deleted", async ({
   await expect(button(sheet, "Edit destination")).toHaveCount(0);
   await page.keyboard.press("Escape");
 
-  await button(page, "Send now…").click();
+  await button(page, "Send now").click();
   const send = dialog(page, "Send current alerts");
   await expect(button(send, /^Send /)).toBeDisabled();
 });
@@ -654,13 +736,13 @@ test("without access to jobs, webhooks and their messages stay closed", async ({
     "Your account may not see webhooks",
   );
   await expect(button(page, "Add webhook")).toHaveCount(0);
-  await button(page, "Log").click();
+  await openListedPage(page, "Message log");
   await expect(page.locator(".pageNotice")).toContainText(
     "Messages of webhooks are not listed.",
   );
-  await button(page, "Manual sends").click();
+  await openListedPage(page, "Manual sends");
   await expect(row(page, "Destinations", DESTINATION)).toBeVisible();
-  await expect(button(page, "Send now…")).toBeVisible();
+  await expect(button(page, "Send now")).toBeVisible();
 });
 
 test("who may only look gets no form, whatever the address says", async ({
@@ -682,7 +764,7 @@ test("who may only look gets no form, whatever the address says", async ({
   const sheet = dialog(page, "alert-lifecycle-webhook");
   await expect(sheet).toContainText("Latest messages");
   await expect(button(sheet, "Edit webhook")).toHaveCount(0);
-  await expect(button(sheet, "Test…")).toHaveCount(0);
+  await expect(button(sheet, "Test")).toHaveCount(0);
   await goTo(page, "#/alerts/notifications/send");
   await expect(row(page, "Destinations", DESTINATION)).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -707,7 +789,7 @@ test("retrying from a destination binds only the selected message through confir
         ),
     )
     .toBe(true);
-  await details.getByRole("button", { name: "Retry message…" }).click();
+  await details.getByRole("button", { name: "Retry message" }).click();
   const confirm = dialog(page, "Retry failed messages?");
   await expect(
     confirm.getByRole("button", { name: "Retry 1 message", exact: true }),
@@ -744,7 +826,7 @@ test("filtered retry and explicit manual selection never use the entire log", as
 }) => {
   await openConsole(page, "#/alerts/notifications/log");
   await searchFor(page, LOG, "q2-edge-failed");
-  await button(page, "Retry matching (1)…").click();
+  await button(page, "Retry matching (1)").click();
   const confirmation = dialog(page, "Retry failed messages?");
   await expect(confirmation).toContainText("edge-interval-webhook");
   expect(await sent(page, "webhookRuleProcesses")).toMatchObject([
@@ -756,7 +838,7 @@ test("filtered retry and explicit manual selection never use the entire log", as
   await row(page, LOG, MESSAGE.manualFailed).getByRole("checkbox").check();
   const retry = page
     .getByRole("toolbar", { name: "Selection" })
-    .getByRole("button", { name: "Retry selected…" });
+    .getByRole("button", { exact: true, name: "Retry" });
   if (!isMobile) {
     await retry.hover();
     await expect(page.locator(".tooltip")).toHaveText(

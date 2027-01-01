@@ -185,6 +185,17 @@ function apiErrorGuidance(status: number, code: string): string {
   }
 }
 
+/** What the activity log can be asked for. Entries match all that is given. */
+export type ActivityQuery = {
+  /** How the action begins, or several of these. */
+  action?: string;
+  /** The account of who did it. */
+  actor?: string;
+  q?: string;
+  /** What it was done to. With a colon at its end, how that begins. */
+  target?: string;
+};
+
 export type ListQueryParams = {
   dir?: "asc" | "desc";
   limit?: number;
@@ -193,13 +204,19 @@ export type ListQueryParams = {
   sort?: string;
 };
 
-export function buildListPath(path: string, query: ListQueryParams): string {
+export function buildListPath(
+  path: string,
+  query: ListQueryParams & ActivityQuery,
+): string {
   const params = new URLSearchParams();
   if (query.limit !== undefined) params.set("limit", String(query.limit));
   if (query.offset !== undefined) params.set("offset", String(query.offset));
   if (query.sort) params.set("sort", query.sort);
   if (query.dir) params.set("dir", query.dir);
   if (query.q?.trim()) params.set("q", query.q.trim());
+  if (query.action) params.set("action", query.action);
+  if (query.actor) params.set("actor", query.actor);
+  if (query.target) params.set("target", query.target);
   const suffix = params.toString();
   return suffix ? `${path}?${suffix}` : path;
 }

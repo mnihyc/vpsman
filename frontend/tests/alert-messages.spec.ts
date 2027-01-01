@@ -35,7 +35,14 @@ import {
   webhookPreviewRequest,
   webhookProblems,
   webhookRequest,
+  type WebhookDraft,
 } from "../src/panels/alerts/webhookDraft";
+import {
+  asChoices,
+  asText,
+  choicesOf,
+  withTopic,
+} from "../src/panels/alerts/webhookSwitches";
 import {
   alertTestEvents,
   blankEventKind,
@@ -485,6 +492,85 @@ test("a new webhook sends the standard message for all alerts", () => {
   expect(webhookProblems(draft, new Set(["Ops"])).name).toBeTruthy();
 });
 
+test("each kind of event keeps its choices, and all of them the servers", () => {
+  const start = newWebhookDraft();
+  if (start.filter.topic !== "alerts") throw new Error("starts with alerts");
+  const alerts: WebhookDraft = {
+    ...start,
+    filter: { ...start.filter, clears: false, servers: "tag:edge", severities: ["critical"] },
+    limited: true,
+  };
+  const jobs = withTopic(alerts, "jobs");
+  expect(jobs).toMatchObject({
+    filter: { servers: "tag:edge", topic: "jobs" },
+    limited: true,
+  });
+  if (jobs.filter.topic !== "jobs") throw new Error("about jobs");
+  const nightly: WebhookDraft = {
+    ...jobs,
+    filter: { ...jobs.filter, results: ["failed"], schedule: "nightly", servers: "tag:db" },
+  };
+  const back = withTopic(nightly, "alerts");
+  expect(back.filter).toEqual({ ...alerts.filter, servers: "tag:db" });
+  expect(withTopic(back, "jobs").filter).toEqual(nightly.filter);
+  // A schedule means the same for its jobs and for its runs.
+  expect(withTopic(nightly, "schedules").filter).toMatchObject({
+    schedule: "nightly",
+    servers: "tag:db",
+  });
+});
+
+test("the servers of a webhook wait while any server counts", () => {
+  const draft = draftFromWebhook({
+    ...webhook,
+    expression: "alert.triggered && tag:edge",
+  });
+  expect(draft).toMatchObject({ filter: { servers: "tag:edge" }, limited: true });
+  const any = { ...draft, limited: false };
+  expect(webhookRequest(any).expression).toBe("alert.triggered");
+  expect(webhookProblems(any, new Set())).toEqual({});
+  expect(webhookRequest({ ...any, limited: true }).expression).toBe(
+    "alert.triggered && tag:edge",
+  );
+});
+
+test("a webhook condition goes to text and back without losing anything", () => {
+  const draft = draftFromWebhook({
+    ...webhook,
+    expression: "alert.triggered&&alert.severity:critical && tag:edge",
+  });
+  const text = asText(draft);
+  expect(text.filter).toEqual({
+    text: "alert.triggered&&alert.severity:critical && tag:edge",
+    topic: "custom",
+  });
+  expect(asChoices(text)).toMatchObject({ filter: draft.filter, limited: true });
+  const more = "alert.triggered && !(policy.name = \"Quota\" || tag:lab)";
+  const written = { ...text, filter: { text: more, topic: "custom" } as const };
+  expect(choicesOf(written)).toMatchObject({ filter: draft.filter, same: false });
+  const choices = asChoices(written);
+  expect(choices).toMatchObject({ filter: draft.filter, limited: true });
+  expect(asText(choices).filter).toEqual(written.filter);
+  // "Something else" is the text that was written, even after other choices.
+  const jobs = withTopic(written, "jobs");
+  expect(jobs.filter).toMatchObject({ servers: "tag:edge", topic: "jobs" });
+  expect(withTopic(withTopic(jobs, "timer"), "custom").filter).toEqual(written.filter);
+  // Without one it starts with what the choices say.
+  expect(withTopic(newWebhookDraft(), "custom").filter).toEqual({
+    text: "(alert.triggered || alert.resolved)",
+    topic: "custom",
+  });
+});
+
+test("a suggested text follows the kind of event, an own one stays", () => {
+  const suggested = { ...newWebhookDraft(), template: ownTextStart("alerts") };
+  expect(withTopic(suggested, "jobs").template).toBe(ownTextStart("jobs"));
+  // The text of the condition is about the same events.
+  expect(asText(suggested).template).toBe(ownTextStart("alerts"));
+  const own = { ...suggested, template: "{alert.title}!" };
+  expect(withTopic(own, "jobs").template).toBe("{alert.title}!");
+});
+
 test("the signing key is kept, replaced or removed", () => {
   const draft = draftFromWebhook(webhook);
   const request = (signing: typeof draft.signing) => {
@@ -562,9 +648,15 @@ test("a destination keeps its request shape", () => {
       destinationProblems({ ...NEW_DESTINATION, scope: "client" }, new Set()),
     ).sort(),
   ).toEqual(["address", "name", "scopeValue"]);
-  expect(
-    destinationRequest({ ...NEW_DESTINATION, scopeValue: "left over" }).scope_value,
-  ).toBeNull();
+  const named = {
+    ...NEW_DESTINATION,
+    scope: "tag",
+    scopeValues: { client: "edge-1", provider: "", tag: "edge" },
+  } as const;
+  expect(destinationRequest(named).scope_value).toBe("edge");
+  // What the other scopes name waits in the form, but is not sent.
+  expect(destinationRequest({ ...named, scope: "client" }).scope_value).toBe("edge-1");
+  expect(destinationRequest({ ...named, scope: "global" }).scope_value).toBeNull();
 });
 
 /* Testing a webhook ------------------------------------------------------------------- */

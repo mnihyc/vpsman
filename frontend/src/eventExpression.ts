@@ -15,7 +15,7 @@ const ALERT_SEVERITY_SUGGESTIONS = ALERT_EVENT_SEVERITIES.map(
   (severity) => `alert.severity:${severity}`,
 );
 
-export const DURABLE_EVENT_EXPRESSION_SUGGESTIONS: string[] = [
+const DURABLE_EVENT_EXPRESSION_SUGGESTIONS: string[] = [
   "alert.triggered",
   "alert.resolved",
   ...ALERT_SEVERITY_SUGGESTIONS,

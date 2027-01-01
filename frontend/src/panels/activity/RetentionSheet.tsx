@@ -1,13 +1,12 @@
 import { useId, useState, type FormEvent } from "react";
 import { useConfirm } from "../../console/confirm";
 import { useConsole } from "../../console/ConsoleContext";
-import { useUnsavedGuard } from "../../console/navigation";
 import { errorText } from "../../errorText";
+import { useDiscard } from "../../hooks/useDiscard";
 import type { HistoryRetentionPolicyRecord } from "../../types";
 import { Button, Checkbox, Field, TextInput } from "../../ui/controls";
 import { Notice, Time, toast } from "../../ui/display";
 import { Sheet } from "../../ui/overlays";
-import { Disclosure } from "../../ui/page";
 import { hasPermission } from "../access/permissions";
 import { CLEANUP_OFF } from "./CleanupDialog";
 import {
@@ -47,7 +46,12 @@ export function RetentionSheet({
   const changed = !sameDraft(draft, saved);
   const mayChange = canChangeRetention(dashboard.operator, kind);
   const disabled = busy || !mayChange;
-  useUnsavedGuard(changed);
+  const discard = useDiscard({
+    detail: "The saved settings stay as they are.",
+    dirty: changed,
+    title: `Discard your changes to ${kind.phrase}?`,
+    unsaved: "How long this is kept has not been saved.",
+  });
 
   const set = (change: Partial<RetentionDraft>) => {
     setDraft({ ...draft, ...change });
@@ -92,7 +96,7 @@ export function RetentionSheet({
     toast({
       action:
         shorter && draft.enabled && kind.removal === "manual"
-          ? { label: "Clean up now…", onClick: onCleanUp }
+          ? { label: "Clean up now", onClick: onCleanUp }
           : undefined,
       title: draft.enabled
         ? `${kind.label}: kept for ${keptFor(days)}`
@@ -101,20 +105,7 @@ export function RetentionSheet({
     onClose();
   }
 
-  async function close() {
-    if (
-      !changed ||
-      (await confirm({
-        cancelLabel: "Keep editing",
-        confirmLabel: "Discard changes",
-        run: () => undefined,
-        title: `Discard your changes to ${kind.phrase}?`,
-        tone: "warning",
-      }))
-    ) {
-      onClose();
-    }
-  }
+  const close = () => void discard(onClose);
 
   return (
     <Sheet
@@ -123,7 +114,7 @@ export function RetentionSheet({
           onClick={onExport}
           disabledReason={exportRefusal(dashboard.operator, kind, policy)}
         >
-          Export…
+          Export
         </Button>
       }
       closeDisabled={busy}
@@ -140,16 +131,16 @@ export function RetentionSheet({
               }
               onClick={onCleanUp}
             >
-              Clean up now…
+              Clean up now
             </Button>
           )}
-          <Button disabled={busy} onClick={() => void close()}>
+          <Button disabled={busy} onClick={close}>
             {mayChange ? "Cancel" : "Close"}
           </Button>
           {mayChange && (
             <Button
               busy={busy}
-              disabledReason={!changed && "Nothing has been changed."}
+              disabledReason={!changed && "Nothing has changed"}
               form={formId}
               type="submit"
               variant="primary"
@@ -160,7 +151,7 @@ export function RetentionSheet({
         </>
       }
       keepOnOutsideClick={changed}
-      onClose={() => void close()}
+      onClose={close}
       open
       title={kind.label}
     >
@@ -202,66 +193,58 @@ export function RetentionSheet({
           />
         </Field>
         {kind.older && <p className="fieldHint">{kind.older}</p>}
-        <Disclosure
-          label="Advanced"
-          needed={problems.limit || problems.note || !policy.enabled}
-          summary={advancedSummary(draft, kind)}
+        {kind.removal === "manual" && (
+          <Checkbox
+            label="Allow manual cleanup"
+            disabled={disabled}
+            checked={draft.enabled}
+            onChange={(enabled) => set({ enabled })}
+            hint="Turning this off preserves the records until cleanup is enabled again."
+          />
+        )}
+        <Field
+          error={problems.limit}
+          hint={
+            kind.removal === "manual"
+              ? "One cleanup deletes at most this many, the oldest first."
+              : "The control plane deletes at most this many in one step."
+          }
+          label="Entries at once"
         >
-          <div className="stack">
-            {kind.removal === "manual" && (
-              <Checkbox
-                label="Allow manual cleanup"
-                disabled={disabled}
-                checked={draft.enabled}
-                onChange={(enabled) => set({ enabled })}
-                hint="Turning this off preserves the records until cleanup is enabled again."
-              />
-            )}
-            <Field
-              error={problems.limit}
-              hint={
-                kind.removal === "manual"
-                  ? "One cleanup deletes at most this many, the oldest first."
-                  : "The control plane deletes at most this many in one step."
-              }
-              label="Entries at once"
-            >
-              <TextInput
-                disabled={disabled}
-                inputMode="numeric"
-                onChange={(event) => set({ limit: event.target.value })}
-                value={draft.limit}
-              />
-            </Field>
-            {kind.domain === "job_outputs" && (
-              <Checkbox
-                checked={draft.metadataOnly}
-                disabled={disabled}
-                hint="A cleanup then deletes only the entries. Nothing refers to the files any more."
-                label="Keep the stored files"
-                onChange={(metadataOnly) => set({ metadataOnly })}
-              />
-            )}
-            <Checkbox
-              checked={draft.exportAllowed}
-              disabled={disabled}
-              label="Allow export"
-              onChange={(exportAllowed) => set({ exportAllowed })}
-            />
-            <Field
-              label="Policy note"
-              optional
-              error={problems.note}
-              hint="Explain exceptions or who needs this history."
-            >
-              <TextInput
-                value={draft.note}
-                disabled={disabled}
-                onChange={(event) => set({ note: event.target.value })}
-              />
-            </Field>
-          </div>
-        </Disclosure>
+          <TextInput
+            disabled={disabled}
+            inputMode="numeric"
+            onChange={(event) => set({ limit: event.target.value })}
+            value={draft.limit}
+          />
+        </Field>
+        {kind.domain === "job_outputs" && (
+          <Checkbox
+            checked={draft.metadataOnly}
+            disabled={disabled}
+            hint="A cleanup then deletes only the entries. Nothing refers to the files any more."
+            label="Keep the stored files"
+            onChange={(metadataOnly) => set({ metadataOnly })}
+          />
+        )}
+        <Checkbox
+          checked={draft.exportAllowed}
+          disabled={disabled}
+          label="Allow export"
+          onChange={(exportAllowed) => set({ exportAllowed })}
+        />
+        <Field
+          label="Policy note"
+          optional
+          error={problems.note}
+          hint="Explain exceptions or who needs this history."
+        >
+          <TextInput
+            value={draft.note}
+            disabled={disabled}
+            onChange={(event) => set({ note: event.target.value })}
+          />
+        </Field>
         {!policy.built_in_default && (
           <p className="fieldHint">
             Last changed <Time value={policy.updated_at} />
@@ -270,21 +253,6 @@ export function RetentionSheet({
       </form>
     </Sheet>
   );
-}
-
-function advancedSummary(draft: RetentionDraft, kind: HistoryKind): string {
-  const limit = Number(draft.limit);
-  return [
-    `${Number.isFinite(limit) ? limit.toLocaleString("en") : draft.limit} entries at once`,
-    kind.domain === "job_outputs" && draft.metadataOnly
-      ? "stored files are kept"
-      : null,
-    draft.exportAllowed ? "export allowed" : "export not allowed",
-    !draft.enabled && "cleanup off",
-    draft.note.trim() && "with a note",
-  ]
-    .filter(Boolean)
-    .join(", ");
 }
 
 type Account = { role: string; scopes: string[] } | null;
@@ -319,6 +287,6 @@ export function exportRefusal(
     return "Your account may not read this.";
   }
   return policy && !policy.export_enabled
-    ? "Export is not allowed. It can be allowed under Advanced."
+    ? "Export is not allowed. It can be allowed in the settings of this history."
     : null;
 }

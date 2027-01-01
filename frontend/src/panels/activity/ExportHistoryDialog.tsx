@@ -5,7 +5,6 @@ import { saveBlob } from "../../saveBlob";
 import type { HistoryRetentionPolicyRecord } from "../../types";
 import { Button, Checkbox, Field, TextInput } from "../../ui/controls";
 import { Notice, toast } from "../../ui/display";
-import { Disclosure } from "../../ui/page";
 import { useServers } from "../../console/navigation";
 import { Dialog } from "../../ui/overlays";
 import { getPreferredTimeZone } from "../../utils";
@@ -189,64 +188,52 @@ export function ExportHistoryDialog({
             {failure}
           </Notice>
         )}
-        <Disclosure
-          label="Limit and filters"
-          needed={problem}
-          summary={[
-            limit + " per list",
-            clientId || "All servers",
-            jobId && "One job",
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-        >
-          <div className="stack">
-            <Field
-              label="Entries per list"
-              error={invalidLimit ? "Enter 1 to 1,000 entries." : null}
-            >
-              <TextInput
-                value={limit}
-                disabled={busy}
-                inputMode="numeric"
-                onChange={(event) => setLimit(event.target.value)}
-              />
-            </Field>
-            <Field
-              label="Server ID"
-              optional
-              hint="Choose a server or enter an exact ID for a server no longer listed."
-            >
-              <TextInput
-                value={server}
-                disabled={busy}
-                autoComplete="off"
-                list={serverList}
-                onChange={(event) => setServer(event.target.value)}
-              />
-            </Field>
-            <datalist id={serverList}>
-              {agents.map((agent) => (
-                <option key={agent.id} value={agent.id}>
-                  {serverName(agent.id)}
-                </option>
-              ))}
-            </datalist>
-            <Field
-              label="Job ID"
-              optional
-              hint="Applies to job output and activity. To include a server filter, choose job output only."
-              error={invalidJob ? "Enter a job ID as a UUID." : null}
-            >
-              <TextInput
-                value={job}
-                disabled={busy}
-                autoComplete="off"
-                onChange={(event) => setJob(event.target.value)}
-              />
-            </Field>
-          </div>
-        </Disclosure>
+        <div className="formGrid">
+          <Field
+            label="Entries per list"
+            error={invalidLimit ? "Enter 1 to 1,000 entries." : null}
+          >
+            <TextInput
+              value={limit}
+              disabled={busy}
+              inputMode="numeric"
+              onChange={(event) => setLimit(event.target.value)}
+            />
+          </Field>
+          <Field
+            label="Server ID"
+            optional
+            hint="Choose a server or enter an exact ID for a server no longer listed."
+          >
+            <TextInput
+              value={server}
+              disabled={busy}
+              autoComplete="off"
+              list={serverList}
+              onChange={(event) => setServer(event.target.value)}
+            />
+          </Field>
+          <datalist id={serverList}>
+            {agents.map((agent) => (
+              <option key={agent.id} value={agent.id}>
+                {serverName(agent.id)}
+              </option>
+            ))}
+          </datalist>
+          <Field
+            label="Job ID"
+            optional
+            hint="Applies to job output and activity. To include a server filter, choose job output only."
+            error={invalidJob ? "Enter a job ID as a UUID." : null}
+          >
+            <TextInput
+              value={job}
+              disabled={busy}
+              autoComplete="off"
+              onChange={(event) => setJob(event.target.value)}
+            />
+          </Field>
+        </div>
         {!!incompatible.length && (
           <Notice
             tone="warn"

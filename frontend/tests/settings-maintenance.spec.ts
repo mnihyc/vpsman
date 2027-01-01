@@ -6,12 +6,12 @@ import type {
   ServerJobRecord,
 } from "../src/types";
 import {
-  goTo,
+  setAddress,
   onlyPhoneTestsOnPhones,
   openConsoleAt,
   sent,
 } from "./support/configActions";
-import { fillUnlockDialog } from "./support/consoleNavigation";
+import { fillUnlockDialog, openListedPage } from "./support/consoleNavigation";
 import { pageProblems } from "./support/pageChecks";
 
 onlyPhoneTestsOnPhones();
@@ -399,9 +399,22 @@ test("the age is asked in a way the control plane can answer", async ({
   ).toBeVisible();
 });
 
+test("a look at the saved lists keeps what was chosen for the files", async ({
+  page,
+}) => {
+  await openConsoleAt(page, FILES);
+  const path = page.getByRole("textbox", { name: "Path starts with" });
+  await path.fill("job-output/");
+  await page.getByLabel("Older than, in days").fill("45");
+  await openListedPage(page, "Saved server lists");
+  await expect(path).toHaveCount(0);
+  await openListedPage(page, "Stored files");
+  await expect(path).toHaveValue("job-output/");
+  await expect(page.getByLabel("Older than, in days")).toHaveValue("45");
+});
+
 test("an answer to an older question is never used", async ({ page }) => {
   await openConsoleAt(page, FILES);
-  await page.getByText("More conditions").click();
   const path = page.getByRole("textbox", { name: "Path starts with" });
   await path.fill("job-output/");
   let release = () => {};
@@ -538,7 +551,6 @@ test("wrong entries are named before anything is asked", async ({ page }) => {
   await page.getByRole("checkbox", { name: /^Transferred files/ }).uncheck();
   await expect(ask(page)).toBeDisabled();
   await page.getByRole("checkbox", { name: /^Job output/ }).check();
-  await page.getByText("More conditions").click();
   await page.getByRole("textbox", { name: "Condition" }).fill("artifact.size >");
   await ask(page).click();
   await expect(page.getByRole("alert")).toContainText(
@@ -564,10 +576,10 @@ test("other roles are told so, and nothing is asked for them", async ({
   });
   await openConsoleAt(page, LISTS, { operatorRoleOverride: "operator" });
   await expect(page.getByText("Only admins can do maintenance")).toBeVisible();
-  await goTo(page, FILES);
+  await setAddress(page, FILES);
   await expect(page.getByText("Only admins can do maintenance")).toBeVisible();
   await expect(ask(page)).toHaveCount(0);
-  await goTo(page, "#/settings/control-plane");
+  await setAddress(page, "#/settings/control-plane");
   await expect(
     page.getByText("Only admins can see the control plane settings"),
   ).toBeVisible();
@@ -594,8 +606,10 @@ test("both views read well on a phone", async ({ page }) => {
   await expect(page.getByRole("dialog")).toBeVisible();
   expect(await pageProblems(page)).toEqual([]);
   await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
-  await goTo(page, FILES);
+  await setAddress(page, FILES);
   await ask(page).click();
   await expect(deletion(page)).toBeVisible();
+  // The form is longer than the screen; its title belongs to the check.
+  await page.getByRole("heading", { level: 1 }).scrollIntoViewIfNeeded();
   expect(await pageProblems(page)).toEqual([]);
 });

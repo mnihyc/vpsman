@@ -6,7 +6,9 @@ import {
   serverList,
   type AuditNames,
 } from "../../auditSentence";
+import type { ActivityQuery } from "../../api";
 import { auditNumber, auditText } from "../../auditMetadata";
+import { dateFormat } from "../../dateFormat";
 import {
   auditClientIds,
   personName,
@@ -23,7 +25,7 @@ import {
 } from "../../jobLabels";
 import type { AuditLogRecord, JobHistoryRecord } from "../../types";
 import type { TerminalSessionRecord } from "../../typesTerminal";
-import { timestampMillis } from "../../utils";
+import { timestampMillis, UUID } from "../../utils";
 import {
   terminalKey,
   terminalStateLook,
@@ -46,10 +48,10 @@ type TypeRule = {
   actions: readonly string[];
   label: string;
   /**
-   * What to search the control plane for, so that old entries are found even
-   * though only the newest are loaded. One request each.
+   * The beginnings to ask the control plane for, so that old entries are found
+   * even though only the newest are loaded. One request finds all of them.
    */
-  searches: readonly string[];
+  older: readonly string[];
 };
 
 const TYPE_RULES: Record<Exclude<ActivityType, "all">, TypeRule> = {
@@ -57,7 +59,7 @@ const TYPE_RULES: Record<Exclude<ActivityType, "all">, TypeRule> = {
     actions: ["job.", "schedule.due", "schedule.event"],
     label: "Jobs",
     // One entry per job; its results are read when somebody opens it.
-    searches: [
+    older: [
       "job.dispatch_requested",
       "schedule.due",
       "job.approval",
@@ -76,7 +78,7 @@ const TYPE_RULES: Record<Exclude<ActivityType, "all">, TypeRule> = {
       "restore.",
     ],
     label: "Servers",
-    searches: ["agent.", "agent_identity", "agent_update", "client_key"],
+    older: ["agent.", "agent_identity", "agent_update", "client_key"],
   },
   settings: {
     actions: [
@@ -94,22 +96,22 @@ const TYPE_RULES: Record<Exclude<ActivityType, "all">, TypeRule> = {
       "webhook",
     ],
     label: "Settings",
-    searches: [],
+    older: [],
   },
   "sign-ins": {
     actions: ["operator_auth.", "operator_session.", "privilege."],
     label: "Sign-ins",
-    searches: ["operator_auth", "operator_session", "privilege.unlock"],
+    older: ["operator_auth", "operator_session", "privilege.unlock"],
   },
   team: {
     actions: ["operator.", "operator_totp."],
     label: "Team",
-    searches: ["operator.", "operator_totp"],
+    older: ["operator.", "operator_totp"],
   },
   terminal: {
     actions: ["terminal."],
     label: "Terminal",
-    searches: ["terminal."],
+    older: ["terminal."],
   },
 };
 
@@ -186,19 +188,25 @@ export function filtersFromTab(tab: string | null): ActivityFilters | null {
 export function searchesFor(
   type: ActivityType,
   filters: ActivityFilters,
-): readonly string[] {
+): readonly ActivityQuery[] {
   // One person or server is the narrower question; the type then filters it.
-  if (filters.session && UUID.test(filters.session)) return [filters.session];
-  if (filters.person && UUID.test(filters.person)) return [filters.person];
+  if (filters.session && UUID.test(filters.session)) {
+    return [{ q: filters.session }];
+  }
+  if (filters.person && UUID.test(filters.person)) {
+    return [{ actor: filters.person }];
+  }
   if (filters.server) {
     // Terminals are recorded under an address of their own. Requests of jobs
     // name their servers only inside; the results of each server are found.
-    return [`client:${filters.server}`, `terminal:${filters.server}:`];
+    return [
+      { target: `client:${filters.server}` },
+      { target: `terminal:${filters.server}:` },
+    ];
   }
-  return type === "all" ? [] : TYPE_RULES[type].searches;
+  const older = type === "all" ? [] : TYPE_RULES[type].older;
+  return older.length === 0 ? [] : [{ action: older.join(",") }];
 }
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function matchesFilters(
   entry: ActivityEntry,
@@ -296,6 +304,8 @@ export type ActivityEntry = {
   clientIds: string[];
   /** A quiet second fact, such as how long a terminal was used. */
   detail: string | null;
+  /** The address somebody came from, where the log keeps one. */
+  from: string | null;
   /** Of the entry that stands for the line; also its address. */
   id: string;
   kind: "event" | "failed-sign-ins" | "job" | "terminal";
@@ -440,6 +450,7 @@ function entryOf(
     // As the request names them, then any that only appear in results.
     clientIds: [...new Set([lead, ...audits].flatMap(auditClientIds))],
     detail: null,
+    from: presentation.sourceIp,
     id: lead.id,
     kind,
     lead,
@@ -663,12 +674,15 @@ function failedSignIns(
 
 /** "2026-12-29" as seen in the operator's time zone, so it sorts as text. */
 export function calendarDay(value: string, timeZone: string | null): string {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    ...(timeZone ? { timeZone } : {}),
-  }).formatToParts(new Date(timestampMillis(value)));
+  const parts = dateFormat(
+    {
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+      ...(timeZone ? { timeZone } : {}),
+    },
+    "en-US",
+  ).formatToParts(new Date(timestampMillis(value)));
   const part = (type: string) =>
     parts.find((candidate) => candidate.type === type)?.value ?? "";
   return `${part("year")}-${part("month")}-${part("day")}`;
@@ -691,17 +705,5 @@ export function dayLabel(
     timeZone: "UTC",
     weekday: "long",
     ...(day.slice(0, 4) === today.slice(0, 4) ? {} : { year: "numeric" }),
-  });
-}
-
-/** "May 31", with the year when it is not this one. */
-export function shortDay(day: string, now = new Date()): string {
-  return new Date(`${day}T12:00:00Z`).toLocaleDateString("en", {
-    day: "numeric",
-    month: "short",
-    timeZone: "UTC",
-    ...(day.slice(0, 4) === String(now.getFullYear())
-      ? {}
-      : { year: "numeric" }),
   });
 }

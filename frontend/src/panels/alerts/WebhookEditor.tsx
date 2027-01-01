@@ -2,7 +2,7 @@ import { AlertDefinitions } from "./AlertDefinitions";
 import { useMemo, useRef, useState, type FormEvent } from "react";
 import { ConfirmationPrompt } from "../../components/ConfirmationPrompt";
 import { useConsole } from "../../console/ConsoleContext";
-import { useUnsavedGuard } from "../../console/navigation";
+import { useDiscard } from "../../hooks/useDiscard";
 import type { WebhookRuleRecord, WebhookRuleRequest } from "../../types";
 import {
   Button,
@@ -14,15 +14,10 @@ import {
 } from "../../ui/controls";
 import { Empty, Notice, toast } from "../../ui/display";
 import { Sheet } from "../../ui/overlays";
-import { Disclosure } from "../../ui/page";
 import { focusFirstMistake } from "../../ui/firstMistake";
 import { alertErrorField, alertErrorText } from "./alertErrors";
 import { DraftPreview } from "./DraftPreview";
-import {
-  ChangedMeanwhile,
-  SaveProblem,
-  useDiscardQuestion,
-} from "./formHelpers";
+import { ChangedMeanwhile, SaveProblem } from "./formHelpers";
 import { freeName } from "./ruleDraft";
 import { SignatureFields } from "./SignatureFields";
 import {
@@ -123,7 +118,6 @@ function WebhookForm({
   stored: boolean;
 }) {
   const { dashboard } = useConsole();
-  const mayDiscard = useDiscardQuestion();
   const webhooks = dashboard.webhookRules;
   const [base, setBase] = useState(stored ? source : null);
   const otherNames = useMemo(
@@ -163,11 +157,15 @@ function WebhookForm({
 
   // Only what would be stored counts as a change, not how it is shown.
   const dirty = !sameRequest(draft, start);
-  useUnsavedGuard(dirty, "This webhook has not been saved.");
+  const discard = useDiscard({
+    detail: base ? "The saved webhook stays as it is." : undefined,
+    dirty,
+    title: base ? "Discard your changes?" : "Discard this webhook?",
+    unsaved: "This webhook has not been saved.",
+  });
   const problems = webhookProblems(draft, otherNames);
   const shown = withAnswer(attempted ? problems : {}, error);
   const theirs = webhooks.find(({ id }) => id === base?.id);
-  const alertsOnly = draft.filter.topic === "alerts";
 
   function change(part: Partial<WebhookDraft>) {
     setError(null);
@@ -215,9 +213,7 @@ function WebhookForm({
     }
   }
 
-  async function close() {
-    if (await mayDiscard(dirty, "webhook", base !== null)) onClose();
-  }
+  const close = () => void discard(onClose);
 
   return (
     <>
@@ -232,11 +228,12 @@ function WebhookForm({
                 onChange={(enabled) => change({ enabled })}
               />
             </span>
-            <Button disabled={saving} onClick={() => void close()}>
+            <Button disabled={saving} onClick={close}>
               Cancel
             </Button>
             <Button
               busy={saving}
+              disabledReason={base && !dirty ? "Nothing has changed" : null}
               form="alert-webhook-form"
               type="submit"
               variant="primary"
@@ -246,9 +243,9 @@ function WebhookForm({
           </>
         }
         keepOnOutsideClick
-        onClose={() => void close()}
+        onClose={close}
         open
-        size="lg"
+        size="xl"
         title={base ? `Edit ${base.name}` : "New webhook"}
       >
         <form
@@ -280,52 +277,71 @@ function WebhookForm({
               checks it.
             </Notice>
           )}
-          <Field error={shown.name} label="Name">
-            <TextInput
-              autoComplete="off"
-              onChange={(event) => change({ name: event.target.value })}
-              value={draft.name}
-            />
-          </Field>
-          <WebhookFilterFields
-            draft={draft}
-            onChange={change}
-            problem={shown.when}
-          />
-          <Field
-            error={shown.address}
-            hint="A public https address. The control plane sends the message there as a POST request with JSON."
-            label="Address"
-          >
-            <TextInput
-              autoComplete="off"
-              code
-              inputMode="url"
-              onChange={(event) => change({ address: event.target.value })}
-              placeholder="https://hooks.example.net/alerts"
-              value={draft.address}
-            />
-          </Field>
-          <WebhookTextFields
-            name={draft.name}
-            onChange={(template) => change({ template })}
-            problem={shown.template}
-            template={draft.template}
-            topic={draft.filter.topic}
-          />
-          <DraftPreview draft={draft} onIncomplete={incomplete} />
-          <SignatureFields
-            onChange={(signing) => change({ signing })}
-            problem={shown.key}
-            signed={base?.signing_secret_set ?? false}
-            signing={draft.signing}
-          />
-          <MoreFields
-            alertsOnly={alertsOnly}
-            draft={draft}
-            onChange={change}
-            problems={shown}
-          />
+          <div className="columns">
+            <div className="alertForm">
+              <Field error={shown.name} label="Name">
+                <TextInput
+                  autoComplete="off"
+                  onChange={(event) => change({ name: event.target.value })}
+                  value={draft.name}
+                />
+              </Field>
+              <WebhookFilterFields
+                draft={draft}
+                onChange={change}
+                problem={shown.when}
+              />
+              {draft.filter.topic !== "alerts" && (
+                <Field
+                  error={shown.minimumInterval}
+                  hint="Events in between are dropped. Alerts are always sent. 0 means no limit."
+                  label="At most one message every"
+                >
+                  <DurationInput
+                    onChange={(minimumInterval) => change({ minimumInterval })}
+                    value={draft.minimumInterval}
+                  />
+                </Field>
+              )}
+            </div>
+            <div className="alertForm">
+              <Field
+                error={shown.address}
+                hint="A public https address. The control plane sends the message there as a POST request with JSON."
+                label="Address"
+              >
+                <TextInput
+                  autoComplete="off"
+                  code
+                  inputMode="url"
+                  onChange={(event) => change({ address: event.target.value })}
+                  placeholder="https://hooks.example.net/alerts"
+                  value={draft.address}
+                />
+              </Field>
+              <WebhookTextFields
+                name={draft.name}
+                onChange={(template) => change({ template })}
+                problem={shown.template}
+                template={draft.template}
+                topic={draft.filter.topic}
+              />
+              <DraftPreview draft={draft} onIncomplete={incomplete} />
+              <SignatureFields
+                onChange={(signing) => change({ signing })}
+                problem={shown.key}
+                signed={base?.signing_secret_set ?? false}
+                signing={draft.signing}
+              />
+              <Field error={shown.notes} label="Notes for your team" optional>
+                <TextArea
+                  onChange={(event) => change({ notes: event.target.value })}
+                  rows={2}
+                  value={draft.notes}
+                />
+              </Field>
+            </div>
+          </div>
           {Boolean(error) && !asking && !alertErrorField(error) && (
             <SaveProblem
               text={alertErrorText(error)}
@@ -364,51 +380,6 @@ function WebhookForm({
         />
       )}
     </>
-  );
-}
-
-function MoreFields({
-  alertsOnly,
-  draft,
-  onChange,
-  problems,
-}: {
-  alertsOnly: boolean;
-  draft: WebhookDraft;
-  onChange: (part: Partial<WebhookDraft>) => void;
-  problems: WebhookProblems;
-}) {
-  return (
-    <Disclosure
-      label={alertsOnly ? "Notes" : "Limit and notes"}
-      needed={
-        draft.notes !== "" ||
-        (!alertsOnly && draft.minimumInterval !== 0) ||
-        Boolean(problems.notes || problems.minimumInterval)
-      }
-    >
-      <div className="alertForm">
-        {!alertsOnly && (
-          <Field
-            error={problems.minimumInterval}
-            hint="Events in between are dropped. Alerts are always sent. 0 means no limit."
-            label="At most one message every"
-          >
-            <DurationInput
-              onChange={(minimumInterval) => onChange({ minimumInterval })}
-              value={draft.minimumInterval}
-            />
-          </Field>
-        )}
-        <Field error={problems.notes} label="Notes for your team">
-          <TextArea
-            onChange={(event) => onChange({ notes: event.target.value })}
-            rows={3}
-            value={draft.notes}
-          />
-        </Field>
-      </div>
-    </Disclosure>
   );
 }
 

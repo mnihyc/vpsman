@@ -1,5 +1,6 @@
 import { agentStatusPresentation } from "../../agentDisplayState";
 import { jobTypeLabel } from "../../jobLabels";
+import { jsonObject } from "../../jsonObject";
 import { formatByteCount } from "../../telemetryMetrics";
 import type { AlertPolicyRuleKind, FleetAlertRecord } from "../../types";
 import {
@@ -74,13 +75,13 @@ const GENERAL_TITLES = new Set([
 ]);
 
 function alertFact(alert: FleetAlertRecord): AlertSummary | null {
-  const evidence = record(alert.evidence);
-  const data = record(evidence?.source);
+  const evidence = jsonObject(alert.evidence);
+  const data = jsonObject(evidence?.source);
   if (!data) return null;
   switch (alertDataSource(alert)) {
     case "agent.status": {
-      const atStart = record(
-        record(evidence?.trigger_evidence_snapshot)?.source,
+      const atStart = jsonObject(
+        jsonObject(evidence?.trigger_evidence_snapshot)?.source,
       );
       const status = text(data.status);
       const before = text(atStart?.status);
@@ -95,7 +96,7 @@ function alertFact(alert: FleetAlertRecord): AlertSummary | null {
       return {
         note: tunnelNote(
           data,
-          record(data.adapter)?.success === true && "works again",
+          jsonObject(data.adapter)?.success === true && "works again",
         ),
         title: "Tunnel check failed",
       };
@@ -103,7 +104,7 @@ function alertFact(alert: FleetAlertRecord): AlertSummary | null {
       return {
         note: tunnelNote(
           data,
-          record(data.traffic)?.status === "ok" && "measured again",
+          jsonObject(data.traffic)?.status === "ok" && "measured again",
         ),
         title: "Tunnel traffic cannot be measured",
       };
@@ -150,7 +151,7 @@ function tunnelNote(
   data: Record<string, unknown>,
   recovered: string | false,
 ): string {
-  const name = text(record(data.plan)?.name) || text(data.interface);
+  const name = text(jsonObject(data.plan)?.name) || text(data.interface);
   return [name, recovered || reasonWords(text(data.reason))]
     .filter(Boolean)
     .join(": ");
@@ -219,7 +220,7 @@ export type AlertValue = {
 /** Every number the rule looks at: when it started, last seen, when it ended. */
 export function alertValues(alert: FleetAlertRecord): AlertValue[] {
   if (alertDataSource(alert) !== "telemetry.combined") return [];
-  const evidence = record(alert.evidence);
+  const evidence = jsonObject(alert.evidence);
   const expression = alertRule(alert)?.expression ?? "";
   const condition = readCondition("telemetry.combined", expression);
   const measures =
@@ -233,9 +234,9 @@ export function alertValues(alert: FleetAlertRecord): AlertValue[] {
       return value === null ? null : valueWords(measure, value, unit);
     };
     const value: AlertValue = {
-      atEnd: at(record(evidence?.resolution_evidence_snapshot)?.source),
+      atEnd: at(jsonObject(evidence?.resolution_evidence_snapshot)?.source),
       atStart: at(
-        record(evidence?.trigger_evidence_snapshot)?.source ?? evidence?.source,
+        jsonObject(evidence?.trigger_evidence_snapshot)?.source ?? evidence?.source,
       ),
       label: measureById(measure).label,
       latest: at(evidence?.source),
@@ -309,9 +310,9 @@ export type AlertRule = {
 
 /** The rule and check as they were when the alert was last confirmed. */
 export function alertRule(alert: FleetAlertRecord): AlertRule | null {
-  const evidence = record(alert.evidence);
-  const policy = record(evidence?.policy);
-  const check = record(evidence?.policy_rule);
+  const evidence = jsonObject(alert.evidence);
+  const policy = jsonObject(evidence?.policy);
+  const check = jsonObject(evidence?.policy_rule);
   if (!text(policy?.name)) return null;
   return {
     checkId: text(check?.id),
@@ -324,7 +325,7 @@ export function alertRule(alert: FleetAlertRecord): AlertRule | null {
 
 /** What the check asked for, in words, or null when the alert does not say. */
 export function alertCheckWords(alert: FleetAlertRecord): CheckWords | null {
-  const check = record(record(alert.evidence)?.policy_rule);
+  const check = jsonObject(jsonObject(alert.evidence)?.policy_rule);
   const source = alertDataSource(alert);
   const when = text(check?.trigger_condition_expression);
   if (!check || !source || !when) return null;
@@ -345,7 +346,7 @@ export function alertCheckWords(alert: FleetAlertRecord): CheckWords | null {
 
 /** An alert stores its timing with one shared name for the length. */
 function storedMeta(value: unknown): Parameters<typeof holdFromMeta>[0] {
-  const meta = record(value);
+  const meta = jsonObject(value);
   const seconds = Number(meta?.window_seconds);
   switch (meta?.kind) {
     case "sustained":
@@ -365,9 +366,9 @@ function storedMeta(value: unknown): Parameters<typeof holdFromMeta>[0] {
 
 /** What kind of data raised it, read from the data itself. */
 export function alertDataSource(alert: FleetAlertRecord): DataSource | null {
-  const data = record(record(alert.evidence)?.source);
+  const data = jsonObject(jsonObject(alert.evidence)?.source);
   if (!data) return null;
-  if (data.cpu || data.memory || data.disk || record(data.traffic)?.cycle) {
+  if (data.cpu || data.memory || data.disk || jsonObject(data.traffic)?.cycle) {
     return "telemetry.combined";
   }
   if (data.backup_request_id) return "backup.failure";
@@ -389,13 +390,13 @@ export type AlertCause =
 
 /** The object that has the problem, when the console has a page for it. */
 export function alertCause(alert: FleetAlertRecord): AlertCause {
-  const data = record(record(alert.evidence)?.source);
+  const data = jsonObject(jsonObject(alert.evidence)?.source);
   switch (alert.target_kind) {
     case "agent":
     case "client":
       return alert.client_id ? { id: alert.client_id, kind: "server" } : null;
     case "tunnel": {
-      const plan = text(record(data?.plan)?.id);
+      const plan = text(jsonObject(data?.plan)?.id);
       return plan ? { id: plan, kind: "tunnel" } : null;
     }
     case "job":
@@ -410,12 +411,6 @@ export function alertCause(alert: FleetAlertRecord): AlertCause {
 }
 
 /* Reading stored data -------------------------------------------------------------------- */
-
-export function record(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
 
 export function text(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";

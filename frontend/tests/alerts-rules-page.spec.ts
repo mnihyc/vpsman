@@ -76,9 +76,9 @@ test("a rule reads as sentences, and Back returns to the list", async ({
   await page.keyboard.press("Escape");
   await expect(sheet).toHaveCount(0);
   await expect(page).toHaveURL(/#\/alerts\/rules$/);
-  await page.goBack();
-  await expect(sheet).toBeVisible();
   await page.goForward();
+  await expect(sheet).toBeVisible();
+  await page.goBack();
   await expect(sheet).toHaveCount(0);
 });
 
@@ -121,26 +121,30 @@ test("switching several things on or off is one request each", async ({
   ).toHaveAttribute("aria-checked", "false");
   // Which alerts that closed is not in the answer, so they are read once more.
   await expect
-    .poll(() => readsOf(page, "/api/v1/fleet/snapshot"))
-    .toEqual(["?mode=full"]);
+    .poll(async () =>
+      (await readsOf(page, "/api/v1/fleet/snapshot")).map((query) =>
+        new URLSearchParams(query).get("mode"),
+      ),
+    )
+    .toEqual(["full"]);
 
   await goTo(page, "#/alerts/notifications/manual");
   await row(page, "Destinations", DESTINATION).getByRole("switch").click();
-  const destination = dialog(page, 'Turn off "edge-webhook-channel"?');
+  const destination = dialog(page, "Turn off edge-webhook-channel?");
   await expect(destination).toContainText(
     "Cancels 2 messages that have not been delivered yet.",
   );
   await button(destination, "Turn off destination").click();
-  await expect(toast(page)).toContainText('"edge-webhook-channel" turned off');
+  await expect(toast(page)).toContainText("edge-webhook-channel turned off");
 
   await goTo(page, "#/alerts/notifications");
   await row(page, "Webhooks", WEBHOOK.timer).getByRole("switch").click();
-  const webhook = dialog(page, 'Turn off "edge-interval-webhook"?');
+  const webhook = dialog(page, "Turn off edge-interval-webhook?");
   await expect(webhook).toContainText(
     "Cancels 2 messages that have not been delivered yet.",
   );
   await button(webhook, "Turn off webhook").click();
-  await expect(toast(page)).toContainText('"edge-interval-webhook" turned off');
+  await expect(toast(page)).toContainText("edge-interval-webhook turned off");
   await expect(
     row(page, "Webhooks", WEBHOOK.alerts).getByRole("switch"),
   ).toHaveAttribute("aria-checked", "true");
@@ -199,7 +203,7 @@ test("a server error leaves the toggle unconfirmed, without blaming open alerts"
   await openConsole(page, `#/alerts/rule/${RULE.traffic}`);
   const sheet = dialog(page, "edge-resource-policy");
   await sheet.getByRole("switch").click();
-  const question = dialog(page, 'Turn off "edge-resource-policy"?');
+  const question = dialog(page, "Turn off edge-resource-policy?");
   await expect(question).toContainText("Closes 1 alert that is open now.");
   await refuseOnce(page, `${POLICIES}/bulk-mutate`, "fleetAlertPolicies", {
     error: "fleet_alert_policy_mutation_failed",
@@ -222,7 +226,7 @@ test("disabling a rule from its editor reviews the same open alerts", async ({
   await editor.getByRole("checkbox", { name: "On" }).uncheck();
   await forgetRequests(page);
   await button(editor, "Save rule").click();
-  const question = dialog(page, 'Save "edge-resource-policy"?');
+  const question = dialog(page, "Save the changes to edge-resource-policy?");
   await expect(question).toContainText("Closes 1 alert that is open now.");
   await expect(question).not.toContainText("a new alert starts");
   await button(question, "Save rule").click();
@@ -259,7 +263,7 @@ test("a changed rule is checked, says what it ends, and is saved once", async ({
   expect(await sent(page, "fleetAlertPolicies")).toEqual([]);
 
   await button(editor, "Save rule").click();
-  const question = dialog(page, 'Save "edge-resource-policy"?');
+  const question = dialog(page, "Save the changes to edge-resource-policy?");
   await expect(question).toContainText("Closes 1 alert that is open now.");
   await expect(question).toContainText(
     'Saving sends "cleared" to alert-lifecycle-webhook.',
@@ -348,7 +352,7 @@ test("a new rule starts from a common problem and says who is told", async ({
   await button(picker, "Done").click();
 
   await button(editor, "Create rule").click();
-  const question = dialog(page, 'Create "Traffic quota nearly used"?');
+  const question = dialog(page, "Create Traffic quota nearly used?");
   await expect(question).toContainText(
     "The condition is already true, so 1 alert will start unless it goes back to normal first.",
   );
@@ -530,15 +534,16 @@ test("unsaved changes are kept until someone says to drop them", async ({
 
   await button(editor, "Cancel").click();
   await button(question, "Discard").click();
-  await expect(page.getByRole("dialog")).toHaveCount(1);
-  await expect(dialog(page, "Default agent connectivity")).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/alerts\/rules$/);
   expect(await sent(page, "fleetAlertPolicies")).toEqual([]);
 
   // Without a change nobody is asked.
-  await button(dialog(page, "Default agent connectivity"), "Edit rule").click();
+  await chooseForRow(page, RULES, RULE.offline, "Edit");
   await expect(editor).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(editor).toHaveCount(0);
+  await expect(question).toHaveCount(0);
 });
 
 test("a rule that somebody else changed meanwhile is pointed out", async ({
@@ -608,12 +613,11 @@ test("a copy is a new rule that starts turned off", async ({ page }) => {
 
 test("deleting a rule names it, and its past alerts stay", async ({ page }) => {
   await openConsole(page, `#/alerts/rule/${RULE.traffic}`);
-  await button(dialog(page, "edge-resource-policy"), "More actions").click();
-  await page.getByRole("menuitem", { name: "Delete…" }).click();
-  const question = dialog(page, 'Delete "edge-resource-policy"?');
+  await button(dialog(page, "edge-resource-policy"), "Delete").click();
+  const question = dialog(page, "Delete edge-resource-policy?");
   await expect(question).toContainText("Past alerts stay in the history.");
   await button(question, "Delete rule").click();
-  await expect(toast(page)).toContainText('"edge-resource-policy" deleted');
+  await expect(toast(page)).toContainText("edge-resource-policy deleted");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect.poll(() => shownRows(page, RULES)).toEqual([RULE.offline]);
   expect(await sent(page, "fleetAlertPolicies")).toEqual([

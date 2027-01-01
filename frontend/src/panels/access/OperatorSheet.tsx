@@ -1,13 +1,9 @@
-import { Ellipsis } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { useConfirm } from "../../console/confirm";
-import {
-  RouteButton,
-  RouteLink,
-  useUnsavedGuard,
-} from "../../console/navigation";
+import { RouteButton, RouteLink } from "../../console/navigation";
+import { useDiscard } from "../../hooks/useDiscard";
 import type { OperatorView } from "../../types";
-import { Button, IconButton, Menu, type MenuItem } from "../../ui/controls";
+import { Button, IconButton } from "../../ui/controls";
 import { Facts, Notice, Status, Time, type Fact } from "../../ui/display";
 import { Sheet } from "../../ui/overlays";
 import { ListRow } from "../../ui/page";
@@ -37,7 +33,6 @@ const SHOWN = 5;
 export function OperatorSheet({
   access,
   actions,
-  menu,
   onClose,
   onResetPassword,
   operator,
@@ -46,8 +41,6 @@ export function OperatorSheet({
 }: {
   access: OperatorAccess | undefined;
   actions: ReturnType<typeof useTeamActions>;
-  /** Everything else that can be done with this account. */
-  menu: MenuItem[];
   onClose: () => void;
   onResetPassword: () => void;
   operator: OperatorView;
@@ -55,18 +48,20 @@ export function OperatorSheet({
   /** Only the newest sign-ins of the whole team are loaded. */
   signInsUnavailable: boolean;
 }) {
-  const confirm = useConfirm();
   const deleted = operator.status === "deleted";
+  const disabled = operator.status === "disabled";
   const current = useMemo(() => accessDraftOf(operator), [operator]);
   const [base, setBase] = useState(current);
   const [draft, setDraft] = useState(current);
   const [problems, setProblems] = useState<AccessProblems>({});
   const changed = !sameAccess(draft, current);
   const changedElsewhere = !sameAccess(base, current) && changed;
-  useUnsavedGuard(
-    changed,
-    `The changes to ${operator.username} have not been saved.`,
-  );
+  const discard = useDiscard({
+    detail: "The account stays as it is.",
+    dirty: changed,
+    title: `Discard your changes to ${operator.username}?`,
+    unsaved: `The changes to ${operator.username} have not been saved.`,
+  });
 
   // New values from the control plane are taken over unless something here
   // has been edited; an unfinished edit is never replaced.
@@ -86,22 +81,8 @@ export function OperatorSheet({
     actions.update(operator, change, changeFacts(operator, draft));
   }
 
-  async function close() {
-    if (
-      !changed ||
-      (await confirm({
-        cancelLabel: "Keep editing",
-        confirmLabel: "Discard changes",
-        run: () => undefined,
-        title: `Discard your changes to ${operator.username}?`,
-        tone: "warning",
-      }))
-    ) {
-      onClose();
-    }
-  }
-
   const sessions = access?.sessions ?? [];
+  const endable = sessions.filter((session) => !session.current);
   const signIns = groupSignIns(access?.events ?? []);
   const origins = signInsBySession(access?.events ?? []);
   const lastSignInUnknown = signInsUnavailable
@@ -110,40 +91,49 @@ export function OperatorSheet({
   return (
     <Sheet
       actions={
-        menu.length > 0 && (
-          <Menu
-            items={menu}
-            label={`Actions for ${operator.username}`}
-            trigger={<IconButton icon={Ellipsis} label="Actions" />}
+        !deleted && (
+          <IconButton
+            icon={Trash2}
+            label="Delete"
+            onClick={() => actions.changeStatus([operator], "deleted")}
           />
         )
       }
       description={[
         own && "This is you.",
-        operator.status === "disabled" && "Disabled, cannot sign in.",
+        disabled && "Disabled, cannot sign in.",
         deleted && "Deleted. The username stays reserved.",
       ]
         .filter(Boolean)
         .join(" ")}
       footer={
-        changed && (
+        !deleted && (
           <>
+            <span data-align="start">
+              <Button
+                onClick={() =>
+                  actions.changeStatus(
+                    [operator],
+                    disabled ? "active" : "disabled",
+                  )
+                }
+              >
+                {disabled ? "Enable" : "Disable"}
+              </Button>
+            </span>
+            <Button onClick={() => void discard(onClose)}>Cancel</Button>
             <Button
-              onClick={() => {
-                setDraft(current);
-                setProblems({});
-              }}
+              disabledReason={!changed && "Nothing has changed"}
+              onClick={save}
+              variant="primary"
             >
-              Undo changes
-            </Button>
-            <Button onClick={save} variant="primary">
               Save changes
             </Button>
           </>
         )
       }
       keepOnOutsideClick={changed}
-      onClose={() => void close()}
+      onClose={() => void discard(onClose)}
       onOpenAutoFocus={(event) => {
         // Something to read first, not a form to fill in.
         event.preventDefault();
@@ -223,6 +213,11 @@ export function OperatorSheet({
           <section aria-label="Sessions" className="stack" data-gap="sm">
             <div className="sectionHead">
               <h3>Sessions</h3>
+              {endable.length > 1 && (
+                <Button onClick={() => actions.endSessions(endable)} size="sm">
+                  End all
+                </Button>
+              )}
             </div>
             <div className="listRows">
               {sessions.slice(0, SHOWN).map((session) => {

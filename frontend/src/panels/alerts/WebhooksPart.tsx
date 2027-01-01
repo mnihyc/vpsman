@@ -1,10 +1,11 @@
-import { Plus } from "lucide-react";
+import { Pencil, Plus, Send } from "lucide-react";
 import { useMemo } from "react";
 import {
   ConsoleDataGrid,
   type ConsoleDataGridColumn,
 } from "../../components/ConsoleDataGrid";
 import { useConsole } from "../../console/ConsoleContext";
+import { useTableMemory } from "../../listMemory";
 import type { WebhookRuleRecord } from "../../types";
 import { Button } from "../../ui/controls";
 import { Empty, Time } from "../../ui/display";
@@ -27,13 +28,12 @@ import { WebhookSheet } from "./WebhookSheet";
 import { WebhookTestSheet } from "./WebhookTestSheet";
 import { webhookWords } from "./webhookWords";
 
-const HIDDEN_AT_FIRST = { notes: false, signed: false, updated: false };
-
 /** Messages that go out by themselves when something happens. */
-export function WebhooksPart({ parts, sheet }: NotificationPartProps) {
+export function WebhooksPart({ sheet }: NotificationPartProps) {
   const { dashboard } = useConsole();
-  const { link, open } = useOpenNotification();
+  const { close, link, open } = useOpenNotification();
   const names = useWebhookNames();
+  const table = useTableMemory("webhooks");
   const actions = useWebhookActions();
   const { allowed, busy, setEnabled } = actions;
   const { webhookRuleDeliveries, webhookRules: webhooks } = dashboard;
@@ -46,9 +46,7 @@ export function WebhooksPart({ parts, sheet }: NotificationPartProps) {
   /** To the webhook itself, or to the list when it is new or gone. */
   const back = (id: string | null) => {
     const webhook = webhooks.find((candidate) => candidate.id === id);
-    open(webhook ? { id: webhook.id, kind: "webhook" } : "webhooks", {
-      force: true,
-    });
+    close(webhook ? { id: webhook.id, kind: "webhook" } : "webhooks");
   };
 
   const columns = useMemo<ConsoleDataGridColumn<WebhookRuleRecord>[]>(
@@ -93,7 +91,7 @@ export function WebhooksPart({ parts, sheet }: NotificationPartProps) {
         },
         header: "Sends when",
         id: "when",
-        minSize: 200,
+        minSize: 140,
         searchValue: (webhook) =>
           `${webhookWords(readWebhookFilter(webhook.expression), names) ?? ""} ${webhook.expression}`,
         size: 420,
@@ -102,7 +100,9 @@ export function WebhooksPart({ parts, sheet }: NotificationPartProps) {
       {
         cell: (webhook) => addressHost(webhook.target),
         header: "To",
+        hideBelow: 767,
         id: "target",
+        mobileValue: true,
         searchValue: (webhook) => webhook.target,
         sortValue: (webhook) => addressHost(webhook.target),
         tooltip: (webhook) => webhook.target,
@@ -121,6 +121,7 @@ export function WebhooksPart({ parts, sheet }: NotificationPartProps) {
         cell: (webhook) =>
           webhook.signing_secret_set ? "Signed" : <Nothing />,
         header: "Signature",
+        hideBelow: 1050,
         id: "signed",
         searchValue: (webhook) => (webhook.signing_secret_set ? "Signed" : ""),
         sortValue: (webhook) => (webhook.signing_secret_set ? 0 : 1),
@@ -129,6 +130,7 @@ export function WebhooksPart({ parts, sheet }: NotificationPartProps) {
       {
         cell: (webhook) => webhook.notes || <Nothing />,
         header: "Notes",
+        hideBelow: 1400,
         id: "notes",
         size: 200,
         sortValue: (webhook) => webhook.notes,
@@ -137,6 +139,7 @@ export function WebhooksPart({ parts, sheet }: NotificationPartProps) {
       {
         cell: (webhook) => <Time value={webhook.updated_at} />,
         header: "Changed",
+        hideBelow: 1200,
         id: "updated",
         sortValue: (webhook) => webhook.updated_at,
         tooltip: () => null,
@@ -157,7 +160,7 @@ export function WebhooksPart({ parts, sheet }: NotificationPartProps) {
       )}
       <PageActions>
         {allowed && (
-          <Button icon={Plus} onClick={add} variant="primary">
+          <Button icon={Plus} iconOnPhone onClick={add} variant="primary">
             Add webhook
           </Button>
         )}
@@ -166,9 +169,9 @@ export function WebhooksPart({ parts, sheet }: NotificationPartProps) {
         <div className="pageNotice alertNotices">{actions.failure}</div>
       )}
       <ConsoleDataGrid
+        {...table}
         actions={gridActions}
         columns={columns}
-        defaultColumnVisibility={HIDDEN_AT_FIRST}
         empty={
           <Empty
             actions={
@@ -194,12 +197,14 @@ export function WebhooksPart({ parts, sheet }: NotificationPartProps) {
             label: "Edit",
             onSelect: ([webhook]) =>
               open({ id: webhook.id, kind: "webhook-edit" }),
+            quick: Pencil,
           },
           {
             hidden: () => !allowed,
-            label: "Test…",
+            label: "Test",
             onSelect: ([webhook]) =>
               open({ id: webhook.id, kind: "webhook-test" }),
+            quick: Send,
           },
           {
             hidden: () => !allowed,
@@ -213,12 +218,11 @@ export function WebhooksPart({ parts, sheet }: NotificationPartProps) {
         rows={webhooks}
         storageKey="vpsman.grid.alerts.webhooks"
         title="Webhooks"
-        toolbarActions={parts}
       />
       <WebhookSheet
         actions={actions}
         id={sheet?.kind === "webhook" ? sheet.id : null}
-        onClose={() => open("webhooks")}
+        onClose={() => close("webhooks")}
       />
       {sheet?.kind === "webhook-test" && (
         <WebhookTestSheet
@@ -229,7 +233,11 @@ export function WebhooksPart({ parts, sheet }: NotificationPartProps) {
       )}
       <EditorOf
         onClose={back}
-        onSaved={({ id }) => open({ id, kind: "webhook" }, { force: true })}
+        onSaved={({ id }) =>
+          sheet?.kind === "webhook-edit"
+            ? back(id)
+            : open({ id, kind: "webhook" }, { force: true, replace: true })
+        }
         sheet={sheet}
       />
     </>

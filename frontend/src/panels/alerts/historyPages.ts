@@ -1,9 +1,10 @@
 import { apiPost } from "../../api";
 import type { AuthSession } from "../../authSession";
 import type { FleetAlertEventPage, FleetAlertRecord } from "../../types";
+import { startedAt } from "./alertList";
 
 /** Match the size of the live history in a fleet snapshot. */
-export const HISTORY_PAGE = 200;
+const HISTORY_PAGE = 200;
 
 export type HistoryRange = "24h" | "30d" | "7d" | "90d" | "newest";
 
@@ -88,12 +89,7 @@ export function newestFirst(
   left: FleetAlertRecord,
   right: FleetAlertRecord,
 ): number {
-  return startOf(right) - startOf(left) || right.id.localeCompare(left.id);
-}
-
-function startOf(alert: FleetAlertRecord): number {
-  const time = Date.parse(alert.lifecycle?.triggered_at ?? "");
-  return Number.isFinite(time) ? time : 0;
+  return startedAt(right) - startedAt(left) || right.id.localeCompare(left.id);
 }
 
 /** Live rows that belong to the chosen filter, without asking again. */
@@ -106,6 +102,6 @@ export function matchesHistory(
     (!filter.clientId || alert.client_id === filter.clientId) &&
     (!filter.severity || alert.severity === filter.severity) &&
     (!filter.category || alert.category === filter.category) &&
-    (startUnix === null || startOf(alert) >= startUnix * 1000)
+    (startUnix === null || startedAt(alert) >= startUnix * 1000)
   );
 }

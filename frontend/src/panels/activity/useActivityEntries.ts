@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import type { ActivityQuery } from "../../api";
 import { useConsole } from "../../console/ConsoleContext";
 import { useServers } from "../../console/navigation";
 import { terminalKey } from "../remote/terminal/sessionModel";
@@ -13,7 +14,7 @@ import { useServerJobs } from "./useServerJobs";
  * server, a line gives the result there.
  */
 export function useActivityEntries(
-  searches: readonly string[],
+  searches: readonly ActivityQuery[],
   clientId: string | null,
 ) {
   const { jobs, operators, schedules, terminalSessions } =

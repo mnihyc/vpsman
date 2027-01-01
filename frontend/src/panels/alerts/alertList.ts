@@ -111,7 +111,7 @@ export function severityCounts(alerts: readonly FleetAlertRecord[]): string {
     .join(", ");
 }
 
-function startedAt(alert: FleetAlertRecord): number {
+export function startedAt(alert: FleetAlertRecord): number {
   const time = Date.parse(alert.lifecycle?.triggered_at ?? "");
   return Number.isFinite(time) ? time : 0;
 }
@@ -160,7 +160,6 @@ export function matchesNarrow(
 /* Home --------------------------------------------------------------------------- */
 
 export type AlertLine = {
-  alert: FleetAlertRecord;
   clientId: string | null;
   id: string;
   /** One line of reason; may be empty. */
@@ -168,7 +167,6 @@ export type AlertLine = {
   startedAt: string;
   title: string;
   tone: Tone;
-  urgent: boolean;
 };
 
 /** The alerts that need a person, most important first, one line each. */
@@ -178,12 +176,10 @@ export function alertsNeedingAttention(
   return alertsInView(alerts, "attention")
     .sort(byImportance)
     .map((alert) => ({
-      alert,
       clientId: alert.client_id,
       id: alert.id,
       ...alertSummary(alert),
       startedAt: alert.lifecycle.triggered_at,
       tone: alertSeverityTone(alert.severity),
-      urgent: alertState(alert).key === "urgent",
     }));
 }

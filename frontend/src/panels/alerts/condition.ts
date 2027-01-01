@@ -26,6 +26,8 @@ export type SizeUnit = "B" | "GB" | "GiB" | "MB" | "MiB" | "TB" | "TiB";
 export type NumberCondition = {
   compare: Compare;
   measure: NumberMeasureId;
+  /** The other end of a range that was chosen before. It is not stored. */
+  second?: string;
   /** Only for amounts of traffic. */
   unit: SizeUnit | null;
   value: string;
@@ -61,7 +63,7 @@ export type JobResult =
 export type JobCondition = {
   jobs: "any" | "except" | "only";
   measure: "job";
-  /** Job types; "*" stands for any text. */
+  /** Job types; "*" stands for any text. Not used while any job counts. */
   names: string[];
   results: JobResult[];
 };
@@ -126,13 +128,13 @@ export function writeCondition(condition: Condition): string {
     const states = CONNECTION_STATES.filter((state) =>
       condition.states.includes(state),
     );
-    return membership("evidence.status", states, !condition.is);
+    return statusIn(states, !condition.is);
   }
   if (condition.measure === "job") {
     const results = JOB_RESULTS.filter((result) =>
       condition.results.includes(result),
     );
-    const result = membership("evidence.status", results, false);
+    const result = statusIn(results, false);
     if (condition.jobs === "any") return result;
     const names = `evidence.command_type in [${condition.names.map(quoted).join(", ")}]`;
     return condition.jobs === "only"
@@ -142,11 +144,10 @@ export function writeCondition(condition: Condition): string {
   return FIXED_TEXT[condition.measure];
 }
 
-function membership(field: string, values: readonly string[], negated: boolean) {
-  if (values.length === 1) {
-    return `${field} ${negated ? "!=" : "="} ${values[0]}`;
-  }
-  return `${field} ${negated ? "not in" : "in"} [${values.join(", ")}]`;
+function statusIn(values: readonly string[], negated: boolean) {
+  return values.length === 1
+    ? `evidence.status ${negated ? "!=" : "="} ${values[0]}`
+    : `evidence.status ${negated ? "not in" : "in"} [${values.join(", ")}]`;
 }
 
 function quoted(value: string): string {
@@ -477,6 +478,40 @@ export function conditionProblem(condition: Condition): string | null {
       : null;
   }
   return null;
+}
+
+/**
+ * Another comparison of the same number. A range has two ends, a limit has
+ * one: the end that is not needed waits until a range is chosen again.
+ */
+export function withCompare(
+  condition: NumberCondition | RangeCondition,
+  compare: Compare | "between",
+): NumberCondition | RangeCondition {
+  const { input, rising } = measureById(condition.measure);
+  const { measure, unit } = condition;
+  if (condition.compare === "between") {
+    if (compare === "between") return condition;
+    const { from, to } = condition;
+    return {
+      compare,
+      measure,
+      second: rising ? to : from,
+      unit,
+      value: rising ? from : to,
+    };
+  }
+  if (compare !== "between") return { ...condition, compare };
+  const { second, value } = condition;
+  return {
+    compare,
+    from: rising ? value : (second ?? "0"),
+    fromIncluded: Boolean(rising),
+    measure,
+    to: rising ? (second ?? (input === "percent" ? "100" : "")) : value,
+    toIncluded: !rising,
+    unit,
+  };
 }
 
 /** The condition a person most likely wants when they pick a measure. */

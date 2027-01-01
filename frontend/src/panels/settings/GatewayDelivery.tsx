@@ -1,3 +1,4 @@
+import { RefreshCw } from "lucide-react";
 import { useState } from "react";
 import {
   ConsoleDataGrid,
@@ -10,13 +11,20 @@ import type {
   GatewayOutputIssue as Issue,
   SystemDashboardGatewayEventsRecord,
 } from "../../types";
-import { Button, Checkbox, Segmented } from "../../ui/controls";
+import { Button, Checkbox, IconButton, Segmented } from "../../ui/controls";
 import { CopyValue, Empty, Status, Time, type Tone } from "../../ui/display";
 import { Sheet } from "../../ui/overlays";
 import { hasPermission } from "../access/permissions";
 
 type Filter = "all" | "waiting" | "lost" | "recovered";
 type Row = Issue & { server: string; key: string };
+
+const GROUPS: ReadonlyArray<{ label: string; value: Filter }> = [
+  { label: "All", value: "all" },
+  { label: "Waiting", value: "waiting" },
+  { label: "Lost", value: "lost" },
+  { label: "Recovered", value: "recovered" },
+];
 
 const OUTCOMES: Record<
   Issue["outcome"],
@@ -162,6 +170,7 @@ const columns: ConsoleDataGridColumn<Row>[] = [
   {
     id: "queued",
     header: "Queued",
+    hideBelow: 960,
     cell: (row) => (
       <Time value={new Date(row.queued_unix * 1000).toISOString()} />
     ),
@@ -213,10 +222,10 @@ export function GatewayDelivery({
         ]
       : [],
   );
-  const selected =
-    filter === "all"
+  const inGroup = (group: Filter) =>
+    group === "all"
       ? rows
-      : rows.filter((row) => OUTCOMES[row.outcome]?.group === filter);
+      : rows.filter((row) => OUTCOMES[row.outcome]?.group === group);
   return (
     <div>
       <Button onClick={() => setOpen(true)} size="sm">
@@ -229,13 +238,12 @@ export function GatewayDelivery({
         size="xl"
         title="Output delivery"
         actions={
-          <Button
+          <IconButton
             busy={dashboard.systemDashboardLoading}
+            icon={RefreshCw}
+            label="Refresh"
             onClick={() => void dashboard.loadSystemDashboard()}
-            size="sm"
-          >
-            Refresh
-          </Button>
+          />
         }
         description={`Up to ${history.capacity} recent issues since gateway startup, independent of the chart range. Recovery confirms delivery only.`}
       >
@@ -251,18 +259,15 @@ export function GatewayDelivery({
             label="Output delivery status"
             value={filter}
             onChange={setFilter}
-            options={[
-              { label: "All", value: "all" },
-              { label: "Waiting", value: "waiting" },
-              { label: "Lost", value: "lost" },
-              { label: "Recovered", value: "recovered" },
-            ]}
+            options={GROUPS.map((group) => ({
+              ...group,
+              count: inGroup(group.value).length,
+            }))}
           />
           <ConsoleDataGrid
             columns={columns}
-            defaultColumnVisibility={{ queued: false }}
             getRowId={(row) => row.key}
-            rows={selected}
+            rows={inGroup(filter)}
             title="Delivery issues"
             itemLabel="events"
             empty={

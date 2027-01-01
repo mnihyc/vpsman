@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { ConfirmationPrompt } from "../../components/ConfirmationPrompt";
 import { useConsole } from "../../console/ConsoleContext";
 import { errorText } from "../../errorText";
+import { useListMemory } from "../../listMemory";
 import type { DerivedPrivilegeMaterial } from "../../privilege";
 import type { OperatorSessionRecord, OperatorView } from "../../types";
 import { toast, type Fact } from "../../ui/display";
@@ -323,15 +324,24 @@ export function useTeamActions() {
 }
 
 /** After an action, only what was refused stays selected, to try again. */
-export function useSelectionAfter(finished: FinishedAction | null) {
-  const [selection, setSelection] = useState<string[]>([]);
-  const [handled, setHandled] = useState(finished);
-  if (finished !== handled) {
-    setHandled(finished);
+export function useSelectionAfter(
+  name: string,
+  finished: FinishedAction | null,
+) {
+  const [selection, setSelection] = useListMemory<string[]>(
+    `${name}:selected`,
+    NOBODY,
+  );
+  const handled = useRef(finished);
+  useEffect(() => {
+    if (finished === handled.current) return;
+    handled.current = finished;
     if (finished) setSelection(finished.refused);
-  }
+  }, [finished, setSelection]);
   return [selection, setSelection] as const;
 }
+
+const NOBODY: string[] = [];
 
 /** Nobody else has changed these accounts since they were shown. */
 function accountsHold(shown: readonly OperatorView[]) {
@@ -395,7 +405,7 @@ function nameById(operators: readonly OperatorView[]) {
 }
 
 /** "alex", "alex and bob", "alex, bob and 3 more". */
-export function nameList(names: readonly string[]): string {
+function nameList(names: readonly string[]): string {
   if (names.length <= 1) return names[0] ?? "";
   if (names.length === 2) return `${names[0]} and ${names[1]}`;
   if (names.length === 3) return `${names[0]}, ${names[1]} and ${names[2]}`;

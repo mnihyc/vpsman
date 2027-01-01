@@ -4,49 +4,44 @@ import { Button, Checkbox, IconButton, Menu } from "../../ui/controls";
 import { Notice, Status } from "../../ui/display";
 import { CheckFields } from "./CheckFields";
 import { checkLine } from "./checkWords";
-import type { MeasureId } from "./measures";
-import { checkMeasure, withMeasure, type CheckDraft } from "./ruleDraft";
+import type { CheckDraft } from "./ruleDraft";
 import type { CheckProblems } from "./ruleProblems";
 import { STARTERS } from "./starters";
 
 /**
- * The checks of a rule. One check is simply part of the form; several become a
- * list of sentences, of which one is open at a time.
+ * The checks of a rule. One check is simply part of the form; several get a
+ * line each that says what they do, with their fields below it.
  */
 export function ChecksField({
   checks,
+  folded,
   onAdd,
   onChange,
-  onOpen,
+  onFold,
   onRemove,
-  openKey,
   problems,
   stored,
 }: {
   checks: readonly CheckDraft[];
+  /** The checks that only show their line. */
+  folded: ReadonlySet<string>;
   onAdd: (check: CheckDraft) => void;
   onChange: (check: CheckDraft) => void;
-  onOpen: (key: string | null) => void;
+  onFold: (key: string, folded: boolean) => void;
   onRemove: (key: string) => void;
-  /** The check that shows its fields when there are several. */
-  openKey: string | null;
   problems: Readonly<Record<string, CheckProblems>>;
   /** The checks as they were when the editor opened. */
   stored: readonly CheckDraft[];
 }) {
-  const fields = (check: CheckDraft) => {
-    const before = stored.find(({ key }) => key === check.key) ?? null;
-    return (
-      <CheckFields
-        check={check}
-        key={check.key}
-        onChange={onChange}
-        onMeasure={(measure) => onChange(changeMeasure(check, measure, before))}
-        problems={problems[check.key] ?? NO_PROBLEMS}
-        stored={before}
-      />
-    );
-  };
+  const fields = (check: CheckDraft) => (
+    <CheckFields
+      check={check}
+      key={check.key}
+      onChange={onChange}
+      problems={problems[check.key] ?? NO_PROBLEMS}
+      stored={stored.find(({ key }) => key === check.key) ?? null}
+    />
+  );
 
   const only = checks.length === 1 ? checks[0] : null;
   return (
@@ -75,7 +70,7 @@ export function ChecksField({
           <h3>Checks</h3>
           <ul>
             {checks.map((check) => {
-              const open = check.key === openKey;
+              const open = !folded.has(check.key);
               return (
                 <li key={check.key}>
                   <div className="alertCheckHead">
@@ -87,7 +82,7 @@ export function ChecksField({
                     <button
                       aria-expanded={open}
                       className="alertCheckOpen"
-                      onClick={() => onOpen(open ? null : check.key)}
+                      onClick={() => onFold(check.key, open)}
                       type="button"
                     >
                       <Status
@@ -139,15 +134,3 @@ export function ChecksField({
 }
 
 const NO_PROBLEMS: CheckProblems = {};
-
-/** Going back to what the check watched before brings its settings back too. */
-function changeMeasure(
-  check: CheckDraft,
-  measure: MeasureId,
-  before: CheckDraft | null,
-): CheckDraft {
-  if (before && checkMeasure(before) === measure) {
-    return { ...before, enabled: check.enabled };
-  }
-  return withMeasure(check, measure);
-}

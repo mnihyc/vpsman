@@ -1,8 +1,8 @@
 import { AlertDefinitions } from "./AlertDefinitions";
-import { Ellipsis } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import { useConsole } from "../../console/ConsoleContext";
 import type { WebhookRuleRecord } from "../../types";
-import { Button, IconButton, Menu, Switch } from "../../ui/controls";
+import { Button, IconButton, Switch } from "../../ui/controls";
 import { CodeBlock, CopyValue, Empty, Facts } from "../../ui/display";
 import { Sheet } from "../../ui/overlays";
 import { Disclosure } from "../../ui/page";
@@ -36,21 +36,10 @@ export function WebhookSheet({
       actions={
         webhook &&
         actions.allowed && (
-          <Menu
-            items={[
-              {
-                label: "Duplicate",
-                onSelect: () => open({ id: webhook.id, kind: "webhook-copy" }),
-              },
-              {
-                label: "Delete…",
-                onSelect: () => actions.remove([webhook], onClose),
-                separatorBefore: true,
-                tone: "danger",
-              },
-            ]}
-            label="More actions"
-            trigger={<IconButton icon={Ellipsis} label="More actions" />}
+          <IconButton
+            icon={Trash2}
+            label="Delete"
+            onClick={() => actions.remove([webhook], onClose)}
           />
         )
       }
@@ -67,9 +56,14 @@ export function WebhookSheet({
               />
             </span>
             <Button
+              onClick={() => open({ id: webhook.id, kind: "webhook-copy" })}
+            >
+              Duplicate
+            </Button>
+            <Button
               onClick={() => open({ id: webhook.id, kind: "webhook-test" })}
             >
-              Test…
+              Test
             </Button>
             <Button
               onClick={() => open({ id: webhook.id, kind: "webhook-edit" })}
@@ -96,7 +90,7 @@ export function WebhookSheet({
             actions={<Button onClick={onClose}>Show all webhooks</Button>}
             title="This webhook does not exist"
           >
-            It may have been deleted. Its messages are still in the log.
+            It may have been deleted. Its messages are still in the message log.
           </Empty>
         </AlertDefinitions>
       )}

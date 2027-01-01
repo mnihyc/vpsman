@@ -1,6 +1,10 @@
-import { Check, X } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
-import { alertState, presentFleetAlert } from "../../alertPresentation";
+import { Check } from "lucide-react";
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import {
+  alertOperatorStateLabel,
+  alertState,
+  presentFleetAlert,
+} from "../../alertPresentation";
 import {
   ConsoleDataGrid,
   type ConsoleDataGridColumn,
@@ -11,8 +15,9 @@ import {
   useNavigation,
   useServers,
 } from "../../console/navigation";
+import { useListMemory, useTableMemory } from "../../listMemory";
 import type { FleetAlertRecord } from "../../types";
-import { Button, Segmented, Select } from "../../ui/controls";
+import { Button, Segmented } from "../../ui/controls";
 import { Empty, Notice } from "../../ui/display";
 import { PageSummary } from "../../ui/page";
 import {
@@ -34,40 +39,36 @@ import {
   narrowFromTab,
   type AlertView,
 } from "./alertList";
-import { AlertFilterButton } from "./AlertFilterButton";
-import { AlertSheet } from "./AlertSheet";
 import {
-  alertGrouping,
-  GROUP_OPTIONS,
-  useGrouping,
-  type AlertGrouping,
-} from "./grouping";
+  AlertFilters,
+  OnlyChip,
+  useAlertFilters,
+  type AlertFilterState,
+} from "./AlertFilters";
+import { AlertSheet } from "./AlertSheet";
+import { alertSummary } from "./alertSummary";
+import { alertGrouping } from "./grouping";
 import { useAlertCoverage } from "./useCurrentAlerts";
 import {
   alertCount,
   alertGridActions,
   useAlertActions,
 } from "./useAlertActions";
-import { useListState } from "./useListState";
 import { useMayReadWebhooks } from "./useMayReadWebhooks";
 import { useOlderAlertSearch } from "./useOlderAlerts";
-
-const HIDDEN_AT_FIRST = { category: false, rule: false };
 
 /** Everything that is wrong right now, what needs a person first. */
 export function CurrentAlertsPage() {
   const { dashboard, scope } = useConsole();
-  const { go, href, route, setTab } = useNavigation();
+  const { go, href, leave, route, setTab } = useNavigation();
   const { name } = useServers();
   const { alerts: all, complete, eventsPaged: hasOlder } = useAlertCoverage();
-  const [severity, setSeverity] = useListState("alerts:severity", "");
-  const [category, setCategory] = useListState("alerts:category", "");
-  const [grouping, setGrouping] = useGrouping("current");
-  const [selected, setSelected] = useState<string[]>([]);
-  const actions = useAlertActions(all, () => setSelected([]));
-  // Alerts of one rule or server: the address names it, the view stays here.
-  const narrow = useMemo(() => narrowFromTab(route.tab), [route.tab]);
-  const [narrowView, setNarrowView] = useListState<AlertView>(
+  const filters = useAlertFilters();
+  const { category, grouping, severity } = filters;
+  const table = useTableMemory("alerts");
+  const actions = useAlertActions(all, () => table.onSelectedIdsChange([]));
+  const narrow = useNarrow(filters);
+  const [narrowView, setNarrowView] = useListMemory<AlertView>(
     "alerts:narrow-view",
     "all",
   );
@@ -97,6 +98,17 @@ export function CurrentAlertsPage() {
     [category, inScope, narrow, severity],
   );
   const counts = useMemo(() => countAlertViews(filtered), [filtered]);
+  /** What severity and kind choose from: the rest of the filters applied. */
+  const choices = useMemo(
+    () =>
+      alertsInView(
+        narrow
+          ? inScope.filter((alert) => matchesNarrow(alert, narrow))
+          : inScope,
+        view,
+      ),
+    [inScope, narrow, view],
+  );
   const rows = useMemo(
     () => alertsInView(filtered, view).sort(byImportance),
     [filtered, view],
@@ -113,9 +125,12 @@ export function CurrentAlertsPage() {
       severityColumn,
       serverColumn(name),
       noteColumn,
+      ruleColumn,
+      categoryColumn,
       stateColumn((alert) =>
         allowed ? (
           <Button
+            aria-label={`Acknowledge: ${alertSummary(alert).title}`}
             disabled={busy}
             onClick={(event) => {
               event.stopPropagation();
@@ -129,12 +144,10 @@ export function CurrentAlertsPage() {
             Acknowledge
           </Button>
         ) : (
-          <span className="muted">Open</span>
+          <span className="muted">{alertOperatorStateLabel("open")}</span>
         ),
       ),
       startedColumn,
-      categoryColumn,
-      ruleColumn,
     ],
     [allowed, busy, change, name],
   );
@@ -176,17 +189,13 @@ export function CurrentAlertsPage() {
         withoutServer={withoutServer}
       />
       <ConsoleDataGrid
+        {...table}
         actions={gridActions}
         columns={columns}
-        defaultColumnVisibility={HIDDEN_AT_FIRST}
         empty={
           <NothingHere
             narrowed={narrowed || outOfScope > 0}
-            onShowAll={() => {
-              setSeverity("");
-              setCategory("");
-              setTab("all");
-            }}
+            onShowAll={() => setTab("all", { fresh: true })}
             view={view}
           />
         }
@@ -199,8 +208,7 @@ export function CurrentAlertsPage() {
           go("Fleet", "alerts", { item: alert.id, tab: route.tab })
         }
         onSearchStateChange={older.onSearchStateChange}
-        onSelectedIdsChange={setSelected}
-        pageResetKey={`${route.tab}:${view}:${severity}:${category}`}
+        pageResetKey={`${route.tab}:${view}:${severity}:${category}:${grouping}`}
         rowActions={[
           ...gridActions,
           {
@@ -217,7 +225,6 @@ export function CurrentAlertsPage() {
         }
         rows={rows}
         rowsTruncated={capped || hasOlder || older.searching}
-        selectedIds={selected}
         storageKey="vpsman.grid.alerts.current"
         title="Current alerts"
         toolbarActions={
@@ -225,7 +232,6 @@ export function CurrentAlertsPage() {
             <Segmented
               label="Show"
               onChange={(next) => {
-                setSelected([]);
                 if (narrow) setNarrowView(next);
                 else
                   setTab(next === "attention" ? null : next, { replace: true });
@@ -237,31 +243,19 @@ export function CurrentAlertsPage() {
               }))}
               value={view}
             />
+            <AlertFilters
+              counted={complete ? choices : undefined}
+              filters={filters}
+            />
             {narrow && (
-              <Button
-                aria-label={`Only ${narrowName}. Show all alerts`}
-                className="alertNarrow"
-                iconRight={X}
-                onClick={() => setTab("all")}
-                pressed
-              >
-                Only {narrowName}
-              </Button>
+              <OnlyChip
+                name={narrowName ?? ""}
+                onClear={() => {
+                  filters.setNarrow(null);
+                  setTab("all");
+                }}
+              />
             )}
-            <AlertFilterButton
-              category={category}
-              onCategoryChange={setCategory}
-              onSeverityChange={setSeverity}
-              severity={severity}
-            />
-            <Select
-              aria-label="Group by"
-              onChange={(event) =>
-                setGrouping(event.target.value as AlertGrouping)
-              }
-              options={GROUP_OPTIONS}
-              value={grouping}
-            />
             {hasOlder && !older.query && (
               <Button
                 busy={dashboard.fleetAlertEventReviewLoading}
@@ -283,11 +277,28 @@ export function CurrentAlertsPage() {
       />
       <AlertSheet
         id={route.item}
-        onClose={() => go("Fleet", "alerts", { tab: route.tab })}
+        onClose={() => leave("Fleet", "alerts", { tab: route.tab })}
       />
       {actions.dialogs}
     </>
   );
+}
+
+/**
+ * Alerts of one rule or server. The address names it, and it stays while the
+ * person looks at the past alerts of the same rule and comes back.
+ */
+function useNarrow({ narrow, setNarrow }: AlertFilterState) {
+  const { route } = useNavigation();
+  const asked = useMemo(() => narrowFromTab(route.tab), [route.tab]);
+  const before = useRef(asked);
+  useEffect(() => {
+    if (asked) setNarrow(asked);
+    // Another address on this page, such as the entry in the sidebar.
+    else if (before.current) setNarrow(null);
+    before.current = asked;
+  }, [asked, setNarrow]);
+  return asked ?? narrow;
 }
 
 function viewFromTab(tab: string | null): AlertView {
@@ -358,7 +369,7 @@ function Notices({
     unreadable > 0 && (
       <Notice
         action={
-          <Button onClick={() => setTab("all")} size="sm">
+          <Button onClick={() => setTab("all", { fresh: true })} size="sm">
             Show
           </Button>
         }

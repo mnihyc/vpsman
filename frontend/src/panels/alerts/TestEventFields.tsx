@@ -1,5 +1,6 @@
 import { useServers } from "../../console/navigation";
 import { Field, Select, TextInput } from "../../ui/controls";
+import { useLastOf } from "../../useLastOf";
 import type { TestChoice } from "./useTestEvents";
 import { testEventLabel, type TestEvent } from "./webhookTest";
 
@@ -14,6 +15,7 @@ export function TestEventFields({
   onChange: (choice: TestChoice) => void;
 }) {
   const { name } = useServers();
+  const lastOf = useLastOf(choice, choice.kind);
   return (
     <>
       <Field label="Test with">
@@ -24,7 +26,11 @@ export function TestEventFields({
               value === "blank"
                 ? { kind: "blank" }
                 : value === "other"
-                  ? { eventId: "", eventKind: "job.status", kind: "other" }
+                  ? (lastOf(value) ?? {
+                      eventId: "",
+                      eventKind: "job.status",
+                      kind: "other",
+                    })
                   : { id: value, kind: "alert" },
             );
           }}

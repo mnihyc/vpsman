@@ -1,5 +1,6 @@
 import { Checkbox, ChoiceCards, Field, TextInput } from "../../ui/controls";
 import { Notice } from "../../ui/display";
+import { useLastOf } from "../../useLastOf";
 import { withRole, type AccessDraft, type AccessProblems } from "./accessDraft";
 import {
   defaultPermissions,
@@ -25,6 +26,22 @@ export function AccessEditor({
 }) {
   const longAdminSignIn =
     draft.role === "admin" && Number(draft.days) > defaultSignInDays("admin");
+  const lastChosen = useLastOf(
+    draft.chosen,
+    draft.chosen === null ? "role" : "own",
+  );
+
+  /** What was ticked before the role decided is still ticked afterwards. */
+  function ownPermissions(): string[] {
+    const chosen =
+      lastChosen("own") ??
+      // "Everything" cannot be taken apart; start with all areas.
+      defaultPermissions(draft.role === "admin" ? "operator" : draft.role);
+    return chosen.filter(
+      (permission) => draft.role === "admin" || permission !== EVERYTHING,
+    );
+  }
+
   return (
     <div className="stack">
       <ChoiceCards
@@ -38,18 +55,8 @@ export function AccessEditor({
         disabled={disabled}
         hint="Otherwise the account gets what its role is meant for."
         label="Choose permissions one by one"
-        onChange={(custom) =>
-          onChange({
-            ...draft,
-            chosen: custom
-              ? [
-                  ...defaultPermissions(
-                    // "Everything" cannot be taken apart; start with all areas.
-                    draft.role === "admin" ? "operator" : draft.role,
-                  ),
-                ]
-              : null,
-          })
+        onChange={(own) =>
+          onChange({ ...draft, chosen: own ? ownPermissions() : null })
         }
       />
       {draft.chosen !== null && (

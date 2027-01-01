@@ -1,4 +1,4 @@
-import { normalizeHex } from "../../privilege";
+import { normalizeHex } from "../../bytes";
 import { MIN_VAULT_PASSPHRASE_LENGTH } from "../../vault";
 
 export type UnlockMethod = "passphrase" | "password";

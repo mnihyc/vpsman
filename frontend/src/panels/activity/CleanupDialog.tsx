@@ -319,7 +319,7 @@ export function CleanupDialog({
 }
 
 export const CLEANUP_OFF =
-  "Manual cleanup is off. Open the policy and enable it under Advanced.";
+  "Manual cleanup is off. Turn on “Allow manual cleanup” in its policy.";
 
 export function CleanupNotice({
   cleanup: { kind, result },
@@ -377,7 +377,7 @@ function cleanupErrorText(reason: unknown) {
     reason instanceof ApiResponseError &&
     reason.code === "history_retention_object_store_required"
   ) {
-    return "Storage for result files is unavailable. To delete only the entries, choose “Keep the stored files” under Advanced.";
+    return "Storage for result files is unavailable. To delete only the entries, choose “Keep the stored files”.";
   }
   return errorText(reason);
 }

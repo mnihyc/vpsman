@@ -1,10 +1,12 @@
+import { RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { apiGet } from "../../api";
 import { commandLine } from "../../operationText";
 import { errorText } from "../../errorText";
 import { useEvidenceSearch } from "../../hooks/useEvidenceSearch";
+import { useTableMemory } from "../../listMemory";
 import type { TerminalSessionRecord } from "../../typesTerminal";
-import { Button } from "../../ui/controls";
+import { Button, IconButton } from "../../ui/controls";
 import { presentAudit } from "../../auditPresentation";
 import {
   ConsoleDataGrid,
@@ -25,38 +27,23 @@ import {
   Empty,
   Facts,
   Notice,
+  Status,
   Time,
   LoadingRows,
 } from "../../ui/display";
-import { PageActions, PageSummary } from "../../ui/page";
 import { hasPermission } from "../access/permissions";
 import {
   terminalEndText,
   terminalStateLook,
 } from "../remote/terminal/sessionModel";
 
+/** Every terminal on record, with who used it and what was kept of it. */
 export function SessionEvidence() {
-  const { dashboard, permissions } = useConsole();
-  return (
-    <>
-      <PageActions>
-        <RouteButton view="Audit" subpage="events">
-          Activity log
-        </RouteButton>
-        <RouteButton
-          view="Access"
-          subpage={permissions.admin ? "operators" : "account"}
-          tab={permissions.admin ? "sessions" : null}
-        >
-          Sign-in sessions
-        </RouteButton>
-      </PageActions>
-      {hasPermission(dashboard.operator?.scopes ?? [], "terminal:read") ? (
-        <Terminals />
-      ) : (
-        <Empty title="Your account may not read terminal recordings" />
-      )}
-    </>
+  const { dashboard } = useConsole();
+  return hasPermission(dashboard.operator?.scopes ?? [], "terminal:read") ? (
+    <Terminals />
+  ) : (
+    <Empty title="Your account may not read terminal recordings" />
   );
 }
 
@@ -72,7 +59,9 @@ type Row = {
 };
 
 function Terminals() {
+  const { permissions } = useConsole();
   const { name } = useServers();
+  const { onSearchChange, search } = useTableMemory("activity:sessions");
   const bytes = useByteCountFormatter();
   const { rows, remote, refresh } = useEvidenceSearch<Row>(
     "/api/v1/terminal-sessions/search",
@@ -83,7 +72,8 @@ function Terminals() {
       id: "server",
       header: "Server",
       cell: (r) => name(r.session.client_id),
-      sortValue: (r) => r.session.client_id,
+      searchValue: (r) => `${name(r.session.client_id)} ${r.session.client_id}`,
+      sortValue: (r) => name(r.session.client_id),
       width: "grow",
     },
     {
@@ -96,11 +86,38 @@ function Terminals() {
     {
       id: "state",
       header: "State",
-      cell: (r) => terminalStateLook(r.session).label,
+      cell: (r) => {
+        const look = terminalStateLook(r.session);
+        return (
+          <Status pulse={look.active} tone={look.tone ?? "off"}>
+            {look.label}
+          </Status>
+        );
+      },
       sortValue: (r) => r.session.state,
       width: "fit",
       mobileState: true,
     },
+    {
+      id: "opened",
+      header: "Opened",
+      cell: (r) => <Time value={r.session.opened_at ?? undefined} />,
+      hideBelow: 1100,
+      sortValue: (r) => r.session.opened_at,
+      width: "fit",
+    },
+    ...(permissions.admin
+      ? [
+          {
+            id: "origin",
+            header: "From",
+            cell: (r: Row) => r.remote_ip ?? "–",
+            hideBelow: 1200,
+            sortValue: (r: Row) => r.remote_ip ?? "",
+            width: "fit" as const,
+          },
+        ]
+      : []),
     {
       id: "command",
       header: "Program",
@@ -135,9 +152,8 @@ function Terminals() {
   ];
   return (
     <>
-      <PageSummary>Retained terminal sessions</PageSummary>
       {remote.error && !remote.queryError && (
-        <Notice tone="bad" action={<Button onClick={refresh}>Retry</Button>}>
+        <Notice tone="bad" action={<Button onClick={refresh}>Try again</Button>}>
           {remote.error}
         </Notice>
       )}
@@ -148,16 +164,21 @@ function Terminals() {
         itemLabel="sessions"
         rows={rows}
         columns={columns}
+        onSearchChange={onSearchChange}
         remote={remote}
+        search={search}
         getRowId={(r) => r.session.client_id + ":" + r.session.session_id}
         defaultSorting={[{ id: "last", desc: true }]}
         storageKey="vpsman.activity.terminals"
         empty={<Empty title="No recorded terminals" />}
         searchPlaceholder="Server, operator, session, job or event"
         toolbarActions={
-          <Button busy={remote.loading} onClick={refresh}>
-            Refresh
-          </Button>
+          <IconButton
+            busy={remote.loading}
+            icon={RefreshCw}
+            label="Refresh"
+            onClick={refresh}
+          />
         }
         detailTitle={() => "Terminal session"}
         renderExpandedRow={(row) => (
@@ -325,7 +346,7 @@ function JobEvents({ id, total }: { id: string; total: number }) {
         <Notice
           tone="bad"
           action={
-            <Button onClick={() => setRevision((n) => n + 1)}>Retry</Button>
+            <Button onClick={() => setRevision((n) => n + 1)}>Try again</Button>
           }
         >
           {error}

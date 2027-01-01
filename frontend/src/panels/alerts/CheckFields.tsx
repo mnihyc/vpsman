@@ -1,5 +1,4 @@
-import { alertSeverityLabel } from "../../alertPresentation";
-import { ALERT_EVENT_SEVERITIES } from "../../generated/protocolContracts";
+import { SEVERITY_OPTIONS } from "../../alertPresentation";
 import { Button, DurationInput, Segmented, Select } from "../../ui/controls";
 import { Notice } from "../../ui/display";
 import { ConditionFields } from "./ConditionFields";
@@ -8,11 +7,18 @@ import { overlapWords } from "./endOverlap";
 import { FormRow } from "./FormRow";
 import { HoldFields } from "./HoldFields";
 import { measureById, MEASURES, type MeasureId } from "./measures";
+import {
+  asChoices,
+  asText,
+  choicesFor,
+  withMeasure,
+  withOwnEnd,
+  withSource,
+  withWait,
+} from "./checkSwitches";
 import { MessageFields } from "./MessageFields";
 import {
-  choicesOf,
   withCondition,
-  withOwnEnd,
   withText,
   type CheckDraft,
   type ConditionPart,
@@ -30,22 +36,16 @@ const END_HOLD = {
   now: "at once",
   times: "once that is reported",
 };
-const SEVERITIES = [...ALERT_EVENT_SEVERITIES].reverse().map((value) => ({
-  label: alertSeverityLabel(value),
-  value: value as string,
-}));
 
 /** One check: what it watches, when it raises an alert, and when that ends. */
 export function CheckFields({
   check,
   onChange,
-  onMeasure,
   problems,
   stored,
 }: {
   check: CheckDraft;
   onChange: (check: CheckDraft) => void;
-  onMeasure: (measure: MeasureId) => void;
   problems: CheckProblems;
   /** The check as it was when the editor opened, or null for a new one. */
   stored: CheckDraft | null;
@@ -53,80 +53,91 @@ export function CheckFields({
   const once = check.kind === "occurrence";
   const { when } = check.choices;
   return (
-    <div className="alertForm">
-      <FormRow
-        action={<TextToggle check={check} onChange={onChange} part="when" />}
-        error={problems.when}
-        hint={when && measureHint(when.measure)}
-        label="What to watch"
-      >
-        {when ? (
-          <>
-            <MeasureSelect onChange={onMeasure} value={when.measure} />
-            <ConditionFields
-              condition={when}
+    <div className="columns">
+      <div className="alertForm">
+        <FormRow
+          action={<TextToggle check={check} onChange={onChange} part="when" />}
+          error={problems.when}
+          hint={when && measureHint(when.measure)}
+          label="What to watch"
+        >
+          {when ? (
+            <>
+              <MeasureSelect
+                onChange={(measure) => onChange(withMeasure(check, measure))}
+                value={when.measure}
+              />
+              <ConditionFields
+                condition={when}
+                invalid={Boolean(problems.when)}
+                onChange={(condition) =>
+                  onChange(
+                    withCondition(
+                      check,
+                      "when",
+                      condition,
+                      stored?.when ?? null,
+                    ),
+                  )
+                }
+              />
+            </>
+          ) : (
+            <ConditionText
               invalid={Boolean(problems.when)}
-              onChange={(condition) =>
-                onChange(
-                  withCondition(check, "when", condition, stored?.when ?? null),
-                )
-              }
+              label="Condition"
+              onChange={(text) => onChange(withText(check, "when", text))}
+              onSource={(source) => onChange(withSource(check, source))}
+              source={check.source}
+              value={check.when}
             />
-          </>
+          )}
+        </FormRow>
+        <FormRow error={problems.hold} label="Raise the alert">
+          <HoldFields
+            hold={check.hold}
+            invalid={Boolean(problems.hold)}
+            labels={once ? ONE_TIME_HOLD : ONGOING_HOLD}
+            onChange={(hold) => onChange({ ...check, hold })}
+            onKind={(kind) => onChange(withWait(check, "hold", kind))}
+          />
+          {once && check.hold.kind === "times" && (
+            <CountAcross check={check} onChange={onChange} />
+          )}
+        </FormRow>
+        <FormRow label="Severity">
+          <Segmented
+            label="Severity"
+            onChange={(severity) => onChange({ ...check, severity })}
+            options={SEVERITY_OPTIONS}
+            value={check.severity}
+          />
+        </FormRow>
+        {once ? (
+          <FormRow
+            error={problems.closeAfter}
+            hint="Anyone who may change alerts can also close it earlier."
+            label="End the alert"
+          >
+            <span className="alertWord">by itself after</span>
+            <span className="alertDuration">
+              <DurationInput
+                aria-invalid={problems.closeAfter ? true : undefined}
+                label="End the alert after"
+                onChange={(closeAfter) => onChange({ ...check, closeAfter })}
+                value={check.closeAfter}
+              />
+            </span>
+          </FormRow>
         ) : (
-          <ConditionText
-            invalid={Boolean(problems.when)}
-            label="Condition"
-            onChange={(text) => onChange(withText(check, "when", text))}
-            onMeasure={onMeasure}
-            source={check.source}
-            value={check.when}
+          <EndRow
+            check={check}
+            onChange={onChange}
+            problems={problems}
+            stored={stored}
           />
         )}
-      </FormRow>
-      <FormRow error={problems.hold} label="Raise the alert">
-        <HoldFields
-          hold={check.hold}
-          invalid={Boolean(problems.hold)}
-          labels={once ? ONE_TIME_HOLD : ONGOING_HOLD}
-          onChange={(hold) => onChange({ ...check, hold })}
-        />
-        {once && check.hold.kind === "times" && (
-          <CountAcross check={check} onChange={onChange} />
-        )}
-      </FormRow>
-      <FormRow label="Severity">
-        <Segmented
-          label="Severity"
-          onChange={(severity) => onChange({ ...check, severity })}
-          options={SEVERITIES}
-          value={check.severity}
-        />
-      </FormRow>
-      {once ? (
-        <FormRow
-          error={problems.closeAfter}
-          hint="Anyone who may change alerts can also close it earlier."
-          label="End the alert"
-        >
-          <span className="alertWord">by itself after</span>
-          <span className="alertDuration">
-            <DurationInput
-              aria-invalid={problems.closeAfter ? true : undefined}
-              label="End the alert after"
-              onChange={(closeAfter) => onChange({ ...check, closeAfter })}
-              value={check.closeAfter}
-            />
-          </span>
-        </FormRow>
-      ) : (
-        <EndRow
-          check={check}
-          onChange={onChange}
-          problems={problems}
-          stored={stored}
-        />
-      )}
+      </div>
       <MessageFields check={check} onChange={onChange} problems={problems} />
     </div>
   );
@@ -173,13 +184,7 @@ function EndRow({
         <Select
           aria-label="What ends the alert"
           onChange={(event) =>
-            onChange(
-              withOwnEnd(
-                check,
-                event.target.value === "own",
-                stored?.source === check.source ? stored.clear || null : null,
-              ),
-            )
+            onChange(withOwnEnd(check, event.target.value === "own"))
           }
           options={[
             { label: "when it is no longer true", value: "auto" },
@@ -230,14 +235,15 @@ function EndRow({
         invalid={Boolean(problems.clearHold)}
         labels={END_HOLD}
         onChange={(clearHold) => onChange({ ...check, clearHold })}
+        onKind={(kind) => onChange(withWait(check, "clearHold", kind))}
       />
     </FormRow>
   );
 }
 
 /**
- * Switches one condition between choices and the text behind them. A text that
- * says more than the choices can say stays text.
+ * Switches one condition between choices and the text behind them. What the
+ * other side cannot say comes back on the way back.
  */
 function TextToggle({
   check,
@@ -249,21 +255,26 @@ function TextToggle({
   part: ConditionPart;
 }) {
   const written = check.choices[part] === null;
-  const choices = written ? choicesOf(check, part) : null;
+  const choices = written ? choicesFor(check, part) : null;
   if (written && !choices) return null;
   return (
     <Button
       onClick={() =>
-        onChange(
-          written
-            ? { ...check, choices: { ...check.choices, [part]: choices } }
-            : withText(check, part, check[part]),
-        )
+        onChange(written ? asChoices(check, part) : asText(check, part))
       }
       size="sm"
+      tooltip={
+        choices &&
+        !choices.same &&
+        "This text says more than choices can. It is kept for the way back."
+      }
       variant="link"
     >
-      {written ? "Use choices" : "Write as text"}
+      {!written
+        ? "Write as text"
+        : choices?.same
+          ? "Use choices"
+          : "Use choices instead"}
     </Button>
   );
 }

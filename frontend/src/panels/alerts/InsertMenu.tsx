@@ -1,3 +1,4 @@
+import type { EditorView } from "codemirror";
 import { ChevronDown } from "lucide-react";
 import { Button, Menu } from "../../ui/controls";
 import type { NamedValue } from "./checkValues";
@@ -5,11 +6,9 @@ import type { NamedValue } from "./checkValues";
 /** Puts a value into a text without anyone having to know how it is written. */
 export function InsertMenu({
   items,
-  label,
   onInsert,
 }: {
   items: readonly NamedValue[];
-  label: string;
   onInsert: (text: string) => void;
 }) {
   return (
@@ -20,14 +19,21 @@ export function InsertMenu({
         label: item.label,
         onSelect: () => onInsert(item.text),
       }))}
-      label={label}
+      label="Insert value"
       trigger={
         <Button iconRight={ChevronDown} size="sm" variant="quiet">
-          {label}
+          Insert value
         </Button>
       }
     />
   );
+}
+
+/** Replaces the selected part of a text in the editor and goes on there. */
+export function insertInEditor(view: EditorView | null, text: string) {
+  if (!view) return;
+  view.dispatch(view.state.replaceSelection(text));
+  window.setTimeout(() => view.focus());
 }
 
 /** Replaces the selected part of a text field and leaves the cursor behind it. */

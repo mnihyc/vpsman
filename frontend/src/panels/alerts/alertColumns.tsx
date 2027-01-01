@@ -22,7 +22,16 @@ type Column = ConsoleDataGridColumn<FleetAlertRecord>;
 
 /** What is wrong. The search also finds the rule, the kind and the raw text. */
 export const alertColumn: Column = {
-  cell: (alert) => alertSummary(alert).title,
+  cell: (alert) => {
+    const { note, title } = alertSummary(alert);
+    return (
+      <>
+        {title}
+        {/* There is no room for the column of details there. */}
+        {note && <small className="alertPhoneNote">{note}</small>}
+      </>
+    );
+  },
   header: "Alert",
   id: "alert",
   searchValue: (alert) => {
@@ -80,7 +89,7 @@ export function serverColumn(serverName: (id: string) => string): Column {
 }
 
 export const noteColumn: Column = {
-  cell: (alert) => <span className="muted">{alertSummary(alert).note}</span>,
+  cell: (alert) => alertSummary(alert).note,
   header: "Details",
   hideBelow: 900,
   id: "details",
@@ -93,6 +102,7 @@ export const noteColumn: Column = {
 export const ruleColumn: Column = {
   cell: (alert) => alertRule(alert)?.ruleName ?? <Nothing />,
   header: "Rule",
+  hideBelow: 1150,
   id: "rule",
   searchValue: (alert) => alertRule(alert)?.ruleName,
   width: "fit",
@@ -101,6 +111,7 @@ export const ruleColumn: Column = {
 export const categoryColumn: Column = {
   cell: (alert) => alertCategoryLabel(alert.category),
   header: "Kind",
+  hideBelow: 1320,
   id: "category",
   searchValue: (alert) => alertCategoryLabel(alert.category),
   width: "fit",
@@ -114,7 +125,9 @@ export const startedColumn: Column = {
       <Time value={alert.lifecycle.triggered_at} />
     ),
   header: "Started",
+  hideBelow: 736,
   id: "started",
+  mobileValue: true,
   sortValue: (alert) => alert.lifecycle?.triggered_at ?? "",
   tooltip: () => null,
   width: "fit",
@@ -160,20 +173,19 @@ export function mutedUntil(unix: number): string {
 
 /* History ------------------------------------------------------------------------ */
 
+/** Beside how long it lasted, this is only worth its room on wide screens. */
 export const endedColumn: Column = {
   cell: (alert) => {
     const facts = presentFleetAlert(alert);
-    if (facts.malformed) return <Nothing />;
-    return facts.current ? (
-      <span className="muted">Still open</span>
+    return facts.malformed || facts.current ? (
+      <Nothing />
     ) : (
       <Time value={alert.lifecycle.resolved_at} />
     );
   },
   header: "Ended",
+  hideBelow: 1450,
   id: "ended",
-  searchValue: (alert) =>
-    presentFleetAlert(alert).current ? "Still open" : "",
   sortValue: (alert) => alert.lifecycle?.resolved_at ?? "9999",
   tooltip: () => null,
   width: "fit",
@@ -183,21 +195,21 @@ export const howColumn: Column = {
   cell: (alert) => {
     const end = alertEnd(alert);
     if (!end) {
-      return (
-        <span className="muted">
-          {presentFleetAlert(alert).current ? "Still open" : "–"}
-        </span>
+      return presentFleetAlert(alert).current ? (
+        <Status tone={alertSeverityTone(alert.severity)}>Still open</Status>
+      ) : (
+        <Nothing />
       );
     }
-    return end.kind === "recovered" ? (
-      end.label
-    ) : (
-      <span className={end.kind === "edited" ? "muted" : undefined}>
-        {end.label}
+    return (
+      <>
+        <Status tone={end.kind === "recovered" ? "ok" : "off"}>
+          {end.label}
+        </Status>
         {alert.lifecycle.resolution_note && (
           <span className="muted"> {alert.lifecycle.resolution_note}</span>
         )}
-      </span>
+      </>
     );
   },
   header: "How it ended",

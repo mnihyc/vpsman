@@ -1,4 +1,4 @@
-import { useId, useMemo, type ReactNode } from "react";
+import { useId, useMemo } from "react";
 import {
   ConsoleDataGrid,
   type ConsoleDataGridColumn,
@@ -23,7 +23,7 @@ import {
   Status,
   Time,
 } from "../../ui/display";
-import { Disclosure, Section } from "../../ui/page";
+import { Section } from "../../ui/page";
 import { formatTime } from "../../utils";
 import {
   cleanupCount,
@@ -45,17 +45,15 @@ import {
   type FileState,
 } from "./fileCleanup";
 import { PreferenceRow } from "./PreferenceRow";
-import { useFileCleanup, type FileCleanup } from "./useFileCleanup";
+import type { FileCleanup } from "./useFileCleanup";
 
 const REFRESH_MS = 60_000;
 const REFRESH_WHILE_DELETING_MS = 5_000;
 
 /** Deletes files nobody needs any more, and shows what earlier runs did. */
-export function StoredFiles({ views }: { views: ReactNode }) {
-  const cleanup = useFileCleanup();
+export function StoredFiles({ cleanup }: { cleanup: FileCleanup }) {
   return (
     <>
-      <div className="toolbar cfgServerTools">{views}</div>
       <Section
         description="Files stay until they are deleted here. What the backup history still uses is always kept."
         title="Delete stored files"
@@ -138,45 +136,41 @@ function CleanupForm({ cleanup }: { cleanup: FileCleanup }) {
             </span>
           )}
         </PreferenceRow>
+        <PreferenceRow htmlFor={`${id}-state`} label="State">
+          <Select
+            id={`${id}-state`}
+            onChange={(event) =>
+              change({ state: event.target.value as FileState })
+            }
+            options={FILE_STATES}
+            value={choice.state}
+          />
+        </PreferenceRow>
+        <PreferenceRow
+          help="The place of a file in the storage, for example file-transfer-sources/ for files sent to servers."
+          htmlFor={`${id}-path`}
+          label="Path starts with"
+        >
+          <TextInput
+            code
+            id={`${id}-path`}
+            onChange={(event) => change({ path: event.target.value })}
+            value={choice.path}
+          />
+        </PreferenceRow>
+        <PreferenceRow
+          help='It can use artifact.size, artifact.client, artifact.job, artifact.stream and artifact.sha256, for example artifact.size > 10000000 && artifact.client = "edge-01".'
+          htmlFor={`${id}-condition`}
+          label="Condition"
+        >
+          <TextInput
+            code
+            id={`${id}-condition`}
+            onChange={(event) => change({ condition: event.target.value })}
+            value={choice.condition}
+          />
+        </PreferenceRow>
       </div>
-      <Disclosure label="More conditions" summary={moreText(choice)}>
-        <div className="cfgRows">
-          <PreferenceRow htmlFor={`${id}-state`} label="State">
-            <Select
-              id={`${id}-state`}
-              onChange={(event) =>
-                change({ state: event.target.value as FileState })
-              }
-              options={FILE_STATES}
-              value={choice.state}
-            />
-          </PreferenceRow>
-          <PreferenceRow
-            help="The place of a file in the storage, for example file-transfer-sources/ for files sent to servers."
-            htmlFor={`${id}-path`}
-            label="Path starts with"
-          >
-            <TextInput
-              code
-              id={`${id}-path`}
-              onChange={(event) => change({ path: event.target.value })}
-              value={choice.path}
-            />
-          </PreferenceRow>
-          <PreferenceRow
-            help='It can use artifact.size, artifact.client, artifact.job, artifact.stream and artifact.sha256, for example artifact.size > 10000000 && artifact.client = "edge-01".'
-            htmlFor={`${id}-condition`}
-            label="Condition"
-          >
-            <TextInput
-              code
-              id={`${id}-condition`}
-              onChange={(event) => change({ condition: event.target.value })}
-              value={choice.condition}
-            />
-          </PreferenceRow>
-        </div>
-      </Disclosure>
       {error && (
         <Notice title="The files could not be checked" tone="bad">
           {error}
@@ -200,17 +194,6 @@ function ageNote(choice: CleanupChoice): string {
   return choice.days
     ? `Stored before ${cutoffDate(choice.days, Date.now())} (UTC)`
     : "Files of any age";
-}
-
-/** What is set inside, so nobody has to open it to check. */
-function moreText({ condition, path, state }: CleanupChoice): string {
-  return [
-    `State: ${FILE_STATES.find((entry) => entry.value === state)?.label}`,
-    path.trim() && `path ${path.trim()}`,
-    condition.trim() && "a condition of your own",
-  ]
-    .filter(Boolean)
-    .join(", ");
 }
 
 /* What would happen --------------------------------------------------------------------- */

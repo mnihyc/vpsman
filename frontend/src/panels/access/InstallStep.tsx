@@ -148,6 +148,7 @@ function CommandPart({
       <div>
         {!startsIncomplete && (
           <Disclosure
+            daily="install.connection"
             label="Connection settings"
             summary={gatewayAddressSummary(install.connection.addresses)}
           >

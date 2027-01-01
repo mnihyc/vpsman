@@ -1,4 +1,3 @@
-import { useRef } from "react";
 import { useNavigation } from "../../console/navigation";
 import type { ActiveView } from "../../types";
 
@@ -11,22 +10,11 @@ export function useRouteItem(
   subpage: string,
   tab: string | null,
 ) {
-  const { go, href, route } = useNavigation();
-  const openedHereRef = useRef(false);
+  const { go, href, leave, route } = useNavigation();
   return {
-    close() {
-      if (openedHereRef.current) {
-        openedHereRef.current = false;
-        window.history.back();
-      } else {
-        go(view, subpage, { force: true, replace: true, tab });
-      }
-    },
+    close: () => leave(view, subpage, { tab }),
     href: (id: string) => href(view, subpage, { item: id, tab }),
     id: route.item,
-    open(id: string) {
-      openedHereRef.current = true;
-      go(view, subpage, { item: id, tab });
-    },
+    open: (id: string) => go(view, subpage, { item: id, tab }),
   };
 }

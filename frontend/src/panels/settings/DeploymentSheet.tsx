@@ -66,7 +66,7 @@ export function DeploymentSheet({
   draft: ControlPlaneDraft;
 }) {
   const { dashboard, scope } = useConsole();
-  const { setTab } = useNavigation();
+  const { leave } = useNavigation();
   const { served, check } = useServedBuild();
   const api = config.api_build;
   const state = deploymentCheck(api, served ?? null, tab);
@@ -91,7 +91,7 @@ export function DeploymentSheet({
       title="Deployment"
       size="lg"
       open
-      onClose={() => setTab(null, { replace: true })}
+      onClose={() => leave("System", "suite_config")}
       actions={
         <Button
           busy={dashboard.suiteConfigLoading || served === undefined}
@@ -199,17 +199,15 @@ export function DeploymentSheet({
             </p>
           )}
           {overrides.length > 0 && (
-            <Disclosure
-              label="API environment overrides"
-              summary={String(overrides.length)}
-            >
+            <>
+              <p>Set by the environment of the API instead of the file:</p>
               <Facts
                 items={overrides.map(([key, variable]) => ({
                   label: controlPlaneSetting(key)?.name ?? key,
                   value: <span className="code">{variable}</span>,
                 }))}
               />
-            </Disclosure>
+            </>
           )}
           {plan.custom.size > 0 && (
             <p>
@@ -275,7 +273,7 @@ function ReleaseCommand() {
         ? "./update.sh latest"
         : updateCommand(tag);
   return (
-    <Disclosure label="Prepare a release command">
+    <Disclosure daily="deployment.release" label="Prepare a release command">
       <div className="stack" data-gap="sm">
         <Segmented
           label="Release action"

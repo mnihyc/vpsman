@@ -1,5 +1,5 @@
 import { Plus, RefreshCw } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState } from "react";
 import {
   ConsoleDataGrid,
   type ConsoleDataGridAction,
@@ -8,14 +8,9 @@ import {
 import { LoadProblem, NotLoaded } from "../../components/LoadProblem";
 import { useConsole } from "../../console/ConsoleContext";
 import { useNavigation } from "../../console/navigation";
+import { useListMemory, useTableMemory } from "../../listMemory";
 import type { OperatorView } from "../../types";
-import {
-  Button,
-  Checkbox,
-  IconButton,
-  Segmented,
-  type MenuItem,
-} from "../../ui/controls";
+import { Button, Checkbox, IconButton } from "../../ui/controls";
 import { Empty, Notice, Status, Time } from "../../ui/display";
 import { Sheet } from "../../ui/overlays";
 import { PageActions, PageSummary } from "../../ui/page";
@@ -23,7 +18,7 @@ import { AddOperatorSheet } from "./AddOperatorSheet";
 import { OperatorSheet, TwoStepState } from "./OperatorSheet";
 import { hasDefaultPermissions, roleLabel } from "./permissions";
 import { ResetPasswordDialog } from "./ResetPasswordDialog";
-import { accessByOperator, type OperatorAccess } from "./sessions";
+import { accessByOperator, signInOrigin, type OperatorAccess } from "./sessions";
 import { SessionsTable } from "./SessionsTable";
 import { useRouteItem } from "./useRouteItem";
 import {
@@ -32,14 +27,10 @@ import {
   type FinishedAction,
 } from "./useTeamActions";
 
-const TABS = [
-  { label: "People", value: "people" },
-  { label: "Sessions", value: "sessions" },
-] as const;
-
+/** The people, or where they are signed in: two pages with the same actions. */
 export function TeamPage() {
   const { dashboard, permissions } = useConsole();
-  const { route, setTab } = useNavigation();
+  const { route } = useNavigation();
   const item = useRouteItem("Access", "operators", route.tab);
   const actions = useTeamActions();
   const [adding, setAdding] = useState(false);
@@ -62,15 +53,7 @@ export function TeamPage() {
   const sessionOwner = route.tab?.startsWith("sessions-")
     ? route.tab.slice("sessions-".length)
     : null;
-  const tab = route.tab === "sessions" || sessionOwner ? "sessions" : "people";
-  const tabs = (
-    <Segmented
-      label="Show"
-      onChange={(next) => setTab(next === "people" ? null : next)}
-      options={TABS}
-      value={tab}
-    />
-  );
+  const people = route.tab !== "sessions" && sessionOwner === null;
   const rowActions = teamRowActions({
     access,
     actions,
@@ -90,9 +73,16 @@ export function TeamPage() {
           label="Refresh"
           onClick={refresh}
         />
-        <Button icon={Plus} onClick={() => setAdding(true)} variant="primary">
-          Add operator
-        </Button>
+        {people && (
+          <Button
+            icon={Plus}
+            iconOnPhone
+            onClick={() => setAdding(true)}
+            variant="primary"
+          >
+            Add operator
+          </Button>
+        )}
       </PageActions>
       <LoadProblem
         error={dashboard.accessError}
@@ -110,14 +100,13 @@ export function TeamPage() {
           </Notice>
         </div>
       )}
-      {tab === "people" ? (
+      {people ? (
         <PeopleTable
           access={access}
           loading={loading}
           onOpen={item.open}
           finished={actions.finished}
           rowActions={rowActions}
-          tabs={tabs}
         />
       ) : (
         <SessionsTable
@@ -125,7 +114,6 @@ export function TeamPage() {
           loading={loading}
           onEnd={actions.endSessions}
           finished={actions.finished}
-          tabs={tabs}
         />
       )}
       {open && (
@@ -133,18 +121,6 @@ export function TeamPage() {
           access={access.get(open.id)}
           actions={actions}
           key={open.id}
-          menu={rowActions
-            .filter(
-              (action) => action.label !== "Open" && !action.hidden?.([open]),
-            )
-            .map(
-              (action): MenuItem => ({
-                label: action.label,
-                onSelect: () => action.onSelect([open]),
-                separatorBefore: action.separatorBefore,
-                tone: action.tone,
-              }),
-            )}
           onClose={item.close}
           onResetPassword={() => setResetting(open)}
           operator={open}
@@ -247,19 +223,19 @@ function PeopleTable({
   onOpen,
   finished,
   rowActions,
-  tabs,
 }: {
   access: ReadonlyMap<string, OperatorAccess>;
   loading: boolean;
   onOpen: (id: string) => void;
   finished: FinishedAction | null;
   rowActions: ConsoleDataGridAction<OperatorView>[];
-  tabs: ReactNode;
 }) {
   const { dashboard } = useConsole();
   const { href } = useNavigation();
-  const [showDeleted, setShowDeleted] = useState(false);
-  const [selection, setSelection] = useSelectionAfter(finished);
+  const [showDeleted, setShowDeleted] = useListMemory("team:deleted", false);
+  // The sessions are searched by the same names.
+  const { onSearchChange, search } = useTableMemory("team");
+  const [selection, setSelection] = useSelectionAfter("team", finished);
   const ownId = dashboard.operator?.id;
   const signInsUnavailable = !!dashboard.operatorSignInsError;
   const sessionsUnavailable = !!dashboard.operatorSessionsError;
@@ -309,7 +285,9 @@ function PeopleTable({
       {
         cell: (operator) => <TwoStepState operator={operator} />,
         header: "Two-step sign-in",
+        hideBelow: 672,
         id: "two_step",
+        mobileValue: true,
         searchValue: (operator) => (operator.totp_enabled ? "On" : "Off"),
         width: "fit",
       },
@@ -322,7 +300,9 @@ function PeopleTable({
         },
         header: "Sessions",
         headerTitle: "Browsers where this person is signed in",
+        hideBelow: 877,
         id: "sessions",
+        mobileValue: true,
         sortValue: (operator) => access.get(operator.id)?.sessions.length ?? 0,
         width: "fit",
       },
@@ -337,14 +317,38 @@ function PeopleTable({
           );
         },
         header: "Last sign-in",
+        hideBelow: 809,
         id: "last_sign_in",
+        mobileValue: true,
         sortValue: (operator) =>
           access.get(operator.id)?.lastSignIn?.created_at ?? "",
         width: "fit",
       },
       {
         cell: (operator) =>
-          operator.status === "active" ? null : (
+          signInOrigin(access.get(operator.id)?.lastSignIn ?? undefined) ?? (
+            <span className="muted">–</span>
+          ),
+        header: "Signed in from",
+        hideBelow: 900,
+        id: "origin",
+        searchValue: (operator) =>
+          signInOrigin(access.get(operator.id)?.lastSignIn ?? undefined) ?? "",
+        width: "grow",
+      },
+      {
+        cell: (operator) => <Time value={operator.created_at} />,
+        header: "Added",
+        hideBelow: 1300,
+        id: "added",
+        sortValue: (operator) => operator.created_at,
+        width: "fit",
+      },
+      {
+        cell: (operator) =>
+          operator.status === "active" ? (
+            <Status tone="ok">Active</Status>
+          ) : (
             <Status tone="off">
               {operator.status === "disabled" ? "Disabled" : "Deleted"}
             </Status>
@@ -353,7 +357,7 @@ function PeopleTable({
         id: "state",
         mobileState: true,
         searchValue: (operator) => operator.status,
-        width: "grow",
+        width: "fit",
       },
     ],
     [access, ownId, sessionsUnavailable, signInsUnavailable],
@@ -374,26 +378,25 @@ function PeopleTable({
         itemLabel="people"
         loading={loading}
         onOpenRow={(operator) => onOpen(operator.id)}
+        onSearchChange={onSearchChange}
         onSelectedIdsChange={setSelection}
         rowActions={rowActions}
         rowHref={(operator) =>
           href("Access", "operators", { item: operator.id })
         }
         rows={rows}
+        search={search}
         selectedIds={selection}
         storageKey="vpsman.system.users"
         title="Team"
         toolbarActions={
-          <>
-            {tabs}
-            {deleted > 0 && (
-              <Checkbox
-                checked={showDeleted}
-                label={`Show ${deleted} deleted`}
-                onChange={setShowDeleted}
-              />
-            )}
-          </>
+          deleted > 0 && (
+            <Checkbox
+              checked={showDeleted}
+              label={`Show ${deleted} deleted`}
+              onChange={setShowDeleted}
+            />
+          )
         }
       />
     </>

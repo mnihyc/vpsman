@@ -1,4 +1,4 @@
-import { Plus, RefreshCw, SlidersHorizontal } from "lucide-react";
+import { KeyRound, Plus, RefreshCw, SlidersHorizontal } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import {
   agentDisplayState,
@@ -14,11 +14,13 @@ import { ScopeEmpty } from "../../console/ScopeEmpty";
 import { useScopedServers } from "../../console/useScopedServers";
 import { useConsole } from "../../console/ConsoleContext";
 import {
+  RouteButton,
   ServerLink,
   useNavigation,
   useServers,
 } from "../../console/navigation";
 import { useEvidenceSearch } from "../../hooks/useEvidenceSearch";
+import { useTableMemory } from "../../listMemory";
 import type { GatewaySessionRecord } from "../../types";
 import type {
   ClientKeyRevocationView,
@@ -38,14 +40,18 @@ import {
 } from "./serverKeys";
 import { useRouteItem } from "./useRouteItem";
 
-const TABS = [
+const KEYS = [
   { label: "Keys", value: "keys" },
-  { label: "Connections", value: "connections" },
   { label: "Retired keys", value: "retired" },
 ] as const;
 
-type Tab = (typeof TABS)[number]["value"];
+/** All three lists are about servers, so they share what is searched for. */
+function useKeySearch() {
+  const { onSearchChange, search } = useTableMemory("keys");
+  return { onSearchChange, search };
+}
 
+/** The keys of the servers, or how their agents are connected. */
 export function ServerKeysPage() {
   const { addServer, dashboard, permissions } = useConsole();
   const { route, setTab } = useNavigation();
@@ -55,16 +61,29 @@ export function ServerKeysPage() {
   const [revoking, setRevoking] = useState<string | null>(null);
   const loading = dashboard.accessLoading;
   const refresh = () => void dashboard.loadServerKeys();
+  const connections = route.tab === "connections";
   // The connections are open to everyone who can see the servers.
-  const tab: Tab = !permissions.admin
-    ? "connections"
-    : (TABS.find((option) => option.value === route.tab)?.value ?? "keys");
-  const tabs = permissions.admin && (
+  if (!connections && !permissions.admin) {
+    return (
+      <Empty
+        actions={
+          <RouteButton subpage="vps_identities" tab="connections" view="Access">
+            Show connections
+          </RouteButton>
+        }
+        title="Only admins can see the server keys"
+      >
+        You can see which servers are connected.
+      </Empty>
+    );
+  }
+  const retired = route.tab === "retired";
+  const filter = (
     <Segmented
       label="Show"
       onChange={(next) => setTab(next === "keys" ? null : next)}
-      options={TABS}
-      value={tab}
+      options={KEYS}
+      value={retired ? "retired" : "keys"}
     />
   );
 
@@ -78,17 +97,18 @@ export function ServerKeysPage() {
           onClick={refresh}
         />
         {permissions.admin && (
-          <>
-            <Button
-              icon={SlidersHorizontal}
-              onClick={() => setSettingsOpen(true)}
-            >
-              Connection settings
-            </Button>
-            <Button icon={Plus} onClick={addServer} variant="primary">
-              Add server
-            </Button>
-          </>
+          <Button
+            icon={SlidersHorizontal}
+            iconOnPhone
+            onClick={() => setSettingsOpen(true)}
+          >
+            Connection settings
+          </Button>
+        )}
+        {!connections && (
+          <Button icon={Plus} iconOnPhone onClick={addServer} variant="primary">
+            Add server
+          </Button>
         )}
       </PageActions>
       <LoadProblem
@@ -96,19 +116,19 @@ export function ServerKeysPage() {
         busy={loading}
         onRetry={refresh}
       />
-      {tab === "keys" && (
+      {connections ? (
+        <ConnectionsTable loading={loading} />
+      ) : retired ? (
+        <RetiredKeysTable filter={filter} loading={loading} />
+      ) : (
         <KeysTable
+          filter={filter}
           loading={loading}
           onAssign={setAssigning}
           onOpen={item.open}
           onRevoke={setRevoking}
-          tabs={tabs}
         />
       )}
-      {tab === "connections" && (
-        <ConnectionsTable loading={loading} tabs={tabs} />
-      )}
-      {tab === "retired" && <RetiredKeysTable loading={loading} tabs={tabs} />}
       {item.id && permissions.admin && (
         <ServerKeySheet
           clientId={item.id}
@@ -138,21 +158,22 @@ export function ServerKeysPage() {
 }
 
 function KeysTable({
+  filter,
   loading,
   onAssign,
   onOpen,
   onRevoke,
-  tabs,
 }: {
+  filter: ReactNode;
   loading: boolean;
   onAssign: (clientId: string) => void;
   onOpen: (clientId: string) => void;
   onRevoke: (clientId: string) => void;
-  tabs: ReactNode;
 }) {
   const { addServer, dashboard } = useConsole();
   const { href, openServer } = useNavigation();
   const { byId, name } = useServers();
+  const memory = useKeySearch();
   const selected = useScopedServers();
   const all = dashboard.keyLifecycleReport?.clients ?? [];
   const clients = selected
@@ -217,6 +238,24 @@ function KeysTable({
         searchValue: (client) => client.current_public_key_sha256_hex ?? "",
         width: "grow",
       },
+      {
+        cell: (client) =>
+          client.latest_revoked_at ? (
+            <>
+              <Time value={client.latest_revoked_at} />
+              <span className="muted">
+                , {retireReasonLabel(client.latest_revocation_reason)}
+              </span>
+            </>
+          ) : (
+            <span className="muted">Never</span>
+          ),
+        header: "Last key retired",
+        hideBelow: 1000,
+        id: "retired",
+        sortValue: (client) => client.latest_revoked_at ?? "",
+        width: "grow",
+      },
     ],
     [byId, name],
   );
@@ -224,6 +263,7 @@ function KeysTable({
     {
       label: "Assign new key",
       onSelect: ([client]) => onAssign(client.client_id),
+      quick: KeyRound,
     },
     {
       label: "Open server",
@@ -246,6 +286,7 @@ function KeysTable({
           `${clients.length} ${clients.length === 1 ? "server" : "servers"}${revoked > 0 ? `, ${revoked} revoked` : ""}`}
       </PageSummary>
       <ConsoleDataGrid
+        {...memory}
         columns={columns}
         defaultSorting={[
           { desc: false, id: "state" },
@@ -282,7 +323,7 @@ function KeysTable({
         selectable={false}
         storageKey="vpsman.access.agentIdentities"
         title="Server keys"
-        toolbarActions={tabs}
+        toolbarActions={filter}
       />
     </>
   );
@@ -301,7 +342,7 @@ function keyStateLabel(client: KeyLifecycleClientView): string {
 
 export function KeyState({ client }: { client: KeyLifecycleClientView }) {
   const label = keyStateLabel(client);
-  if (label === "Active") return <>{label}</>;
+  if (label === "Active") return <Status tone="ok">{label}</Status>;
   return (
     <Status
       detail={
@@ -322,15 +363,10 @@ export function KeyState({ client }: { client: KeyLifecycleClientView }) {
   );
 }
 
-function ConnectionsTable({
-  loading,
-  tabs,
-}: {
-  loading: boolean;
-  tabs: ReactNode;
-}) {
+function ConnectionsTable({ loading }: { loading: boolean }) {
   const { dashboard, scope } = useConsole();
   const { name } = useServers();
+  const memory = useKeySearch();
   const {
     rows: sessions,
     available,
@@ -404,7 +440,9 @@ function ConnectionsTable({
       {
         cell: (session) => session.gateway_id,
         header: "Gateway",
+        hideBelow: 640,
         id: "gateway",
+        mobileValue: true,
         searchValue: (session) => session.gateway_id,
         width: "grow",
       },
@@ -426,6 +464,7 @@ function ConnectionsTable({
         onRetry={refresh}
       />
       <ConsoleDataGrid
+        {...memory}
         columns={columns}
         defaultSorting={[
           { desc: false, id: "state" },
@@ -499,7 +538,6 @@ function ConnectionsTable({
         selectable={false}
         storageKey="vpsman.access.gatewaySessions"
         title="Connections"
-        toolbarActions={tabs}
       />
     </>
   );
@@ -535,14 +573,15 @@ function ConnectionState({ session }: { session: GatewaySessionRecord }) {
 }
 
 function RetiredKeysTable({
+  filter,
   loading,
-  tabs,
 }: {
+  filter: ReactNode;
   loading: boolean;
-  tabs: ReactNode;
 }) {
   const { dashboard } = useConsole();
   const { name } = useServers();
+  const memory = useKeySearch();
   const selected = useScopedServers();
   const keys = selected
     ? dashboard.clientKeyRevocations.filter((key) =>
@@ -616,6 +655,7 @@ function RetiredKeysTable({
 
   return (
     <ConsoleDataGrid
+      {...memory}
       columns={columns}
       defaultSorting={[{ desc: true, id: "retired" }]}
       empty={
@@ -638,7 +678,7 @@ function RetiredKeysTable({
       selectable={false}
       storageKey="vpsman.access.revocations"
       title="Retired keys"
-      toolbarActions={tabs}
+      toolbarActions={filter}
     />
   );
 }

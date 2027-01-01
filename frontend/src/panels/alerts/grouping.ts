@@ -6,24 +6,26 @@ import { alertRule } from "./alertSummary";
 export type AlertGrouping = "none" | "rule" | "server";
 
 export const GROUP_OPTIONS: Array<{ label: string; value: AlertGrouping }> = [
-  { label: "Not grouped", value: "none" },
-  { label: "By rule", value: "rule" },
-  { label: "By server", value: "server" },
+  { label: "None", value: "none" },
+  { label: "Rule", value: "rule" },
+  { label: "Server", value: "server" },
 ];
 
-/** Remembered per list in this browser. */
-export function useGrouping(
-  list: "current" | "history",
-): [AlertGrouping, (grouping: AlertGrouping) => void] {
-  const key = `vpsman.alerts.groupBy.${list}`;
+const STORAGE_KEY = "vpsman.alerts.groupBy";
+
+/** The same for current and past alerts, and remembered in this browser. */
+export function useGrouping(): [
+  AlertGrouping,
+  (grouping: AlertGrouping) => void,
+] {
   const [grouping, setGrouping] = useState<AlertGrouping>(() => {
-    const stored = localStorage.getItem(key);
+    const stored = localStorage.getItem(STORAGE_KEY);
     return stored === "rule" || stored === "server" ? stored : "none";
   });
   return [
     grouping,
     (next) => {
-      localStorage.setItem(key, next);
+      localStorage.setItem(STORAGE_KEY, next);
       setGrouping(next);
     },
   ];

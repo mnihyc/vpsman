@@ -1,4 +1,3 @@
-import { SlidersHorizontal } from "lucide-react";
 import { useEffect, useMemo, type ReactNode } from "react";
 import {
   ChartCard,
@@ -15,13 +14,7 @@ import { useSteadyRefresh } from "../../hooks/useSteadyRefresh";
 import type { SystemDashboardPointDensity } from "../../hooks/useSystemData";
 import { serverCount } from "../../runTargets";
 import type { SystemDashboardRecord } from "../../types";
-import {
-  Button,
-  IconButton,
-  Popover,
-  Segmented,
-  Select,
-} from "../../ui/controls";
+import { Button, ToolbarSelect } from "../../ui/controls";
 import {
   Facts,
   LoadingRows,
@@ -102,23 +95,24 @@ export function HealthPage() {
           ))}
       </PageSummary>
       <PageActions>
-        <Select
-          className="setRange"
-          aria-label="Time range"
-          onChange={(event) =>
-            dashboard.setSystemDashboardWindow(
-              event.target.value as PresetWindow,
-            )
-          }
+        <ToolbarSelect<PresetWindow>
+          label="Time range"
+          onChange={dashboard.setSystemDashboardWindow}
           options={RANGE_OPTIONS.map((option) => ({
             label: option.name,
             value: option.value,
           }))}
           value={dashboard.systemDashboardWindow}
         />
-        <ChartDetail
-          detail={dashboard.systemDashboardPointDensity}
+        <ToolbarSelect<SystemDashboardPointDensity>
+          label="Detail"
           onChange={dashboard.setSystemDashboardPointDensity}
+          options={[
+            { label: "Low", value: "compact" },
+            { label: "Normal", value: "balanced" },
+            { label: "High, slower", value: "dense" },
+          ]}
+          value={dashboard.systemDashboardPointDensity}
         />
       </PageActions>
       {error && record && (
@@ -176,45 +170,6 @@ export function HealthPage() {
 }
 
 const sectionId = (area: string) => `health-${area}`;
-
-function ChartDetail({
-  detail,
-  onChange,
-}: {
-  detail: SystemDashboardPointDensity;
-  onChange: (detail: SystemDashboardPointDensity) => void;
-}) {
-  return (
-    <Popover
-      align="end"
-      label="Chart settings"
-      trigger={
-        <IconButton
-          icon={SlidersHorizontal}
-          label="Chart settings"
-          variant="default"
-        />
-      }
-    >
-      <div className="field setDetail">
-        <span className="fieldLabel">Detail</span>
-        <Segmented
-          label="Detail"
-          onChange={onChange}
-          options={[
-            { label: "Low", value: "compact" },
-            { label: "Normal", value: "balanced" },
-            { label: "High", value: "dense" },
-          ]}
-          value={detail}
-        />
-        <span className="fieldHint">
-          High shows shorter peaks and loads slower.
-        </span>
-      </div>
-    </Popover>
-  );
-}
 
 /* One area ------------------------------------------------------------------------- */
 
@@ -282,7 +237,11 @@ function Area({
         <div>
           <Facts items={facts} />
           {more && (
-            <Disclosure label={more.label} summary={more.summary}>
+            <Disclosure
+              daily={`health.${area.id}`}
+              label={more.label}
+              summary={more.summary}
+            >
               <Facts items={more.facts} />
             </Disclosure>
           )}

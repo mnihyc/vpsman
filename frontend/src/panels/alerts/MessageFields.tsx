@@ -10,7 +10,7 @@ import { InsertMenu, insertInto } from "./InsertMenu";
 import type { CheckDraft } from "./ruleDraft";
 import { usesTraffic, type CheckProblems } from "./ruleProblems";
 
-/** What the alert says and where it is filed. Filled in, so rarely opened. */
+/** What the alert says and where it is filed. */
 export function MessageFields({
   check,
   onChange,
@@ -28,7 +28,8 @@ export function MessageFields({
   const traffic = usesTraffic(check) || check.interfaces !== "";
   return (
     <Disclosure
-      label="Message and details"
+      daily="rule.message"
+      label="Message"
       needed={Boolean(wrong)}
       summary={check.title}
     >
@@ -37,7 +38,6 @@ export function MessageFields({
           action={
             <InsertMenu
               items={values}
-              label="Insert value"
               onInsert={(value) =>
                 insertInto(title.current, check.title, value, (next) =>
                   onChange({ ...check, title: next }),
@@ -62,7 +62,6 @@ export function MessageFields({
           action={
             <InsertMenu
               items={values}
-              label="Insert value"
               onInsert={(value) =>
                 insertInto(text.current, check.detail, value, (next) =>
                   onChange({ ...check, detail: next }),
@@ -80,7 +79,7 @@ export function MessageFields({
               onChange({ ...check, detail: event.target.value })
             }
             ref={text}
-            rows={2}
+            rows={3}
             value={check.detail}
           />
         </FormRow>

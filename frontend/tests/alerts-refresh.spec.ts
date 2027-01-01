@@ -120,7 +120,7 @@ test("closing alerts uses the answer and reads nothing again", async ({
   page,
 }) => {
   await openConsole(page, "#/alerts/acknowledged");
-  await chooseForRow(page, CURRENT, BACKUP, "Close…");
+  await chooseForRow(page, CURRENT, BACKUP, "Close");
   const question = dialog(page, 'Close "Backup request failed"?');
   await question.getByRole("textbox").fill("Replacement backup verified.");
   await forgetRequests(page);
@@ -141,7 +141,7 @@ test("an answer from before a change cannot take the change back", async ({
 }) => {
   await openConsole(page, "#/alerts/all");
   const alert = row(page, CURRENT, BACKUP);
-  const isOpen = () => expect(button(alert, "Acknowledge")).toBeVisible();
+  const isOpen = () => expect(button(alert, /^Acknowledge: /)).toBeVisible();
   await expect(alert).toContainText("Acknowledged");
   const gate = await gateAnswers(page, FEED);
   /** Coming back to the alerts asks for the newest ones; that answer waits. */
@@ -168,7 +168,7 @@ test("an answer from before a change cannot take the change back", async ({
   await isOpen();
 
   sync = await comeBack();
-  await chooseForRow(page, CURRENT, BACKUP, "Close…");
+  await chooseForRow(page, CURRENT, BACKUP, "Close");
   const question = dialog(page, 'Close "Backup request failed"?');
   await question.getByRole("textbox").fill("Replacement backup verified.");
   await button(question, "Close alert").click();
@@ -187,6 +187,8 @@ test("an answer from before a change cannot take the change back", async ({
 test("older pages that were asked for before a change are dropped", async ({
   page,
 }) => {
+  // More than 400 alerts are drawn again after every step.
+  test.slow();
   await openConsole(page, "#/alerts/all", {
     fleetAlertEventReviewSaturated: true,
     fleetAlertEventReviewSaturatedCount: 401,
@@ -202,7 +204,7 @@ test("older pages that were asked for before a change are dropped", async ({
   await gate.hold("page");
   await loadOlder.click();
   await expect.poll(gate.state).toMatchObject({ held: "page", seen: { page: 1 } });
-  await button(older, "Acknowledge").click();
+  await button(older, /^Acknowledge: /).click();
   await expect(older).toContainText("Acknowledged");
   await gate.hold("sync");
   await gate.release();
@@ -222,14 +224,14 @@ test("older pages that were asked for before a change are dropped", async ({
   await expect.poll(gate.state).toMatchObject({ held: "page", seen: { page: 3 } });
   await expect(grid).toContainText("Searching older alerts, 200 checked");
   await chooseForRow(page, CURRENT, OLDER, "Reopen");
-  await expect(button(older, "Acknowledge")).toBeVisible();
+  await expect(button(older, /^Acknowledge: /)).toBeVisible();
   await gate.hold("sync");
   await gate.release();
   await expect
     .poll(gate.state)
     .toMatchObject({ held: "sync", seen: { sync: sync + 1 } });
   await nextFrames(page);
-  await expect(button(older, "Acknowledge")).toBeVisible();
+  await expect(button(older, /^Acknowledge: /)).toBeVisible();
   await searchFor(page, CURRENT, "");
   await gate.release();
   await expect.poll(gate.state).toMatchObject({ held: null });
@@ -341,7 +343,7 @@ test("sent messages are listed from the answer, the newest 200", async ({
   page,
 }) => {
   await openConsole(page, "#/alerts/notifications/manual");
-  await expect(button(page, "Send now…")).toBeVisible();
+  await expect(button(page, "Send now")).toBeVisible();
   await page.evaluate(() => {
     const before = window.fetch.bind(window);
     window.fetch = async (input, init) => {
@@ -372,7 +374,7 @@ test("sent messages are listed from the answer, the newest 200", async ({
   });
   await forgetRequests(page);
 
-  await button(page, "Send now…").click();
+  await button(page, "Send now").click();
   await button(dialog(page, "Send current alerts"), "Send 201 messages").click();
   await expect(toast(page)).toContainText("201 messages are on the way");
   await expect(page).toHaveURL(/#\/alerts\/notifications\/log$/);

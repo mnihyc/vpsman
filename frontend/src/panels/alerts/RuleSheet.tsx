@@ -1,5 +1,5 @@
 import { AlertDefinitions } from "./AlertDefinitions";
-import { Ellipsis } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import { useMemo } from "react";
 import { alertSeverityLabel, alertSeverityTone } from "../../alertPresentation";
 import { ServerChoiceText } from "../../components/ServerChoiceText";
@@ -10,7 +10,7 @@ import {
   useNavigation,
 } from "../../console/navigation";
 import type { FleetAlertPolicyRecord, PolicyRuleRecord } from "../../types";
-import { Button, IconButton, Menu, Switch } from "../../ui/controls";
+import { Button, IconButton, Switch } from "../../ui/controls";
 import { CopyValue, Empty, Facts, Status, Time } from "../../ui/display";
 import { Sheet } from "../../ui/overlays";
 import { Disclosure } from "../../ui/page";
@@ -51,18 +51,10 @@ export function RuleSheet({
       actions={
         rule &&
         actions.allowed && (
-          <Menu
-            items={[
-              { label: "Duplicate", onSelect: () => open("copy") },
-              {
-                label: "Delete…",
-                onSelect: () => actions.remove([rule], onClose),
-                separatorBefore: true,
-                tone: "danger",
-              },
-            ]}
-            label="More actions"
-            trigger={<IconButton icon={Ellipsis} label="More actions" />}
+          <IconButton
+            icon={Trash2}
+            label="Delete"
+            onClick={() => actions.remove([rule], onClose)}
           />
         )
       }
@@ -79,6 +71,7 @@ export function RuleSheet({
                 onChange={(enabled) => actions.setEnabled(enabled, [rule])}
               />
             </span>
+            <Button onClick={() => open("copy")}>Duplicate</Button>
             <Button onClick={() => open("edit")} variant="primary">
               Edit rule
             </Button>

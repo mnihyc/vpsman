@@ -15,7 +15,7 @@ const sheet = "#/alerts/rule/" + RULE.traffic;
 async function disable(page: Page) {
   await goTo(page, sheet);
   await dialog(page, "edge-resource-policy").getByRole("switch").click();
-  return dialog(page, 'Turn off "edge-resource-policy"?');
+  return dialog(page, "Turn off edge-resource-policy?");
 }
 
 for (const action of ["switch", "edit", "bulk", "delete"] as const) {
@@ -31,13 +31,13 @@ for (const action of ["switch", "edit", "bulk", "delete"] as const) {
         const editor = dialog(page, "Edit edge-resource-policy");
         await editor.getByRole("checkbox", { name: "On" }).uncheck();
         await button(editor, "Save rule").click();
-        return dialog(page, 'Save "edge-resource-policy"?');
+        return dialog(page, "Save the changes to edge-resource-policy?");
       }
       await goTo(page, "#/alerts/rules");
       await selectRows(page, "Alert rules", [RULE.traffic, RULE.offline]);
       await chooseForSelection(
         page,
-        action === "delete" ? "Delete…" : "Turn off",
+        action === "delete" ? "Delete" : "Turn off",
       );
       return dialog(
         page,

@@ -1,11 +1,11 @@
 import { parse, stringify, type TomlTable } from "smol-toml";
+import { isObject } from "../../jsonObject";
 import type { JsonValue } from "../../types";
 import {
   cloneJson,
   deleteAtPath,
   getAtPath,
   hasAtPath,
-  isObject,
   jsonEqual,
   leafPaths,
   setAtPath,

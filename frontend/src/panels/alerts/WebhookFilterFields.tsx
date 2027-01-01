@@ -1,38 +1,29 @@
-import {
-  alertCategoryLabel,
-  alertSeverityLabel,
-} from "../../alertPresentation";
+import { alertCategoryLabel, SEVERITY_OPTIONS } from "../../alertPresentation";
 import { EventExpressionEditor } from "../../components/EventExpressionEditor";
 import { ServerPicker } from "../../components/ServerPicker";
 import { useConsole } from "../../console/ConsoleContext";
-import { useServers } from "../../console/navigation";
 import { WEBHOOK_EXPRESSION_SUGGESTIONS } from "../../eventExpression";
 import {
   ALERT_EVENT_CATEGORIES,
-  ALERT_EVENT_SEVERITIES,
   JOB_TERMINAL_STATUSES,
 } from "../../generated/protocolContracts";
 import { jobStatusLook } from "../../jobLabels";
 import { Button, Segmented, Select } from "../../ui/controls";
-import { Disclosure } from "../../ui/page";
 import { upperFirst } from "./checkWords";
 import { FormRow, MultiChoice } from "./FormRow";
 import {
-  defaultWebhookFilter,
-  readWebhookFilter,
   SCHEDULE_EVENTS,
   SERVER_CHANGES,
   TIMER_INTERVALS,
-  webhookFilterText,
   type AlertFilter,
   type WebhookFilter,
   type WebhookTopic,
 } from "./webhookFilter";
 import type { WebhookDraft } from "./webhookDraft";
+import { asChoices, asText, choicesOf, withTopic } from "./webhookSwitches";
 import {
   SCHEDULE_EVENT_LABELS,
   SERVER_CHANGE_LABELS,
-  serverWords,
   TIMER_LABELS,
 } from "./webhookWords";
 
@@ -44,12 +35,6 @@ const TOPICS: ReadonlyArray<{ label: string; value: WebhookTopic }> = [
   { label: "time passes", value: "timer" },
   { label: "something else", value: "custom" },
 ];
-const SEVERITIES = [...ALERT_EVENT_SEVERITIES].reverse().map((value) => ({
-  label: alertSeverityLabel(value),
-  value: value as string,
-}));
-
-type FilterPart = Pick<WebhookDraft, "filter" | "limited">;
 
 /** When a webhook sends: choices for common events, an expression for the rest. */
 export function WebhookFilterFields({
@@ -58,52 +43,42 @@ export function WebhookFilterFields({
   problem,
 }: {
   draft: WebhookDraft;
-  onChange: (part: Partial<FilterPart>) => void;
+  onChange: (draft: WebhookDraft) => void;
   problem: string | undefined;
 }) {
   const { filter } = draft;
+  const onChange = (next: WebhookFilter) => change({ ...draft, filter: next });
   const custom = filter.topic === "custom";
-  const onChange = (next: WebhookFilter) => change({ filter: next });
-  const readable = custom ? readWebhookFilter(filter.text) : null;
-  const toggle = custom ? (
-    readable &&
-    readable.topic !== "custom" && (
-      <Button
-        onClick={() =>
-          change({ filter: readable, limited: readable.servers !== "" })
-        }
-        size="sm"
-        variant="link"
-      >
-        Use choices
-      </Button>
-    )
-  ) : (
-    <Button
-      onClick={() =>
-        onChange({
-          text: webhookFilterText(filter, draft.storedExpression),
-          topic: "custom",
-        })
-      }
-      size="sm"
-      variant="link"
-    >
-      Write as text
-    </Button>
-  );
+  const same = custom && choicesOf(draft).same;
   return (
     <>
       <FormRow
-        action={toggle}
+        action={
+          <Button
+            onClick={() => change(custom ? asChoices(draft) : asText(draft))}
+            size="sm"
+            tooltip={
+              custom &&
+              !same &&
+              "This text says more than choices can. It is kept for the way back."
+            }
+            variant="link"
+          >
+            {!custom
+              ? "Write as text"
+              : same
+                ? "Use choices"
+                : "Use choices instead"}
+          </Button>
+        }
         error={custom ? undefined : problem}
         label="Send a message when"
       >
         <Select
           aria-label="What happens"
-          onChange={(event) => {
-            onChange(withTopic(filter, event.target.value as WebhookTopic));
-          }}
+          onChange={(event) =>
+            change(withTopic(draft, event.target.value as WebhookTopic))
+          }
           options={TOPICS}
           value={filter.topic}
         />
@@ -123,25 +98,11 @@ export function WebhookFilterFields({
           filter={filter}
           limited={draft.limited}
           onChange={onChange}
-          onLimitedChange={(limited) =>
-            change({
-              filter: limited ? filter : { ...filter, servers: "" },
-              limited,
-            })
-          }
+          onLimitedChange={(limited) => change({ ...draft, limited })}
         />
       )}
     </>
   );
-}
-
-/** Another kind of event, still about the servers that were chosen. */
-function withTopic(filter: WebhookFilter, topic: WebhookTopic): WebhookFilter {
-  if (topic === filter.topic) return filter;
-  const next = defaultWebhookFilter(topic);
-  return next.topic === "custom" || filter.topic === "custom"
-    ? next
-    : { ...next, servers: filter.servers };
 }
 
 /** "starts", "clears": which moment of the thing that happens. */
@@ -221,16 +182,18 @@ function Edges({
   }
 }
 
-type NarrowingProps = {
+/** What the event has to be about. Nothing chosen means any. */
+function Narrowing({
+  filter,
+  limited,
+  onChange,
+  onLimitedChange,
+}: {
   filter: Exclude<WebhookFilter, { topic: "custom" }>;
   limited: boolean;
   onChange: (filter: WebhookFilter) => void;
   onLimitedChange: (limited: boolean) => void;
-};
-
-/** What the event has to be about. Nothing chosen means any. */
-function Narrowing(props: NarrowingProps) {
-  const { filter, onChange } = props;
+}) {
   return (
     <>
       {filter.topic === "alerts" && (
@@ -242,7 +205,7 @@ function Narrowing(props: NarrowingProps) {
             <MultiChoice
               label="Severities"
               onChange={(severities) => onChange({ ...filter, severities })}
-              options={SEVERITIES}
+              options={SEVERITY_OPTIONS}
               value={filter.severities}
             />
           </FormRow>
@@ -279,72 +242,47 @@ function Narrowing(props: NarrowingProps) {
           />
         </FormRow>
       )}
-      <MoreFilters {...props} />
-    </>
-  );
-}
-
-function MoreFilters({
-  filter,
-  limited,
-  onChange,
-  onLimitedChange,
-}: NarrowingProps) {
-  const { name } = useServers();
-  const kinds = filter.topic === "alerts" ? filter.categories : [];
-  const summary = [
-    kinds.length > 0 && kinds.map(alertCategoryLabel).join(", "),
-    limited ? serverWords(filter.servers, name) : "any server",
-  ].filter(Boolean);
-  return (
-    <Disclosure
-      label={filter.topic === "alerts" ? "Kind and servers" : "Servers"}
-      needed={kinds.length > 0 || limited}
-      summary={summary.join(", ")}
-    >
-      <div className="alertForm">
-        {filter.topic === "alerts" && (
-          <FormRow
-            hint={kinds.length === 0 && "None chosen means any."}
-            label="Kind of alert"
-          >
-            <MultiChoice
-              label="Kinds of alert"
-              onChange={(categories) => onChange({ ...filter, categories })}
-              options={ALERT_EVENT_CATEGORIES.map((value) => ({
-                label: alertCategoryLabel(value),
-                value: value as string,
-              }))}
-              value={filter.categories}
-            />
-          </FormRow>
-        )}
+      {filter.topic === "alerts" && (
         <FormRow
-          hint={
-            limited &&
-            filter.topic === "alerts" &&
-            "Alerts about jobs belong to no server, so they are not sent with this choice."
-          }
-          label="About which servers"
+          hint={filter.categories.length === 0 && "None chosen means any."}
+          label="Kind of alert"
         >
-          <Segmented
-            label="About which servers"
-            onChange={(next) => onLimitedChange(next === "some")}
-            options={[
-              { label: "Any", value: "any" },
-              { label: "Only some", value: "some" },
-            ]}
-            value={limited ? "some" : "any"}
+          <MultiChoice
+            label="Kinds of alert"
+            onChange={(categories) => onChange({ ...filter, categories })}
+            options={ALERT_EVENT_CATEGORIES.map((value) => ({
+              label: alertCategoryLabel(value),
+              value: value as string,
+            }))}
+            value={filter.categories}
           />
         </FormRow>
-        {limited && (
-          <ServerPicker
-            onChange={(servers) => onChange({ ...filter, servers })}
-            value={filter.servers}
-          />
-        )}
-      </div>
-    </Disclosure>
+      )}
+      <FormRow
+        hint={
+          limited &&
+          filter.topic === "alerts" &&
+          "Alerts about jobs belong to no server, so they are not sent with this choice."
+        }
+        label="About which servers"
+      >
+        <Segmented
+          label="About which servers"
+          onChange={(next) => onLimitedChange(next === "some")}
+          options={[
+            { label: "Any", value: "any" },
+            { label: "Only some", value: "some" },
+          ]}
+          value={limited ? "some" : "any"}
+        />
+      </FormRow>
+      {limited && (
+        <ServerPicker
+          onChange={(servers) => onChange({ ...filter, servers })}
+          value={filter.servers}
+        />
+      )}
+    </>
   );
 }
 

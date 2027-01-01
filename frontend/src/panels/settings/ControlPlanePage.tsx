@@ -1,8 +1,9 @@
 import { RefreshCw } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, type ReactNode } from "react";
 import { NumberedTextarea } from "../../components/NumberedTextarea";
 import { useConsole } from "../../console/ConsoleContext";
 import { useNavigation, useUnsavedGuard } from "../../console/navigation";
+import { useListMemory } from "../../listMemory";
 import {
   Button,
   Checkbox,
@@ -59,9 +60,9 @@ function ControlPlaneSettings() {
     suiteConfigLoading: loading,
   } = dashboard;
   const draft = useControlPlaneDraft();
-  const [query, setQuery] = useState("");
-  const [onlyOwn, setOnlyOwn] = useState(false);
-  const [asText, setAsText] = useState(false);
+  const [query, setQuery] = useListMemory("control-plane:search", "");
+  const [onlyOwn, setOnlyOwn] = useListMemory("control-plane:own", false);
+  const [asText, setAsText] = useListMemory("stays:control-plane-text", false);
   useUnsavedGuard(
     draft.changed,
     "Your changes to the control plane have not been saved.",

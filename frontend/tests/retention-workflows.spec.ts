@@ -30,7 +30,6 @@ test("only edited policy fields change when manual cleanup is suspended", async 
 }) => {
   await openAt(page, "#/settings/retention/job_outputs");
   const sheet = page.getByRole("dialog", { name: "Job output" });
-  await sheet.getByText("Advanced", { exact: false }).first().click();
   await sheet.getByLabel("Allow manual cleanup").uncheck();
   await sheet.getByLabel("Policy note").fill("Keep until reconciliation");
   await sheet.getByRole("button", { name: "Save changes" }).click();
@@ -51,8 +50,6 @@ test("only edited policy fields change when manual cleanup is suspended", async 
   await expect(sheet.getByLabel("Policy note")).toHaveValue(
     "Keep until reconciliation",
   );
-  await expect(sheet).toContainText("cleanup off, with a note");
-  await expect(sheet.getByText("Keep until reconciliation")).toHaveCount(0);
   expect(await pageProblems(page)).toEqual([]);
 });
 
@@ -61,9 +58,8 @@ test("a server and job export never includes unrelated kinds", async ({
 }) => {
   await openAt(page, "#/settings/retention");
   const bar = await select(page, "audit_logs", "job_outputs");
-  await bar.getByRole("button", { name: "Export selected…" }).click();
+  await bar.getByRole("button", { name: "Export selected" }).click();
   const form = page.getByRole("dialog", { name: "Export history" });
-  await form.getByText("Limit and filters", { exact: false }).first().click();
   await form.getByLabel("Entries per list").fill("61");
   await form.getByLabel("Server ID").fill("agent-sfo-01");
   const job = "77777777-aaaa-4bbb-8ccc-dddddddddddd";
@@ -151,7 +147,7 @@ test("one review, one accepted cleanup and only the changed type is reviewed aga
     "job_outputs",
     "telemetry_rollups",
   );
-  await bar.getByRole("button", { name: "Clean up selected…" }).click();
+  await bar.getByRole("button", { name: "Clean up selected" }).click();
   const form = page.getByRole("dialog", { name: /^Delete/ });
   await expect(form).toContainText("Server metrics");
   await form.getByRole("button", { name: "Delete 14 entries" }).click();
@@ -202,9 +198,13 @@ test("a retained cleanup receipt can be checked again without deleting anything"
       },
     ],
   });
-  await page.getByRole("button", { name: "Cleanup history" }).click();
-  const sheet = page.getByRole("dialog", { name: "Cleanup history" });
+  await page.getByRole("button", { name: "Earlier clean-ups" }).click();
+  const sheet = page.getByRole("dialog", { name: "Earlier clean-ups" });
   await expect(sheet).toContainText("83 entries deleted");
+  // Asked for by what was done. A word would be searched in the complete log.
+  const asked = (await reads(page, "/api/v1/audit")).at(-1);
+  expect(asked).toContain("action=history_retention.pruned");
+  expect(asked).not.toMatch(/\bq=/);
   await sheet.getByRole("button", { name: "Check remaining" }).click();
   await expect(
     page.getByRole("dialog", { name: "Nothing to clean up" }),
@@ -222,23 +222,22 @@ test("overflowing tabs stay reachable by name and the extra menu retires when th
 }) => {
   await page.setViewportSize({ width: 320, height: 700 });
   await openAt(page, "#/jobs");
-  const more = page.getByRole("button", { name: "Show all tabs for Jobs" });
+  const more = page.getByRole("button", {
+    name: "Show all tabs for Job filters",
+  });
   await expect(more).toBeVisible();
   await more.focus();
   await page.keyboard.press("Enter");
-  const menu = page.getByRole("menu", { name: "Jobs" });
-  await expect(
-    menu.getByRole("menuitem", { name: "Approval", exact: false }),
-  ).toContainText("Approvals (1)");
+  const menu = page.getByRole("menu", { name: "Job filters" });
   await expect(menu.getByRole("menuitem").first()).toBeFocused();
   await page.keyboard.press("End");
   // Roving focus is applied on the next task. Verify the destination
   // before invoking it, including on a touch device with a keyboard.
-  await expect(menu.getByRole("menuitem", { name: /^Approvals/ })).toBeFocused();
+  await expect(menu.getByRole("menuitem", { name: "In stages" })).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(/#\/jobs\/approvals$/);
+  await expect(page).toHaveURL(/#\/jobs\/staged$/);
   const selected = page
-    .getByRole("navigation", { name: "Jobs" })
+    .getByRole("navigation", { name: "Job filters" })
     .locator('[aria-current="page"]');
   await expect(selected).toBeInViewport({ ratio: 0.99 });
   const [tab, button] = await Promise.all([
@@ -250,9 +249,9 @@ test("overflowing tabs stay reachable by name and the extra menu retires when th
   // must not add a dead strip below the tabs when it appears.
   expect(tab!.height).toBeGreaterThanOrEqual(button!.height);
   await more.click();
-  await menu.getByRole("menuitem", { name: "In stages" }).click();
-  await expect(page).toHaveURL(/#\/jobs\/staged$/);
-  await expect(selected).toHaveText("In stages");
+  await menu.getByRole("menuitem", { name: "Scheduled" }).click();
+  await expect(page).toHaveURL(/#\/jobs\/scheduled$/);
+  await expect(selected).toHaveText("Scheduled");
   await expect(selected).toBeInViewport({ ratio: 0.99 });
   await page.setViewportSize({ width: 1420, height: 840 });
   await expect(more).toHaveCount(0);

@@ -92,13 +92,19 @@
   padding-bottom: var(--s3);
 }
 
-.alertFilter {
-  width: min(260px, 80vw);
-}
-
 /* "Only <rule>": a long name must not push the other filters away. */
 .alertNarrow {
   max-width: 240px;
+}
+
+.alertPhoneNote {
+  display: none;
+}
+
+.gridCard .alertPhoneNote {
+  display: block;
+  color: var(--ink-2);
+  font-weight: var(--fw);
 }
 
 /* Lines the check mark up with the dots of the other states. */
@@ -297,8 +303,8 @@
   border-top: 1px solid var(--line);
 }
 
-.alertChecksField > ul > li > .alertForm {
-  padding: var(--s2) 0 var(--s5) var(--s5);
+.alertChecksField > ul > li > .columns {
+  padding: var(--s1) 0 var(--s5);
 }
 
 .alertCheckHead {
@@ -321,6 +327,10 @@
   color: var(--ink);
   font-size: var(--fs-sm);
   text-align: left;
+}
+
+.alertCheckOpen > span:not(.status) {
+  font-weight: var(--fw-medium);
 }
 
 .alertCheckOpen > svg {

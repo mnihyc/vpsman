@@ -1,17 +1,17 @@
-import { ChevronDown, Download, ListFilter } from "lucide-react";
-import { useMemo, useState } from "react";
+import { ChevronDown, Download } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { BackgroundSteps } from "../../components/BackgroundSteps";
 import { LoadProblem, NotLoaded } from "../../components/LoadProblem";
 import { useConsole } from "../../console/ConsoleContext";
 import { useNavigation } from "../../console/navigation";
-import { useHistoryEntryState } from "../../historyEntryState";
+import { useListMemory } from "../../listMemory";
 import { Button, Menu, Tabs } from "../../ui/controls";
 import { Empty, toast } from "../../ui/display";
 import { PageActions, PageSummary, PageTabs } from "../../ui/page";
 import { formatFullTime } from "../../utils";
 import { hasPermission } from "../access/permissions";
 import { useRouteItem } from "../access/useRouteItem";
-import { ActivityFilterMenu, FilterChips } from "./ActivityFilterMenu";
+import { ActivityFilterFields } from "./ActivityFilterFields";
 import {
   ACTIVITY_TYPES,
   filtersFromTab,
@@ -35,7 +35,22 @@ import { useListedEntries } from "./useListedEntries";
 /** Who did what, newest first. */
 export function ActivityPage() {
   const { operator } = useConsole().dashboard;
-  const {route} = useNavigation();
+  const { route, setTab } = useNavigation();
+  const [kept, setFilters] = useListMemory<ActivityFilters>(
+    "activity:filters",
+    NO_FILTERS,
+  );
+  const [text, setText] = useListMemory("activity:search", "");
+  const asked = useMemo(() => filtersFromTab(route.tab), [route.tab]);
+  useEffect(() => {
+    // An entry that opens over the list takes this place in the address.
+    if (asked) setFilters(asked);
+  }, [asked, setFilters]);
+  const changeFilters = (next: ActivityFilters) => {
+    setFilters(next);
+    // The address named one of them; it no longer says what is shown.
+    if (asked) setTab(null, { replace: true });
+  };
   if (operator && !hasPermission(operator.scopes, "audit:read")) {
     return (
       <Empty title="Your account may not open the activity log">
@@ -43,37 +58,40 @@ export function ActivityPage() {
       </Empty>
     );
   }
-  return route.tab === "sessions" ? <SessionEvidence /> : <ActivityLog />;
+  return route.tab === "sessions" ? (
+    <SessionEvidence />
+  ) : (
+    <ActivityLog
+      changeFilters={changeFilters}
+      filters={asked ?? kept}
+      setText={setText}
+      text={text}
+    />
+  );
 }
 
-function ActivityLog() {
+function ActivityLog({
+  changeFilters,
+  filters,
+  setText,
+  text,
+}: {
+  changeFilters: (filters: ActivityFilters) => void;
+  filters: ActivityFilters;
+  setText: (text: string) => void;
+  text: string;
+}) {
   const { dashboard } = useConsole();
   const { href, route, setTab } = useNavigation();
   const type = isActivityType(route.tab) ? route.tab : "all";
   const item = useRouteItem("Audit", "events", type === "all" ? null : type);
-  // Kept with the browser history: Back brings the old question back, and an
-  // opened entry keeps the list behind it as it was.
-  const [filters, setFilters] = useHistoryEntryState<ActivityFilters>(
-    "activity:filters",
-    (shown) => filtersFromTab(route.tab) ?? shown ?? NO_FILTERS,
-  );
-  const changeFilters = (next: ActivityFilters) => {
-    setFilters(next);
-    // The address named one of them; it no longer says what is shown.
-    if (filtersFromTab(route.tab)) setTab(null, { replace: true });
-  };
-  const [text, setText] = useHistoryEntryState<string>(
-    "activity:text",
-    (shown = "") => shown,
-  );
   /** The text that was also looked up in the whole log, on request. */
-  const [everywhere, setEverywhere] = useState<string | null>(null);
+  const [everywhere, setEverywhere] = useState("");
+  const words = text.trim();
+  const inWholeLog = words !== "" && everywhere === words;
   const searches = useMemo(
-    () => [
-      ...searchesFor(type, filters),
-      ...(everywhere === null ? [] : [everywhere]),
-    ],
-    [everywhere, filters, type],
+    () => [...searchesFor(type, filters), ...(inWholeLog ? [{ q: words }] : [])],
+    [filters, inWholeLog, type, words],
   );
   const { entries, log, names } = useActivityEntries(
     searches,
@@ -83,12 +101,10 @@ function ActivityLog() {
     useListedEntries(entries, { filters, text, type }, names);
 
   const filtered =
-    text.trim() !== "" ||
-    Object.values(filters).some((value) => value !== "");
+    words !== "" || Object.values(filters).some((value) => value !== "");
   const reset = () => {
     changeFilters(NO_FILTERS);
     setText("");
-    setEverywhere(null);
   };
   const refresh = () => void dashboard.loadAuditLogs();
   const error = dashboard.auditError ?? log.error;
@@ -121,9 +137,6 @@ function ActivityLog() {
           }`}
       </PageSummary>
       <PageActions>
-        {hasPermission(dashboard.operator?.scopes ?? [], "terminal:read") && (
-          <Button onClick={() => setTab("sessions")}>Sessions</Button>
-        )}
         <Menu
           header={
             hidden > 0 &&
@@ -176,8 +189,8 @@ function ActivityLog() {
               onLoadOlder={log.loadOlder}
               onReset={filtered ? reset : null}
               onSearchEverywhere={
-                text.trim() && everywhere !== text.trim() && log.loadOlder
-                  ? () => setEverywhere(text.trim())
+                words && !inWholeLog && log.loadOlder
+                  ? () => setEverywhere(words)
                   : null
               }
               onShowSteps={() => showSteps(true)}
@@ -191,6 +204,7 @@ function ActivityLog() {
         entries={shown}
         href={item.href}
         loading={log.loading || dashboard.auditLoading}
+        name="activity"
         onLoadOlder={log.loadOlder}
         onOpen={item.open}
         question={`${type}:${JSON.stringify(filters)}:${text}`}
@@ -202,21 +216,13 @@ function ActivityLog() {
               entries={entries}
               filters={filters}
               onChange={changeFilters}
-              onTextChange={(next) => {
-                setText(next);
-                setEverywhere(null);
-              }}
+              onTextChange={setText}
               text={text}
             />
-            <ActivityFilterMenu
-              filters={filters}
-              icon={ListFilter}
-              onChange={changeFilters}
-            />
+            <ActivityFilterFields filters={filters} onChange={changeFilters} />
             {stepsLoaded && (
               <BackgroundSteps onChange={showSteps} shown={stepsShown} />
             )}
-            <FilterChips filters={filters} onChange={changeFilters} />
           </>
         }
       />

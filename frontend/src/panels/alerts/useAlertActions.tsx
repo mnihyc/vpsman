@@ -1,3 +1,4 @@
+import { BellOff, CircleCheckBig, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useConsole } from "../../console/ConsoleContext";
 import type { ConsoleDataGridAction } from "../../components/ConsoleDataGrid";
@@ -235,12 +236,12 @@ export function alertGridActions(
   const action = (
     kind: AlertAction | "close",
     label: string,
-    more = "",
+    quick?: LucideIcon,
   ): ConsoleDataGridAction<FleetAlertRecord> => ({
     description: (alerts) =>
       alertsFor(kind, alerts).length > MAX_ALERTS_PER_CHANGE
         ? `At most ${MAX_ALERTS_PER_CHANGE.toLocaleString("en")} at a time`
-        : more,
+        : "",
     disabled: (alerts) => {
       const count = alertsFor(kind, alerts).length;
       return actions.busy || count === 0 || count > MAX_ALERTS_PER_CHANGE;
@@ -249,12 +250,13 @@ export function alertGridActions(
     label,
     onSelect: (alerts) =>
       kind === "close" ? actions.close(alerts) : actions.change(kind, alerts),
+    quick,
   });
   return [
     action("acknowledge", "Acknowledge"),
-    action("mute", "Mute…"),
+    action("mute", "Mute", BellOff),
     action("escalate", "Mark urgent"),
     action("clear", "Reopen"),
-    action("close", "Close…"),
+    action("close", "Close", CircleCheckBig),
   ];
 }

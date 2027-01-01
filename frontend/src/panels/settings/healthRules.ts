@@ -36,8 +36,6 @@ export type HealthArea = {
   tone: Tone;
   /** Null while everything is fine. */
   problem: HealthProblem | null;
-  /** Share of the limit that is used, 0 to 100, when there is a limit. */
-  usedPercent: number | null;
 };
 
 const DATABASE_WARN = 0.7;
@@ -101,7 +99,6 @@ function databaseHealth({ current }: SystemDashboardRecord): HealthArea {
           : full
             ? "warn"
             : "ok",
-    usedPercent: share === null ? null : share * 100,
   };
 }
 
@@ -156,13 +153,12 @@ function jobsHealth({ capacity, current }: SystemDashboardRecord): HealthArea {
         ? "Nothing is waiting"
         : `${running} running, ${waiting} waiting`,
     tone,
-    usedPercent: null,
   };
 }
 
 function gatewayHealth(dashboard: SystemDashboardRecord): HealthArea {
   const events = dashboard.current.gateway_events;
-  const base = { id: "gateway", label: "Gateway", usedPercent: null } as const;
+  const base = { id: "gateway", label: "Gateway" } as const;
   if (events.status === "unavailable") {
     return {
       ...base,
@@ -257,7 +253,6 @@ function workerHealth({ current }: SystemDashboardRecord): HealthArea {
         ? `${serverCount(overdue)} past the time limit`
         : "Closes jobs on time",
     tone: overdue > 0 ? "bad" : "ok",
-    usedPercent: null,
   };
 }
 

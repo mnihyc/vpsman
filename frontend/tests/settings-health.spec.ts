@@ -79,8 +79,7 @@ test("time range and detail decide what is asked for", async ({ page }) => {
   const points = (url?: string) =>
     Number(new URL(url ?? "", "http://x").searchParams.get("chart_points"));
   const normal = points((await asked()).at(-1));
-  await page.getByRole("button", { name: "Chart settings" }).click();
-  await page.getByRole("group", { name: "Detail" }).getByText("High").click();
+  await page.getByRole("combobox", { name: "Detail" }).selectOption("dense");
   await expect
     .poll(async () => points((await asked()).at(-1)))
     .toBeGreaterThan(normal);

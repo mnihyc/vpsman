@@ -1,3 +1,5 @@
+import { ALERT_EVENT_SEVERITIES } from "./generated/protocolContracts";
+import { isObject } from "./jsonObject";
 import type { FleetAlertRecord } from "./types";
 import type { Tone } from "./ui/display";
 
@@ -136,6 +138,14 @@ export function alertSeverityLabel(severity: string): string {
   }
 }
 
+/** For a choice, the most serious one first. */
+export const SEVERITY_OPTIONS = [...ALERT_EVENT_SEVERITIES]
+  .reverse()
+  .map((value) => ({
+    label: alertSeverityLabel(value),
+    value: value as string,
+  }));
+
 export function alertSeverityTone(severity: string): Tone {
   switch (severity) {
     case "critical":
@@ -258,7 +268,7 @@ function validLifecycleState(
   value: unknown,
   recordKind: AlertRecordKind | null,
 ): AlertLifecycleState | null {
-  if (!isRecord(value)) {
+  if (!isObject(value)) {
     return null;
   }
   const state = knownToken(value.state, ALERT_LIFECYCLE_STATES);
@@ -335,10 +345,6 @@ function validLifecycleState(
     }
   }
   return state;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 function nullableString(value: unknown): value is string | null {

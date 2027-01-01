@@ -129,12 +129,13 @@ test("Home gets only alerts that need attention, in the same order", () => {
       title: "Agent is not online",
     }),
   ]);
-  expect(lines.map(({ id, title, tone, urgent }) => [id, title, tone, urgent])).toEqual([
-    ["urgent-info", "urgent-info", "info", true],
-    ["offline", "Server offline", "bad", false],
-    ["critical", "critical", "bad", false],
-    ["warning-new", "warning-new", "warn", false],
-    ["warning-old", "warning-old", "warn", false],
+  // Urgent comes first, whatever its severity.
+  expect(lines.map(({ id, title, tone }) => [id, title, tone])).toEqual([
+    ["urgent-info", "urgent-info", "info"],
+    ["offline", "Server offline", "bad"],
+    ["critical", "critical", "bad"],
+    ["warning-new", "warning-new", "warn"],
+    ["warning-old", "warning-old", "warn"],
   ]);
   expect(lines[1]).toMatchObject({
     clientId: "edge-1",
@@ -171,7 +172,7 @@ test("each action counts only the alerts it can change", () => {
   }
 });
 
-test("the change request is the same as before the redesign", () => {
+test("a change names each alert as it was read, and a reason", () => {
   const rows = [
     alert("a", { state_revision: 3 }),
     alert("b", { state_revision: undefined }),

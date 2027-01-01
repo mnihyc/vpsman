@@ -3,7 +3,8 @@ import {
   ConsoleDataGrid,
   type ConsoleDataGridColumn,
 } from "../../components/ConsoleDataGrid";
-import { Button, SearchInput, Select } from "../../ui/controls";
+import { useTableMemory } from "../../listMemory";
+import { Button, SearchInput, ToolbarSelect } from "../../ui/controls";
 import { Empty, Status, useCopy } from "../../ui/display";
 import { formatClock, formatFullTime, getPreferredTimeZone } from "../../utils";
 import {
@@ -22,6 +23,7 @@ export function ActivityTable({
   entries,
   href,
   loading,
+  name,
   onLoadOlder,
   onOpen,
   question,
@@ -34,6 +36,8 @@ export function ActivityTable({
   /** Address of one entry, where it has one. */
   href?: (id: string) => string;
   loading: boolean;
+  /** Under which its ticked rows are kept. */
+  name: string;
   /** Null when everything is loaded. */
   onLoadOlder: (() => void) | null;
   onOpen: (id: string) => void;
@@ -44,6 +48,7 @@ export function ActivityTable({
   toolbar: ReactNode;
 }) {
   const [, copy] = useCopy();
+  const { onSelectedIdsChange, selectedIds } = useTableMemory(name);
   const hashes = (rows: ActivityEntry[]) => [
     ...new Set(
       rows.flatMap((entry) =>
@@ -95,10 +100,12 @@ export function ActivityTable({
         itemLabel="entries"
         loading={loading}
         onOpenRow={(entry) => onOpen(entry.id)}
+        onSelectedIdsChange={onSelectedIdsChange}
         pageResetKey={question}
         rowHref={href && ((entry) => href(entry.id))}
         rows={entries}
         searchable={false}
+        selectedIds={selectedIds}
         storageKey={storageKey}
         title={title}
         toolbarActions={toolbar}
@@ -138,6 +145,7 @@ const COLUMNS: ConsoleDataGridColumn<ActivityEntry>[] = [
       <>
         {entry.what}
         {entry.detail && <span className="muted">, {entry.detail}</span>}
+        {entry.from && <span className="muted">, from {entry.from}</span>}
       </>
     ),
     header: "What",
@@ -185,12 +193,10 @@ export function ActivityQuestion({
           value={text}
         />
       </span>
-      <Select
-        aria-label="Who"
-        className="actSelect"
-        onChange={(event) =>
-          onChange({ ...filters, person: event.target.value })
-        }
+      <ToolbarSelect
+        idle=""
+        label="Who"
+        onChange={(person) => onChange({ ...filters, person })}
         options={[
           { label: "Everyone", value: "" },
           { label: "People only", value: PEOPLE_ONLY },
@@ -201,17 +207,12 @@ export function ActivityQuestion({
         ]}
         value={filters.person}
       />
-      <Select
-        aria-label="Result"
-        className="actSelect"
-        onChange={(event) =>
-          onChange({
-            ...filters,
-            result: event.target.value as ActivityFilters["result"],
-          })
-        }
+      <ToolbarSelect<ActivityFilters["result"]>
+        idle=""
+        label="Result"
+        onChange={(result) => onChange({ ...filters, result })}
         options={[
-          { label: "Any result", value: "" },
+          { label: "Any", value: "" },
           { label: "Problems only", value: "problem" },
         ]}
         value={filters.result}

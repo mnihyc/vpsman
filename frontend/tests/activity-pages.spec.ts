@@ -8,7 +8,11 @@ import {
   received,
 } from "./support/accessHelpers";
 import { installConsoleApiMock } from "./support/consoleLayoutFixtures";
-import { waitForConsoleShell, waitForPageReady } from "./support/consoleNavigation";
+import {
+  openListedPage,
+  waitForConsoleShell,
+  waitForPageReady,
+} from "./support/consoleNavigation";
 
 const ADMIN = "99999999-aaaa-4bbb-8ccc-000000000001";
 const NOC = "99999999-aaaa-4bbb-8ccc-000000000002";
@@ -146,7 +150,9 @@ test("the log says who did what, day by day, and what went wrong", async ({
   await expect(line(page, /^Revoked the key of/)).toBeVisible();
   await expect(line(page, /^Speed test on/)).toBeVisible();
   await expect(main(page)).toContainText("1 of 2 failed");
-  await expect(line(page, "Failed sign-in as root, 3 times")).toBeVisible();
+  await expect(
+    line(page, "Failed sign-in as root, 3 times, from 203.0.113.9"),
+  ).toBeVisible();
   await expect(main(page)).toContainText("Unknown username");
   await expect(line(page, "Changed the retention of job output")).toBeVisible();
   // Reading never changes anything.
@@ -224,6 +230,21 @@ test("an entry opened from one kind keeps that kind behind it", async ({
   ).toHaveAttribute("aria-current", "page");
 });
 
+test("one request finds the older entries of every kind on a tab", async ({
+  page,
+}) => {
+  await openActivity(page, "#/activity/sign-ins");
+  await expect(main(page)).toContainText("1 of 4 entries");
+  const asked = (await reads(page, "/api/v1/audit"))
+    .map((query) => new URLSearchParams(query))
+    .filter((query) => query.has("action") || query.has("q"));
+  expect([...new Set(asked.map(String))]).toEqual([
+    expect.stringContaining(
+      "action=operator_auth%2Coperator_session%2Cprivilege.unlock",
+    ),
+  ]);
+});
+
 test("the keyboard alone opens an entry, unfolds a step and comes back", async ({
   page,
 }) => {
@@ -274,7 +295,7 @@ test("a person's name opens everything they did", async ({ page }) => {
   await expect(line(page, /^Speed test/)).toHaveCount(0);
   // The control plane is asked as well: only the newest entries are loaded.
   expect(await reads(page, "/api/v1/audit")).toContainEqual(
-    expect.stringContaining(`q=${ADMIN}`),
+    expect.stringContaining(`actor=${ADMIN}`),
   );
 
   await page.getByLabel("Who", { exact: true }).selectOption("");
@@ -282,25 +303,26 @@ test("a person's name opens everything they did", async ({ page }) => {
   await expect(page).toHaveURL(/#\/activity$/);
 });
 
-test("filters for a day, an address and a server show as chips", async ({
+test("filters for a period, a server and an address stand in the toolbar", async ({
   page,
 }) => {
   await openActivity(page);
-  await page.getByRole("button", { exact: true, name: "Filters" }).click();
+  const period = page.getByLabel("Period", { exact: true });
+  await period.selectOption({ label: "Choose days" });
   await page.getByLabel("To", { exact: true }).fill("2026-06-01");
   await expect(main(page)).toContainText("1 of 4 entries");
-  await page.keyboard.press("Escape");
-  await page
-    .getByRole("button", { name: "Remove the filter Until Jun 1" })
-    .click();
+  await period.selectOption({ label: "Any" });
+  await expect(page.getByLabel("To", { exact: true })).toHaveCount(0);
+  await expect(main(page)).toContainText("4 entries");
 
-  await page.getByRole("button", { exact: true, name: "Filters" }).click();
+  // Exact technical values are rare, so only they wait behind a button.
+  await page.getByRole("button", { exact: true, name: "IP or session" }).click();
   await page.getByLabel("IP address").fill("203.0.113");
   await page.keyboard.press("Escape");
   await expect(main(page)).toContainText("1 of 4 entries");
-  await page
-    .getByRole("button", { name: "Remove the filter IP 203.0.113" })
-    .click();
+  await page.getByRole("button", { name: "IP 203.0.113" }).click();
+  await page.getByRole("button", { exact: true, name: "Clear" }).click();
+  await page.keyboard.press("Escape");
   await expect(main(page)).toContainText("4 entries");
 
   await page.evaluate(() => {
@@ -308,6 +330,43 @@ test("filters for a day, an address and a server show as chips", async ({
   });
   await expect(main(page)).toContainText("1 of 4 entries");
   await expect(line(page, /^Speed test on/)).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Server" })).toHaveValue(
+    /edge-sfo-01/,
+  );
+});
+
+test("the usual periods take one choice", async ({ page }) => {
+  await page.clock.install({ time: new Date("2026-06-02T12:00:00Z") });
+  await openActivity(page);
+  const period = page.getByLabel("Period", { exact: true });
+  await period.selectOption({ label: "Today" });
+  await expect(main(page)).toContainText(/[1-3] of 4 entries/);
+  // Choosing days by hand starts from what was chosen.
+  await period.selectOption({ label: "Choose days" });
+  await expect(page.getByLabel("From", { exact: true })).toHaveValue(
+    "2026-06-02",
+  );
+  await period.selectOption({ label: "Last 30 days" });
+  await expect(main(page)).toContainText("4 entries");
+});
+
+test("another kind and a look at the sessions keep the question", async ({
+  page,
+}) => {
+  await openActivity(page);
+  const search = page.getByRole("searchbox", { name: "Search the activity log" });
+  const result = page.getByLabel("Result", { exact: true });
+  await search.fill("root");
+  await result.selectOption("problem");
+  await main(page).getByRole("link", { name: "Sign-ins" }).click();
+  await expect(page).toHaveURL(/#\/activity\/sign-ins$/);
+  await expect(search).toHaveValue("root");
+  await expect(result).toHaveValue("problem");
+  await openListedPage(page, "Terminal sessions");
+  await expect(page).toHaveURL(/#\/activity\/sessions$/);
+  await openListedPage(page, "Log");
+  await expect(search).toHaveValue("root");
+  await expect(result).toHaveValue("problem");
 });
 
 test("an entry that is not loaded is read by its own address", async ({
@@ -553,8 +612,10 @@ test("the log of one server knows its jobs and what only names it inside", async
   await expect(log).toContainText("Upload: part on core-fra-02");
   // The control plane searches the addresses of entries, not their contents.
   const asked = await reads(page, "/api/v1/audit");
-  expect(asked.some((query) => query.includes(`client%3A${FRA}`))).toBe(true);
-  expect(asked.some((query) => !query.includes("q="))).toBe(true);
+  const about = asked.map((query) => new URLSearchParams(query).get("target"));
+  expect(new Set(about)).toEqual(
+    new Set([null, `client:${FRA}`, `terminal:${FRA}:`]),
+  );
   await log.locator('[data-row-id="requested"]').getByText(/Speed test on/).first().click();
   await expect(page.getByRole("link",{name:"Open job"})).toHaveAttribute("href",new RegExp(`#/job/${JOB}/${FRA}$`));
 });
@@ -564,17 +625,19 @@ for (const scopes of [
   ["audit:read", "fleet:read"],
 ]) {
   const may = scopes.includes("terminal:read");
-  test(`terminal sessions are ${may ? "" : "not "}offered to an account that ${may ? "may" : "may not"} read them`, async ({
+  test(`terminal sessions are ${may ? "" : "not "}shown to an account that ${may ? "may" : "may not"} read them`, async ({
     page,
   }) => {
-    await openActivity(page, "#/activity", {
+    await openActivity(page, "#/activity/sessions", {
       operatorRoleOverride: "viewer",
       operatorScopesOverride: scopes,
     });
-    await expect(line(page, /^Revoked the key/).first()).toBeVisible();
     await expect(
-      page.getByRole("button", { exact: true, name: "Sessions" }),
+      main(page).getByRole("group", { name: /^Terminal session evidence/ }),
     ).toHaveCount(may ? 1 : 0);
+    await expect(
+      page.getByText("Your account may not read terminal recordings"),
+    ).toHaveCount(may ? 0 : 1);
   });
 }
 
@@ -675,11 +738,13 @@ test("a kind that is cleaned up by hand is saved at once and offers the cleanup"
   await sheet.getByLabel("Keep for").fill("90");
   // The cleanup would still use the saved period.
   await expect(
-    sheet.getByRole("button", { name: "Clean up now…" }),
+    sheet.getByRole("button", { name: "Clean up now" }),
   ).toHaveAttribute("aria-disabled", "true");
   await sheet.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByText("Activity log: kept for 90 days")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Clean up now…" })).toBeVisible();
+  await expect(
+    page.getByRole("button", { exact: true, name: "Clean up now" }),
+  ).toBeVisible();
   expect(await received(page, "historyRetentionPolicies")).toMatchObject([
     { confirmed: true, domain: "audit_logs", retention_days: 90 },
   ]);
@@ -693,7 +758,7 @@ test("a cleanup shows what goes and deletes exactly that", async ({ page }) => {
   const sheet = page.getByRole("dialog", { name: "Job output" });
   await expect(sheet.getByLabel("Keep for")).toHaveValue("30");
   expect(await problemsAtRest(page)).toEqual([]);
-  await sheet.getByRole("button", { name: "Clean up now…" }).click();
+  await sheet.getByRole("button", { name: "Clean up now" }).click();
 
   const question = page.getByRole("dialog", {
     name: "Delete 1,240 entries of job output?",
@@ -769,7 +834,7 @@ test("a cleanup whose entries changed is shown again before it runs", async ({
       },
     },
   );
-  await page.getByRole("button", { name: "Clean up now…" }).click();
+  await page.getByRole("button", { name: "Clean up now" }).click();
   await page.getByRole("button", { name: "Delete 1,240 entries" }).click();
   const again = page.getByRole("dialog", {
     name: "Delete 1,236 entries of job output?",
@@ -817,7 +882,7 @@ test("a cleanup that stops at a file says so and stays readable", async ({
       preview: cleanup().json,
     },
   );
-  await page.getByRole("button", { name: "Clean up now…" }).click();
+  await page.getByRole("button", { name: "Clean up now" }).click();
   await page.getByRole("button", { name: "Delete 1,240 entries" }).click();
   await expect(main(page)).toContainText(
     "Job output: cleanup stopped after 812 entries",
@@ -830,7 +895,7 @@ test("nothing to clean up is an answer, not an empty question", async ({
   page,
 }) => {
   await openActivity(page, "#/settings/retention/audit_logs");
-  await page.getByRole("button", { name: "Clean up now…" }).click();
+  await page.getByRole("button", { name: "Clean up now" }).click();
   const answer = page.getByRole("dialog", { name: "Nothing to clean up" });
   await expect(answer).toContainText("No entry is older than 1 year.");
   await expect(answer.getByRole("button", { name: "Delete" })).toBeDisabled();
@@ -874,6 +939,6 @@ test("an account without the permission can look but not change", async ({
   await expect(sheet.getByLabel("Keep for")).toBeDisabled();
   await expect(sheet.getByRole("button", { name: "Save changes" })).toHaveCount(0);
   await expect(
-    sheet.getByRole("button", { name: "Clean up now…" }),
+    sheet.getByRole("button", { name: "Clean up now" }),
   ).toHaveAttribute("aria-disabled", "true");
 });

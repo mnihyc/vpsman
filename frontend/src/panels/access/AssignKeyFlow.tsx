@@ -4,7 +4,6 @@ import { useConsole } from "../../console/ConsoleContext";
 import { useServers } from "../../console/navigation";
 import { Button, Field, TextInput } from "../../ui/controls";
 import { Sheet } from "../../ui/overlays";
-import { Disclosure } from "../../ui/page";
 import { InstallState, InstallStep } from "./InstallStep";
 import { createServerKeyPair, signServerIdentity } from "./keyActions";
 import { followUpProblems, isKeyHex, serverKeyErrorText } from "./serverKeys";
@@ -111,27 +110,24 @@ export function AssignKeyFlow({
       title={`Assign a new key to ${name}?`}
       tone={server?.status === "online" ? "danger" : "normal"}
     >
-      <Disclosure
-        label="Use my own public key"
-        summary="A key is created automatically otherwise"
+      <Field
+        error={
+          ownKeyInvalid
+            ? "This is not a public key. It has 64 characters, 0-9 and a-f."
+            : undefined
+        }
+        hint="Only to use a key of your own. Otherwise one is created."
+        label="Public key"
+        optional
       >
-        <Field
-          error={
-            ownKeyInvalid
-              ? "This is not a public key. It has 64 characters, 0-9 and a-f."
-              : undefined
-          }
-          label="Public key"
-        >
-          <TextInput
-            autoComplete="off"
-            code
-            disabled={pending}
-            onChange={(event) => setOwnKey(event.target.value)}
-            value={ownKey}
-          />
-        </Field>
-      </Disclosure>
+        <TextInput
+          autoComplete="off"
+          code
+          disabled={pending}
+          onChange={(event) => setOwnKey(event.target.value)}
+          value={ownKey}
+        />
+      </Field>
     </ConfirmationPrompt>
   );
 }

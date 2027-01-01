@@ -1,4 +1,5 @@
 import { jobStatusLook, jobTypeLabel } from "../../jobLabels";
+import { jsonObject } from "../../jsonObject";
 import type {
   FleetAlertNotificationDeliveryRecord,
   FleetAlertRecord,
@@ -6,7 +7,7 @@ import type {
 } from "../../types";
 import type { Tone } from "../../ui/display";
 import { timestampMillis } from "../../utils";
-import { alertSummary, record, text } from "./alertSummary";
+import { alertSummary, text } from "./alertSummary";
 
 /**
  * One log for everything that was sent: by webhooks on their own, and to
@@ -81,7 +82,7 @@ export function messageLook(state: MessageState): MessageLook {
 
 export function webhookMessage(row: WebhookRuleDeliveryRecord): Message {
   const alert = row.event_kind.startsWith("alert.")
-    ? record(record(row.payload)?.alert)
+    ? jsonObject(jsonObject(row.payload)?.alert)
     : null;
   return {
     alertId:
@@ -107,7 +108,7 @@ export function webhookMessage(row: WebhookRuleDeliveryRecord): Message {
 export function manualMessage(
   row: FleetAlertNotificationDeliveryRecord,
 ): Message {
-  const alert = record(record(row.payload)?.alert);
+  const alert = jsonObject(jsonObject(row.payload)?.alert);
   const server = text(alert?.client_id);
   return {
     alertId: row.alert_id,
@@ -222,24 +223,24 @@ export function latestByWebhook(
 /* What it was about ------------------------------------------------------------------ */
 
 function eventWords(kind: string, payload: unknown): string {
-  const data = record(payload);
+  const data = jsonObject(payload);
   switch (kind) {
     case "alert.triggered":
     case "alert.resolved": {
-      const title = text(record(data?.alert)?.title) || "Alert";
+      const title = text(jsonObject(data?.alert)?.title) || "Alert";
       return `${title}: ${kind === "alert.triggered" ? "started" : "cleared"}`;
     }
     case "job.created":
     case "job.status":
     case "job.target.status": {
-      const job = record(data?.job);
+      const job = jsonObject(data?.job);
       const name = text(job?.type) ? jobTypeLabel(text(job?.type)) : "Job";
       return kind === "job.created"
         ? `${name}: created`
         : `${name}: ${jobStatusLook(text(job?.status)).label.toLowerCase()}`;
     }
     case "vps.status_changed": {
-      const to = text(record(data?.event)?.to_status);
+      const to = text(jsonObject(data?.event)?.to_status);
       return to ? `Server is ${to}` : "Server state changed";
     }
     case "vps.tag_changed":
@@ -247,7 +248,7 @@ function eventWords(kind: string, payload: unknown): string {
     case "schedule.due":
     case "schedule.failed":
     case "schedule.job_finished": {
-      const name = text(record(data?.schedule)?.name) || "Schedule";
+      const name = text(jsonObject(data?.schedule)?.name) || "Schedule";
       const what = { due: "started", failed: "failed", job_finished: "ended" };
       return `${name}: ${what[kind.slice("schedule.".length) as keyof typeof what]}`;
     }

@@ -4,8 +4,8 @@ import { ExpressionCodeEditor } from "../../components/ExpressionCodeEditor";
 import { Select } from "../../ui/controls";
 import { Disclosure } from "../../ui/page";
 import { conditionValues } from "./checkValues";
-import { InsertMenu } from "./InsertMenu";
-import { MEASURES, type DataSource, type MeasureId } from "./measures";
+import { insertInEditor, InsertMenu } from "./InsertMenu";
+import type { DataSource } from "./measures";
 
 const DATA_SOURCES: ReadonlyArray<{ label: string; value: DataSource }> = [
   { label: "CPU, memory, disk and traffic", value: "telemetry.combined" },
@@ -23,48 +23,35 @@ export function ConditionText({
   invalid,
   label,
   onChange,
-  onMeasure,
+  onSource,
   source,
   value,
 }: {
   invalid: boolean;
   label: string;
   onChange: (value: string) => void;
-  /** Starts over with other data. Leave out where the data is given. */
-  onMeasure?: (measure: MeasureId) => void;
+  /** Changes the data it is about. Leave out where the data is given. */
+  onSource?: (source: string) => void;
   source: string;
   value: string;
 }) {
   const editor = useRef<EditorView | null>(null);
   const metric = source === "telemetry.combined";
 
-  function insert(text: string) {
-    const view = editor.current;
-    if (!view) return;
-    view.dispatch(view.state.replaceSelection(text));
-    window.setTimeout(() => view.focus());
-  }
-
   return (
     <div className="alertText">
       <div className="alertTextTools">
-        {onMeasure && (
+        {onSource && (
           <Select
             aria-label="Data"
-            onChange={(event) => {
-              const first = MEASURES.find(
-                (measure) => measure.source === event.target.value,
-              );
-              if (first) onMeasure(first.id);
-            }}
+            onChange={(event) => onSource(event.target.value)}
             options={DATA_SOURCES}
             value={source}
           />
         )}
         <InsertMenu
           items={conditionValues(source)}
-          label="Insert value"
-          onInsert={insert}
+          onInsert={(text) => insertInEditor(editor.current, text)}
         />
       </div>
       <ExpressionCodeEditor

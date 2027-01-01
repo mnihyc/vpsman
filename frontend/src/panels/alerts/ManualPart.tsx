@@ -1,4 +1,4 @@
-import { Plus, Send } from "lucide-react";
+import { Pencil, Plus, Send } from "lucide-react";
 import { useMemo } from "react";
 import {
   ConsoleDataGrid,
@@ -6,6 +6,7 @@ import {
 } from "../../components/ConsoleDataGrid";
 import { useConsole } from "../../console/ConsoleContext";
 import { useServers } from "../../console/navigation";
+import { useTableMemory } from "../../listMemory";
 import type { FleetAlertNotificationChannelRecord } from "../../types";
 import { Button } from "../../ui/controls";
 import { Empty, Status, Time } from "../../ui/display";
@@ -27,13 +28,12 @@ import { configurationGridActions } from "./useConfigurationActions";
 import { useDestinationActions } from "./useDestinationActions";
 import { addressHost } from "./webhookDraft";
 
-const HIDDEN_AT_FIRST = { again: false, notes: false, updated: false };
-
 /** Destinations that get alerts only when someone presses "Send now". */
-export function ManualPart({ parts, sheet: asked }: NotificationPartProps) {
+export function ManualPart({ sheet: asked }: NotificationPartProps) {
   const { dashboard } = useConsole();
-  const { link, open } = useOpenNotification();
+  const { close, link, open } = useOpenNotification();
   const { name } = useServers();
+  const table = useTableMemory("destinations");
   const actions = useDestinationActions();
   const { allowed, busy, setEnabled } = actions;
   const destinations = dashboard.fleetAlertNotificationChannels;
@@ -57,6 +57,13 @@ export function ManualPart({ parts, sheet: asked }: NotificationPartProps) {
     broken.some(({ id }) => id === asked.id)
       ? { id: asked.id, kind: "destination" as const }
       : asked;
+  const closeEditor = () =>
+    close(
+      sheet?.kind === "destination-edit" &&
+        destinations.some(({ id }) => id === sheet.id)
+        ? { id: sheet.id, kind: "destination" }
+        : "manual",
+    );
 
   const columns = useMemo<
     ConsoleDataGridColumn<FleetAlertNotificationChannelRecord>[]
@@ -110,7 +117,7 @@ export function ManualPart({ parts, sheet: asked }: NotificationPartProps) {
           ),
         header: "Gets",
         id: "gets",
-        minSize: 200,
+        minSize: 140,
         searchValue: (destination) =>
           `${destinationWords(destination, name)} ${destination.scope_value ?? ""}`,
         size: 420,
@@ -119,7 +126,9 @@ export function ManualPart({ parts, sheet: asked }: NotificationPartProps) {
       {
         cell: (destination) => addressHost(destination.target),
         header: "To",
+        hideBelow: 744,
         id: "target",
+        mobileValue: true,
         searchValue: (destination) => destination.target,
         sortValue: (destination) => addressHost(destination.target),
         tooltip: (destination) => destination.target,
@@ -142,6 +151,7 @@ export function ManualPart({ parts, sheet: asked }: NotificationPartProps) {
             ? timeWords(destination.cooldown_secs)
             : "every time",
         header: "Same alert again after",
+        hideBelow: 1000,
         id: "again",
         sortValue: (destination) => destination.cooldown_secs,
         width: "fit",
@@ -149,6 +159,7 @@ export function ManualPart({ parts, sheet: asked }: NotificationPartProps) {
       {
         cell: (destination) => destination.notes || <Nothing />,
         header: "Notes",
+        hideBelow: 1400,
         id: "notes",
         size: 200,
         sortValue: (destination) => destination.notes,
@@ -157,6 +168,7 @@ export function ManualPart({ parts, sheet: asked }: NotificationPartProps) {
       {
         cell: (destination) => <Time value={destination.updated_at} />,
         header: "Changed",
+        hideBelow: 1200,
         id: "updated",
         sortValue: (destination) => destination.updated_at,
         tooltip: () => null,
@@ -183,7 +195,7 @@ export function ManualPart({ parts, sheet: asked }: NotificationPartProps) {
       <PageActions>
         {allowed && destinations.length > 0 && (
           <>
-            <Button icon={Plus} onClick={add}>
+            <Button icon={Plus} iconOnPhone onClick={add}>
               Add destination
             </Button>
             <Button
@@ -191,7 +203,7 @@ export function ManualPart({ parts, sheet: asked }: NotificationPartProps) {
               onClick={() => open({ kind: "send" })}
               variant="primary"
             >
-              Send now…
+              Send now
             </Button>
           </>
         )}
@@ -200,9 +212,9 @@ export function ManualPart({ parts, sheet: asked }: NotificationPartProps) {
         <div className="pageNotice alertNotices">{actions.failure}</div>
       )}
       <ConsoleDataGrid
+        {...table}
         actions={gridActions}
         columns={columns}
-        defaultColumnVisibility={HIDDEN_AT_FIRST}
         empty={
           <Empty
             actions={
@@ -234,6 +246,7 @@ export function ManualPart({ parts, sheet: asked }: NotificationPartProps) {
             label: "Edit",
             onSelect: ([destination]) =>
               open({ id: destination.id, kind: "destination-edit" }),
+            quick: Pencil,
           },
           ...gridActions,
         ]}
@@ -243,32 +256,28 @@ export function ManualPart({ parts, sheet: asked }: NotificationPartProps) {
         rows={destinations}
         storageKey="vpsman.grid.alerts.destinations"
         title="Destinations"
-        toolbarActions={parts}
       />
       <DestinationSheet
         actions={actions}
         id={sheet?.kind === "destination" ? sheet.id : null}
-        onClose={() => open("manual")}
+        onClose={() => close("manual")}
       />
       {sheet?.kind === "send" && (
-        <SendNowSheet onClose={() => open("manual")} />
+        <SendNowSheet onClose={() => close("manual")} />
       )}
       {(sheet?.kind === "destination-new" ||
         sheet?.kind === "destination-edit") && (
         <DestinationEditor
           id={sheet.kind === "destination-edit" ? sheet.id : null}
           key={sheet.kind === "destination-edit" ? sheet.id : "new"}
-          onClose={() =>
-            open(
-              sheet.kind === "destination-edit" &&
-                destinations.some(({ id }) => id === sheet.id)
-                ? { id: sheet.id, kind: "destination" }
-                : "manual",
-              { force: true },
-            )
-          }
-          onSaved={(destination) =>
-            open({ id: destination.id, kind: "destination" }, { force: true })
+          onClose={closeEditor}
+          onSaved={({ id }) =>
+            sheet.kind === "destination-edit"
+              ? closeEditor()
+              : open(
+                  { id, kind: "destination" },
+                  { force: true, replace: true },
+                )
           }
         />
       )}

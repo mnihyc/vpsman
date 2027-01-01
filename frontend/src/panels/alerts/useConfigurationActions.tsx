@@ -49,7 +49,7 @@ export function useConfigurationActions<T extends Configured>({
   // Each page and sheet shows only what went wrong while it was open.
   useEffect(() => setFailed(null), [route.item, route.tab]);
   const named = (chosen: readonly T[]) =>
-    chosen.length === 1 ? `"${chosen[0].name}"` : `${chosen.length} ${noun}s`;
+    chosen.length === 1 ? chosen[0].name : `${chosen.length} ${noun}s`;
   const button = (verb: string, chosen: readonly T[]) =>
     chosen.length === 1
       ? `${verb} ${noun}`
@@ -173,7 +173,7 @@ export function configurationGridActions<T extends Configured>(
     },
     {
       disabled: () => actions.busy,
-      label: "Delete…",
+      label: "Delete",
       onSelect: (chosen) => actions.remove(chosen),
       separatorBefore: true,
       tone: "danger",
@@ -182,6 +182,6 @@ export function configurationGridActions<T extends Configured>(
 }
 
 /** The dialog shows the message of the error, so make it a plain sentence. */
-export function readable(error: unknown): never {
+function readable(error: unknown): never {
   throw new Error(alertErrorText(error));
 }

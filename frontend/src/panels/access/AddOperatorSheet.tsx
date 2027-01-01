@@ -1,7 +1,6 @@
 import { useId, useRef, useState, type FormEvent } from "react";
-import { useConfirm } from "../../console/confirm";
 import { useConsole } from "../../console/ConsoleContext";
-import { useUnsavedGuard } from "../../console/navigation";
+import { useDiscard } from "../../hooks/useDiscard";
 import { ApiResponseError } from "../../api";
 import { errorText } from "../../errorText";
 import { Button, Field, TextInput } from "../../ui/controls";
@@ -33,7 +32,6 @@ export function AddOperatorSheet({
 
 function AddOperator({ onClose }: { onClose: () => void }) {
   const { dashboard, privilege } = useConsole();
-  const confirm = useConfirm();
   const formId = useId();
   const formRef = useRef<HTMLFormElement>(null);
   const [username, setUsername] = useState("");
@@ -48,7 +46,12 @@ function AddOperator({ onClose }: { onClose: () => void }) {
     username.trim() !== "" ||
     password !== "" ||
     !sameAccess(access, newAccessDraft("operator"));
-  useUnsavedGuard(changed, "The new operator has not been added yet.");
+  const discard = useDiscard({
+    detail: "The account has not been added yet.",
+    dirty: changed,
+    title: "Discard this operator?",
+    unsaved: "The new operator has not been added yet.",
+  });
 
   const focusProblem = useLateFocus(!busy, () => {
     showFirstMistake(formRef.current);
@@ -106,28 +109,14 @@ function AddOperator({ onClose }: { onClose: () => void }) {
     });
   }
 
-  async function close() {
-    if (
-      !changed ||
-      (await confirm({
-        cancelLabel: "Keep editing",
-        confirmLabel: "Discard",
-        detail: "The account has not been added yet.",
-        run: () => undefined,
-        title: "Discard this operator?",
-        tone: "warning",
-      }))
-    ) {
-      onClose();
-    }
-  }
+  const close = () => void discard(onClose);
 
   return (
     <Sheet
       closeDisabled={busy}
       footer={
         <>
-          <Button disabled={busy} onClick={() => void close()}>
+          <Button disabled={busy} onClick={close}>
             Cancel
           </Button>
           <Button busy={busy} form={formId} type="submit" variant="primary">
@@ -136,7 +125,7 @@ function AddOperator({ onClose }: { onClose: () => void }) {
         </>
       }
       keepOnOutsideClick
-      onClose={() => void close()}
+      onClose={close}
       onOpenAutoFocus={(event) => {
         event.preventDefault();
         formRef.current?.querySelector<HTMLElement>("input")?.focus();

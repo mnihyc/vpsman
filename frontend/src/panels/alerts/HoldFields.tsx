@@ -7,21 +7,21 @@ export function HoldFields({
   invalid,
   labels,
   onChange,
+  onKind,
 }: {
   hold: Hold;
   invalid: boolean;
   /** The words for each choice; leave one out to not offer it. */
   labels: Partial<Record<Hold["kind"], string>>;
   onChange: (hold: Hold) => void;
+  onKind: (kind: Hold["kind"]) => void;
 }) {
   const kinds = (["now", "for", "times"] as const).filter((kind) => labels[kind]);
   return (
     <span className="alertTogether">
       <Select
         aria-label="How long or how often"
-        onChange={(event) =>
-          onChange(holdOf(event.target.value as Hold["kind"], hold))
-        }
+        onChange={(event) => onKind(event.target.value as Hold["kind"])}
         options={kinds.map((kind) => ({
           label: labels[kind] as string,
           value: kind,
@@ -65,19 +65,6 @@ export function HoldFields({
       )}
     </span>
   );
-}
-
-/** Another kind of wait, starting from the time that was set before. */
-function holdOf(kind: Hold["kind"], before: Hold): Hold {
-  if (kind === "now") return { kind };
-  if (kind === "for") {
-    return { kind, seconds: before.kind === "times" ? before.within : 300 };
-  }
-  return {
-    kind,
-    times: 3,
-    within: before.kind === "for" ? before.seconds : 3_600,
-  };
 }
 
 function wholeNumber(text: string): number | null {

@@ -1,7 +1,7 @@
 /**
- * The Notifications page has three parts and a sheet for each thing on them.
- * Its address has one free segment, so that names both: "…/webhook-<id>" is the
- * sheet of a webhook over the list of webhooks.
+ * Webhooks, manual sends and the message log share one address, with a sheet
+ * for each thing on them. It has one free segment, so that names both:
+ * "…/webhook-<id>" is the sheet of a webhook over the list of webhooks.
  */
 export type NotificationPart = "log" | "manual" | "webhooks";
 

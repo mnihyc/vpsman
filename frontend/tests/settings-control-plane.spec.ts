@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import {
   confirmAndUnlock,
-  goTo,
+  setAddress,
   onlyPhoneTestsOnPhones,
   openConsoleAt,
   sent,
@@ -344,9 +344,9 @@ test("a draft survives Form and Text and asks before it is lost", async ({
   await mode.getByText("Form", { exact: true }).click();
   await expect(setting(page, "Servers worked on at once")).toHaveValue("96");
   // A link to one of its own settings is not leaving.
-  await goTo(page, `${PAGE}/worker.tick_secs`);
+  await setAddress(page, `${PAGE}/worker.tick_secs`);
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await goTo(page, "#/settings/health");
+  await setAddress(page, "#/settings/health");
   await expect(page.getByRole("dialog")).toContainText("have not been saved");
 });
 

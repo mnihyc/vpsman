@@ -68,13 +68,13 @@ export function MessageSheet({
       ) : history.error ? (
         <Notice
           tone="bad"
-          action={<Button onClick={history.refresh}>Retry</Button>}
+          action={<Button onClick={history.refresh}>Try again</Button>}
         >
           {history.error}
         </Notice>
       ) : loaded && !history.loading ? (
         <Empty
-          actions={<Button onClick={onClose}>Show the log</Button>}
+          actions={<Button onClick={onClose}>Show the message log</Button>}
           title="This message is no longer available"
         >
           {id?.startsWith("webhook:") && !history.hooks

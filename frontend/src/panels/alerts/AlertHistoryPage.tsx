@@ -5,8 +5,9 @@ import {
 } from "../../components/ConsoleDataGrid";
 import { useConsole } from "../../console/ConsoleContext";
 import { useNavigation, useServers } from "../../console/navigation";
+import { useListMemory, useTableMemory } from "../../listMemory";
 import type { FleetAlertRecord } from "../../types";
-import { Button, Select } from "../../ui/controls";
+import { Button, ToolbarSelect } from "../../ui/controls";
 import { Empty, Notice } from "../../ui/display";
 import {
   alertColumn,
@@ -19,40 +20,46 @@ import {
   severityColumn,
   startedColumn,
 } from "./alertColumns";
-import { AlertFilterButton } from "./AlertFilterButton";
+import { AlertFilters, OnlyChip, useAlertFilters } from "./AlertFilters";
+import { matchesNarrow } from "./alertList";
 import { AlertSheet } from "./AlertSheet";
-import {
-  alertGrouping,
-  GROUP_OPTIONS,
-  useGrouping,
-  type AlertGrouping,
-} from "./grouping";
+import { alertGrouping } from "./grouping";
 import { RANGE_OPTIONS, type HistoryRange } from "./historyPages";
 import { alertCount } from "./useAlertActions";
 import { useAlertHistory } from "./useAlertHistory";
-import { useListState } from "./useListState";
-
-const HIDDEN_AT_FIRST = { category: false, ended: false, rule: false };
 
 /** What happened, how long it lasted and how it ended. */
 export function AlertHistoryPage() {
   const { dashboard } = useConsole();
-  const { go, href, route } = useNavigation();
+  const { go, href, leave, route } = useNavigation();
   const { name } = useServers();
-  const [range, setRange] = useListState<HistoryRange>(
+  const [range, setRange] = useListMemory<HistoryRange>(
     "alerts:range",
     "newest",
   );
-  const [severity, setSeverity] = useListState("alerts:severity", "");
-  const [category, setCategory] = useListState("alerts:category", "");
-  const [grouping, setGrouping] = useGrouping("history");
+  const filters = useAlertFilters();
+  const { category, grouping, narrow, severity } = filters;
+  // The same search as in the list of current alerts.
+  const { onSearchChange, search } = useTableMemory("alerts");
   const history = useAlertHistory({
     category,
-    clientId: null,
+    clientId: narrow?.kind === "server" ? narrow.id : null,
     range,
     severity,
   });
-  const rows = history.alerts;
+  const rows = useMemo(
+    () =>
+      narrow
+        ? history.alerts.filter((alert) => matchesNarrow(alert, narrow))
+        : history.alerts,
+    [history.alerts, narrow],
+  );
+  const narrowName =
+    narrow &&
+    (narrow.kind === "server"
+      ? name(narrow.id)
+      : (dashboard.fleetAlertPolicies.find(({ id }) => id === narrow.id)
+          ?.name ?? "a deleted rule"));
   const groupBy = useMemo(
     () => alertGrouping(grouping, rows, name),
     [grouping, name, rows],
@@ -64,10 +71,10 @@ export function AlertHistoryPage() {
       serverColumn(name),
       startedColumn,
       lastedColumn,
-      howColumn,
       endedColumn,
-      categoryColumn,
+      howColumn,
       ruleColumn,
+      categoryColumn,
     ],
     [name],
   );
@@ -107,7 +114,6 @@ export function AlertHistoryPage() {
       )}
       <ConsoleDataGrid
         columns={columns}
-        defaultColumnVisibility={HIDDEN_AT_FIRST}
         empty={
           <Empty
             title={failed ? "Nothing to show" : "No alerts in this period"}
@@ -122,34 +128,29 @@ export function AlertHistoryPage() {
         itemLabel="alerts"
         loading={history.firstLoad || (history.stale && !dashboard.apiError)}
         onOpenRow={(alert) => go("Fleet", "alert_history", { tab: alert.id })}
-        pageResetKey={`${range}:${severity}:${category}`}
+        onSearchChange={onSearchChange}
+        pageResetKey={`${range}:${severity}:${category}:${narrow?.id}:${grouping}`}
         rowHref={(alert) => href("Fleet", "alert_history", { tab: alert.id })}
         rows={rows}
         rowsTruncated={history.capped}
+        search={search}
         storageKey="vpsman.grid.alerts.history"
         title="Alert history"
         toolbarActions={
           <>
-            <Select
-              aria-label="Period"
-              onChange={(event) => setRange(event.target.value as HistoryRange)}
+            <ToolbarSelect
+              label="Period"
+              onChange={setRange}
               options={RANGE_OPTIONS}
               value={range}
             />
-            <AlertFilterButton
-              category={category}
-              onCategoryChange={setCategory}
-              onSeverityChange={setSeverity}
-              severity={severity}
-            />
-            <Select
-              aria-label="Group by"
-              onChange={(event) =>
-                setGrouping(event.target.value as AlertGrouping)
-              }
-              options={GROUP_OPTIONS}
-              value={grouping}
-            />
+            <AlertFilters filters={filters} />
+            {narrow && (
+              <OnlyChip
+                name={narrowName ?? ""}
+                onClear={() => filters.setNarrow(null)}
+              />
+            )}
             {history.capped && (
               <Button
                 busy={history.loading}
@@ -176,7 +177,7 @@ export function AlertHistoryPage() {
       <AlertSheet
         id={route.tab}
         known={history.alerts}
-        onClose={() => go("Fleet", "alert_history")}
+        onClose={() => leave("Fleet", "alert_history")}
       />
     </>
   );

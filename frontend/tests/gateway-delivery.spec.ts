@@ -89,14 +89,15 @@ test("gateway delivery separates refusal, recovery, pending output and missing j
     sheet.getByRole("button", { name: /Copy unavailable job ID/ }),
   ).toHaveCount(1);
   expect(await pageProblems(page)).toEqual([]);
-  await sheet.getByRole("button", { name: "Recovered", exact: true }).click();
+  await expect(sheet.getByRole("button", { name: "All 4" })).toBeVisible();
+  await sheet.getByRole("button", { name: "Recovered 1" }).click();
   await expect(sheet).toContainText("Terminal · #21");
   await expect(sheet).toContainText("HTTP 503");
   await expect(sheet).not.toContainText("Output too large");
-  await sheet.getByRole("button", { name: "Waiting", exact: true }).click();
+  await sheet.getByRole("button", { name: "Waiting 1" }).click();
   await expect(sheet).toContainText("No API response");
   await expect(sheet).toContainText("Retrying");
-  await sheet.getByRole("button", { name: "Lost", exact: true }).click();
+  await sheet.getByRole("button", { name: "Lost 2" }).click();
   await expect(sheet).not.toContainText("Retrying");
   await sheet.getByRole("link", { name: "Open job" }).click();
   await expect(page).toHaveURL(/#\/job\/aaaaaaaa-/);

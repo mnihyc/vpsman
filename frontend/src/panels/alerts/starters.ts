@@ -1,3 +1,4 @@
+import { withOwnEnd } from "./checkSwitches";
 import { newCheck, type CheckDraft } from "./ruleDraft";
 
 /**
@@ -76,8 +77,7 @@ export const STARTERS: readonly Starter[] = [
   {
     // The usual first condition, but nothing that suggests it is a good one.
     check: () => ({
-      ...newCheck("cpu"),
-      clear: "",
+      ...withOwnEnd(newCheck("cpu"), false),
       clearHold: { kind: "now" },
       name: "",
     }),

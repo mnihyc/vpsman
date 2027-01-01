@@ -1,10 +1,10 @@
 import { AlertDefinitions } from "./AlertDefinitions";
-import { Ellipsis } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import { useConsole } from "../../console/ConsoleContext";
 import { useServers } from "../../console/navigation";
 import type { FleetAlertNotificationChannelRecord } from "../../types";
-import { Button, IconButton, Menu, Switch } from "../../ui/controls";
-import { CopyValue, Empty, Facts, LoadingRows, Notice } from "../../ui/display";
+import { Button, IconButton, Switch } from "../../ui/controls";
+import { CopyValue, Empty, Facts, Notice } from "../../ui/display";
 import { Sheet } from "../../ui/overlays";
 import { Disclosure } from "../../ui/page";
 import { formatTime } from "../../utils";
@@ -38,16 +38,10 @@ export function DestinationSheet({
       actions={
         destination &&
         actions.allowed && (
-          <Menu
-            items={[
-              {
-                label: "Delete…",
-                onSelect: () => actions.remove([destination], onClose),
-                tone: "danger",
-              },
-            ]}
-            label="More actions"
-            trigger={<IconButton icon={Ellipsis} label="More actions" />}
+          <IconButton
+            icon={Trash2}
+            label="Delete"
+            onClick={() => actions.remove([destination], onClose)}
           />
         )
       }
@@ -93,7 +87,7 @@ export function DestinationSheet({
             actions={<Button onClick={onClose}>Show all destinations</Button>}
             title="This destination does not exist"
           >
-            It may have been deleted. Its messages are still in the log.
+            It may have been deleted. Its messages are still in the message log.
           </Empty>
         </AlertDefinitions>
       )}

@@ -5,6 +5,7 @@ import {
   chooseForSelection,
   clickTwice,
   dialog,
+  filter,
   list,
   row,
   RULE,
@@ -92,7 +93,7 @@ test("acknowledging takes one click and one request, and can be undone", async (
   await expect(alert).toBeVisible();
   const reads = (await sent(page, "fleetSnapshotReads")).length;
 
-  await clickTwice(button(alert, "Acknowledge"));
+  await clickTwice(button(alert, /^Acknowledge: /));
   await expect(toast(page)).toContainText("1 alert acknowledged");
   await expect(alert).toHaveCount(0);
   expect(await changes(page)).toEqual([
@@ -177,7 +178,7 @@ test("muting asks for how long and says what it does not do", async ({
   page,
 }) => {
   await openConsole(page, "#/alerts");
-  await chooseForRow(page, CURRENT, ALERT.tunnel, "Mute…");
+  await chooseForRow(page, CURRENT, ALERT.tunnel, "Mute");
   let ask = dialog(page, 'Mute "Tunnel adapter status failed"?');
   await expect(ask).toContainText("Webhooks still send");
 
@@ -205,7 +206,7 @@ test("muting asks for how long and says what it does not do", async ({
 
   // The next one starts with the same time.
   await view(page, "Needs attention").click();
-  await chooseForRow(page, CURRENT, ALERT.traffic, "Mute…");
+  await chooseForRow(page, CURRENT, ALERT.traffic, "Mute");
   ask = dialog(page, /^Mute /);
   await expect(button(ask, "8 h")).toHaveAttribute("aria-pressed", "true");
   await expect(ask.getByRole("link", { name: "change the rule" })).toHaveAttribute(
@@ -219,12 +220,12 @@ test("only one-time alerts can be closed, and only with a reason", async ({
 }) => {
   await openConsole(page, "#/alerts/acknowledged");
   await selectRows(page, CURRENT, [ALERT.access]);
-  await expect(button(selectionBar(page), "Mute…")).toBeVisible();
-  await expect(button(selectionBar(page), "Close…")).toHaveCount(0);
+  await expect(button(selectionBar(page), "Mute")).toBeVisible();
+  await expect(button(selectionBar(page), "Close")).toHaveCount(0);
   await button(selectionBar(page), "Clear the selection").click();
 
   await selectRows(page, CURRENT, [ALERT.backup, ALERT.update]);
-  await chooseForSelection(page, "Close…");
+  await chooseForSelection(page, "Close");
   const ask = dialog(page, "Close 2 alerts?");
   await expect(ask).toContainText("This cannot be undone.");
   await expect(ask).toContainText("Backup request failed");
@@ -259,7 +260,7 @@ test("a question about an alert goes away when the alert changes", async ({
   page,
 }) => {
   await openConsole(page, "#/alerts/acknowledged");
-  await chooseForRow(page, CURRENT, ALERT.backup, "Close…");
+  await chooseForRow(page, CURRENT, ALERT.backup, "Close");
   await expect(dialog(page, 'Close "Backup request failed"?')).toBeVisible();
   // Someone else closes it.
   await page.evaluate(async (id) => {
@@ -400,6 +401,19 @@ test("the alert leads to what it is about", async ({ page }) => {
   await expect(page).toHaveURL(/#\/server\/agent-nyc-03/);
 });
 
+test("muting and closing are one click away in the list", async ({
+  isMobile,
+  page,
+}) => {
+  test.skip(isMobile, "phones have the actions in the menu of the card");
+  await openConsole(page, "#/alerts/all");
+  await button(row(page, CURRENT, ALERT.tunnel), /^Mute/).click();
+  await expect(dialog(page, /^Mute/)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await button(row(page, CURRENT, ALERT.backup), /^Close/).click();
+  await expect(dialog(page, /^Close/)).toBeVisible();
+});
+
 test("a link to the alerts of one rule shows only those, until told otherwise", async ({
   page,
 }) => {
@@ -423,11 +437,17 @@ test("a filter counts in every view and is easy to take back", async ({
   page,
 }) => {
   await openConsole(page, "#/alerts");
-  await button(page, "Filter").click();
-  const filter = dialog(page, "Filter alerts");
-  await filter.getByLabel("Severity").selectOption("critical");
-  await filter.getByLabel("Kind").selectOption("agent_status");
-  await page.keyboard.press("Escape");
+  const severity = filter(page, CURRENT, "Severity");
+  const kind = filter(page, CURRENT, "Kind");
+  // Each choice says how many alerts it leaves.
+  await expect(severity.locator("option")).toHaveText([
+    "Any",
+    /^Critical \(\d+\)$/,
+    /^Warning \(\d+\)$/,
+    /^Info \(\d+\)$/,
+  ]);
+  await severity.selectOption("critical");
+  await kind.selectOption("agent_status");
   await expect(view(page, "Needs attention")).toContainText("0");
   await expect(view(page, "Acknowledged")).toContainText("1");
   await expect(list(page, CURRENT)).toContainText("Nothing needs attention here");
@@ -435,7 +455,68 @@ test("a filter counts in every view and is easy to take back", async ({
   await expect
     .poll(async () => (await shownRows(page, CURRENT)).length)
     .toBe(Object.keys(ALERT).length);
-  await expect(button(page, "Filter")).toBeVisible();
+  await expect(severity).toHaveValue("");
+  await expect(kind).toHaveValue("");
+});
+
+test("search, filters and ticked alerts stay while the view changes", async ({
+  page,
+}) => {
+  await openConsole(page, "#/alerts/all");
+  await filter(page, CURRENT, "Kind").selectOption("agent_status");
+  await expect
+    .poll(async () => (await shownRows(page, CURRENT)).sort())
+    .toEqual([ALERT.access, ALERT.offline].sort());
+  await selectRows(page, CURRENT, [ALERT.access, ALERT.offline]);
+  await expect(selectionBar(page)).toContainText("2 selected");
+
+  // The same filter in another view, and what is ticked stays ticked.
+  await view(page, "Needs attention").click();
+  await expect
+    .poll(() => shownRows(page, CURRENT))
+    .toEqual([ALERT.offline]);
+  await expect(
+    row(page, CURRENT, ALERT.offline).getByRole("checkbox"),
+  ).toBeChecked();
+
+  // Neither does a look at one alert change anything.
+  await row(page, CURRENT, ALERT.offline).getByRole("link").first().click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(filter(page, CURRENT, "Kind")).toHaveValue("agent_status");
+  await view(page, "All").click();
+  await expect(selectionBar(page)).toContainText("2 selected");
+});
+
+test("what narrows the current alerts narrows the past ones as well", async ({
+  page,
+}) => {
+  await openConsole(page, "#/alerts/all");
+  await filter(page, CURRENT, "Kind").selectOption("agent_status");
+  await searchFor(page, CURRENT, "nyc");
+  await expect
+    .poll(() => shownRows(page, CURRENT))
+    .toEqual([ALERT.offline]);
+  await goTo(page, "#/alerts/history");
+  await expect(filter(page, "Alert history", "Kind")).toHaveValue(
+    "agent_status",
+  );
+  await expect(search(page, "Alert history")).toHaveValue("nyc");
+  await searchFor(page, "Alert history", "");
+
+  // Back is where the search was, forward where it was not.
+  await page.goBack();
+  await expect(search(page, CURRENT)).toHaveValue("nyc");
+  await expect
+    .poll(() => shownRows(page, CURRENT))
+    .toEqual([ALERT.offline]);
+  await page.goForward();
+  await expect(search(page, "Alert history")).toHaveValue("");
+
+  // Another area is another matter.
+  await goTo(page, "#/servers");
+  await goTo(page, "#/alerts/all");
+  await expect(filter(page, CURRENT, "Kind")).toHaveValue("");
 });
 
 test("a search looks at what is shown, not at stored times and ranks", async ({
@@ -451,7 +532,7 @@ test("a search looks at what is shown, not at stored times and ranks", async ({
   await expect(list(page, CURRENT)).toContainText("No matching alerts");
 });
 
-test("a refresh keeps the page, a search starts again at the first", async ({
+test("a refresh keeps the page, another question starts at the first", async ({
   isMobile,
   page,
 }) => {
@@ -483,10 +564,16 @@ test("a refresh keeps the page, a search starts again at the first", async ({
 
   await searchFor(page, CURRENT, "Backup request");
   await expect(row(page, CURRENT, ALERT.backup)).toBeVisible();
+  // So does the whole list once the search is gone.
   await searchFor(page, CURRENT, "");
   await expect(pages).toContainText("1 / 8");
   await button(grid, "Next page").click();
-  await grid.getByRole("columnheader", { name: "Severity" }).getByRole("button").first().click();
+  await expect(pages).toContainText("2 / 8");
+  await grid
+    .getByRole("columnheader", { name: "Severity" })
+    .getByRole("button")
+    .first()
+    .click();
   await expect(pages).toContainText("1 / 8");
 });
 
@@ -499,14 +586,14 @@ test("an account that may not change alerts gets no buttons for it", async ({
   });
   await expect(row(page, CURRENT, ALERT.tunnel)).toBeVisible();
   await expect(list(page, CURRENT).getByRole("checkbox")).toHaveCount(0);
-  await expect(button(page, "Acknowledge")).toHaveCount(0);
+  await expect(button(page, /^Acknowledge: /)).toHaveCount(0);
 
   await goTo(page, `#/alert/${ALERT.backup}`);
   const sheet = dialog(page, "Backup request failed");
   await expect(sheet).toContainText(
     "Your account can look at alerts but not change them",
   );
-  for (const name of ["Acknowledge", "Close…", "Mute…", "Reopen"]) {
+  for (const name of ["Acknowledge", "Close alert", "Mute", "Reopen"]) {
     await expect(button(sheet, name)).toHaveCount(0);
   }
   expect(await changes(page)).toEqual([]);
@@ -557,7 +644,7 @@ test("an alert that cannot be read is shown, but cannot be changed", async ({
   ]) {
     await expect(row(page, CURRENT, id)).toContainText("Cannot be read");
     await selectRows(page, CURRENT, [id]);
-    for (const name of ["Acknowledge", "Close…", "Mute…"]) {
+    for (const name of ["Acknowledge", "Close", "Mute"]) {
       await expect(button(selectionBar(page), name)).toHaveCount(0);
     }
     await button(selectionBar(page), "Clear the selection").click();
@@ -629,7 +716,7 @@ test("ongoing checks beyond both the snapshot and the first page can be handled 
       expect.objectContaining({ view: "conditions", cursor: "ongoing-999" }),
     ]),
   );
-  await button(last, "Acknowledge").click();
+  await button(last, /^Acknowledge: /).click();
   await expect(last).toContainText("Acknowledged");
   expect(await changes(page)).toHaveLength(1);
 });

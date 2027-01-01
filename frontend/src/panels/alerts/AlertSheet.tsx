@@ -1,6 +1,7 @@
-import { Ellipsis } from "lucide-react";
+import { Link2 } from "lucide-react";
 import { useMemo } from "react";
 import {
+  alertCategoryLabel,
   alertSeverityLabel,
   alertSeverityTone,
   alertState,
@@ -14,7 +15,7 @@ import {
   useNavigation,
 } from "../../console/navigation";
 import type { FleetAlertRecord } from "../../types";
-import { Button, IconButton, Menu, Tooltip } from "../../ui/controls";
+import { Button, IconButton, Tooltip } from "../../ui/controls";
 import {
   Badge,
   CodeBlock,
@@ -90,7 +91,7 @@ export function AlertSheet({
   return (
     <>
       <Sheet
-        actions={alert && <MoreActions actions={actions} alert={alert} />}
+        actions={alert && <CopyLink id={alert.id} />}
         description={alert && <Where alert={alert} />}
         footer={
           alert &&
@@ -113,15 +114,19 @@ export function AlertSheet({
         ) : (
           <Empty
             actions={
-              <RouteButton subpage="alert_history" view="Fleet">
-                Open history
-              </RouteButton>
+              <>
+                {remote.error && (
+                  <Button onClick={remote.retry}>Try again</Button>
+                )}
+                <RouteButton subpage="alert_history" view="Fleet">
+                  Open history
+                </RouteButton>
+              </>
             }
             title="This alert is not in the loaded lists"
           >
             {remote.error ??
               "It may have ended a while ago. Look for it in the history."}
-            {remote.error && <Button onClick={remote.retry}>Retry</Button>}
           </Empty>
         )}
       </Sheet>
@@ -175,15 +180,24 @@ function MainActions({
     <>
       {can("close") && (
         <Button disabled={actions.busy} onClick={() => actions.close([alert])}>
-          Close…
+          Close alert
         </Button>
       )}
       <Button
         disabled={actions.busy}
         onClick={() => actions.change("mute", [alert])}
       >
-        {facts.operatorState === "muted" ? "Mute longer…" : "Mute…"}
+        {facts.operatorState === "muted" ? "Mute longer" : "Mute"}
       </Button>
+      {can("escalate") && (
+        <Button
+          disabled={actions.busy}
+          onClick={() => actions.change("escalate", [alert])}
+          tooltip="Keeps it at the top of the list"
+        >
+          Mark urgent
+        </Button>
+      )}
       {!untouched && (
         <Button
           disabled={actions.busy}
@@ -205,36 +219,13 @@ function MainActions({
   );
 }
 
-function MoreActions({
-  actions,
-  alert,
-}: {
-  actions: AlertActions;
-  alert: FleetAlertRecord;
-}) {
+function CopyLink({ id }: { id: string }) {
   const { href } = useNavigation();
-  const rule = alertRule(alert);
   return (
-    <Menu
-      items={[
-        actions.allowed &&
-          alertsFor("escalate", [alert]).length > 0 && {
-            description: "Keeps it at the top of the list",
-            label: "Mark urgent",
-            onSelect: () => actions.change("escalate", [alert]),
-          },
-        Boolean(rule?.ruleId) && {
-          href: href("Observability", "alerts", { item: rule?.ruleId }),
-          label: "Open the rule",
-        },
-        {
-          label: "Copy link",
-          onSelect: () =>
-            void copyLink(href("Fleet", "alerts", { item: alert.id })),
-        },
-      ]}
-      label="More actions"
-      trigger={<IconButton icon={Ellipsis} label="More actions" />}
+    <IconButton
+      icon={Link2}
+      label="Copy link"
+      onClick={() => void copyLink(href("Fleet", "alerts", { item: id }))}
     />
   );
 }
@@ -278,6 +269,7 @@ function AlertDetail({ alert }: { alert: FleetAlertRecord }) {
           </Badge>
         )}
         {facts.recordKind === "event" && <Badge>One-time</Badge>}
+        <Badge>{alertCategoryLabel(alert.category)}</Badge>
       </div>
       <Why alert={alert} />
       {alert.target_kind === "job" && (
@@ -441,7 +433,7 @@ function Happened({ alert }: { alert: FleetAlertRecord }) {
       {history.error && (
         <Notice
           tone="warn"
-          action={<Button onClick={history.refresh}>Retry</Button>}
+          action={<Button onClick={history.refresh}>Try again</Button>}
         >
           {history.error}
         </Notice>

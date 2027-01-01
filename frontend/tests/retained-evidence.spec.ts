@@ -17,7 +17,7 @@ async function openOlderInventory(page: Page) {
       );
       const path = url.pathname;
       if (
-        /^\/api\/v1\/(backups|agent-update-releases|file-transfer-sources|backup-artifacts)$/.test(
+        /^\/api\/v1\/(backups|agent-update-releases|file-transfer-sources)$/.test(
           path,
         ) &&
         (!init?.method || init.method === "GET")
@@ -38,13 +38,13 @@ for (const [kind, action, name] of [
   ["Agent", "Open build", /vpsman-agent 0.1.0/],
   ["Saved file", "Open saved file", "Saved files"],
   ["Backup", "Open backup", /^Backup of edge-sfo-01/],
-  ["Backup", "Restore…", /^Restore edge-sfo-01/],
+  ["Backup", "Restore", /^Restore edge-sfo-01/],
 ] as const) {
   test(`older ${kind} reaches ${action} without a recent-list match`, async ({
     page,
   }) => {
     await openOlderInventory(page);
-    await page.getByLabel("Artifact kind").selectOption(kind);
+    await page.getByLabel("Kind", { exact: true }).selectOption(kind);
     const grid = page.getByRole("group", { name: "Job artifacts data grid" });
     const rows = grid.locator("[data-row-id]");
     await expect(rows).toHaveCount(1);
@@ -64,6 +64,36 @@ for (const [kind, action, name] of [
   });
 }
 
+test("paths, checksums and IDs of several artifacts are copied at once", async ({
+  context,
+  isMobile,
+  page,
+}) => {
+  test.skip(isMobile, "the actions do not depend on the width");
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await openAt(page, "#/jobs/artifacts");
+  const boxes = page
+    .getByRole("group", { name: "Job artifacts data grid" })
+    .locator("[data-row-id] input[type=checkbox]");
+  await boxes.nth(0).check();
+  await boxes.nth(1).check();
+  const bar = page.getByRole("toolbar", { name: "Selection" });
+  for (const [name, line] of [
+    ["Copy paths in storage", /\S\/\S/],
+    ["Copy SHA-256", /^[0-9a-f]{64}$/],
+    ["Copy IDs", /^\S+$/],
+  ] as const) {
+    await bar.getByRole("button", { name }).click();
+    await expect
+      .poll(async () =>
+        (await page.evaluate(() => navigator.clipboard.readText()))
+          .split("\n")
+          .filter((text) => line.test(text)),
+      )
+      .toHaveLength(2);
+  }
+});
+
 test("the artifact grid follows the release registry permission independently", async ({
   page,
 }) => {
@@ -74,11 +104,9 @@ test("the artifact grid follows the release registry permission independently", 
   const grid = page.getByRole("group", { name: "Job artifacts data grid" });
   await expect(grid).toContainText("vpsman-agent");
   await expect(grid).not.toContainText("payload.bin");
-  await expect(page.getByLabel("Artifact kind").locator("option")).toHaveText([
-    "All kinds",
-    "Agent",
-    "Rollback",
-  ]);
+  await expect(
+    page.getByLabel("Kind", { exact: true }).locator("option"),
+  ).toHaveText(["Any", "Agent", "Rollback"]);
 });
 
 test("old sessions have exact dispatch evidence with IP restricted to administrators", async ({
@@ -224,7 +252,7 @@ test("a failed saved file lookup can be retried without losing the artifact ID",
   const sheet = page.getByRole("dialog", { name: "Saved files" });
   await expect(sheet).toContainText("File information is unavailable");
   await expect(sheet).not.toContainText("No saved files");
-  await sheet.getByRole("button", { name: "Retry", exact: true }).click();
+  await sheet.getByRole("button", { name: "Try again", exact: true }).click();
   await expect(sheet).toContainText("payload.bin");
 });
 

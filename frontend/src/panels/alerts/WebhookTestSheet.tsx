@@ -127,7 +127,6 @@ function TestForm({
       generation.current += 1;
     };
     // `key` stands for everything the preview depends on.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
   async function send() {
@@ -242,7 +241,7 @@ function Sent({
           onClick={() => onOpen({ id: message.id, kind: "message" })}
           size="sm"
         >
-          Open in the log
+          Open in the message log
         </Button>
       }
       title={<MessageStatus message={message} />}

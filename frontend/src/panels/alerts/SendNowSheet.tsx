@@ -80,7 +80,6 @@ export function SendNowSheet({ onClose }: { onClose: () => void }) {
       generation.current += 1;
     };
     // `key` stands for the whole choice.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
   async function send({ request, rows }: Reviewed) {

@@ -3,9 +3,18 @@ import { checkWords } from "../src/panels/alerts/checkWords";
 import { MEASURES } from "../src/panels/alerts/measures";
 import { acceptedValues, offeredValues } from "../src/panels/alerts/checkValues";
 import { alertProblemText } from "../src/panels/alerts/alertErrors";
+import {
+  asChoices,
+  asText,
+  choicesFor,
+  withMeasure,
+  withOwnEnd,
+  withSource,
+  withWait,
+} from "../src/panels/alerts/checkSwitches";
+import { withCompare } from "../src/panels/alerts/condition";
 import { overlapWords } from "../src/panels/alerts/endOverlap";
 import {
-  choicesOf,
   draftFromRule,
   duplicateDraft,
   freeName,
@@ -16,9 +25,8 @@ import {
   ruleSelector,
   saveRequest,
   withCondition,
-  withMeasure,
-  withOwnEnd,
   withText,
+  type CheckDraft,
   type RuleDraft,
 } from "../src/panels/alerts/ruleDraft";
 import {
@@ -230,7 +238,7 @@ test("the hidden count setting always follows the visible choices", () => {
   expect(mode(backup)).toBe("natural_key");
   expect(mode({ ...backup, hold: times })).toBe("subject");
   expect(mode({ ...backup, countAcross: "all", hold: times })).toBe("global");
-  // Back to "right away" used to keep the old mode, which could not be saved.
+  // "Right away" can be saved with this mode only, whatever was chosen before.
   expect(mode({ ...backup, countAcross: "all", hold: { kind: "now" } })).toBe(
     "natural_key",
   );
@@ -246,7 +254,7 @@ test("every measure starts as a rule that can be saved", () => {
   }
 });
 
-test("the starting points keep the conditions of the former presets", () => {
+test("the starting points open and close on their own conditions", () => {
   const request = (id: string) =>
     previewRequest(
       newRuleDraft([STARTERS.find((starter) => starter.id === id)!.check()]),
@@ -478,29 +486,232 @@ test("a condition keeps its stored text while its choices mean the same", () => 
   expect(at("90").when).toBe("cpu.utilization_ratio >= 0.90");
   const written = withText(check, "when", "cpu.load_1 > 4 || cpu.load_saturation > 1");
   expect(written.choices.when).toBeNull();
-  expect(choicesOf(written, "when")).toBeNull();
-  expect(choicesOf(withText(check, "when", stored), "when")).toEqual(check.choices.when);
+  expect(choicesFor(written, "when")).toMatchObject({ same: false });
+  expect(choicesFor(withText(check, "when", stored), "when")).toEqual({
+    choice: check.choices.when,
+    same: true,
+    text: stored,
+  });
 });
 
 test("an alert can end on a condition of its own", () => {
   const cpu = newCheck("cpu");
-  const until = withOwnEnd(cpu, false, null);
+  const until = withOwnEnd(cpu, false);
   expect(until).toMatchObject({ clear: "", endsOwn: false });
   expect(previewRequest(newRuleDraft([until])).rules[0].resolve_condition_expression).toBeNull();
-  expect(withOwnEnd(until, true, null).clear).toBe("cpu.utilization_ratio < 0.75");
-  expect(withOwnEnd(until, true, "cpu.utilization_ratio <= .5").clear).toBe(
-    "cpu.utilization_ratio <= .5",
-  );
+  expect(withOwnEnd(until, true).clear).toBe("cpu.utilization_ratio < 0.75");
   // Measures without a usual calmer limit end below the limit itself.
-  expect(withOwnEnd(newCheck("traffic_total"), true, null).clear).toBe(
+  expect(withOwnEnd(newCheck("traffic_total"), true).clear).toBe(
     "traffic.cycle.total < 500GB",
   );
   // Nothing to choose from, so it has to be written.
-  expect(withOwnEnd(newCheck("tunnel_check"), true, null)).toMatchObject({
+  expect(withOwnEnd(newCheck("tunnel_check"), true)).toMatchObject({
     choices: { clear: null },
     clear: "",
     endsOwn: true,
   });
+});
+
+/* Switching back and forth ------------------------------------------------------------ */
+
+const cpuAt = (check: CheckDraft, part: "clear" | "when", value: string) =>
+  withCondition(
+    check,
+    part,
+    {
+      compare: part === "when" ? "at_least" : "below",
+      measure: "cpu",
+      unit: null,
+      value,
+    },
+    null,
+  );
+
+test("an end of its own comes back after the alert ended by itself", () => {
+  const own = cpuAt(newCheck("cpu"), "clear", "40");
+  const back = withOwnEnd(withOwnEnd(own, false), true);
+  expect(back).toMatchObject({
+    choices: own.choices,
+    clear: "cpu.utilization_ratio < 0.4",
+    endsOwn: true,
+  });
+  // The same for one that was written.
+  const written = withText(own, "clear", "cpu.load_1 < 2 && cpu.load_saturation < 1");
+  expect(withOwnEnd(withOwnEnd(written, false), true)).toMatchObject({
+    choices: { clear: null },
+    clear: "cpu.load_1 < 2 && cpu.load_saturation < 1",
+  });
+});
+
+test("each kind of wait keeps its numbers", () => {
+  const long = { ...newCheck("cpu"), hold: { kind: "for", seconds: 1_500 } } as const;
+  const atOnce = withWait(long, "hold", "now");
+  expect(atOnce.hold).toEqual({ kind: "now" });
+  expect(withWait(atOnce, "hold", "for").hold).toEqual(long.hold);
+  // Not set before, so the time that was set is taken over.
+  const times = withWait(long, "hold", "times");
+  expect(times.hold).toEqual({ kind: "times", times: 3, within: 1_500 });
+  const five = {
+    ...times,
+    hold: { kind: "times", times: 5, within: 7_200 },
+  } as const;
+  const round = withWait(withWait(five, "hold", "for"), "hold", "times");
+  expect(round.hold).toEqual(five.hold);
+  // The two waits of a check have nothing to do with each other.
+  expect(withWait(atOnce, "clearHold", "now").clearHold).toEqual({ kind: "now" });
+  expect(withWait(withWait(atOnce, "clearHold", "now"), "clearHold", "for").clearHold).toEqual(
+    long.clearHold,
+  );
+});
+
+test("going back to what a check watched brings its settings back", () => {
+  const first = {
+    ...cpuAt(newCheck("cpu"), "when", "97"),
+    hold: { kind: "for", seconds: 900 },
+    id: "check-1",
+    severity: "critical",
+  } as const;
+  const disk = withMeasure(first, "disk");
+  // Time and severity mean the same for a disk, 97% used does not.
+  expect(disk).toMatchObject({
+    hold: first.hold,
+    id: "check-1",
+    severity: "critical",
+    when: "disk.available_ratio <= 0.1",
+  });
+  const back = withMeasure(withMeasure(disk, "backup"), "cpu");
+  expect(back).toMatchObject({
+    choices: first.choices,
+    hold: first.hold,
+    id: "check-1",
+    title: "High CPU use",
+    when: "cpu.utilization_ratio >= 0.97",
+  });
+  // Changes made in between stay with what they were made for.
+  const memory = withCondition(
+    withMeasure(back, "memory"),
+    "when",
+    { compare: "at_most", measure: "memory", unit: null, value: "3" },
+    null,
+  );
+  expect(withMeasure(withMeasure(memory, "cpu"), "memory").when).toBe(
+    "memory.available_ratio <= 0.03",
+  );
+  expect(withMeasure(memory, "memory")).toBe(memory);
+});
+
+test("a limit that means the same is taken along", () => {
+  const inbound = {
+    ...withCondition(
+      newCheck("traffic_in"),
+      "when",
+      { compare: "above", measure: "traffic_in", unit: "TB", value: "2" },
+      null,
+    ),
+    interfaces: "eth0",
+  };
+  expect(withMeasure(inbound, "traffic_total")).toMatchObject({
+    interfaces: "eth0",
+    when: "traffic.cycle.total > 2TB",
+  });
+  // Memory and disk are both about what is left.
+  const memory = withOwnEnd(
+    withCondition(
+      newCheck("memory"),
+      "when",
+      { compare: "at_most", measure: "memory", unit: null, value: "4" },
+      null,
+    ),
+    false,
+  );
+  expect(withMeasure(memory, "disk")).toMatchObject({
+    clear: "",
+    endsOwn: false,
+    when: "disk.available_ratio <= 0.04",
+  });
+  // Load and load per core are not on one scale, and interfaces are for traffic.
+  const load = withCondition(
+    newCheck("load"),
+    "when",
+    { compare: "at_least", measure: "load", unit: null, value: "32" },
+    null,
+  );
+  expect(withMeasure(load, "load_per_core").when).toBe("cpu.load_saturation >= 1");
+  expect(withMeasure(inbound, "cpu").interfaces).toBe("");
+});
+
+test("a text that says more than choices comes back after a look at the choices", () => {
+  const own = cpuAt(newCheck("cpu"), "when", "85");
+  const text = "cpu.utilization_ratio >= 0.85 || cpu.load_saturation > 2";
+  const written = withText(asText(own, "when"), "when", text);
+  const choices = asChoices(written, "when");
+  // The choices made before, not some standard ones.
+  expect(choices).toMatchObject({
+    choices: { when: own.choices.when },
+    when: "cpu.utilization_ratio >= 0.85",
+  });
+  expect(asText(choices, "when").when).toBe(text);
+  // Once the choices are changed, the text says what they say.
+  expect(asText(cpuAt(choices, "when", "60"), "when").when).toBe(
+    "cpu.utilization_ratio >= 0.6",
+  );
+});
+
+test("a stored text that choices cannot say has a way to choices and back", () => {
+  const [, check] = draftFromRule({
+    ...rule,
+    rules: [
+      rule.rules[0],
+      record("check-2", { trigger_condition_expression: "cpu.load_1 > 4 || cpu.load_1 < 0.01" }),
+    ],
+  }).checks;
+  expect(check.choices.when).toBeNull();
+  const choices = asChoices(check, "when");
+  expect(choices.choices.when).toMatchObject({ measure: "cpu" });
+  expect(asText(choices, "when").when).toBe("cpu.load_1 > 4 || cpu.load_1 < 0.01");
+});
+
+test("other data for a written condition keeps it written, and each its own text", () => {
+  const written = withText(newCheck("cpu"), "when", "cpu.load_1 > 4 || cpu.load_1 < 0.01");
+  const connection = withSource(written, "agent.status");
+  expect(connection).toMatchObject({
+    choices: { when: null },
+    source: "agent.status",
+    when: "evidence.status = offline",
+  });
+  const edited = withText(connection, "when", "evidence.status in [offline, stale]");
+  const back = withSource(edited, "telemetry.combined");
+  expect(back).toMatchObject({ choices: { when: null }, when: written.when });
+  expect(withSource(back, "agent.status").when).toBe(edited.when);
+});
+
+test("a range keeps its second number while one limit is enough", () => {
+  const range = {
+    compare: "between",
+    from: "70",
+    fromIncluded: true,
+    measure: "cpu",
+    to: "85",
+    toIncluded: true,
+    unit: null,
+  } as const;
+  const limit = withCompare(range, "above");
+  expect(limit).toMatchObject({ compare: "above", value: "70" });
+  expect(withCompare(withCompare(limit, "at_least"), "between")).toEqual({
+    ...range,
+    toIncluded: false,
+  });
+  // What was not set before is the end of the scale.
+  const free = { compare: "at_most", measure: "disk", unit: null, value: "10" } as const;
+  expect(withCompare(free, "between")).toMatchObject({ from: "0", to: "10" });
+});
+
+test("switches are never sent", () => {
+  const check = withMeasure(withWait(withOwnEnd(newCheck("cpu"), false), "hold", "now"), "disk");
+  const plain = withMeasure(newCheck("cpu"), "disk");
+  expect(Object.keys(previewRequest(newRuleDraft([check])).rules[0])).toEqual(
+    Object.keys(previewRequest(newRuleDraft([plain])).rules[0]),
+  );
 });
 
 test("start and end conditions that meet are pointed out", () => {
@@ -516,7 +727,7 @@ test("start and end conditions that meet are pointed out", () => {
   expect(overlapWords(when("75"))).toBeNull();
   expect(overlapWords(when("70"))).toBe("CPU use is at least 70% and below 75%");
   expect(overlapWords(when(""))).toBeNull();
-  expect(overlapWords(withOwnEnd(when("70"), false, null))).toBeNull();
+  expect(overlapWords(withOwnEnd(when("70"), false))).toBeNull();
   const offline = newCheck("connection");
   expect(overlapWords(offline)).toBeNull();
   expect(

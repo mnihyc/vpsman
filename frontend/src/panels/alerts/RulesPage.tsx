@@ -1,4 +1,4 @@
-import { Plus } from "lucide-react";
+import { Pencil, Plus } from "lucide-react";
 import { useMemo } from "react";
 import {
   ConsoleDataGrid,
@@ -10,6 +10,7 @@ import { matchingServerIds } from "../../schedules/serverLists";
 import { useConsole } from "../../console/ConsoleContext";
 import { useNavigation } from "../../console/navigation";
 import type { ConsoleRoute } from "../../console/routes";
+import { useListMemory, useTableMemory } from "../../listMemory";
 import type { FleetAlertPolicyRecord } from "../../types";
 import { Button, Segmented } from "../../ui/controls";
 import { Empty, Notice, Time } from "../../ui/display";
@@ -29,23 +30,24 @@ import {
 } from "./ruleWords";
 import { configurationGridActions } from "./useConfigurationActions";
 import { useAlertCoverage } from "./useCurrentAlerts";
-import { useListState } from "./useListState";
 import { useMayReadWebhooks } from "./useMayReadWebhooks";
 import { useRuleActions } from "./useRuleActions";
 
 type RuleView = "all" | "off" | "on";
-const HIDDEN_AT_FIRST = { notes: false, updated: false };
+/** Webhooks named in a row before the rest becomes a number. */
+const TOLD_NAMED = 3;
 
 /** What is watched on which servers, and who hears about it. */
 export function RulesPage() {
   const { dashboard, scope } = useConsole();
-  const { go, href, route } = useNavigation();
+  const { go, href, leave, route } = useNavigation();
   const { alerts, complete } = useAlertCoverage();
   const mayReadWebhooks =
     useMayReadWebhooks() &&
     dashboard.fleetListReads["webhook rules"]?.error === null;
   const actions = useRuleActions();
-  const [view, setView] = useListState<RuleView>("alerts:rules", "all");
+  const [view, setView] = useListMemory<RuleView>("rules:view", "all");
+  const table = useTableMemory("rules");
   const { fleetAlertPolicies: allRules, webhookRules } = dashboard;
   const context = useVpsRuleSearchContext();
   // Unlike a schedule, a rule follows its selector. Count all effects of
@@ -125,7 +127,9 @@ export function RulesPage() {
           </>
         ),
         header: "Servers",
+        hideBelow: 737,
         id: "servers",
+        mobileValue: true,
         searchValue: (rule) => rule.selector_expression,
         sortValue: (rule) => rule.matched_vps_count,
         tooltip: (rule) => rule.selector_expression,
@@ -153,15 +157,18 @@ export function RulesPage() {
               header: "Tells",
               hideBelow: 1000,
               id: "tells",
+              minSize: 130,
+              size: 170,
               searchValue: (rule: FleetAlertPolicyRecord) =>
                 told(rule, webhookRules).join(" "),
-              width: "fit" as const,
+              width: "grow" as const,
             },
           ]
         : []),
       {
         cell: (rule) => rule.notes || <Nothing />,
         header: "Notes",
+        hideBelow: 1500,
         id: "notes",
         size: 200,
         sortValue: (rule) => rule.notes,
@@ -170,6 +177,7 @@ export function RulesPage() {
       {
         cell: (rule) => <Time value={rule.updated_at} />,
         header: "Changed",
+        hideBelow: 1200,
         id: "updated",
         sortValue: (rule) => rule.updated_at,
         tooltip: () => null,
@@ -189,11 +197,8 @@ export function RulesPage() {
 
   // Without the permission the address of the editor shows the rule itself.
   const editor = allowed ? editorOf(route) : null;
-  // To the rule itself, or to the list when it is new or gone. The editor has
-  // asked about unsaved work by the time it closes.
-  const back = () =>
-    go("Observability", "alerts", {
-      force: true,
+  const closeEditor = () =>
+    leave("Observability", "alerts", {
       item: allRules.find(({ id }) => id === route.item)?.id,
     });
   return (
@@ -208,6 +213,7 @@ export function RulesPage() {
         {allowed && (
           <Button
             icon={Plus}
+            iconOnPhone
             onClick={() => go("Observability", "alerts", { tab: "new" })}
             variant="primary"
           >
@@ -233,9 +239,9 @@ export function RulesPage() {
         <div className="pageNotice alertNotices">{actions.failure}</div>
       )}
       <ConsoleDataGrid
+        {...table}
         actions={configurationGridActions(actions)}
         columns={columns}
-        defaultColumnVisibility={HIDDEN_AT_FIRST}
         empty={
           rules.length === 0 && allRules.length > 0 ? (
             <ScopeEmpty title="No matching rules for these servers" />
@@ -272,6 +278,7 @@ export function RulesPage() {
             label: "Edit",
             onSelect: ([rule]) =>
               go("Observability", "alerts", { item: rule.id, tab: "edit" }),
+            quick: Pencil,
           },
           {
             hidden: () => !allowed,
@@ -282,7 +289,7 @@ export function RulesPage() {
           {
             label: "Show its alerts",
             onSelect: ([rule]) =>
-              go("Fleet", "alerts", { tab: `rule-${rule.id}` }),
+              go("Fleet", "alerts", { fresh: true, tab: `rule-${rule.id}` }),
           },
           ...configurationGridActions(actions),
         ]}
@@ -306,15 +313,21 @@ export function RulesPage() {
       <RuleSheet
         actions={actions}
         id={editor ? null : route.item}
-        onClose={() => go("Observability", "alerts")}
+        onClose={() => leave("Observability", "alerts")}
       />
       {editor && (
         <RuleEditor
           key={`${route.item}:${route.tab}`}
           mode={editor}
-          onClose={back}
+          onClose={closeEditor}
           onSaved={(rule) =>
-            go("Observability", "alerts", { force: true, item: rule.id })
+            editor === "edit"
+              ? closeEditor()
+              : go("Observability", "alerts", {
+                  force: true,
+                  item: rule.id,
+                  replace: true,
+                })
           }
           ruleId={route.item}
         />
@@ -351,10 +364,8 @@ function Told({
   if (names.length === 0) return <span className="muted">Nobody</span>;
   return (
     <>
-      {names[0]}
-      {names.length > 1 && (
-        <span className="muted"> and {names.length - 1} more</span>
-      )}
+      {names.slice(0, TOLD_NAMED).join(", ")}
+      {names.length > TOLD_NAMED && ` and ${names.length - TOLD_NAMED} more`}
     </>
   );
 }

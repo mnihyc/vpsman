@@ -117,7 +117,7 @@ export function signInOrigin(
 ): string | null {
   if (!event) return null;
   return (
-    [deviceLabel(event.user_agent), event.remote_ip]
+    [event.remote_ip, deviceLabel(event.user_agent)]
       .filter(Boolean)
       .join(", ") || null
   );

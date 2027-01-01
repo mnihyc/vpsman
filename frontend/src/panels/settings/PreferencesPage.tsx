@@ -4,10 +4,11 @@ import { FRONTEND_BUILD_NUMBER, RELEASE_TAG } from "../../buildInfo";
 import { useConfirm } from "../../console/confirm";
 import { RouteLink, useServers } from "../../console/navigation";
 import {
-  pageById,
-  sectionForPage,
-  SECTIONS,
   type ConsolePage,
+  listedPages,
+  pageById,
+  pageName,
+  SECTIONS,
 } from "../../console/routes";
 import { SERVER_PIN } from "../../console/Sidebar";
 import { useConsole } from "../../console/ConsoleContext";
@@ -46,11 +47,11 @@ import { usePreferenceChange } from "./usePreferenceChange";
 /** How the console looks and reads for one person. Every choice acts at once. */
 export function PreferencesPage() {
   return (
-    <>
+    <div className="cfgWhole setPreferences">
       <AppearanceSection />
       <DisplaySection />
       <BrowserSection />
-    </>
+    </div>
   );
 }
 
@@ -134,10 +135,7 @@ function AppearanceSection() {
             }
           >
             {SECTIONS.map((section) => {
-              const pages = section.pages.filter(
-                (page) =>
-                  !page.linkOnly && (!page.adminOnly || permissions.admin),
-              );
+              const pages = listedPages(section, permissions.admin);
               return pages.length === 1 ? (
                 <option key={section.id} value={pages[0].id}>
                   {section.label}
@@ -194,7 +192,7 @@ function PinnedPages() {
           {pinned.map((pin, index) => {
             const label = pin.startsWith(SERVER_PIN)
               ? name(pin.slice(SERVER_PIN.length))
-              : pageName(pageById(pin));
+              : pinnedPageName(pageById(pin));
             return (
               <li key={pin}>
                 <span>{label}</span>
@@ -231,12 +229,8 @@ function PinnedPages() {
   );
 }
 
-function pageName(page: ConsolePage | null): string {
-  if (!page) return "A page that no longer exists";
-  const section = sectionForPage(page);
-  return page.label === section.label
-    ? page.label
-    : `${section.label}: ${page.label}`;
+function pinnedPageName(page: ConsolePage | null): string {
+  return page ? pageName(page) : "A page that no longer exists";
 }
 
 /* The account ------------------------------------------------------------------------ */

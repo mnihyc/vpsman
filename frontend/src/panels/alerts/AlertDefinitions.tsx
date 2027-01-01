@@ -14,12 +14,10 @@ const NAMES = {
 export function AlertDefinitions({
   children,
   source,
-  toolbar,
   requireCurrent = false,
 }: {
   children: ReactNode;
   source: keyof typeof NAMES;
-  toolbar?: ReactNode;
   requireCurrent?: boolean;
 }) {
   const { dashboard } = useConsole();
@@ -27,16 +25,13 @@ export function AlertDefinitions({
   const what = NAMES[source];
   const available = !!read?.known && (!requireCurrent || !read.error);
   return (
-    <>
-      {!read?.known && toolbar && <div className="toolbar">{toolbar}</div>}
-      <LoadProblem
-        what={what}
-        available={available}
-        error={read?.error ?? null}
-        onRetry={() => dashboard.loadFleet(true)}
-      >
-        {read?.known ? children : <LoadingRows label={`Loading ${what}`} />}
-      </LoadProblem>
-    </>
+    <LoadProblem
+      what={what}
+      available={available}
+      error={read?.error ?? null}
+      onRetry={() => dashboard.loadFleet(true)}
+    >
+      {read?.known ? children : <LoadingRows label={`Loading ${what}`} />}
+    </LoadProblem>
   );
 }

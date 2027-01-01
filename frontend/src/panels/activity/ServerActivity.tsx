@@ -2,13 +2,13 @@ import { useEffect, useMemo, useState } from "react";
 import { BackgroundSteps } from "../../components/BackgroundSteps";
 import { LoadProblem, NotLoaded } from "../../components/LoadProblem";
 import { useConsole } from "../../console/ConsoleContext";
-import { Select } from "../../ui/controls";
+import { useListMemory } from "../../listMemory";
+import { ToolbarSelect } from "../../ui/controls";
 import { Empty } from "../../ui/display";
 import { getPreferredTimeZone } from "../../utils";
 import { hasPermission } from "../access/permissions";
 import {
   ACTIVITY_TYPES,
-  isActivityType,
   matchesFilters,
   matchesType,
   NO_FILTERS,
@@ -53,9 +53,20 @@ function ServerLog({ clientId }: { clientId: string }) {
     useMemo(() => searchesFor("all", server), [server]),
     clientId,
   );
-  const [filters, setFilters] = useState(server);
-  const [type, setType] = useState<ActivityType>("all");
-  const [text, setText] = useState("");
+  // What is looked for on one server is mostly what is wanted on the next.
+  const [kept, setFilters] = useListMemory<ActivityFilters>(
+    "server-activity:filters",
+    NO_FILTERS,
+  );
+  const filters = useMemo(
+    () => ({ ...kept, server: clientId }),
+    [clientId, kept],
+  );
+  const [type, setType] = useListMemory<ActivityType>(
+    "server-activity:kind",
+    "all",
+  );
+  const [text, setText] = useListMemory("server-activity:search", "");
   const [opened, setOpened] = useState<string | null>(null);
   const timeZone = getPreferredTimeZone();
   const all = useMemo(
@@ -100,7 +111,7 @@ function ServerLog({ clientId }: { clientId: string }) {
               onReset={
                 filtered
                   ? () => {
-                      setFilters(server);
+                      setFilters(NO_FILTERS);
                       setType("all");
                       setText("");
                     }
@@ -116,6 +127,7 @@ function ServerLog({ clientId }: { clientId: string }) {
         }
         entries={shown}
         loading={loading}
+        name="server-activity"
         onLoadOlder={log.loadOlder}
         onOpen={setOpened}
         question={`${type}:${JSON.stringify(filters)}:${text}`}
@@ -130,15 +142,12 @@ function ServerLog({ clientId }: { clientId: string }) {
               onTextChange={setText}
               text={text}
             />
-            <Select
-              aria-label="Kind of activity"
-              className="actSelect"
-              onChange={(event) => {
-                const next = event.target.value;
-                setType(isActivityType(next) ? next : "all");
-              }}
+            <ToolbarSelect
+              idle="all"
+              label="Kind"
+              onChange={setType}
               options={types.map(({ label, value }) => ({
-                label: value === "all" ? "Any kind" : label,
+                label: value === "all" ? "Any" : label,
                 value,
               }))}
               value={type}

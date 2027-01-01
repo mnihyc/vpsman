@@ -7,8 +7,8 @@ import {
 import { TagInput } from "../../components/TagInput";
 import { VpsCombobox } from "../../components/VpsCombobox";
 import { useConsole } from "../../console/ConsoleContext";
-import { useUnsavedGuard } from "../../console/navigation";
 import { ALERT_EVENT_CATEGORIES } from "../../generated/protocolContracts";
+import { useDiscard } from "../../hooks/useDiscard";
 import type { FleetAlertNotificationChannelRecord } from "../../types";
 import {
   Button,
@@ -22,7 +22,6 @@ import {
 } from "../../ui/controls";
 import { Empty, toast } from "../../ui/display";
 import { Sheet } from "../../ui/overlays";
-import { Disclosure } from "../../ui/page";
 import { focusFirstMistake } from "../../ui/firstMistake";
 import { alertErrorField, alertErrorText } from "./alertErrors";
 import {
@@ -34,11 +33,7 @@ import {
   type DestinationProblems,
   type DestinationScope,
 } from "./destinationDraft";
-import {
-  ChangedMeanwhile,
-  SaveProblem,
-  useDiscardQuestion,
-} from "./formHelpers";
+import { ChangedMeanwhile, SaveProblem } from "./formHelpers";
 import { FormRow, MultiChoice } from "./FormRow";
 import { WhatIsSent } from "./WhatIsSent";
 
@@ -99,7 +94,6 @@ function DestinationForm({
   stored,
 }: EditorProps & { stored: FleetAlertNotificationChannelRecord | null }) {
   const { dashboard } = useConsole();
-  const mayDiscard = useDiscardQuestion();
   const destinations = dashboard.fleetAlertNotificationChannels;
   const [base, setBase] = useState(stored);
   const [start, setStart] = useState<DestinationDraft>(() =>
@@ -124,7 +118,12 @@ function DestinationForm({
   const dirty =
     JSON.stringify(destinationRequest(draft)) !==
     JSON.stringify(destinationRequest(start));
-  useUnsavedGuard(dirty, "This destination has not been saved.");
+  const discard = useDiscard({
+    detail: base ? "The saved destination stays as it is." : undefined,
+    dirty,
+    title: base ? "Discard your changes?" : "Discard this destination?",
+    unsaved: "This destination has not been saved.",
+  });
   const problems = destinationProblems(draft, otherNames);
   const shown = withAnswer(attempted ? problems : {}, error);
   const theirs = destinations.find(({ id }) => id === base?.id);
@@ -159,9 +158,7 @@ function DestinationForm({
     }
   }
 
-  async function close() {
-    if (await mayDiscard(dirty, "destination", base !== null)) onClose();
-  }
+  const close = () => void discard(onClose);
 
   return (
     <Sheet
@@ -175,11 +172,12 @@ function DestinationForm({
               onChange={(enabled) => change({ enabled })}
             />
           </span>
-          <Button disabled={saving} onClick={() => void close()}>
+          <Button disabled={saving} onClick={close}>
             Cancel
           </Button>
           <Button
             busy={saving}
+            disabledReason={base && !dirty ? "Nothing has changed" : null}
             form="alert-destination-form"
             type="submit"
             variant="primary"
@@ -189,9 +187,9 @@ function DestinationForm({
         </>
       }
       keepOnOutsideClick
-      onClose={() => void close()}
+      onClose={close}
       open
-      size="lg"
+      size="xl"
       title={base ? `Edit ${base.name}` : "New destination"}
     >
       <form
@@ -214,64 +212,43 @@ function DestinationForm({
             }}
           />
         )}
-        <Field error={shown.name} label="Name">
-          <TextInput
-            autoComplete="off"
-            onChange={(event) => change({ name: event.target.value })}
-            value={draft.name}
-          />
-        </Field>
-        <Field
-          error={shown.address}
-          hint="A public https address. It gets alerts only when someone presses Send now."
-          label="Address"
-        >
-          <TextInput
-            autoComplete="off"
-            code
-            inputMode="url"
-            onChange={(event) => change({ address: event.target.value })}
-            placeholder="https://hooks.example.net/alerts"
-            value={draft.address}
-          />
-        </Field>
-        <FormRow label="Severity">
-          <Segmented
-            label="Severity"
-            onChange={(severity) => change({ severity })}
-            options={SEVERITIES}
-            value={draft.severity}
-          />
-        </FormRow>
-        <div className="alertPair">
-          <Field label="Alerts about">
-            <Select
-              onChange={(event) =>
-                change({
-                  scope: event.target.value as DestinationScope,
-                  scopeValue: "",
-                })
-              }
-              options={SCOPES}
-              value={draft.scope}
-            />
-          </Field>
-          <ScopeValue
-            draft={draft}
-            onChange={(scopeValue) => change({ scopeValue })}
-            problem={shown.scopeValue}
-          />
-        </div>
-        <Disclosure
-          label="More filters"
-          needed={draft.categories.length > 0 || draft.states.length > 0}
-          summary={
-            draft.categories.length === 0 && draft.states.length === 0
-              ? "none"
-              : undefined
-          }
-        >
+        <div className="columns">
           <div className="alertForm">
+            <Field error={shown.name} label="Name">
+              <TextInput
+                autoComplete="off"
+                onChange={(event) => change({ name: event.target.value })}
+                value={draft.name}
+              />
+            </Field>
+            <FormRow label="Severity">
+              <Segmented
+                label="Severity"
+                onChange={(severity) => change({ severity })}
+                options={SEVERITIES}
+                value={draft.severity}
+              />
+            </FormRow>
+            <div className="alertPair">
+              <Field label="Alerts about">
+                <Select
+                  onChange={(event) =>
+                    change({ scope: event.target.value as DestinationScope })
+                  }
+                  options={SCOPES}
+                  value={draft.scope}
+                />
+              </Field>
+              <ScopeValue
+                draft={draft}
+                onChange={(value) =>
+                  change({
+                    scopeValues: { ...draft.scopeValues, [draft.scope]: value },
+                  })
+                }
+                problem={shown.scopeValue}
+              />
+            </div>
             <FormRow
               hint={draft.categories.length === 0 && "None chosen means any."}
               label="Kind of alert"
@@ -305,30 +282,41 @@ function DestinationForm({
               />
             </FormRow>
           </div>
-        </Disclosure>
-        <Field
-          error={shown.repeatAfter}
-          hint="An alert that was sent here a shorter time ago is left out. 0 sends it every time."
-          label="Send the same alert again after"
-        >
-          <DurationInput
-            onChange={(repeatAfter) => change({ repeatAfter })}
-            value={draft.repeatAfter}
-          />
-        </Field>
-        <WhatIsSent />
-        <Disclosure
-          label="Notes"
-          needed={draft.notes !== "" || Boolean(shown.notes)}
-        >
-          <Field error={shown.notes} label="Notes for your team">
-            <TextArea
-              onChange={(event) => change({ notes: event.target.value })}
-              rows={3}
-              value={draft.notes}
-            />
-          </Field>
-        </Disclosure>
+          <div className="alertForm">
+            <Field
+              error={shown.address}
+              hint="A public https address. It gets alerts only when someone presses Send now."
+              label="Address"
+            >
+              <TextInput
+                autoComplete="off"
+                code
+                inputMode="url"
+                onChange={(event) => change({ address: event.target.value })}
+                placeholder="https://hooks.example.net/alerts"
+                value={draft.address}
+              />
+            </Field>
+            <Field
+              error={shown.repeatAfter}
+              hint="An alert that was sent here a shorter time ago is left out. 0 sends it every time."
+              label="Send the same alert again after"
+            >
+              <DurationInput
+                onChange={(repeatAfter) => change({ repeatAfter })}
+                value={draft.repeatAfter}
+              />
+            </Field>
+            <Field error={shown.notes} label="Notes for your team" optional>
+              <TextArea
+                onChange={(event) => change({ notes: event.target.value })}
+                rows={2}
+                value={draft.notes}
+              />
+            </Field>
+            <WhatIsSent />
+          </div>
+        </div>
         {Boolean(error) && !alertErrorField(error) && (
           <SaveProblem
             text={alertErrorText(error)}
@@ -367,9 +355,9 @@ function ScopeValue({
       ].sort(),
     [agents],
   );
+  if (draft.scope === "global") return null;
+  const value = draft.scopeValues[draft.scope];
   switch (draft.scope) {
-    case "global":
-      return null;
     case "client":
       return (
         <Field error={problem} label="Server">
@@ -377,7 +365,7 @@ function ScopeValue({
             agents={agents}
             ariaLabel="Server"
             onChange={onChange}
-            value={draft.scopeValue}
+            value={value}
           />
         </Field>
       );
@@ -387,7 +375,7 @@ function ScopeValue({
           <TagInput
             // Only one tag fits, so a new one takes the place of the old one.
             onChange={(tags) => onChange(tags[tags.length - 1] ?? "")}
-            value={draft.scopeValue ? [draft.scopeValue] : []}
+            value={value ? [value] : []}
           />
         </Field>
       );
@@ -402,15 +390,11 @@ function ScopeValue({
             onChange={(event) => onChange(event.target.value)}
             options={[
               { label: "Choose a provider", value: "" },
-              ...[
-                ...new Set(
-                  draft.scopeValue
-                    ? [...providers, draft.scopeValue]
-                    : providers,
-                ),
-              ].map((provider) => ({ label: provider, value: provider })),
+              ...[...new Set(value ? [...providers, value] : providers)].map(
+                (provider) => ({ label: provider, value: provider }),
+              ),
             ]}
-            value={draft.scopeValue}
+            value={value}
           />
         </Field>
       );

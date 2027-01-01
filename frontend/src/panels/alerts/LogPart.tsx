@@ -1,12 +1,14 @@
-import { Ellipsis } from "lucide-react";
+import { RotateCw, SendHorizontal } from "lucide-react";
 import { useMemo, useState } from "react";
 import {
   ConsoleDataGrid,
+  type ConsoleDataGridAction,
   type ConsoleDataGridColumn,
 } from "../../components/ConsoleDataGrid";
 import { useConsole } from "../../console/ConsoleContext";
 import { useServers } from "../../console/navigation";
-import { Button, IconButton, Menu, Segmented } from "../../ui/controls";
+import { useListMemory, useTableMemory } from "../../listMemory";
+import { Button, Segmented } from "../../ui/controls";
 import { Empty, Notice, Time } from "../../ui/display";
 import { PageActions, PageSummary } from "../../ui/page";
 import { CleanUpDialog } from "./CleanUpDialog";
@@ -25,7 +27,6 @@ import {
   type NotificationPartProps,
 } from "./notificationPart";
 import { ResendDialog } from "./ResendDialog";
-import { useListState } from "./useListState";
 import { useMayReadWebhooks } from "./useMayReadWebhooks";
 import { useMessageLog } from "./useMessageLog";
 import { useMessageWords } from "./useMessageWords";
@@ -38,19 +39,25 @@ const VIEWS: ReadonlyArray<{ label: string; value: MessageView }> = [
   { label: "Delivered", value: "delivered" },
   { label: "Canceled", value: "canceled" },
 ];
-/** The host is part of the webhook or destination, so the server says more. */
-const HIDDEN_AT_FIRST = { attempts: false, target: false };
+/** The control plane sends at most this many messages again at once. */
+const MOST_REVIEWED = 200;
+
+const resendable = (rows: Message[], status: "failed" | "queued") =>
+  rows.filter(
+    (message) =>
+      message.state === (status === "failed" ? "retrying" : "waiting"),
+  );
 
 /** Every message that was sent, by webhooks and by hand. */
-export function LogPart({ parts, sheet }: NotificationPartProps) {
+export function LogPart({ sheet }: NotificationPartProps) {
   const { dashboard, permissions } = useConsole();
-  const { link, open } = useOpenNotification();
+  const { close, link, open } = useOpenNotification();
   const { name } = useServers();
   const mayReadWebhooks = useMayReadWebhooks();
   const words = useMessageWords();
-  const [view, setView] = useListState<MessageView>("alerts:log", "all");
+  const [view, setView] = useListMemory<MessageView>("messages:view", "all");
   const log = useMessageLog(view);
-  const [search, setSearch] = useListState("alerts:search", "");
+  const table = useTableMemory("messages");
   const [resending, setResending] = useState<{
     status: "failed" | "queued";
     selected?: Message[];
@@ -58,28 +65,29 @@ export function LogPart({ parts, sheet }: NotificationPartProps) {
   const [cleaning, setCleaning] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const allowed = permissions.manageNotifications;
-  const actions = allowed
-    ? (["failed", "queued"] as const).map((status) => {
-        const candidates = (rows: Message[]) =>
-          rows.filter(
-            (message) =>
-              message.state === (status === "failed" ? "retrying" : "waiting"),
-          );
-        return {
-          label: status === "failed" ? "Retry selected…" : "Send selected now…",
-          hidden: (rows: Message[]) => !candidates(rows).length,
-          disabled: (rows: Message[]) => candidates(rows).length > 200,
-          description: (rows: Message[]) => {
-            const { length } = candidates(rows);
-            return length > 200
-              ? "Select up to 200 messages per review."
-              : `Review ${length} eligible ${length === 1 ? "message" : "messages"}`;
-          },
-          onSelect: (rows: Message[]) =>
-            setResending({ status, selected: candidates(rows) }),
-        };
-      })
-    : [];
+  const again = (
+    status: "failed" | "queued",
+    label: string,
+  ): ConsoleDataGridAction<Message> => {
+    const candidates = (rows: Message[]) => resendable(rows, status);
+    return {
+      description: (rows) => {
+        const { length } = candidates(rows);
+        if (!length) return "Nothing here waits for another attempt";
+        return length > MOST_REVIEWED
+          ? `Select up to ${MOST_REVIEWED} messages per review.`
+          : `Review ${length} eligible ${length === 1 ? "message" : "messages"}`;
+      },
+      disabled: (rows) => {
+        const { length } = candidates(rows);
+        return !length || length > MOST_REVIEWED;
+      },
+      hidden: (rows) => !candidates(rows).length,
+      label,
+      onSelect: (rows) => setResending({ status, selected: candidates(rows) }),
+      quick: status === "failed" ? RotateCw : SendHorizontal,
+    };
+  };
   const failed = messagesInView(log.messages, "failed").length;
 
   const columns = useMemo<ConsoleDataGridColumn<Message>[]>(
@@ -159,6 +167,7 @@ export function LogPart({ parts, sheet }: NotificationPartProps) {
       {
         cell: (message) => addressHost(message.target),
         header: "To",
+        hideBelow: 1300,
         id: "target",
         searchValue: (message) => message.target,
         sortValue: (message) => addressHost(message.target),
@@ -169,6 +178,7 @@ export function LogPart({ parts, sheet }: NotificationPartProps) {
         align: "end",
         cell: (message) => message.attempts,
         header: "Attempts",
+        hideBelow: 1150,
         id: "attempts",
         sortValue: (message) => message.attempts,
         width: "fit",
@@ -176,7 +186,9 @@ export function LogPart({ parts, sheet }: NotificationPartProps) {
       {
         cell: (message) => <Time value={message.createdAt} />,
         header: "Created",
+        hideBelow: 722,
         id: "created",
+        mobileValue: true,
         sortValue: (message) => message.createdAt,
         tooltip: () => null,
         width: "fit",
@@ -184,20 +196,45 @@ export function LogPart({ parts, sheet }: NotificationPartProps) {
     ],
     [name, words],
   );
-  const narrowed = search.trim() !== "" || view !== "all";
+  const narrowed = table.search.trim() !== "" || view !== "all";
   function renderActions(matches: Message[], selection: Message[]) {
     const selecting = selection.length > 0;
     const retryable = matches.filter((row) => row.state === "retrying");
     const waiting = matches.filter((row) => row.state === "waiting");
+    const tooMany = (rows: readonly Message[]) =>
+      narrowed &&
+      rows.length > MOST_REVIEWED &&
+      `Choose up to ${MOST_REVIEWED} rows for a single review.`;
     return (
       <PageActions>
+        {mayReadWebhooks && allowed && (
+          <Button
+            onClick={() => setCleaning(true)}
+            tooltip="Deletes old webhook messages"
+            variant="quiet"
+          >
+            Clean up
+          </Button>
+        )}
+        {allowed && !selecting && (!narrowed || waiting.length > 0) && (
+          <Button
+            disabledReason={tooMany(waiting)}
+            onClick={() =>
+              setResending({
+                status: "queued",
+                selected: narrowed ? waiting : undefined,
+              })
+            }
+            tooltip="Before the next automatic attempt"
+          >
+            {narrowed
+              ? `Send matching (${waiting.length})`
+              : "Send waiting now"}
+          </Button>
+        )}
         {allowed && !selecting && retryable.length > 0 && (
           <Button
-            disabledReason={
-              narrowed &&
-              retryable.length > 200 &&
-              "Choose up to 200 rows for a single review."
-            }
+            disabledReason={tooMany(retryable)}
             onClick={() =>
               setResending({
                 status: "failed",
@@ -205,42 +242,9 @@ export function LogPart({ parts, sheet }: NotificationPartProps) {
               })
             }
           >
-            {narrowed
-              ? `Retry matching (${retryable.length})…`
-              : "Retry failed…"}
+            {narrowed ? `Retry matching (${retryable.length})` : "Retry failed"}
           </Button>
         )}
-        {allowed &&
-          (mayReadWebhooks ||
-            (!selecting && (!narrowed || waiting.length > 0))) && (
-            <Menu
-              items={[
-                !selecting &&
-                  (!narrowed || waiting.length > 0) && {
-                    description: "Send before the next automatic attempt",
-                    disabledReason:
-                      narrowed && waiting.length > 200
-                        ? "Choose up to 200 rows for a single review."
-                        : null,
-                    label: narrowed
-                      ? `Send matching (${waiting.length})…`
-                      : "Send waiting messages now…",
-                    onSelect: () =>
-                      setResending({
-                        status: "queued",
-                        selected: narrowed ? waiting : undefined,
-                      }),
-                  },
-                mayReadWebhooks && {
-                  description: "Deletes old webhook messages",
-                  label: "Clean up…",
-                  onSelect: () => setCleaning(true),
-                },
-              ]}
-              label="More actions"
-              trigger={<IconButton icon={Ellipsis} label="More actions" />}
-            />
-          )}
       </PageActions>
     );
   }
@@ -288,13 +292,28 @@ export function LogPart({ parts, sheet }: NotificationPartProps) {
         </div>
       )}
       <ConsoleDataGrid
-        actions={actions}
-        search={search}
-        onSearchChange={setSearch}
+        {...table}
+        actions={
+          allowed
+            ? [
+                {
+                  ...again("failed", "Retry selected"),
+                  // Where nothing can be sent again, it says so.
+                  hidden: (rows) =>
+                    !resendable(rows, "failed").length &&
+                    resendable(rows, "queued").length > 0,
+                  sameAs: "Retry",
+                },
+                { ...again("queued", "Send selected now"), sameAs: "Send now" },
+              ]
+            : []
+        }
+        rowActions={
+          allowed ? [again("failed", "Retry"), again("queued", "Send now")] : []
+        }
         selectable={allowed}
         renderMatchingActions={renderActions}
         columns={columns}
-        defaultColumnVisibility={HIDDEN_AT_FIRST}
         empty={
           <Empty
             title={view === "all" ? "Nothing was sent yet" : EMPTY_TITLES[view]}
@@ -319,7 +338,6 @@ export function LogPart({ parts, sheet }: NotificationPartProps) {
         title="Messages"
         toolbarActions={
           <>
-            {parts}
             {log.more && (
               <Button busy={log.loading} onClick={log.next}>
                 Load older
@@ -349,7 +367,7 @@ export function LogPart({ parts, sheet }: NotificationPartProps) {
       <MessageSheet
         id={sheet?.kind === "message" ? sheet.id : null}
         messages={log.messages}
-        onClose={() => open("log")}
+        onClose={() => close("log")}
       />
       {resending && (
         <ResendDialog
