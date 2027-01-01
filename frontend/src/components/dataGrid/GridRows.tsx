@@ -1,7 +1,7 @@
 import * as ContextMenu from "@radix-ui/react-context-menu";
 import type { Row } from "@tanstack/react-table";
 import { type Cell } from "@tanstack/react-table";
-import { ChevronRight, Ellipsis } from "lucide-react";
+import { ChevronRight, Ellipsis, Pencil } from "lucide-react";
 import {
   Fragment,
   type KeyboardEvent,
@@ -10,10 +10,16 @@ import {
 } from "react";
 import { IconButton, Menu, type MenuItem } from "../../ui/controls";
 import type { GridGroup } from "./gridState";
-import type { ConsoleDataGridColumn, GridCardState } from "./types";
+import type {
+  ConsoleDataGridAction,
+  ConsoleDataGridColumn,
+  GridCardState,
+} from "./types";
 
 /** Everything the three ways of drawing rows share. */
 export type GridRowModel<T> = {
+  /** What can be done with this row. */
+  actionsOf: (row: T) => ConsoleDataGridAction<T>[];
   activate: (row: Row<T>) => void;
   actionable: boolean;
   collapsed: ReadonlySet<string>;
@@ -23,19 +29,24 @@ export type GridRowModel<T> = {
   tabStopId: string | null;
   groupOf: (row: Row<T>) => GridGroup<T> | null;
   hasMenu: boolean;
+  /** Some row has a menu: the others leave its place free. */
+  menuInRows: boolean;
+  /** Asked for when a menu opens, not for every row that is drawn. */
   menuItems: (row: Row<T>) => MenuItem[];
+  /** What the row is about, for the names of its controls. */
+  nameOf: (row: T) => string;
   onFocusRow: (id: string) => void;
   onKeyDown: (event: KeyboardEvent<HTMLElement>, row: Row<T>) => void;
   onSelectGroup: (group: GridGroup<T>, selected: boolean) => void;
   onSelectRow: (row: Row<T>, extend: boolean) => void;
   onToggleGroup: (id: string) => void;
+  onInvoke: (action: ConsoleDataGridAction<T>, row: T) => void;
   openId: string | null;
   primaryId: string | undefined;
   rowHref?: (row: T) => string;
   rows: Row<T>[];
   selectable: boolean;
   selectedInGroup: (group: GridGroup<T>) => number;
-  title: string;
 };
 
 /** Rows with their group headings; a collapsed group keeps only its heading. */
@@ -123,7 +134,7 @@ export function GridTableRows<T>({ model }: { model: GridRowModel<T> }) {
         table
         model={model}
         render={(row) => (
-          <RowContextMenu items={model.hasMenu ? model.menuItems(row) : []}>
+          <RowContextMenu model={model} row={row}>
             <div
               aria-selected={model.selectable ? row.getIsSelected() : undefined}
               className={row.getIsSelected() ? "gridRow selected" : "gridRow"}
@@ -152,7 +163,7 @@ export function GridTableRows<T>({ model }: { model: GridRowModel<T> }) {
               ))}
               {model.hasMenu && (
                 <div className="gridCell gridRowMenu" role="gridcell">
-                  <RowMenu model={model} row={row} tabbable={false} />
+                  <RowActions model={model} row={row} tabbable={false} />
                 </div>
               )}
             </div>
@@ -241,7 +252,9 @@ export function GridPhoneRows<T>({ model }: { model: GridRowModel<T> }) {
                     </div>
                   )}
                 </div>
-                {model.hasMenu && <RowMenu model={model} row={row} tabbable />}
+                {model.hasMenu && (
+                  <RowActions model={model} row={row} tabbable />
+                )}
               </div>
               <dl className="gridCardFields">
                 {cells
@@ -276,7 +289,7 @@ export function GridBoard<T>({
       <GroupedRows
         model={model}
         render={(row) => (
-          <RowContextMenu items={model.hasMenu ? model.menuItems(row) : []}>
+          <RowContextMenu model={model} row={row}>
             <div
               className={
                 row.getIsSelected() ? "gridBoardItem selected" : "gridBoardItem"
@@ -290,7 +303,7 @@ export function GridBoard<T>({
             >
               {renderCard(row.original, {
                 menu: model.hasMenu ? (
-                  <RowMenu model={model} row={row} tabbable />
+                  <RowActions model={model} row={row} tabbable />
                 ) : null,
                 selected: row.getIsSelected(),
                 toggle: model.selectable
@@ -347,7 +360,7 @@ function SelectBox<T>({
 }) {
   return (
     <input
-      aria-label={`Select ${model.title} row ${row.id}`}
+      aria-label={`Select ${model.nameOf(row.original)}`}
       checked={row.getIsSelected()}
       id={`${model.controlId}-select-${encodeURIComponent(row.id)}`}
       onChange={() => undefined}
@@ -361,7 +374,8 @@ function SelectBox<T>({
   );
 }
 
-function RowMenu<T>({
+/** The daily actions of a row in plain sight, and the menu with all of them. */
+function RowActions<T>({
   model,
   row,
   tabbable,
@@ -370,35 +384,66 @@ function RowMenu<T>({
   row: Row<T>;
   tabbable: boolean;
 }) {
-  const items = model.menuItems(row);
-  if (items.length === 0) return null;
+  const actions = model.actionsOf(row.original);
+  if (actions.length === 0) return null;
+  // Edit stands at the same place in every list: last, before the menu.
+  const quick = actions
+    .filter((action) => action.quick)
+    .sort((a, b) => Number(a.quick === Pencil) - Number(b.quick === Pencil));
+  const name = model.nameOf(row.original);
   return (
-    <span onClick={(event) => event.stopPropagation()}>
-      <Menu
-        items={items}
-        label={`Actions for ${row.id}`}
-        trigger={
+    <span
+      className="gridRowActions"
+      onClick={(event) => event.stopPropagation()}
+    >
+      {quick.map((action) => {
+        const disabled = action.disabled?.([row.original]) ?? false;
+        const why = disabled ? action.description?.([row.original]) : null;
+        return (
           <IconButton
-            icon={Ellipsis}
-            label={`Actions for ${model.title} row ${row.id}`}
+            disabled={disabled}
+            disabledReason={why}
+            icon={action.quick!}
+            key={action.label}
+            label={`${action.label}: ${name}`}
+            onClick={() => model.onInvoke(action, row.original)}
             size="sm"
             tabIndex={tabbable ? 0 : -1}
-            tooltip="Actions"
+            tooltip={why || action.label}
           />
-        }
-      />
+        );
+      })}
+      {actions.length > quick.length ? (
+        <Menu
+          items={() => model.menuItems(row)}
+          label={`Actions for ${name}`}
+          trigger={
+            <IconButton
+              icon={Ellipsis}
+              label={`Actions for ${name}`}
+              size="sm"
+              tabIndex={tabbable ? 0 : -1}
+              tooltip="Actions"
+            />
+          }
+        />
+      ) : (
+        model.menuInRows && <span className="gridNoMenu" />
+      )}
     </span>
   );
 }
 
-function RowContextMenu({
+function RowContextMenu<T>({
   children,
-  items,
+  model,
+  row,
 }: {
   children: ReactNode;
-  items: MenuItem[];
+  model: GridRowModel<T>;
+  row: Row<T>;
 }) {
-  if (items.length === 0) return children;
+  if (model.actionsOf(row.original).length === 0) return children;
   return (
     <ContextMenu.Root>
       <ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger>
@@ -409,27 +454,41 @@ function RowContextMenu({
           data-overlay-part=""
           loop
         >
-          {items.map((item, index) => (
-            <Fragment key={item.key ?? item.label}>
-              {item.separatorBefore && index > 0 && (
-                <ContextMenu.Separator className="menuSeparator" />
-              )}
-              <ContextMenu.Item
-                className="menuItem"
-                data-tone={item.tone}
-                disabled={item.disabled || Boolean(item.disabledReason)}
-                onSelect={() => item.onSelect?.()}
-              >
-                <span className="menuItemText">
-                  <span>{item.label}</span>
-                  {item.disabledReason && <small>{item.disabledReason}</small>}
-                </span>
-              </ContextMenu.Item>
-            </Fragment>
-          ))}
+          <RowContextMenuItems model={model} row={row} />
         </ContextMenu.Content>
       </ContextMenu.Portal>
     </ContextMenu.Root>
+  );
+}
+
+function RowContextMenuItems<T>({
+  model,
+  row,
+}: {
+  model: GridRowModel<T>;
+  row: Row<T>;
+}) {
+  return (
+    <>
+      {model.menuItems(row).map((item, index) => (
+        <Fragment key={item.key ?? item.label}>
+          {item.separatorBefore && index > 0 && (
+            <ContextMenu.Separator className="menuSeparator" />
+          )}
+          <ContextMenu.Item
+            className="menuItem"
+            data-tone={item.tone}
+            disabled={item.disabled || Boolean(item.disabledReason)}
+            onSelect={() => item.onSelect?.()}
+          >
+            <span className="menuItemText">
+              <span>{item.label}</span>
+              {item.disabledReason && <small>{item.disabledReason}</small>}
+            </span>
+          </ContextMenu.Item>
+        </Fragment>
+      ))}
+    </>
   );
 }
 
@@ -439,7 +498,12 @@ export function revealCutText(event: MouseEvent<HTMLElement>): void {
     "[data-truncate]",
   );
   if (!cell) return;
-  if (cell.scrollWidth > cell.clientWidth + 1) {
+  // A state cuts its own text, so that its dot stays.
+  const state = cell.querySelector(":scope > .status > span:last-child");
+  const cut = [cell, state].some(
+    (part) => part && part.scrollWidth > part.clientWidth + 1,
+  );
+  if (cut) {
     cell.title = (cell.textContent ?? "").trim();
   } else {
     cell.removeAttribute("title");

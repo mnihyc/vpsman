@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { installConsoleApiMock } from "./support/consoleLayoutFixtures";
+import { agents, installConsoleApiMock } from "./support/consoleLayoutFixtures";
 import { waitForConsoleShell } from "./support/consoleNavigation";
 import { fleetOf, jobStories } from "./support/jobFixtures";
 import { pageProblems } from "./support/pageChecks";
@@ -10,9 +10,12 @@ import { openAt } from "./support/runHelpers";
 
 const SERVERS = 60;
 
-async function openServers(page: Page): Promise<Locator> {
+async function openServers(
+  page: Page,
+  servers: unknown = manyServers(SERVERS),
+): Promise<Locator> {
   await installConsoleApiMock(page, {
-    agentListOverride: manyServers(SERVERS) as never,
+    agentListOverride: servers as never,
     storedAuthSession: true,
   });
   await page.goto("/#/servers");
@@ -52,16 +55,20 @@ test.describe("on a wide screen", () => {
 
     const sidebar = page.getByRole("navigation", { name: "Main" });
     await sidebar.getByRole("link", { name: /^Alerts/ }).click();
-    await sidebar.getByRole("link", { name: /^Servers/ }).click();
+    await sidebar.getByRole("link", { exact: true, name: "List" }).click();
     await expect(search(page)).toHaveValue("");
     await expect(rows(grid)).toHaveCount(SERVERS);
   });
 
-  test("suggestions leave once there is nothing left to choose", async ({
+  test("suggestions come for a named field and leave the results in sight", async ({
     page,
   }) => {
-    await openServers(page);
+    const grid = await openServers(page);
     const list = page.getByRole("listbox", { name: /suggestions$/ });
+    // The rows below are the answer to a plain word.
+    await search(page).fill("fleet-007");
+    await expect(rows(grid)).toHaveCount(1);
+    await expect(list).toHaveCount(0);
     await search(page).fill("country:S");
     await expect(list).toBeVisible();
     await search(page).fill("country:SG");
@@ -69,6 +76,23 @@ test.describe("on a wide screen", () => {
     await expect(list).toHaveCount(0);
     await page.getByRole("checkbox", { name: "Select all Servers" }).check();
     await expect(page.getByText("12 selected")).toBeVisible();
+  });
+
+  test("Enter completes what finds nothing yet, and keeps what finds something", async ({
+    page,
+  }) => {
+    const grid = await openServers(page);
+    const box = search(page);
+    await box.fill("country:S");
+    await expect(page.getByRole("option", { name: /^country:SG/ })).toBeVisible();
+    await box.press("Enter");
+    await expect(box).toHaveValue("country:SG");
+    await expect(rows(grid)).toHaveCount(12);
+    await box.fill("fleet-00");
+    await expect(rows(grid)).toHaveCount(9);
+    await box.press("Enter");
+    await expect(box).toHaveValue("fleet-00");
+    await expect(rows(grid)).toHaveCount(9);
   });
 
   test("a search never finds what nobody can see", async ({ page }) => {
@@ -93,18 +117,18 @@ test.describe("on a wide screen", () => {
     await expect(rows(grid)).toHaveCount(SERVERS);
   });
 
-  test("Shift selects a range, and the filters return after Esc", async ({
+  test("Shift selects a range, and the filters stay within reach", async ({
     page,
   }) => {
     const grid = await openServers(page);
     const boxes = rows(grid).getByRole("checkbox");
-    const filters = grid.getByRole("button", { name: /^Needs attention/ });
+    const filters = grid.getByLabel("Country", { exact: true });
     await expect(filters).toBeVisible();
     await boxes.nth(1).click();
     await boxes.nth(4).click({ modifiers: ["Shift"] });
     const selection = grid.getByRole("toolbar", { name: "Selection" });
     await expect(selection).toContainText("4 selected");
-    await expect(filters).toHaveCount(0);
+    await expect(filters).toBeVisible();
 
     await search(page).fill("country:SG");
     await expect(rows(grid)).toHaveCount(12);
@@ -120,7 +144,6 @@ test.describe("on a wide screen", () => {
     await rows(grid).first().focus();
     await page.keyboard.press("Escape");
     await expect(selection).toHaveCount(0);
-    await expect(filters).toBeVisible();
   });
 
   test("the arrow keys, Space and Enter work on rows", async ({ page }) => {
@@ -183,6 +206,135 @@ test.describe("on a wide screen", () => {
     await expect.poll(headers).toEqual(before);
   });
 
+  test("the least important columns step aside where the names are long", async ({
+    page,
+  }) => {
+    const grid = await openServers(
+      page,
+      manyServers(SERVERS).map((server, index) => ({
+        ...server,
+        display_name: `a-rather-long-name-for-one-server-${index}`,
+      })),
+    );
+    const table = grid.locator(".gridTable");
+    const headers = grid.getByRole("columnheader");
+    const beside = () =>
+      table.evaluate((element) => element.scrollWidth - element.clientWidth);
+    for (const width of [1024, 1180, 1300, 1440, 1700]) {
+      await page.setViewportSize({ height: 900, width });
+      await expect.poll(beside, { message: `${width} px` }).toBeLessThan(2);
+      await expect(headers.filter({ hasText: "Server" })).toHaveCount(1);
+      await expect(headers.filter({ hasText: "Status" })).toHaveCount(1);
+    }
+    await page.setViewportSize({ height: 900, width: 2_200 });
+    await expect(headers.filter({ hasText: "Traffic" })).toHaveCount(1);
+
+    // A column somebody asks for stays, also where it does not fit.
+    await page.setViewportSize({ height: 900, width: 1180 });
+    await expect(headers.filter({ hasText: "Uptime" })).toHaveCount(0);
+    await grid.getByRole("button", { exact: true, name: "Columns" }).click();
+    await page
+      .getByRole("dialog", { name: "Servers: columns" })
+      .getByRole("checkbox", { name: "Uptime" })
+      .click();
+    await page.keyboard.press("Escape");
+    await expect(headers.filter({ hasText: "Uptime" })).toHaveCount(1);
+  });
+
+  test("all columns are back once the window is as wide as before", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ height: 900, width: 1440 });
+    const grid = await openServers(page);
+    const headers = grid.getByRole("columnheader");
+    const shown = await headers.allTextContents();
+    // Zooming in by 10 % and by 25 %, and a narrow sidebar.
+    for (const width of [1309, 1152]) {
+      await page.setViewportSize({ height: 900, width });
+      await expect
+        .poll(() => headers.allTextContents(), { message: `${width} px` })
+        .not.toEqual(shown);
+      await page.setViewportSize({ height: 900, width: 1440 });
+      await expect
+        .poll(() => headers.allTextContents(), { message: `after ${width} px` })
+        .toEqual(shown);
+    }
+    await page.getByRole("button", { name: "Narrow the sidebar" }).click();
+    await page.getByRole("button", { name: "Widen the sidebar" }).click();
+    await expect.poll(() => headers.allTextContents()).toEqual(shown);
+  });
+
+  test("long texts are cut where nothing more can step aside", async ({
+    page,
+  }) => {
+    await installConsoleApiMock(page, {
+      agentListOverride: agents.map((server) => ({
+        ...server,
+        display_name: `${server.display_name}-with-a-name-that-goes-on-and-on`,
+      })) as never,
+      storedAuthSession: true,
+    });
+    await page.goto("/#/remote/transfers");
+    await waitForConsoleShell(page);
+    const grid = page.getByRole("group", { name: "Transfers data grid" });
+    const table = grid.locator(".gridTable");
+    await expect(rows(grid).first()).toBeVisible();
+    for (const width of [880, 960, 1060]) {
+      await page.setViewportSize({ height: 900, width });
+      await expect
+        .poll(
+          () => table.evaluate((grid) => grid.scrollWidth - grid.clientWidth),
+          { message: `${width} px` },
+        )
+        .toBeLessThan(2);
+      for (const name of ["File", "Server", "State", "Time"]) {
+        await expect(
+          grid.getByRole("columnheader", { exact: true, name }),
+        ).toBeVisible();
+      }
+      // Nothing is cut beside room that stays empty.
+      const unused = await table.evaluate((grid) => {
+        const cells = grid.querySelector("[data-row-id]")!.children;
+        return (
+          grid.getBoundingClientRect().right -
+          cells[cells.length - 1].getBoundingClientRect().right
+        );
+      });
+      expect(unused, `${width} px`).toBeLessThan(26);
+    }
+  });
+
+  test("what stepped aside is in the details of its row", async ({ page }) => {
+    await installConsoleApiMock(page, { storedAuthSession: true });
+    await page.goto("/#/home");
+    await waitForConsoleShell(page);
+    for (const [address, column] of [
+      ["alerts/all", "Kind"],
+      ["config/presets", "Changed"],
+      ["config/traffic", "Changed"],
+    ]) {
+      await page.setViewportSize({ height: 900, width: 2_300 });
+      await page.goto(`/#/${address}`);
+      const header = page.getByRole("columnheader", {
+        exact: true,
+        name: column,
+      });
+      await expect(header, address).toBeVisible();
+      const row = rows(page.locator(".consoleDataGrid")).first();
+      const place = await header.evaluate((cell) =>
+        [...cell.parentElement!.children].indexOf(cell),
+      );
+      const value = await row.locator(":scope > *").nth(place).innerText();
+      expect(value.trim(), address).not.toMatch(/^–?$/);
+      await page.setViewportSize({ height: 900, width: 1_024 });
+      await expect(header, address).toHaveCount(0);
+      await row.locator(".gridPrimary").click({ position: { x: 4, y: 12 } });
+      await expect(page.getByRole("dialog"), address).toContainText(value);
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+    }
+  });
+
   test("a header sorts, and the next visit keeps the order", async ({
     page,
   }) => {
@@ -210,12 +362,111 @@ test.describe("on a wide screen", () => {
     await expect(grid).toContainText("1–25 of 60");
     await grid.getByRole("button", { name: /next page/i }).click();
     await expect(grid).toContainText("26–50 of 60");
+    // Back from one of them leads to this page again.
+    await rows(grid).nth(2).getByRole("link").first().click();
+    await expect(page).toHaveURL(/#\/server\//);
+    await page.goBack();
+    await expect(grid).toContainText("26–50 of 60");
     // A search starts at its first result, not on page two.
     await search(page).fill("role:edge");
     await expect(grid).toContainText("1–25 of 30");
     await page.reload();
     await waitForConsoleShell(page);
     await expect(rows(grid)).toHaveCount(25);
+  });
+
+  test("another page, search or order starts at the first row", async ({
+    page,
+  }) => {
+    const grid = await openServers(page);
+    const scrolled = () =>
+      grid.locator(".gridTable").evaluate((table) => table.scrollTop);
+    const scrollDown = async () => {
+      await grid
+        .locator(".gridTable")
+        .evaluate((table) => table.scrollTo({ top: 400 }));
+      expect(await scrolled()).toBeGreaterThan(0);
+    };
+    await grid.getByLabel(/rows per page/i).selectOption("25");
+    await expect(rows(grid)).toHaveCount(25);
+    await scrollDown();
+    await grid.getByRole("button", { name: /next page/i }).click();
+    await expect(grid).toContainText("26–50 of 60");
+    expect(await scrolled()).toBe(0);
+    await scrollDown();
+    await search(page).fill("role:edge");
+    await expect(grid).toContainText("1–25 of 30");
+    expect(await scrolled()).toBe(0);
+    await scrollDown();
+    await grid
+      .getByRole("columnheader", { name: /^Server/ })
+      .getByRole("button")
+      .first()
+      .click();
+    await expect.poll(scrolled).toBe(0);
+  });
+
+  test("only Back leads to the page somebody was on", async ({ page }) => {
+    const grid = await openServers(page);
+    await grid.getByLabel(/rows per page/i).selectOption("25");
+    await grid.getByRole("button", { name: /next page/i }).click();
+    await expect(grid).toContainText("26–50 of 60");
+    await rows(grid).nth(2).getByRole("link").first().click();
+    await expect(page).toHaveURL(/#\/server\//);
+    await page.goBack();
+    await expect(grid).toContainText("26–50 of 60");
+    // The newest or the worst come first, so without the search they do again.
+    await search(page).fill("role:edge");
+    await expect(grid).toContainText("1–25 of 30");
+    await search(page).fill("");
+    await expect(grid).toContainText("1–25 of 60");
+  });
+
+  test("the name of a button takes no click away from what it covers", async ({
+    page,
+  }) => {
+    const grid = await openServers(page);
+    const terminal = (index: number) =>
+      rows(grid).nth(index).getByRole("button", { name: /^Terminal: / });
+    await terminal(3).hover();
+    const name = page.locator(".tooltip");
+    await expect(name).toBeVisible();
+    const above = (await terminal(2).boundingBox())!;
+    const box = (await name.boundingBox())!;
+    const point = {
+      x: above.x + above.width / 2,
+      y: above.y + above.height / 2,
+    };
+    // It does lie on the same button of the row above.
+    expect(box.x).toBeLessThan(point.x);
+    expect(box.x + box.width).toBeGreaterThan(point.x);
+    expect(box.y).toBeLessThan(above.y + above.height);
+    const id = await rows(grid).nth(2).getAttribute("data-row-id");
+    await page.mouse.click(point.x, point.y);
+    await expect(page).toHaveURL(new RegExp(`#/server/${id}/terminal$`));
+  });
+
+  test("the controls of a row are called after what it is about", async ({
+    page,
+  }) => {
+    const controls = (within: Locator) =>
+      within
+        .locator("input[type=checkbox], .gridRowActions button")
+        .evaluateAll((all) =>
+          all.map((control) => control.getAttribute("aria-label")),
+        );
+    const grid = await openServers(page);
+    const server = rows(grid).first();
+    const [name] = /fleet-\S+ \(\S+\)/.exec(await server.innerText())!;
+    const named = await controls(server);
+    expect(named.length).toBeGreaterThan(2);
+    for (const label of named) expect(label).toContain(name);
+
+    // A job says what it is and which one, never what it runs.
+    await page.goto("/#/jobs");
+    const job = page.locator("[data-row-id]").first();
+    await expect(job).toBeVisible();
+    expect(await controls(job)).toContain("Select Command 55555555");
   });
 
   test("a row is a real link and has its actions on the right button", async ({
@@ -271,6 +522,32 @@ test.describe("on a wide screen", () => {
       "title",
       (await cell.textContent())!.trim(),
     );
+  });
+});
+
+test.describe("with a touch screen", () => {
+  test.use({ hasTouch: true, viewport: { height: 820, width: 1180 } });
+
+  test("the larger buttons of a row cover nothing, and all of them show", async ({
+    isMobile,
+    page,
+  }) => {
+    test.skip(isMobile, "phones show cards instead of a table");
+    const grid = await openServers(page);
+    const row = rows(grid).first();
+    const buttons = (await row.locator(".gridRowActions").boundingBox())!;
+    const cells = await row
+      .locator(".gridCell:not(.gridRowMenu)")
+      .evaluateAll((all) =>
+        all.map((cell) => cell.getBoundingClientRect().right),
+      );
+    expect(buttons.x).toBeGreaterThanOrEqual(Math.max(...cells) - 1);
+    const table = (await grid.locator(".gridTable").boundingBox())!;
+    expect(buttons.x + buttons.width).toBeLessThanOrEqual(
+      table.x + table.width,
+    );
+    const button = row.getByRole("button").first();
+    expect((await button.boundingBox())!.width).toBeGreaterThanOrEqual(36);
   });
 });
 

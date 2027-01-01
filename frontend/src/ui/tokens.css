@@ -55,7 +55,7 @@
   /* Control and row heights follow the density preference. */
   --ctl: 32px;
   --ctl-sm: 28px;
-  --row: 40px;
+  --row: 36px;
   --gutter: 24px;
 
   --sidebar-w: 224px;
@@ -103,7 +103,6 @@
   --off: #8b8f86;
   --off-ink: #565a53;
   --off-soft: #eceee8;
-  --off-line: #d6d9cf;
 
   /* Chart series. The order keeps neighbors apart, also when red and green look alike. */
   --c1: #2f50e0;
@@ -156,7 +155,6 @@
   --off: #7d8277;
   --off-ink: #b1b5ab;
   --off-soft: #262924;
-  --off-line: #3a3e37;
 
   --c1: #5f7bf2;
   --c2: #dd6a1f;
@@ -245,7 +243,7 @@
 :root[data-density="compact"] {
   --ctl: 28px;
   --ctl-sm: 26px;
-  --row: 32px;
+  --row: 30px;
   --gutter: 20px;
 }
 

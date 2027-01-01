@@ -25,7 +25,6 @@ type OverlayProps = {
   onClose: () => void;
   onOpenAutoFocus?: (event: Event) => void;
   open: boolean;
-  role?: "alertdialog" | "dialog";
   size?: "lg" | "md" | "xl";
   title: ReactNode;
 };
@@ -90,7 +89,6 @@ function Overlay({
   onClose,
   onOpenAutoFocus,
   open,
-  role = "dialog",
   size = "md",
   title,
 }: OverlayProps & { kind: "dialog" | "sheet" }) {
@@ -158,7 +156,6 @@ function Overlay({
             firstField(contentRef.current)?.focus({ preventScroll: true });
           }}
           ref={contentRef}
-          role={role}
         >
           <header className="overlayHead">
             <div className="overlayTitle">

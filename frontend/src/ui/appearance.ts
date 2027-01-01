@@ -1,10 +1,10 @@
 import { useSyncExternalStore } from "react";
 
 /**
- * Per-browser appearance: theme, density, accent, sidebar width, pinned pages
- * and start page. It is applied as data attributes on <html>, which is all the
- * CSS needs. boot-recovery.js applies the same values before the app loads so
- * a dark console never flashes white.
+ * Per-browser appearance: theme, density, accent, sidebar width, open areas,
+ * pinned pages and start page. It is applied as data attributes on <html>,
+ * which is all the CSS needs. public/theme.js applies the same values before
+ * the app loads, so a dark console never flashes white.
  */
 
 export type ThemeChoice = "dark" | "light" | "system";
@@ -20,17 +20,20 @@ export type Appearance = {
   /** Page id opened when the console is loaded without a route. */
   startPage: string;
   theme: ThemeChoice;
+  /** Areas of the sidebar somebody opened (true) or folded (false). */
+  unfolded: Record<string, boolean>;
 };
 
-export const APPEARANCE_STORAGE_KEY = "vpsman.appearance";
+const APPEARANCE_STORAGE_KEY = "vpsman.appearance";
 
-export const DEFAULT_APPEARANCE: Appearance = {
+const DEFAULT_APPEARANCE: Appearance = {
   accent: "cobalt",
   density: "comfortable",
   pinned: [],
   sidebar: "full",
   startPage: "home",
   theme: "system",
+  unfolded: {},
 };
 
 const THEMES: readonly ThemeChoice[] = ["system", "light", "dark"];
@@ -63,7 +66,7 @@ export function useAppearance(): Appearance {
 }
 
 /** The theme actually shown, after resolving "system". */
-export function resolvedTheme(): "dark" | "light" {
+function resolvedTheme(): "dark" | "light" {
   if (current.theme !== "system") return current.theme;
   return darkQuery()?.matches ? "dark" : "light";
 }
@@ -154,5 +157,13 @@ function sanitize(value: Partial<Appearance> | null): Appearance {
         ? source.startPage
         : DEFAULT_APPEARANCE.startPage,
     theme: oneOf(THEMES, source.theme, DEFAULT_APPEARANCE.theme),
+    unfolded:
+      source.unfolded && typeof source.unfolded === "object"
+        ? Object.fromEntries(
+            Object.entries(source.unfolded).filter(
+              ([, open]) => typeof open === "boolean",
+            ),
+          )
+        : DEFAULT_APPEARANCE.unfolded,
   };
 }

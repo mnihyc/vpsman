@@ -34,11 +34,6 @@
   box-shadow: 0 0 0 3px var(--bad-soft);
 }
 
-.searchExpressionInput.disabled {
-  background: var(--sunken);
-  color: var(--ink-3);
-}
-
 .searchExpressionBody {
   position: relative;
   display: flex;
@@ -233,10 +228,6 @@
 .vpsCombobox:focus-within {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
-}
-
-.vpsCombobox.disabled {
-  background: var(--sunken);
 }
 
 .vpsCombobox > svg {

@@ -1,6 +1,5 @@
 import { useEffect, useRef, type MutableRefObject } from "react";
 import { Compartment } from "@codemirror/state";
-import { placeholder as editorPlaceholder } from "@codemirror/view";
 import { EditorView, minimalSetup } from "codemirror";
 import {
   expressionHighlighting,
@@ -21,7 +20,6 @@ const THEME = EditorView.theme({
   },
   ".cm-cursor": { borderLeftColor: "var(--ink)" },
   ".cm-line": { padding: "0 10px" },
-  ".cm-placeholder": { color: "var(--ink-3)" },
   ".cm-scroller": {
     fontFamily: "var(--font-code)",
     fontSize: "var(--fs-sm)",
@@ -36,24 +34,20 @@ const THEME = EditorView.theme({
  */
 export function ExpressionCodeEditor({
   ariaLabel,
-  className = "",
   describedBy,
   editorRef,
   invalid = false,
   mode = "search",
   onChange,
-  placeholder = "",
   value,
 }: {
   ariaLabel: string;
-  className?: string;
   describedBy?: string;
   editorRef?: MutableRefObject<EditorView | null>;
   invalid?: boolean;
   /** "plain" is for text without conditions, such as a message. */
   mode?: "metric" | "plain" | "search";
   onChange: (value: string) => void;
-  placeholder?: string;
   value: string;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -70,7 +64,6 @@ export function ExpressionCodeEditor({
         : mode === "search"
           ? expressionHighlighting
           : [],
-      editorPlaceholder(placeholder),
       EditorView.contentAttributes.of({
         "aria-label": ariaLabel,
         "aria-multiline": "true",
@@ -103,7 +96,6 @@ export function ExpressionCodeEditor({
       viewRef.current = null;
     };
     // The view is created once; later changes are dispatched into it below.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -111,8 +103,7 @@ export function ExpressionCodeEditor({
       effects: configurationRef.current.reconfigure(configuration()),
     });
     // `configuration` only depends on the listed values.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ariaLabel, describedBy, invalid, mode, placeholder]);
+  }, [ariaLabel, describedBy, invalid, mode]);
 
   useEffect(() => {
     const view = viewRef.current;
@@ -124,7 +115,7 @@ export function ExpressionCodeEditor({
 
   return (
     <div
-      className={`codeEditor ${className}`.trim()}
+      className="codeEditor"
       data-invalid={invalid || undefined}
       ref={containerRef}
     />

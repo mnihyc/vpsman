@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 import type { SortingState } from "@tanstack/react-table";
+import type { LucideIcon } from "lucide-react";
+import type { SearchFields } from "../../searchExpression";
 import type {
   SearchCompletion,
   SearchCompletionProvider,
@@ -14,8 +16,10 @@ export type ConsoleDataGridColumn<T> = {
   header: string;
   headerTitle?: string;
   /**
-   * Steps aside while the table is narrower than this many pixels, unless the
-   * person switched the column on.
+   * Steps aside while the table is narrower than about this many pixels, unless
+   * the person switched the column on. The largest number goes first when the
+   * columns do not fit. No table beside the menu is narrower than 650, so a
+   * smaller number says that the column only steps aside then.
    */
   hideBelow?: number;
   id: string;
@@ -25,8 +29,18 @@ export type ConsoleDataGridColumn<T> = {
   mobilePrimary?: boolean;
   /** Sits beside the heading of the card on a phone. */
   mobileState?: boolean;
-  /** Optional floor while the operator drags the column edge. */
-  resizeMinSize?: number;
+  /** Has its place on a phone, whatever `hideBelow` says about tables. */
+  mobileValue?: boolean;
+  /**
+   * What the controls of a row call it, for the column that heads it. Without
+   * it, the text the column is sorted by.
+   */
+  rowName?: (row: T) => string;
+  /**
+   * What an expression such as "name:web*" finds in the row. Words like
+   * "tag:edge" in a `searchValue` can be found by their name without this.
+   */
+  searchFields?: (row: T) => SearchFields;
   /** What the search finds here. Without it, the text it is sorted by. */
   searchValue?: (row: T) => CellValue;
   /** Relative share of the spare width. */
@@ -39,8 +53,9 @@ export type ConsoleDataGridColumn<T> = {
    */
   tooltip?: (row: T) => string | null | undefined;
   /**
-   * "fit" sizes the column to its content and never truncates; use it for
-   * names, states, numbers and times. "grow" shares spare width and truncates.
+   * "fit" sizes the column to its content, which is only cut where nothing
+   * else can step aside; use it for names, states, numbers and times. "grow"
+   * shares spare width and truncates.
    */
   width?: "fit" | "grow";
 };
@@ -51,11 +66,20 @@ export type ConsoleDataGridAction<T> = {
   disabled?: (rows: T[]) => boolean;
   expandRow?: boolean;
   hidden?: (rows: T[]) => boolean;
-  icon?: ReactNode;
   /** Keep this action on the selection bar even if it would move into More. */
   keepVisible?: boolean;
   label: string;
   onSelect: (rows: T[]) => void;
+  /**
+   * For what people do with a row day after day: it stands in the row itself
+   * under this icon, one click away, as well as in the row's menu.
+   */
+  quick?: LucideIcon;
+  /**
+   * For an action on several rows: the label of the row's own action that does
+   * the same. Needed only where the two have other words.
+   */
+  sameAs?: string;
   separatorBefore?: boolean;
   tone?: "danger" | "normal";
 };
@@ -98,7 +122,7 @@ export type ConsoleDataGridRemote = {
 };
 
 export type GridCardState = {
-  /** The row's "…" menu, ready to place on the card. */
+  /** The row's quick actions and its "…" menu, ready to place on the card. */
   menu: ReactNode;
   selected: boolean;
   /** Undefined when rows of this grid cannot be selected. */

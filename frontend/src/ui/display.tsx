@@ -60,22 +60,15 @@ export function Status({
 /** State standing on its own in a header or card. */
 export function Badge({
   children,
-  detail,
-  icon: Icon,
   tone = "off",
 }: {
   children: ReactNode;
-  detail?: ReactNode;
-  icon?: LucideIcon;
   tone?: Tone;
 }) {
   return (
-    <Tooltip content={detail}>
-      <span className="badge" data-tone={tone}>
-        {Icon && <Icon aria-hidden />}
-        {children}
-      </span>
-    </Tooltip>
+    <span className="badge" data-tone={tone}>
+      {children}
+    </span>
   );
 }
 
@@ -229,27 +222,13 @@ export type Fact = {
   value: ReactNode;
 };
 
-/** Label and value pairs. "columns" suits a page header, "rows" a side panel. */
+/** Label and value pairs. */
 export function Facts({
   items,
-  layout = "rows",
 }: {
   items: Array<Fact | false | null | undefined>;
-  layout?: "columns" | "rows";
 }) {
   const visible = items.filter((item): item is Fact => Boolean(item));
-  if (layout === "columns") {
-    return (
-      <dl className="facts" data-layout="columns">
-        {visible.map((item, index) => (
-          <div key={index}>
-            <dt>{item.label}</dt>
-            <dd>{item.value}</dd>
-          </div>
-        ))}
-      </dl>
-    );
-  }
   return (
     <dl className="facts">
       {visible.map((item, index) => (
@@ -271,43 +250,20 @@ function FactRow({ item }: { item: Fact }) {
 /** A headline number. Give it a tone only when the value needs attention. */
 export function Stat({
   detail,
-  href,
   label,
-  onClick,
   tone,
   value,
 }: {
   detail?: ReactNode;
-  href?: string;
   label: ReactNode;
-  onClick?: () => void;
   tone?: "bad" | "warn";
   value: ReactNode;
 }) {
-  const body = (
-    <>
+  return (
+    <div className="stat" data-tone={tone}>
       <span>{label}</span>
       <strong>{value}</strong>
       {detail && <small>{detail}</small>}
-    </>
-  );
-  if (href) {
-    return (
-      <a className="stat" data-tone={tone} href={href}>
-        {body}
-      </a>
-    );
-  }
-  if (onClick) {
-    return (
-      <button className="stat" data-tone={tone} onClick={onClick} type="button">
-        {body}
-      </button>
-    );
-  }
-  return (
-    <div className="stat" data-tone={tone}>
-      {body}
     </div>
   );
 }
@@ -316,17 +272,43 @@ export function Stats({ children }: { children: ReactNode }) {
   return <div className="stats">{children}</div>;
 }
 
+/** The bar of a filling resource stands out from here on, and is red from there. */
+const USAGE_WARN = 80;
+const USAGE_BAD = 90;
+
 /**
- * Share of a limit, 0 to 100. Neutral at any value: color it only when an
- * alert or an explicit state (over quota) says so, never by a threshold here.
+ * Color for how full something is, so that it can be found among a hundred
+ * others. It only draws attention: which servers need attention, and who is
+ * told, is up to the alert rules.
  */
+export function usageTone(percent: number | null): "bad" | "warn" | undefined {
+  if (percent === null || percent < USAGE_WARN) return undefined;
+  return percent >= USAGE_BAD ? "bad" : "warn";
+}
+
+/** A quota may be used up completely; only beyond it something is wrong. */
+export function quotaTone(percent: number | null): "bad" | "warn" | undefined {
+  if (percent === null || percent < USAGE_WARN) return undefined;
+  return percent > 100 ? "bad" : "warn";
+}
+
+/** The more serious of two, for example of an alert and of the value itself. */
+export function strongerTone(
+  left: "bad" | "warn" | undefined,
+  right: "bad" | "warn" | undefined,
+): "bad" | "warn" | undefined {
+  if (left === "bad" || right === "bad") return "bad";
+  return left ?? right;
+}
+
+/** Share of a limit, 0 to 100. Take its tone from `usageTone` or `quotaTone`. */
 export function Meter({
   label,
   tone,
   value,
 }: {
   label: string;
-  tone?: Tone | "accent";
+  tone?: Tone;
   value: number | null;
 }) {
   if (value === null || !Number.isFinite(value)) {
@@ -369,7 +351,7 @@ export function MeterCell({
 }) {
   if (value === null) return <span className="muted">–</span>;
   return (
-    <span className="meterCell num">
+    <span className="meterCell num" data-tone={tone}>
       <span>{text ?? `${Math.round(value)}%`}</span>
       <Meter label={label} tone={tone} value={value} />
     </span>
@@ -393,7 +375,10 @@ export function Time({
   );
 }
 
-/** Plain-text relative time, past or future. */
+/**
+ * Plain-text relative time, past or future. What is over counts full hours and
+ * days, like "Offline for 1 h" about the same moment does.
+ */
 export function relativeTime(value: string, now = Date.now()): string {
   const then = timestampMillis(value);
   if (!Number.isFinite(then) || then === 0) return value;
@@ -401,16 +386,17 @@ export function relativeTime(value: string, now = Date.now()): string {
   const ahead = seconds < 0;
   const size = Math.abs(seconds);
   if (size < 45) return ahead ? "in a moment" : "just now";
+  const count = ahead ? Math.round : Math.floor;
   const [amount, unit] =
     size < 3600
-      ? [Math.max(1, Math.round(size / 60)), "min"]
+      ? [Math.max(1, count(size / 60)), "min"]
       : size < 86_400
-        ? [Math.round(size / 3600), "h"]
+        ? [count(size / 3600), "h"]
         : size < 86_400 * 45
-          ? [Math.round(size / 86_400), "d"]
+          ? [count(size / 86_400), "d"]
           : size < 86_400 * 365
-            ? [Math.round(size / (86_400 * 30)), "mo"]
-            : [Math.round((size / (86_400 * 365)) * 10) / 10, "y"];
+            ? [count(size / (86_400 * 30)), "mo"]
+            : [count((size / (86_400 * 365)) * 10) / 10, "y"];
   return ahead ? `in ${amount} ${unit}` : `${amount} ${unit} ago`;
 }
 
@@ -439,15 +425,43 @@ function useMinuteTick() {
   );
 }
 
+/** A value of a table with a quiet second fact below it. */
+export function TwoLines({
+  below,
+  children,
+  equal,
+  tone,
+  whole,
+}: {
+  below?: ReactNode;
+  children: ReactNode;
+  /** Both lines say the same kind of thing, such as the two servers. */
+  equal?: boolean;
+  /** Colors the first line when its value needs a look. */
+  tone?: Tone;
+  /** A long name goes on in another line instead of losing its end. */
+  whole?: boolean;
+}) {
+  return (
+    <span
+      className="twoLines"
+      data-equal={equal || undefined}
+      data-tone={tone}
+      data-whole={whole || undefined}
+    >
+      <span>{children}</span>
+      {below && <span>{below}</span>}
+    </span>
+  );
+}
+
 /** Click to copy. Use for addresses, ids and hashes people paste elsewhere. */
 export function CopyValue({
   children,
-  code = true,
   label,
   value,
 }: {
   children?: ReactNode;
-  code?: boolean;
   label: string;
   value: string;
 }) {
@@ -455,7 +469,7 @@ export function CopyValue({
   return (
     <Tooltip content={copied ? "Copied" : `Copy ${label}`}>
       <button
-        className={code ? "copyValue code" : "copyValue"}
+        className="copyValue code"
         onClick={(event) => {
           event.stopPropagation();
           void copy(value);

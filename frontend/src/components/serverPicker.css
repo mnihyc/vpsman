@@ -110,6 +110,16 @@
   overscroll-behavior: contain;
 }
 
+.serverPickerFormer {
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.serverPickerFormer > .btnLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .serverPickerGroup {
   display: block;
   padding: 8px 8px 3px;

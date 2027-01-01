@@ -25,8 +25,6 @@ type VpsComboboxProps = {
   agents: VpsComboboxOption[];
   allowUnknownId?: boolean;
   ariaLabel: string;
-  className?: string;
-  disabled?: boolean;
   excludeIds?: string[];
   inputId?: string;
   onChange: (value: string) => void;
@@ -38,8 +36,6 @@ export function VpsCombobox({
   agents,
   allowUnknownId = false,
   ariaLabel,
-  className = "",
-  disabled = false,
   excludeIds = [],
   inputId,
   onChange,
@@ -104,7 +100,7 @@ export function VpsCombobox({
   });
 
   useLayoutEffect(() => {
-    if (!open || disabled) {
+    if (!open) {
       setMenuStyle(null);
       return;
     }
@@ -169,7 +165,7 @@ export function VpsCombobox({
       window.removeEventListener("resize", updateMenuPosition);
       window.removeEventListener("scroll", updateMenuPosition, true);
     };
-  }, [disabled, filtered.length, open]);
+  }, [filtered.length, open]);
 
   useLayoutEffect(() => {
     const menu = menuRef.current;
@@ -272,7 +268,7 @@ export function VpsCombobox({
 
   return (
     <div
-      className={`vpsCombobox ${className} ${disabled ? "disabled" : ""}`.trim()}
+      className="vpsCombobox"
       ref={containerRef}
     >
       <Search size={15} />
@@ -283,7 +279,6 @@ export function VpsCombobox({
         aria-label={ariaLabel}
         autoComplete="off"
         className="vpsComboboxEditor"
-        disabled={disabled}
         id={editorId}
         name={editorId}
         onClick={() => {
@@ -312,7 +307,7 @@ export function VpsCombobox({
         value={query}
       />
       <ChevronDown size={15} />
-      {open && !disabled && menuStyle
+      {open && menuStyle
         ? createPortal(
             <div
               aria-label={`${ariaLabel} options`}
@@ -327,7 +322,6 @@ export function VpsCombobox({
                 filtered.map((option, index) => (
                   <button
                     aria-selected={index === activeIndex}
-                    className={index === activeIndex ? "active" : undefined}
                     key={option.id}
                     onMouseDown={(event) => {
                       event.preventDefault();

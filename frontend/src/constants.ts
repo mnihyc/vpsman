@@ -1,6 +1,6 @@
 import type { FleetSummary } from "./types";
 
-export const DEFAULT_MONITORING_REFRESH_INTERVAL_SECS = 15;
+const DEFAULT_MONITORING_REFRESH_INTERVAL_SECS = 15;
 export const MONITORING_REFRESH_INTERVAL_MS =
   DEFAULT_MONITORING_REFRESH_INTERVAL_SECS * 1_000;
 
@@ -16,6 +16,9 @@ export const emptySummary: FleetSummary = {
   unknown: 0,
   warnings: 0,
 };
+
+/** Ping targets are checked every minute; three missed checks are a problem. */
+export const PING_OVERDUE_MS = 3 * 60_000;
 
 // A short pause batches keystrokes on database-backed searches.
 // Paging, refresh and retry actions stay immediate.

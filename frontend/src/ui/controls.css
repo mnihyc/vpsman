@@ -130,6 +130,21 @@
   width: var(--ctl-sm);
 }
 
+@media (max-width: 720px) {
+  .btn[data-icon-on-phone] {
+    width: var(--ctl);
+    padding: 0;
+  }
+
+  /* Out of sight, and still the name of the button. */
+  .btn[data-icon-on-phone] > .btnLabel {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+}
+
 .btn[data-pressed="true"] {
   border-color: var(--accent-line);
   background: var(--accent-soft);
@@ -354,16 +369,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.tabCount[data-tone="bad"] {
-  background: var(--bad-soft);
-  color: var(--bad-ink);
-}
-
-.tabCount[data-tone="warn"] {
-  background: var(--warn-soft);
-  color: var(--warn-ink);
-}
-
 /* Fields ------------------------------------------------------------------ */
 
 .field {
@@ -442,6 +447,75 @@
 .select option {
   background: var(--surface);
   color: var(--ink);
+}
+
+/* A choice in a toolbar, with its subject in front of it. */
+.toolbarSelect {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  max-width: 100%;
+  height: var(--ctl);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  background: var(--surface);
+  font-size: var(--fs-sm);
+}
+
+.toolbarSelect:hover {
+  border-color: var(--ink-3);
+}
+
+.toolbarSelect:focus-within {
+  border-color: var(--accent);
+  outline: 2px solid color-mix(in srgb, var(--accent) 24%, transparent);
+}
+
+.toolbarSelect > span {
+  flex: none;
+  padding-left: 10px;
+  color: var(--ink-3);
+}
+
+/* As wide as the choice made, not as the longest one: more fits on a line. */
+.toolbarSelect > select {
+  field-sizing: content;
+  min-width: 0;
+  max-width: 180px;
+  height: 100%;
+  padding: 0 24px 0 6px;
+  border: 0;
+  border-radius: inherit;
+  outline: 0;
+  appearance: none;
+  background: none;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--ink-3) 50%),
+    linear-gradient(135deg, var(--ink-3) 50%, transparent 50%);
+  background-position:
+    right 13px top 50%,
+    right 9px top 50%;
+  background-repeat: no-repeat;
+  background-size: 4px 4px;
+  color: var(--ink);
+  font-size: inherit;
+  font-weight: var(--fw-medium);
+  text-overflow: ellipsis;
+}
+
+.toolbarSelect > select option {
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.toolbarSelect[data-active] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.toolbarSelect[data-active] > span,
+.toolbarSelect[data-active] > select {
+  color: var(--accent-ink);
 }
 
 .textarea {
@@ -862,6 +936,12 @@ input[type="radio"] {
   line-height: 1.4;
   text-wrap: pretty;
   overflow-wrap: anywhere;
+}
+
+/* It lies on whatever is above, such as the same button of another row. A
+   press there is meant for that. */
+[data-radix-popper-content-wrapper]:has(> .tooltip) {
+  pointer-events: none;
 }
 
 :root[data-theme="dark"] .tooltip {

@@ -1,10 +1,9 @@
-import type {
-  ActiveView,
-  JsonValue,
-  LifecycleOutcomeRecord,
-  OperatorPreferences,
-  WsEvent,
-} from "./types";
+import { dateFormat } from "./dateFormat";
+import type { OperatorPreferences, WsEvent } from "./types";
+
+/** The ID of a job, an event, a tunnel and so on. Servers have their own. */
+export const UUID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function parseWsEvent(value: unknown): WsEvent | null {
   if (typeof value !== "string") {
@@ -34,8 +33,7 @@ export async function retainMutationSuccessAfterRefresh(
 
 export type VpsNameDisplayMode = "name" | "name_id_suffix";
 
-export const DEFAULT_VPS_NAME_DISPLAY_MODE: VpsNameDisplayMode =
-  "name_id_suffix";
+const DEFAULT_VPS_NAME_DISPLAY_MODE: VpsNameDisplayMode = "name_id_suffix";
 
 export const DEFAULT_OPERATOR_PREFERENCES: OperatorPreferences = {
   agent_install_mode: "root",
@@ -122,25 +120,8 @@ export function sanitizeOperatorPreferences(
   };
 }
 
-export function displayNameOrUnnamed(
-  displayName: string | null | undefined,
-): string {
+function displayNameOrUnnamed(displayName: string | null | undefined): string {
   return displayName?.trim() || "Unnamed VPS";
-}
-
-export function formatBillingRenewal(
-  value: string | null | undefined,
-  _periodCode?: string | null,
-): string | null {
-  const cycle = value?.trim();
-  if (!cycle) return null;
-  const day = /^(\d{1,2})$/.exec(cycle);
-  if (day) return `Renews day ${Number(day[1])}`;
-  const anchored = /^(\d{1,2})-(\d{1,2})$/.exec(cycle);
-  if (anchored) {
-    return `Renews ${anchored[1].padStart(2, "0")}-${anchored[2].padStart(2, "0")}`;
-  }
-  return `Renewal anchor ${cycle}`;
 }
 
 export type TrafficQuotaState = "finite" | "unlimited" | "unset";
@@ -348,7 +329,15 @@ export function formatTime(
   if (Number.isNaN(date.getTime())) {
     return value;
   }
-  return safeLocaleString(date, timeZone ? { timeZone } : undefined);
+  return safeLocaleString(date, {
+    day: "numeric",
+    hour: "numeric",
+    minute: "numeric",
+    month: "numeric",
+    second: "numeric",
+    year: "numeric",
+    ...(timeZone ? { timeZone } : {}),
+  });
 }
 
 export function formatFullTime(
@@ -469,54 +458,6 @@ export function timestampMillis(value: string): number {
   return new Date(value).getTime();
 }
 
-function formatRelativeTime(date: Date, now: Date): string | null {
-  const deltaMs = date.getTime() - now.getTime();
-  const absSeconds = Math.round(Math.abs(deltaMs) / 1000);
-  if (absSeconds < 45) {
-    return "just now";
-  }
-
-  const units: Array<[Intl.RelativeTimeFormatUnit, number]> = [
-    ["year", 365 * 24 * 60 * 60],
-    ["month", 30 * 24 * 60 * 60],
-    ["week", 7 * 24 * 60 * 60],
-    ["day", 24 * 60 * 60],
-    ["hour", 60 * 60],
-    ["minute", 60],
-  ];
-  const [unit, secondsPerUnit] = units.find(
-    ([, secondsPerUnit]) => absSeconds >= secondsPerUnit,
-  ) ?? ["minute", 60];
-  const count = Math.max(1, Math.round(absSeconds / secondsPerUnit));
-  const signedCount = deltaMs < 0 ? -count : count;
-  try {
-    return new Intl.RelativeTimeFormat(undefined, {
-      numeric: "always",
-      style: "narrow",
-    }).format(signedCount, unit);
-  } catch {
-    const suffix = signedCount < 0 ? "ago" : "from now";
-    return `${count}${relativeUnitSuffix(unit)} ${suffix}`;
-  }
-}
-
-function relativeUnitSuffix(unit: Intl.RelativeTimeFormatUnit): string {
-  switch (unit) {
-    case "year":
-      return "y";
-    case "month":
-      return "mo";
-    case "week":
-      return "w";
-    case "day":
-      return "d";
-    case "hour":
-      return "h";
-    default:
-      return "m";
-  }
-}
-
 function isBrowserTimeZoneSupported(timeZone: string): boolean {
   try {
     new Intl.DateTimeFormat(undefined, { timeZone }).format(new Date());
@@ -528,23 +469,17 @@ function isBrowserTimeZoneSupported(timeZone: string): boolean {
 
 function safeLocaleString(
   date: Date,
-  options?: Intl.DateTimeFormatOptions,
+  options: Intl.DateTimeFormatOptions,
 ): string {
   try {
-    return date.toLocaleString(undefined, options);
+    return dateFormat(options).format(date);
   } catch {
-    if (options?.timeZone) {
-      const { timeZone: _ignored, ...fallbackOptions } = options;
-      try {
-        return date.toLocaleString(
-          undefined,
-          Object.keys(fallbackOptions).length > 0 ? fallbackOptions : undefined,
-        );
-      } catch {
-        return date.toISOString();
-      }
+    const { timeZone: _unknown, ...own } = options;
+    try {
+      return dateFormat(own).format(date);
+    } catch {
+      return date.toISOString();
     }
-    return date.toISOString();
   }
 }
 
@@ -559,10 +494,4 @@ export function decodeOutputPreview(value: string): string {
   } catch {
     return "[binary output]";
   }
-}
-
-export function isJsonObject(
-  value: JsonValue,
-): value is { [key: string]: JsonValue } {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

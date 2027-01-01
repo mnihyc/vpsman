@@ -26,6 +26,7 @@ import {
   parseSearchExpression,
   quoteSelectorValue,
   type SearchToken,
+  statusNames,
   termMatchTitle,
   tokenizeSearchExpression,
   VPS_RULE_SEARCH_UNAVAILABLE_MESSAGE,
@@ -58,7 +59,11 @@ type SearchExpressionInputProps = {
   className?: string;
   completionProvider?: SearchCompletionProvider;
   onCompletionLookup?: (lookup: SearchCompletion["lookup"]) => void;
-  disabled?: boolean;
+  /**
+   * Whether what is typed finds something. Then Enter keeps it, and a
+   * suggestion has to be chosen. Told by `agents` where those are searched.
+   */
+  finds?: boolean;
   inputId?: string;
   inputRef?: Ref<HTMLElement>;
   metaDescription?: string | null;
@@ -73,8 +78,13 @@ type SearchExpressionInputProps = {
    * next controls would otherwise be covered while typing.
    */
   suggestionsInline?: boolean;
+  /**
+   * Suggests values of a named field only, such as "country:". For a search
+   * above its results: a plain word is answered there, under the suggestions.
+   */
+  suggestValuesOnly?: boolean;
   value: string;
-  verification?: "checking" | "invalid" | "neutral" | "valid";
+  verification?: "checking" | "invalid" | "neutral";
   verificationMessage?: string | null;
   tooltipMessage?: string | null;
 };
@@ -88,7 +98,7 @@ export function SearchExpressionInput({
   className = "",
   completionProvider,
   onCompletionLookup,
-  disabled = false,
+  finds,
   inputId,
   inputRef,
   metaDescription,
@@ -98,6 +108,7 @@ export function SearchExpressionInput({
   showVerificationMessage = false,
   suggestions,
   suggestionsInline = false,
+  suggestValuesOnly = false,
   value,
   verification = "neutral",
   verificationMessage,
@@ -112,7 +123,8 @@ export function SearchExpressionInput({
   const [autocompleteOpen, setAutocompleteOpen] = useState(false);
   const [autocompleteStyle, setAutocompleteStyle] =
     useState<CSSProperties | null>(null);
-  const [activeSuggestionIndex, setActiveSuggestionIndex] = useState(0);
+  /** The suggestion that the arrow keys or the pointer went to. */
+  const [markedSuggestion, setMarkedSuggestion] = useState<number | null>(null);
   const [focused, setFocused] = useState(false);
   const [caretIndex, setCaretIndex] = useState(value.length);
   const generatedId = useId().replace(/:/g, "");
@@ -229,16 +241,29 @@ export function SearchExpressionInput({
     visibleSuggestions[0].value.toLocaleLowerCase() ===
       completion.fragment.trim().toLocaleLowerCase();
   const autocompleteVisible =
-    !disabled &&
     !typedInFull &&
     (suggestionsInline ? value.trim().length > 0 : focused) &&
     autocompleteOpen &&
     visibleSuggestions.length > 0 &&
+    (!suggestValuesOnly || completion.fragment.includes(":")) &&
     (completion.allowEmpty || completion.fragment.trim().length > 0);
-  const activeSuggestion = visibleSuggestions[activeSuggestionIndex] ?? null;
+  // The one that Enter takes. What finds something is an answer already and
+  // stays as it was typed. So does a word that is only like a field's name.
+  const answered = agents
+    ? matchedAgents.length > 0
+    : (finds ??
+      (Boolean(visibleSuggestions[0]?.continueCompletion) &&
+        /^[\w.]+$/.test(completion.fragment)));
+  const activeIndex =
+    markedSuggestion === null
+      ? answered
+        ? -1
+        : 0
+      : Math.min(markedSuggestion, visibleSuggestions.length - 1);
+  const activeSuggestion = visibleSuggestions[activeIndex] ?? null;
   const activeSuggestionId =
     autocompleteVisible && activeSuggestion
-      ? `${autocompleteId}-option-${activeSuggestionIndex}`
+      ? `${autocompleteId}-option-${activeIndex}`
       : undefined;
 
   useLayoutEffect(() => {
@@ -351,14 +376,6 @@ export function SearchExpressionInput({
   }, [value]);
 
   useEffect(() => {
-    setActiveSuggestionIndex((current) =>
-      visibleSuggestions.length === 0
-        ? 0
-        : Math.min(current, visibleSuggestions.length - 1),
-    );
-  }, [visibleSuggestions.length]);
-
-  useEffect(() => {
     if (!activeSuggestionId) {
       return;
     }
@@ -433,7 +450,7 @@ export function SearchExpressionInput({
       nextValue.length,
     );
     setCaretIndex(nextCaretIndex);
-    setActiveSuggestionIndex(0);
+    setMarkedSuggestion(null);
     setAutocompleteOpen(true);
     setFocused(true);
     if (nextValue !== value) {
@@ -451,11 +468,11 @@ export function SearchExpressionInput({
     ) {
       event.preventDefault();
       setAutocompleteOpen(true);
-      setActiveSuggestionIndex((current) =>
+      const count = visibleSuggestions.length;
+      setMarkedSuggestion(
         event.key === "ArrowDown"
-          ? (current + 1) % visibleSuggestions.length
-          : (current - 1 + visibleSuggestions.length) %
-            visibleSuggestions.length,
+          ? (activeIndex + 1) % count
+          : (Math.max(activeIndex, 0) - 1 + count) % count,
       );
       return;
     }
@@ -472,7 +489,8 @@ export function SearchExpressionInput({
       }
     }
     if (event.key === "Enter") {
-      if (multiline && (!autocompleteVisible || event.shiftKey)) return;
+      const offersNone = !autocompleteVisible || !activeSuggestion;
+      if (multiline && (offersNone || event.shiftKey)) return;
       event.preventDefault();
       if (
         autocompleteVisible &&
@@ -484,6 +502,7 @@ export function SearchExpressionInput({
         const nextValue = value.trim();
         onChange(nextValue);
         setCaretIndex(nextValue.length);
+        setAutocompleteOpen(false);
         focusInputAt(nextValue.length);
       }
       return;
@@ -506,7 +525,7 @@ export function SearchExpressionInput({
       nextValue.length,
     );
     setCaretIndex(nextCaretIndex);
-    setActiveSuggestionIndex(0);
+    setMarkedSuggestion(null);
     setAutocompleteOpen(true);
     setFocused(true);
     if (nextValue !== value) {
@@ -549,13 +568,13 @@ export function SearchExpressionInput({
     >
       {visibleSuggestions.map((suggestion, index) => (
         <button
-          aria-selected={activeSuggestionIndex === index}
+          aria-selected={activeIndex === index}
           disabled={suggestion.disabled}
           id={`${autocompleteId}-option-${index}`}
           key={`${suggestion.value}:${suggestion.label}`}
           onClick={() => applySuggestion(suggestion)}
           onMouseDown={(event) => event.preventDefault()}
-          onMouseMove={() => setActiveSuggestionIndex(index)}
+          onMouseMove={() => setMarkedSuggestion(index)}
           role="option"
           title={suggestion.description}
           tabIndex={-1}
@@ -570,16 +589,12 @@ export function SearchExpressionInput({
 
   const field = (
     <div
-      aria-disabled={disabled}
       className={`searchExpressionInput ${className} ${verification} ${multiline ? "multiline" : ""} ${focused ? "editing" : "previewing"} ${
         hasTokens ? "hasTokens" : ""
-      } ${disabled ? "disabled" : ""}`.trim()}
+      }`.trim()}
       ref={containerRef}
       title={tooltipMessage ?? undefined}
       onMouseDown={(event) => {
-        if (disabled) {
-          return;
-        }
         if (event.target === event.currentTarget) {
           event.preventDefault();
           editorRef.current?.focus();
@@ -627,7 +642,6 @@ export function SearchExpressionInput({
           autoComplete="off"
           autoCorrect="off"
           className="searchExpressionEditor"
-          disabled={disabled}
           id={editorId}
           name={editorId}
           onBlur={() =>
@@ -642,7 +656,7 @@ export function SearchExpressionInput({
           onClick={handlePointerUpdate}
           onFocus={(event) => {
             setAutocompleteOpen(true);
-            setActiveSuggestionIndex(0);
+            setMarkedSuggestion(null);
             setFocused(true);
             syncInputCaret(event.currentTarget);
           }}
@@ -765,7 +779,6 @@ const COMMON_VPS_STATUSES = [
   "online",
   "stale",
   "offline",
-  "disconnected",
   "never",
   "revoked",
 ];
@@ -789,8 +802,9 @@ export function buildAgentSelectorSuggestionValues(
   }
   for (const agent of agents) {
     if (agent.status) {
-      observedValues.add(`status:${agent.status}`);
-      observedValues.add(`vps.status:${agent.status}`);
+      const [status] = statusNames(agent.status);
+      observedValues.add(`status:${status}`);
+      observedValues.add(`vps.status:${status}`);
     }
     for (const tag of agent.tags) {
       const lowerTag = tag.toLocaleLowerCase();
@@ -863,18 +877,19 @@ function buildCompletion(
   const lastCommentEnd = precedingComments[precedingComments.length - 1]?.end ?? 0;
   const completionValue = value.slice(lastCommentEnd);
   const completionCaret = boundedCaret - lastCommentEnd;
-  const ruleScope = vpsRuleCompletionScope(completionValue, completionCaret);
-  if (ruleScope) {
+  const rule = vpsRuleCompletion(
+    completionValue,
+    completionCaret,
+    vpsRuleValues,
+    vpsRuleEvidenceAvailable,
+  );
+  if (rule) {
     return {
       end: boundedCaret,
-      filtered: buildVpsRuleScopedCompletionOptions(
-        ruleScope,
-        vpsRuleValues,
-        vpsRuleEvidenceAvailable,
-      ),
-      fragment: ruleScope.fragment,
+      filtered: rule.options,
+      fragment: rule.fragment,
       ruleScoped: true,
-      start: lastCommentEnd + ruleScope.start,
+      start: lastCommentEnd + rule.start,
     };
   }
   const fragmentResult = completionFragment(completionValue, completionCaret);
@@ -946,23 +961,21 @@ export type VpsRuleCompletionSuggestion = {
   value: string;
 };
 
-export function buildVpsRuleCompletionSuggestions(
+/** What a term about the values of a server can be completed to, if it is one. */
+export function vpsRuleCompletion(
   value: string,
   caretIndex: number,
   rows: readonly VpsRuleValueRecord[],
-  available = true,
-): VpsRuleCompletionSuggestion[] {
+  available: boolean,
+) {
   const scope = vpsRuleCompletionScope(value, caretIndex);
-  return scope
-    ? buildVpsRuleScopedCompletionOptions(scope, rows, available).map(
-        ({ detail, disabled, label, value }) => ({
-          detail,
-          disabled,
-          label,
-          value,
-        }),
-      )
-    : [];
+  return (
+    scope && {
+      fragment: scope.fragment,
+      options: buildVpsRuleScopedCompletionOptions(scope, rows, available),
+      start: scope.start,
+    }
+  );
 }
 
 function isActiveVpsRuleCompletion(value: string, caretIndex: number): boolean {

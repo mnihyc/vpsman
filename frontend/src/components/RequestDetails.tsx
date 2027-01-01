@@ -12,20 +12,16 @@ import "../ui/pages/jobs.css";
 export function LazyDetails({
   children,
   label = "Technical details",
-  onOpen,
 }: {
   children: ReactNode | (() => ReactNode);
   label?: string;
-  onOpen?: () => void;
 }) {
   const [seen, setSeen] = useState(false);
   return (
     <details
       className="disclosure"
       onToggle={(event) => {
-        if (!event.currentTarget.open) return;
-        setSeen(true);
-        onOpen?.();
+        if (event.currentTarget.open) setSeen(true);
       }}
     >
       <summary>

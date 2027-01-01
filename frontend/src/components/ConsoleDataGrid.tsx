@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -25,7 +26,9 @@ import { arrayMove } from "@dnd-kit/sortable";
 import { ArrowDown, ArrowUp, ChevronDown, X } from "lucide-react";
 import { useHistoryEntryState } from "../historyEntryState";
 import {
+  expressionReferencesVpsRules,
   filterBySearchExpression,
+  VPS_RULE_SEARCH_UNAVAILABLE_MESSAGE,
   type SearchFields,
 } from "../searchExpression";
 import { Button, IconButton, Menu, type MenuItem } from "../ui/controls";
@@ -42,6 +45,7 @@ import {
 } from "./dataGrid/GridRows";
 import {
   collectGroups,
+  actionsForOne,
   columnTrack,
   DEFAULT_COLUMN_MIN_SIZE,
   DEFAULT_COLUMN_SIZE,
@@ -51,8 +55,9 @@ import {
   readGridPreferences,
   reconcileColumnOrder,
   singularOf,
-  useElementWidth,
   useMediaQuery,
+  useWidthInSteps,
+  widthInSteps,
   writeGridPreferences,
   type GridGroup,
 } from "./dataGrid/gridState";
@@ -70,6 +75,7 @@ import type {
   GridCardState,
 } from "./dataGrid/types";
 import { SearchExpressionInput } from "./SearchExpressionInput";
+import { useListPage } from "../listMemory";
 import { searchProblem } from "../searchProblem";
 import {
   buildParseableSearchValueSuggestions,
@@ -93,7 +99,7 @@ const DEFAULT_PAGE_SIZE = 50;
 const COLUMN_MENU_FROM = 4;
 
 export type ConsoleDataGridProps<T> = {
-  /** Actions on the selected rows, shown in the toolbar while selecting. */
+  /** Actions on the selected rows, in a bar below them while selecting. */
   actions?: ConsoleDataGridAction<T>[];
   columns: ConsoleDataGridColumn<T>[];
   defaultColumnVisibility?: VisibilityState;
@@ -110,14 +116,12 @@ export type ConsoleDataGridProps<T> = {
   itemLabel?: string;
   /** First load only. A refresh keeps the current rows on screen. */
   loading?: boolean;
-  onExpandedRowChange?: (row: T | null) => void;
   onOpenRow?: (row: T) => void;
   onSearchChange?: (search: string) => void;
   onSearchStateChange?: (state: ConsoleDataGridSearchState) => void;
   onSelectedIdsChange?: (ids: string[]) => void;
-  onSelectionChange?: (rows: T[]) => void;
   onSortingChange?: (sorting: SortingState) => void;
-  /** Change only when this mounted grid switches to a different logical list. */
+  /** What else the rows depend on. With another value it is another list. */
   pageResetKey?: string | number | null;
   remote?: ConsoleDataGridRemote;
   /** Draws one card for `view="cards"`. */
@@ -126,8 +130,7 @@ export type ConsoleDataGridProps<T> = {
   renderExpandedRow?: (row: T) => ReactNode;
   /** Page controls acting on all search matches, across pages. */
   renderMatchingActions?: (rows: T[], selected: T[]) => ReactNode;
-  renderSelectionPanel?: (rows: T[]) => ReactNode;
-  /** Actions on one row: its "…" menu and its right-click menu. */
+  /** Actions on one row: in the row itself, its "…" menu and its right-click menu. */
   rowActions?: ConsoleDataGridAction<T>[];
   /** Makes the name a real link, so it can open in a new tab. */
   rowHref?: (row: T) => string;
@@ -145,7 +148,6 @@ export type ConsoleDataGridProps<T> = {
   title: string;
   /** Filters that belong to this table, placed after the search box. */
   toolbarActions?: ReactNode;
-  truncatedEmpty?: ReactNode;
   truncatedSearchEmpty?: ReactNode;
   truncatedStatus?: ReactNode;
   view?: "cards" | "table";
@@ -166,38 +168,33 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
     groupBy,
     itemLabel = "rows",
     loading = false,
-    onExpandedRowChange,
     onOpenRow,
     onSearchChange,
     onSearchStateChange,
     onSelectedIdsChange,
-    onSelectionChange,
     onSortingChange,
     pageResetKey,
     remote,
     renderCard,
     renderExpandedRow,
-    renderSelectionPanel,
     rowActions = [],
     rowHref,
     rows,
     rowsTruncated = false,
     searchable = true,
     searchPlaceholder,
-    selectable = actions.length > 0 || Boolean(onSelectionChange),
+    selectable = actions.length > 0,
     storageKey,
     title,
     toolbarActions,
-    truncatedEmpty,
     truncatedSearchEmpty,
-    truncatedStatus,
     view = "table",
   } = props;
   const isRemote = Boolean(remote);
   const controlId = gridControlId(storageKey);
   const preferenceKey = `${storageKey}:v2`;
   const rootRef = useRef<HTMLDivElement>(null);
-  const width = useElementWidth(rootRef);
+  const width = useWidthInSteps(rootRef);
   const phone = useMediaQuery("(max-width: 720px)");
 
   /* What the person arranged ------------------------------------------------ */
@@ -238,23 +235,20 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
     if (props.search === undefined) setOwnSearch(next);
     onSearchChange?.(next);
   };
-  const searchValues = (row: T) =>
-    columns.map((column) => searchedValue(column, row));
-  const searchFields = (row: T): SearchFields =>
-    searchFieldsForSearchValues(searchValues(row));
   const found = useMemo(
     () =>
       isRemote
         ? { error: remote?.queryError ?? null, items: rows }
-        : filterBySearchExpression(rows, search, searchFields),
-    // The field builders depend on the columns only.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+        : searchRows(rows, columns, search),
     [columns, isRemote, remote?.queryError, rows, search],
   );
   const suggestions = useCallback(
     () =>
-      buildParseableSearchValueSuggestions(rows, searchValues, searchFields),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+      buildParseableSearchValueSuggestions(
+        rows,
+        (row) => searchValues(columns, row),
+        (row) => searchFieldsOf(columns, row),
+      ),
     [columns, rows],
   );
 
@@ -288,6 +282,14 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
     () => reconcileColumnOrder(columnOrder, defaultOrder),
     [columnOrder, defaultOrder],
   );
+  // Once something had to step aside it stays so until the width changes.
+  const [narrowed, setNarrowed] = useState({
+    room: width,
+    tight: false,
+    width,
+  });
+  const { room, tight } =
+    narrowed.width === width ? narrowed : { room: width, tight: false };
   const visibility = useMemo<VisibilityState>(() => {
     const shown: VisibilityState = {
       ...defaultColumnVisibility,
@@ -297,14 +299,47 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
     for (const column of columns) {
       if (
         column.hideBelow &&
-        width < column.hideBelow &&
+        room < column.hideBelow &&
+        !(phoneCards && column.mobileValue) &&
         columnVisibility[column.id] !== true
       ) {
         shown[column.id] = false;
       }
     }
     return shown;
-  }, [columnVisibility, columns, defaultColumnVisibility, width]);
+  }, [columnVisibility, columns, defaultColumnVisibility, phoneCards, room]);
+  // `hideBelow` can only estimate: names are longer on some fleets, and buttons
+  // larger on touch screens. Whoever adds or widens a column may have to scroll.
+  const arranged =
+    Object.keys(columnSizing).length > 0 ||
+    Object.values(columnVisibility).includes(true);
+  const makeRoom = useRef(() => {});
+  makeRoom.current = () => {
+    const shown = rootRef.current?.querySelector(".gridTable");
+    if (!rootRef.current || !shown || phone || arranged) return;
+    // Right after a resize the columns are still those for the width before.
+    // Once they are drawn for the new one, they are measured again.
+    if (widthInSteps(rootRef.current) !== width) return;
+    // Both are rounded, so they can differ by one where everything fits.
+    if (shown.scrollWidth <= shown.clientWidth + 1) return;
+    const least = Math.max(
+      0,
+      ...columns
+        .filter(({ id }) => visibility[id] !== false)
+        .map(({ hideBelow = 0 }) => hideBelow),
+    );
+    if (least > 0) {
+      setNarrowed({ room: Math.min(room, least) - 1, tight, width });
+    } else if (!tight) {
+      setNarrowed({ room, tight: true, width });
+    }
+  };
+  useLayoutEffect(() => makeRoom.current());
+  useEffect(() => {
+    const observer = new ResizeObserver(() => makeRoom.current());
+    if (rootRef.current) observer.observe(rootRef.current);
+    return () => observer.disconnect();
+  }, []);
   const tableColumns = useMemo<ColumnDef<T>[]>(
     () => [
       ...(groups
@@ -321,7 +356,7 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
         enableHiding: column.enableHiding ?? column.id !== primaryId,
         header: column.header,
         id: column.id,
-        minSize: column.resizeMinSize ?? 56,
+        minSize: 56,
         size: Math.max(
           column.size ?? DEFAULT_COLUMN_SIZE,
           column.minSize ?? DEFAULT_COLUMN_MIN_SIZE,
@@ -365,6 +400,11 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
     return list;
   }, [getRowId, isRemote, rows, selectedIds]);
 
+  const question = JSON.stringify([search, sorting, pageResetKey ?? null]);
+  const [askedPage, turnTo] = useListPage(storageKey, question);
+  // A page can be gone after a refresh.
+  const lastPage = Math.max(0, Math.ceil(tableRows.length / pageSize) - 1);
+  const localPage = Math.min(askedPage, lastPage);
   const table = useReactTable({
     // A refresh of the same list must not send the person back to page one.
     autoResetPageIndex: false,
@@ -385,6 +425,7 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
       columnOrder: order,
       columnSizing,
       columnVisibility: visibility,
+      pagination: { pageIndex: isRemote ? 0 : localPage, pageSize },
       rowSelection,
       sorting: groups
         ? [{ desc: false, id: GROUP_COLUMN }, ...sorting]
@@ -392,19 +433,6 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
     },
   });
 
-  useEffect(() => {
-    table.setPageSize(pageSize);
-  }, [pageSize, table]);
-  useEffect(() => {
-    if (!isRemote) table.setPageIndex(0);
-  }, [groupBy, isRemote, pageResetKey, search, sorting, storageKey, table]);
-  useEffect(() => {
-    if (isRemote) return;
-    const pages = Math.ceil(tableRows.length / pageSize);
-    if (table.getState().pagination.pageIndex >= pages) {
-      table.setPageIndex(Math.max(0, pages - 1));
-    }
-  }, [isRemote, pageSize, table, tableRows.length]);
   useEffect(() => {
     writeGridPreferences(preferenceKey, {
       phoneTable,
@@ -425,35 +453,21 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
   ]);
 
   /* Tell the page what changed --------------------------------------------------- */
-  const latest = useRef({
-    onExpandedRowChange,
-    onSearchStateChange,
-    onSelectionChange,
-  });
-  latest.current = {
-    onExpandedRowChange,
-    onSearchStateChange,
-    onSelectionChange,
-  };
+  const searchStateRef = useRef(onSearchStateChange);
+  searchStateRef.current = onSearchStateChange;
   const requestRef = useRef(remote?.onRequest);
   requestRef.current = remote?.onRequest;
   useEffect(() => {
     requestRef.current?.({ pageSize, query: search, sorting });
   }, [isRemote, pageSize, search, sorting]);
   useEffect(() => {
-    latest.current.onSearchStateChange?.({
+    searchStateRef.current?.({
       error: found.error,
       matchingCount: found.items.length,
       pageSize,
       query: search,
     });
   }, [found.error, found.items.length, pageSize, search]);
-  const selectionKey = selectedRows.map(getRowId).join("\u001f");
-  useEffect(() => {
-    latest.current.onSelectionChange?.(selectedRows);
-    // Fresh row objects with the same ids are not a new selection.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectionKey]);
 
   /* Rows on this page -------------------------------------------------------------- */
   const placedRows = table.getRowModel().rows;
@@ -467,7 +481,17 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
         })
       : placedRows;
   const total = remote ? remote.total : tableRows.length;
-  const pageIndex = remote?.pageIndex ?? table.getState().pagination.pageIndex;
+  const pageIndex = remote?.pageIndex ?? localPage;
+  const showsRows = placedRows.length > 0;
+  // Another page or question starts at its first row. The console itself
+  // brings Back to where somebody was.
+  const place = `${pageIndex} ${question}`;
+  const placeRef = useRef(place);
+  useLayoutEffect(() => {
+    if (!showsRows || placeRef.current === place) return;
+    placeRef.current = place;
+    showFirstRow(rootRef.current);
+  }, [place, showsRows]);
   const remoteIdle = !remote || (!remote.loading && !remote.error);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [focusedId, setFocusedId] = useState<string | null>(null);
@@ -477,7 +501,6 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
 
   const openDetail = useCallback((row: Row<T> | null) => {
     setDetailId(row?.id ?? null);
-    latest.current.onExpandedRowChange?.(row?.original ?? null);
   }, []);
 
   function activate(row: Row<T>) {
@@ -514,6 +537,25 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
       });
   const ownActions = rowActions.length > 0 ? rowActions : actions;
   const hasMenu = ownActions.length > 0;
+  const actionsOf = (row: T) =>
+    ownActions.filter((action) => !action.hidden?.([row]));
+  const offeredActions = (rows: T[]) => {
+    const shown = (offered: readonly ConsoleDataGridAction<T>[]) =>
+      offered.filter((action) => !action.hidden?.(rows));
+    const forOne =
+      rows.length === 1 ? shown(actionsForOne(rowActions, actions)) : [];
+    // Where nothing can be done with a row, those for several rows say why.
+    return forOne.length > 0 ? forOne : shown(actions);
+  };
+  // The most buttons any row shows, and whether any row has a menu besides.
+  const shownActions = placedRows.map((row) => actionsOf(row.original));
+  const quickActions = Math.max(
+    0,
+    ...shownActions.map((own) => own.filter((action) => action.quick).length),
+  );
+  const menuInRows = shownActions.some((own) =>
+    own.some((action) => !action.quick),
+  );
 
   function selectRow(row: Row<T>, extend: boolean) {
     const selected = !selectedSet.has(row.id);
@@ -583,14 +625,19 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
   ]);
   const model: GridRowModel<T> = {
     actionable,
+    actionsOf,
     activate,
     collapsed,
     columnOf: (id) => columnById.get(id),
     controlId,
     groupOf: (row) => groups?.get(row.original) ?? null,
     hasMenu,
+    menuInRows,
     menuItems: (row) => menuItems(ownActions, [row.original]),
+    nameOf: (row) =>
+      rowName(columnById.get(primaryId ?? ""), columns, row) ?? getRowId(row),
     onFocusRow: setFocusedId,
+    onInvoke: (action, row) => invoke(action, [row]),
     onKeyDown: handleRowKey,
     onSelectGroup: (group, selected) =>
       select(group.rows.map(getRowId), selected),
@@ -610,7 +657,6 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
       group.rows.filter((row) => selectedSet.has(getRowId(row))).length,
     tabStopId:
       (pageRows.find((row) => row.id === focusedId) ?? pageRows[0])?.id ?? null,
-    title,
   };
 
   const headers =
@@ -627,9 +673,16 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
             columnById.get(column.id),
             column.id === primaryId,
             hasOwn(columnSizing, column.id) ? column.getSize() : null,
+            tight,
           ),
     ),
-    ...(hasMenu ? ["48px"] : []),
+    // The menu and, before it, a button for each daily action. Where no row has
+    // one, the margins at the edge of the table remain.
+    ...(hasMenu
+      ? [
+          `max(10px + var(--gutter), 16px + var(--ctl-sm) * ${quickActions + (menuInRows ? 1 : 0)})`,
+        ]
+      : []),
   ].join(" ");
 
   const clearSearch = (
@@ -637,13 +690,11 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
       Clear search
     </Button>
   );
-  const showsRows = placedRows.length > 0;
   return (
     <div
       aria-label={`${title} data grid`}
       className="consoleDataGrid dataTable"
       data-fill={fill || undefined}
-      data-view={view}
       onKeyDown={(event) => {
         const typing = (event.target as HTMLElement).closest("input, textarea");
         if (event.key === "Escape" && selecting && !typing) {
@@ -657,7 +708,6 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
       {props.renderMatchingActions?.(found.items, selectedRows)}
       {(searchable ||
         toolbarActions ||
-        selecting ||
         (phone && view === "table" && columns.length >= COLUMN_MENU_FROM)) && (
         <GridToolbar
           columnMenu={
@@ -713,6 +763,7 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
                 ariaLabel={`Search ${itemLabel}`}
                 className="gridSearch"
                 completionProvider={remote?.completionProvider}
+                finds={isRemote ? undefined : found.items.length > 0}
                 inputId={`${controlId}-search`}
                 metaDescription={remote?.help}
                 onChange={changeSearch}
@@ -720,6 +771,7 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
                 placeholder={searchPlaceholder ?? `Search ${itemLabel}`}
                 showVerificationMessage={!isRemote}
                 suggestions={isRemote ? undefined : suggestions}
+                suggestValuesOnly={!isRemote}
                 tooltipMessage={
                   remote
                     ? (searchProblem(found.error) ??
@@ -741,46 +793,9 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
               />
             )
           }
-          selection={
-            selecting && (
-              <SelectionActions
-                actions={[
-                  ...actions,
-                  ...(selectedRows.length === 1
-                    ? rowActions.filter(
-                        (own) =>
-                          !actions.some((bulk) => bulk.label === own.label),
-                      )
-                    : []),
-                ].filter((action) => !action.hidden?.(selectedRows))}
-                matching={isRemote || found.error ? null : found.items.length}
-                menuItems={menuItems}
-                onClear={() => select(selectedIds, false)}
-                onInvoke={invoke}
-                onSelectAll={() => select(found.items.map(getRowId), true)}
-                outside={
-                  outside.length
-                    ? {
-                        count: outside.length,
-                        label: isRemote
-                          ? "outside this page"
-                          : "outside this search",
-                        onDeselect: () => select(outside, false),
-                      }
-                    : undefined
-                }
-                rows={selectedRows}
-              />
-            )
-          }
         >
           {toolbarActions}
         </GridToolbar>
-      )}
-      {selecting && renderSelectionPanel && (
-        <div className="gridSelectionPanel">
-          {renderSelectionPanel(selectedRows)}
-        </div>
       )}
       {!showsRows && (
         <div className="gridEmpty">
@@ -794,7 +809,6 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
             rowsTruncated={rowsTruncated}
             search={search}
             searchError={searchProblem(found.error)}
-            truncatedEmpty={truncatedEmpty}
             truncatedSearchEmpty={truncatedSearchEmpty}
           />
         </div>
@@ -857,6 +871,35 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
           </div>
         </ColumnOrdering>
       )}
+      {selecting && (
+        <div className="gridSelectionBar">
+          <SelectionActions
+            actions={offeredActions(selectedRows)}
+            matching={isRemote || found.error ? null : found.items.length}
+            menuItems={menuItems}
+            onClear={() => select(selectedIds, false)}
+            onInvoke={invoke}
+            onSearch={
+              phone && searchable
+                ? () => document.getElementById(`${controlId}-search`)?.focus()
+                : undefined
+            }
+            onSelectAll={() => select(found.items.map(getRowId), true)}
+            outside={
+              outside.length
+                ? {
+                    count: outside.length,
+                    label: isRemote
+                      ? "outside this page"
+                      : "outside this search",
+                    onDeselect: () => select(outside, false),
+                  }
+                : undefined
+            }
+            rows={selectedRows}
+          />
+        </div>
+      )}
       {(remote
         ? pageIndex > 0 || remote.hasNextPage || total > pageSize
         : total > Math.min(pageSize, PAGE_SIZES[0])) && (
@@ -870,9 +913,13 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
           controlId={controlId}
           defaultPageSize={defaultPageSize}
           onPageChange={(index) =>
-            remote ? remote.onPageChange(index) : table.setPageIndex(index)
+            remote ? remote.onPageChange(index) : turnTo(index)
           }
-          onPageSizeChange={setPageSize}
+          onPageSizeChange={(size) => {
+            // The first row in sight stays in sight.
+            if (!remote) turnTo(Math.floor((localPage * pageSize) / size));
+            setPageSize(size);
+          }}
           pageIndex={pageIndex}
           pageSize={pageSize}
           shown={placedRows.length}
@@ -901,13 +948,9 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
                     />
                   </>
                 )}
-                {hasMenu && (
-                  <Menu
-                    items={menuItems(ownActions, [detailRow.original])}
-                    label="Actions"
-                    trigger={<Button iconRight={ChevronDown}>Actions</Button>}
-                  />
-                )}
+                <DetailActions
+                  items={menuItems(ownActions, [detailRow.original])}
+                />
               </>
             )
           }
@@ -927,6 +970,87 @@ export function ConsoleDataGrid<T>(props: ConsoleDataGridProps<T>) {
   );
 }
 
+/** What a table with these columns finds, for numbers outside of it. */
+export function searchRows<T>(
+  rows: T[],
+  columns: ReadonlyArray<ConsoleDataGridColumn<T>>,
+  search: string,
+): { error: string | null; items: T[] } {
+  // A new list even without a search: the table sorts again only for new rows,
+  // and changed columns may have other values to sort by.
+  if (!search.trim()) return { error: null, items: [...rows] };
+  // Billing values that are not loaded would look like servers without any.
+  if (
+    rows.length > 0 &&
+    columns.some((column) => column.searchFields) &&
+    !searchFieldsOf(columns, rows[0]).vpsRules &&
+    expressionReferencesVpsRules(search)
+  ) {
+    return { error: VPS_RULE_SEARCH_UNAVAILABLE_MESSAGE, items: [] };
+  }
+  return filterBySearchExpression(rows, search, (row) =>
+    searchFieldsOf(columns, row),
+  );
+}
+
+function searchFieldsOf<T>(
+  columns: ReadonlyArray<ConsoleDataGridColumn<T>>,
+  row: T,
+): SearchFields {
+  const words = searchFieldsForSearchValues(searchValues(columns, row));
+  const named = columns.find((column) => column.searchFields)?.searchFields;
+  if (!named) return words;
+  const own = named(row);
+  return {
+    ...words,
+    ...own,
+    all: words.all,
+    namespaces: { ...words.namespaces, ...own.namespaces },
+  };
+}
+
+/** What can be done with an opened row. A single action needs no menu. */
+function DetailActions({ items }: { items: MenuItem[] }) {
+  if (items.length > 1) {
+    return (
+      <Menu
+        items={items}
+        label="Actions"
+        trigger={<Button iconRight={ChevronDown}>Actions</Button>}
+      />
+    );
+  }
+  return items.map(({ disabled, disabledReason, label, onSelect }) => (
+    <Button
+      disabled={disabled && !disabledReason}
+      disabledReason={disabledReason}
+      key={label}
+      onClick={onSelect}
+    >
+      {label}
+    </Button>
+  ));
+}
+
+/** Scrolls up to the first row, in the table or on the page around it. */
+function showFirstRow(grid: HTMLElement | null) {
+  const rows = grid?.querySelector(".gridTable, .gridBoard, .gridCards");
+  if (!rows) return;
+  rows.scrollTop = 0;
+  const around = rows.closest(".main, [role=dialog]");
+  const top = around?.getBoundingClientRect().top ?? 0;
+  if (rows.getBoundingClientRect().top < top) {
+    rows.scrollIntoView({ block: "start" });
+  }
+}
+
+function searchValues<T>(
+  columns: ReadonlyArray<ConsoleDataGridColumn<T>>,
+  row: T,
+) {
+  return columns.map((column) => searchedValue(column, row));
+}
+
 const ISO_TIME = /^\d{4}-\d\d-\d\d[T ]\d/;
 
 /**
@@ -940,6 +1064,21 @@ function searchedValue<T>(column: ConsoleDataGridColumn<T>, row: T) {
   return typeof sorted === "string" && !ISO_TIME.test(sorted)
     ? sorted
     : undefined;
+}
+
+/** The heading of a row as text, or the first other text in it. */
+function rowName<T>(
+  heading: ConsoleDataGridColumn<T> | undefined,
+  columns: ConsoleDataGridColumn<T>[],
+  row: T,
+): string | null {
+  if (heading?.rowName) return heading.rowName(row);
+  for (const column of heading ? [heading, ...columns] : columns) {
+    for (const value of [column.sortValue?.(row), column.searchValue?.(row)]) {
+      if (typeof value === "string" && value.trim()) return value.trim();
+    }
+  }
+  return null;
 }
 
 /**
@@ -983,7 +1122,6 @@ function GridEmpty({
   rowsTruncated,
   search,
   searchError,
-  truncatedEmpty,
   truncatedSearchEmpty,
 }: {
   clearSearch: ReactNode;
@@ -995,7 +1133,6 @@ function GridEmpty({
   rowsTruncated: boolean;
   search: string;
   searchError: string | null;
-  truncatedEmpty: ReactNode;
   truncatedSearchEmpty: ReactNode;
 }) {
   if (remote?.loading || (loading && rowCount === 0)) {
@@ -1021,9 +1158,6 @@ function GridEmpty({
           "Only the newest records are loaded, so older ones may still match."}
       </Empty>
     );
-  }
-  if (rowsTruncated && truncatedEmpty !== undefined) {
-    return <div className="empty">{truncatedEmpty}</div>;
   }
   if (empty === undefined || typeof empty === "string") {
     return <Empty title={empty ?? `No ${itemLabel} yet`} />;

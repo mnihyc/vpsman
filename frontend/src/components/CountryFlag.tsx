@@ -1,17 +1,16 @@
-export function normalizeCountryCode(
+function normalizeCountryCode(
   country: string | null | undefined,
 ): string | null {
   const normalized = country?.trim().toUpperCase() ?? "";
   return normalized || null;
 }
 
+/** Stands beside the name of the country or the server. */
 export function CountryFlag({
   country,
-  decorative = false,
   fallback = "code",
 }: {
   country: string | null | undefined;
-  decorative?: boolean;
   fallback?: "code" | "none";
 }) {
   const normalized = normalizeCountryCode(country);
@@ -19,19 +18,13 @@ export function CountryFlag({
   const flag = unicodeCountryFlag(normalized);
   if (!flag) {
     return fallback === "code" ? (
-      <span className="countryFlag countryFlagCode" title={normalized}>
+      <span className="countryFlag" title={normalized}>
         {normalized}
       </span>
     ) : null;
   }
   return (
-    <span
-      aria-label={decorative ? undefined : `${normalized} flag`}
-      aria-hidden={decorative || undefined}
-      className="countryFlag countryFlagGlyph"
-      role={decorative ? undefined : "img"}
-      title={decorative ? undefined : `${normalized} flag`}
-    >
+    <span aria-hidden className="countryFlag countryFlagGlyph">
       {flag}
     </span>
   );

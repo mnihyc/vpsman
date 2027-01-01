@@ -9,6 +9,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { flushSync } from "react-dom";
 import { useConsole } from "../console/ConsoleContext";
 import type { ServerResolution } from "../hooks/useServerResolution";
 import { durationText } from "../jobLabels";
@@ -34,6 +35,7 @@ import {
   serverChoiceExpression,
   toggleServer,
   toggleTag,
+  wordsAsExpression,
   type ServerChoice,
 } from "../serverChoice";
 import type { AgentView } from "../types";
@@ -61,7 +63,9 @@ const SERVERS_SHOWN = 200;
 /**
  * Chooses the servers an action is for: by tag, one by one, all of them, or
  * with an expression. The value is always a selector expression, and an empty
- * one means that nothing has been chosen yet.
+ * one means that nothing has been chosen yet. Going from the list to the
+ * expression and back keeps the servers: what was typed to find them becomes
+ * the expression, and the servers of any expression are ticked in the list.
  */
 export function ServerPicker({
   error,
@@ -125,6 +129,8 @@ function PickerControl({
   const rules = useVpsRuleSearchContext();
   const nameMode = usePanelDisplaySettings().vpsNameDisplayMode;
   const [open, setOpen] = useState(false);
+  /** The expression that a tick in the list has turned into fixed servers. */
+  const [former, setFormer] = useState<string | null>(null);
   const summaryId = useId();
   const excluded = useMemo(() => new Set(exclude), [exclude]);
   const servers = useMemo(
@@ -155,8 +161,15 @@ function PickerControl({
   // The control plane knows better than the list in this browser.
   const chosenCount =
     resolution?.state === "ready" ? resolution.servers.length : chosen.length;
+  // An expression that says more than the list can show still has servers.
+  const listed = useMemo<ServerChoice>(
+    () =>
+      choice ?? { ...NO_CHOICE, servers: chosen.map((server) => server.id) },
+    [choice, chosen],
+  );
 
   function emit(next: ServerChoice) {
+    if (!choice) setFormer(value);
     // An excluded server that a tag covers has to be taken out by name.
     const forced = agents
       .filter(
@@ -232,8 +245,19 @@ function PickerControl({
         >
           <PickerPanel
             chosenCount={chosenCount}
+            choice={listed}
             expression={value}
-            choice={choice}
+            former={former}
+            fromExpression={
+              choice
+                ? null
+                : parseError || uncounted
+                  ? "unknown"
+                  : "fixed"
+            }
+            matching={(expression) =>
+              agentsMatchingExpression(servers, expression, rules)
+            }
             onChoice={emit}
             onClose={() => setOpen(false)}
             onExpression={onChange}
@@ -255,9 +279,12 @@ type Row =
   | { key: string; kind: "server"; server: AgentView };
 
 function PickerPanel({
-  choice,
+  choice: current,
   chosenCount,
   expression,
+  former,
+  fromExpression,
+  matching,
   onChoice,
   onClose,
   onExpression,
@@ -265,9 +292,18 @@ function PickerPanel({
   servers,
   single,
 }: {
-  choice: ServerChoice | null;
+  /** What the list shows as chosen. */
+  choice: ServerChoice;
   chosenCount: number;
   expression: string;
+  /** An expression that was replaced by picking, to take it back. */
+  former: string | null;
+  /**
+   * The expression says more than the list can show: its servers are ticked,
+   * or cannot be told ("unknown").
+   */
+  fromExpression: "fixed" | "unknown" | null;
+  matching: (expression: string) => AgentView[];
   onChoice: (choice: ServerChoice) => void;
   onClose: () => void;
   onExpression: (expression: string) => void;
@@ -276,13 +312,13 @@ function PickerPanel({
   single: boolean;
 }) {
   const nameMode = usePanelDisplaySettings().vpsNameDisplayMode;
-  const [writing, setWriting] = useState(choice === null);
+  const [writing, setWriting] = useState(fromExpression !== null);
   const [query, setQuery] = useState("");
   const [allTags, setAllTags] = useState(false);
   const [active, setActive] = useState(0);
   const listId = useId();
   const listRef = useRef<HTMLDivElement>(null);
-  const current = choice ?? NO_CHOICE;
+  const fieldRef = useRef<HTMLInputElement>(null);
   const words = query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
   const searching = words.length > 0;
 
@@ -302,7 +338,6 @@ function PickerPanel({
           }),
         ),
     // `words` is derived from the query on every render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [query, servers],
   );
   const shownServers = foundServers.slice(0, SERVERS_SHOWN);
@@ -383,12 +418,19 @@ function PickerPanel({
     }
   }
 
+  /** Typing goes on in the field of the other view. */
+  function write(expressions: boolean) {
+    flushSync(() => setWriting(expressions));
+    fieldRef.current?.focus();
+  }
+
   if (writing) {
     return (
       <div className="serverPickerWrite">
         <SearchExpressionInput
           agents={servers}
           ariaLabel="Server expression"
+          inputRef={fieldRef}
           onChange={onExpression}
           placeholder="tag:web && country:DE"
           value={expression}
@@ -399,12 +441,18 @@ function PickerPanel({
               ? `${serverCount(chosenCount)} match now`
               : "Combine fields with &&, || and !, for example provider:hetzner && !tag:db")}
         </p>
-        <div className="serverPickerFoot">
+        {former !== null && former !== expression && (
           <Button
-            onClick={() => setWriting(false)}
+            className="serverPickerFormer"
+            onClick={() => onExpression(former)}
             size="sm"
-            variant="quiet"
+            variant="link"
           >
+            Back to {former}
+          </Button>
+        )}
+        <div className="serverPickerFoot">
+          <Button onClick={() => write(false)} size="sm" variant="quiet">
             Pick from a list
           </Button>
           <Button onClick={onClose} size="sm" variant="primary">
@@ -443,14 +491,19 @@ function PickerPanel({
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={handleKeyDown}
             placeholder={single ? "Name, ID or address" : "Name, tag, ID or address"}
+            ref={fieldRef}
             role="combobox"
             spellCheck={false}
             type="text"
             value={query}
           />
         </span>
-        {!choice && (
-          <p className="muted">Picking here replaces the current expression.</p>
+        {fromExpression && (
+          <p className="muted">
+            {fromExpression === "fixed"
+              ? "Ticked are the servers of the expression. A change here makes it a fixed list."
+              : "Picking here replaces the current expression."}
+          </p>
         )}
         {!single && current.tags.length > 1 && (
           <Segmented
@@ -537,7 +590,16 @@ function PickerPanel({
           <span aria-live="polite" className="muted">
             {chosenCount > 0 ? `${serverCount(chosenCount)} chosen` : ""}
           </span>
-          <Button onClick={() => setWriting(true)} size="sm" variant="quiet">
+          <Button
+            onClick={() => {
+              if (!expression.trim() && searching) {
+                onExpression(wordsAsExpression(words, foundServers, matching));
+              }
+              write(true);
+            }}
+            size="sm"
+            variant="quiet"
+          >
             Use an expression
           </Button>
           <Button onClick={onClose} size="sm" variant="primary">

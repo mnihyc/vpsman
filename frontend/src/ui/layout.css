@@ -124,18 +124,27 @@
 }
 
 .sideNav {
+  display: flex;
   flex: 1;
+  flex-direction: column;
   min-height: 0;
-  margin: 10px -10px 0;
-  padding: 2px 10px 10px;
-  overflow-y: auto;
-  scrollbar-width: none;
+  margin: 8px -10px 0;
 }
 
-.navGroup + .navGroup {
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px solid var(--line);
+/* The areas scroll. Pinned pages stay in sight above them. */
+.navPins,
+.navTree {
+  padding: 2px 10px 0;
+  overflow-y: auto;
+  scrollbar-color: var(--line-strong) transparent;
+  scrollbar-width: thin;
+}
+
+.navTree {
+  flex: 1;
+  min-height: 0;
+  padding-bottom: 8px;
+  scroll-padding-block: 8px;
 }
 
 .navGroupLabel {
@@ -145,16 +154,118 @@
   font-size: var(--fs-xs);
 }
 
+.navPins {
+  flex: none;
+  max-height: 50%;
+  margin-bottom: 4px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.navSectionHead {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.navSectionHead > .navLink {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The number of an area stays left of its arrow. */
+.navSectionHead:has(> .navFold) > .navLink {
+  padding-right: 32px;
+}
+
+.navFold {
+  position: absolute;
+  right: 2px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--ink-3);
+}
+
+.navFold:hover {
+  background: var(--line);
+  color: var(--ink);
+}
+
+.navFold > svg {
+  width: 14px;
+  height: 14px;
+  transition: transform var(--fast);
+}
+
+.navFold[aria-expanded="true"] > svg {
+  transform: rotate(90deg);
+}
+
+/* Pages of an area hang on a line under its icon. */
+.navPages {
+  margin: 1px 0 4px 16px;
+  padding-left: 9px;
+  border-left: 1px solid var(--line-strong);
+}
+
+.navPage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+  text-decoration: none;
+}
+
+.navPage:hover {
+  background: var(--press);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.navPage[aria-current] {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-weight: var(--fw-bold);
+}
+
+.navPage[aria-current]::before {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: -10px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+  content: "";
+}
+
 .navLink {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 32px;
+  min-height: 28px;
   padding: 0 8px;
   border-radius: var(--r);
   color: var(--ink-2);
   font-size: var(--fs-md);
   text-decoration: none;
+}
+
+/* A low window shows more areas at once. */
+@media (max-height: 1000px) {
+  .navLink {
+    min-height: 26px;
+  }
 }
 
 .navLink > svg {
@@ -186,7 +297,13 @@
     0 1px 2px rgb(0 0 0 / 5%);
 }
 
-.navLink[aria-current] > svg {
+/* The open page is one of its pages. */
+.navLink[data-active]:not([aria-current]) {
+  color: var(--ink);
+  font-weight: var(--fw-bold);
+}
+
+.navLink[data-active] > svg {
   color: var(--accent-ink);
 }
 
@@ -225,6 +342,51 @@
   margin: 0 -10px;
   padding: 8px 10px 0;
   border-top: 1px solid var(--line);
+}
+
+/* What is needed at any time, in one line. */
+.sideFootRow {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.sideFootRow > .sideFootButton {
+  flex: 1;
+  min-width: 0;
+}
+
+.sideFootIcon {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r);
+  background: none;
+  color: var(--ink-3);
+}
+
+.sideFootIcon:hover {
+  background: var(--press);
+  color: var(--ink);
+}
+
+.sideFootIcon > svg {
+  width: 17px;
+  height: 17px;
+}
+
+.sideFootIcon > .navCount {
+  position: absolute;
+  top: 0;
+  right: 0;
+  min-width: 16px;
+  padding: 0 4px;
+  line-height: 16px;
 }
 
 .sideFootButton {
@@ -309,7 +471,7 @@
 .app[data-sidebar="rail"] .sideScope > small,
 .app[data-sidebar="rail"] .sideScopeRow > .btn,
 .app[data-sidebar="rail"] .navLink > span,
-.app[data-sidebar="rail"] .navGroupLabel,
+.app[data-sidebar="rail"] .navFold,
 .app[data-sidebar="rail"] .sideFootButton > span:not(.avatar) {
   position: absolute;
   width: 1px;
@@ -320,6 +482,54 @@
 
 .app[data-sidebar="rail"] .brand {
   flex: none;
+}
+
+.app[data-sidebar="rail"] .sideFootRow {
+  flex-direction: column;
+}
+
+.app[data-sidebar="rail"] .sideFootRow > .sideFootButton {
+  flex: none;
+}
+
+/* The pages of the area under the pointer, beside it. */
+.app[data-sidebar="rail"] > .sidebar .navSectionHead > .navLink {
+  padding-inline: 0;
+}
+
+.app[data-sidebar="rail"] > .sidebar .navPages {
+  position: fixed;
+  top: var(--flyout-top, 0);
+  left: calc(var(--sidebar-w) - 6px);
+  z-index: var(--z-popover);
+  display: grid;
+  min-width: 190px;
+  margin: 0;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+  visibility: hidden;
+}
+
+.app[data-sidebar="rail"] > .sidebar .navSection:is(:hover, :focus-within) > .navPages {
+  visibility: visible;
+}
+
+.app[data-sidebar="rail"] > .sidebar .navPages::before {
+  padding: 4px 8px 5px;
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+  content: attr(aria-label);
+}
+
+.app[data-sidebar="rail"] > .sidebar .navPage {
+  min-height: 30px;
+}
+
+.app[data-sidebar="rail"] > .sidebar .navPage::before {
+  display: none;
 }
 
 .app[data-sidebar="rail"] .sideSearch,
@@ -341,6 +551,14 @@
   padding: 0;
   clip-path: none;
   color: transparent;
+}
+
+.app[data-sidebar="rail"] .navLink > .navCount[data-tone="info"] {
+  background: var(--accent);
+}
+
+.app[data-sidebar="rail"] .navLink > .navCount[data-tone="warn"] {
+  background: var(--warn);
 }
 
 /* Page ---------------------------------------------------------------------- */
@@ -456,6 +674,13 @@
   margin-top: -6px;
 }
 
+/* The sidebar lists the pages of an area. Phones have it behind a button. */
+@media (min-width: 861px) {
+  .pageHead > .tabs {
+    display: none;
+  }
+}
+
 .pageBody {
   flex: 1;
   min-width: 0;
@@ -500,7 +725,7 @@
 /* A section is separated by space and one hairline, never by another box. */
 .section {
   min-width: 0;
-  padding: var(--s5) var(--gutter);
+  padding: var(--s4) var(--gutter);
 }
 
 .section + .section,
@@ -528,7 +753,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px var(--s3);
-  margin-bottom: var(--s3);
+  margin-bottom: var(--s2);
 }
 
 .sectionHead > div:first-child {
@@ -565,16 +790,15 @@
   padding: var(--s3) var(--gutter);
 }
 
-.toolbar > [data-grow] {
-  flex: 1 1 240px;
+.toolbar > [data-grow],
+.gridFilters > [data-grow] {
+  flex: 1 1 160px;
   min-width: 0;
   max-width: 460px;
 }
 
 /* Controls take their natural width in a row; only [data-grow] stretches. */
-.toolbar > .select,
-.toolbar > .input,
-.toolbar > .inputShell {
+:is(.toolbar, .gridFilters) > :is(.select, .input, .inputShell) {
   width: auto;
 }
 
@@ -587,10 +811,6 @@
   grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
   gap: var(--s5);
   align-items: start;
-}
-
-.columns[data-layout="main-side"] {
-  grid-template-columns: minmax(0, 1fr) minmax(280px, 360px);
 }
 
 /* A panel is a card, for places where items really are separate objects. */
@@ -608,23 +828,6 @@
 
 .panelBody {
   padding: 0 var(--s4) var(--s4);
-}
-
-.split {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(320px, 420px);
-  min-height: 0;
-  height: 100%;
-}
-
-.split > * {
-  min-width: 0;
-  min-height: 0;
-}
-
-.split > :last-child {
-  border-left: 1px solid var(--line);
-  overflow-y: auto;
 }
 
 /* Rows that are links or buttons: feeds, queues, short lists. */
@@ -685,48 +888,6 @@ a.listRow:hover strong,
 button.listRow:hover strong {
   text-decoration: underline;
   text-underline-offset: 2px;
-}
-
-/* Guided flows. The number is the step, so it is worth showing. */
-.steps {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 18px;
-  margin-bottom: var(--s4);
-  font-size: var(--fs-sm);
-}
-
-.steps > li {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  color: var(--ink-3);
-}
-
-.steps > li > b {
-  display: grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: var(--off-soft);
-  color: var(--off-ink);
-  font-size: var(--fs-xs);
-}
-
-.steps > li[data-state="current"] {
-  color: var(--ink);
-  font-weight: var(--fw-bold);
-}
-
-.steps > li[data-state="current"] > b {
-  background: var(--accent);
-  color: var(--on-accent);
-}
-
-.steps > li[data-state="done"] > b {
-  background: var(--ok-soft);
-  color: var(--ok-ink);
 }
 
 /* Appears only while there is something to save. */
@@ -796,22 +957,35 @@ button.listRow:hover strong {
   padding-top: var(--s3);
 }
 
+/* Part of the daily work: it reads as a heading, not as a link to more. */
+.disclosure[data-daily] > summary {
+  color: var(--ink);
+  font-size: var(--fs-md);
+  font-weight: var(--fw-bold);
+}
+
+.disclosure[data-daily] > summary > svg {
+  color: var(--ink-3);
+}
+
+.disclosure[data-daily] > summary > .muted {
+  font-size: var(--fs-sm);
+  font-weight: var(--fw);
+}
+
+/* The fields inside say the same, so the summary is only for the folded part. */
+.disclosure[data-daily][open] > summary > .muted {
+  display: none;
+}
+
+.disclosure[data-daily] > div {
+  padding-top: var(--s2);
+}
+
 /* Phone and small tablet ----------------------------------------------------- */
 
 .mobileTabs {
   display: none;
-}
-
-@media (max-width: 1100px) {
-  .columns[data-layout="main-side"],
-  .split {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .split > :last-child {
-    border-top: 1px solid var(--line);
-    border-left: 0;
-  }
 }
 
 @media (max-width: 860px) {
@@ -827,7 +1001,7 @@ button.listRow:hover strong {
 
   .mobileTabs {
     display: grid;
-    grid-auto-columns: 1fr;
+    grid-auto-columns: minmax(0, 1fr);
     grid-auto-flow: column;
     padding-bottom: env(safe-area-inset-bottom, 0);
     border-top: 1px solid var(--line);
@@ -885,9 +1059,29 @@ button.listRow:hover strong {
     padding: 0;
   }
 
+  /* Only the list scrolls: unlocking and the account stay in reach. */
   .mobileMenu .sidebar {
-    min-height: 100%;
+    height: 100%;
     border: 0;
+  }
+
+  /* Rows for a finger. */
+  .mobileMenu .navLink {
+    min-height: 40px;
+  }
+
+  .mobileMenu .navPage {
+    min-height: 38px;
+  }
+
+  .mobileMenu .navFold {
+    right: 0;
+    width: 40px;
+    height: 40px;
+  }
+
+  .mobileMenu .navSectionHead:has(> .navFold) > .navLink {
+    padding-right: 44px;
   }
 
   /* The title scrolls away with the page; only the tabs stay in reach. */
@@ -926,6 +1120,19 @@ button.listRow:hover strong {
     border-bottom: 1px solid var(--line);
   }
 
+  /* The tabs right below name both the area and the page. One of them is
+     enough: the area where several areas have a page of that name. */
+  .pageHead:has(> .tabs) .pageParent:not([data-needed]),
+  .pageHead:has(> .tabs) .pageParent[data-needed] + span,
+  .pageHead:has(> .tabs) .pageParent[data-needed]::after {
+    display: none;
+  }
+
+  .pageHead:has(> .tabs) .pageParent[data-needed] {
+    color: inherit;
+    font-weight: inherit;
+  }
+
   .main {
     scroll-padding-top: 110px;
   }
@@ -957,10 +1164,6 @@ button.listRow:hover strong {
 }
 
 /* Messages from this tab --------------------------------------------------- */
-.sideFootAction[data-warning] {
-  color: var(--warn-ink);
-}
-
 .messageList {
   display: grid;
   gap: var(--s3);
@@ -973,19 +1176,20 @@ button.listRow:hover strong {
 
 .messageList li {
   display: grid;
-  gap: var(--s1);
-  padding-block: var(--s3);
+  grid-template-columns: 92px minmax(0, 1fr) auto;
+  gap: 0 var(--s2);
+  align-items: baseline;
+  padding-block: 7px;
   border-top: 1px solid var(--line);
-}
-
-.messageList li > div {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  color: var(--ink-3);
   font-size: var(--fs-sm);
 }
 
-.messageList p {
+.messageList li > time {
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+}
+
+.messageList li > p > span {
+  display: block;
   color: var(--ink-2);
 }

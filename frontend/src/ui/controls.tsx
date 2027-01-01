@@ -2,6 +2,7 @@ import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
 import { controlPortal } from "./controlPortal";
+import { focusReturns } from "./focusReturn";
 import {
   Check,
   ChevronDown,
@@ -52,11 +53,17 @@ export function TooltipProvider({ children }: { children: ReactNode }) {
 export function Tooltip({
   children,
   content,
+  keep = false,
   onPress = false,
   side = "top",
 }: {
   children: ReactElement;
   content: ReactNode;
+  /**
+   * The text comes and goes. The control stays the same element then, so that
+   * a press which has begun on it still counts.
+   */
+  keep?: boolean;
   /**
    * Pressing shows it too, for text that a finger would never find: it cannot
    * hover. Only for controls that do nothing else when pressed.
@@ -66,12 +73,17 @@ export function Tooltip({
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [portal, setPortal] = useState<Element | null>(null);
-  if (!content) return children;
+  // It must not come back by itself with the next text.
+  if (!content && portal) setPortal(null);
+  if (!content && !keep) return children;
   function setOpen(open: boolean) {
     setPortal(open ? controlPortal(trigger.current) : null);
   }
   return (
-    <TooltipPrimitive.Root onOpenChange={setOpen} open={portal !== null}>
+    <TooltipPrimitive.Root
+      onOpenChange={setOpen}
+      open={Boolean(content) && portal !== null}
+    >
       <TooltipPrimitive.Trigger
         asChild
         ref={trigger}
@@ -81,7 +93,10 @@ export function Tooltip({
           setOpen(true);
         }}
         onFocus={(event) => {
-          if (focusCameBack(event)) event.preventDefault();
+          if (!content || focusCameBack(event)) event.preventDefault();
+        }}
+        onPointerMove={(event) => {
+          if (!content) event.preventDefault();
         }}
       >
         {children}
@@ -108,7 +123,7 @@ function focusCameBack({
   currentTarget,
   relatedTarget,
 }: FocusEvent<HTMLElement>): boolean {
-  if (!relatedTarget) return true;
+  if (!relatedTarget || focusReturns()) return true;
   const overlay = relatedTarget.closest(
     "[role=menu], [role=listbox], [role=dialog]",
   );
@@ -138,6 +153,8 @@ export type ButtonVariant =
 
 type ButtonLook = {
   icon?: LucideIcon;
+  /** A phone shows the icon alone; the text stays the button's name. */
+  iconOnPhone?: boolean;
   iconRight?: LucideIcon;
   size?: "md" | "sm";
   variant?: ButtonVariant;
@@ -168,6 +185,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
       disabled = false,
       disabledReason,
       icon: Icon,
+      iconOnPhone,
       iconRight: IconRight,
       onClick,
       pressed,
@@ -190,6 +208,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
         aria-disabled={blocked || undefined}
         aria-pressed={pressed}
         className={className ? `btn ${className}` : "btn"}
+        data-icon-on-phone={iconOnPhone || undefined}
         data-pressed={pressed || undefined}
         data-size={size}
         data-variant={variant}
@@ -220,6 +239,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
     return (
       <Tooltip
         content={explained ? disabledReason : tooltip}
+        keep={disabledReason !== undefined || tooltip !== undefined}
         onPress={explained}
       >
         {button}
@@ -263,6 +283,7 @@ export const LinkButton = forwardRef<
     children,
     className,
     icon: Icon,
+    iconOnPhone,
     iconRight: IconRight,
     size = "md",
     variant = "default",
@@ -275,6 +296,7 @@ export const LinkButton = forwardRef<
     <a
       {...rest}
       className={className ? `btn ${className}` : "btn"}
+      data-icon-on-phone={iconOnPhone || undefined}
       data-size={size}
       data-variant={variant}
       data-wide={wide || undefined}
@@ -310,7 +332,6 @@ export type MenuItem = {
   description?: ReactNode;
   disabled?: boolean;
   disabledReason?: string | null;
-  href?: string;
   icon?: LucideIcon;
   key?: string;
   label: string;
@@ -318,6 +339,8 @@ export type MenuItem = {
   separatorBefore?: boolean;
   tone?: "danger" | "normal";
 };
+
+type MenuEntry = MenuItem | false | null | undefined;
 
 export function Menu({
   align = "end",
@@ -328,12 +351,12 @@ export function Menu({
 }: {
   align?: "center" | "end" | "start";
   header?: ReactNode;
-  items: Array<MenuItem | false | null | undefined>;
+  /** A list with a menu in every row passes a function: it runs on opening. */
+  items: MenuEntry[] | (() => MenuEntry[]);
   /** Accessible name of the menu. */
   label: string;
   trigger: ReactElement;
 }) {
-  const visible = items.filter((item): item is MenuItem => Boolean(item));
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild>{trigger}</DropdownMenu.Trigger>
@@ -348,17 +371,28 @@ export function Menu({
           sideOffset={5}
         >
           {header && <div className="menuLabel">{header}</div>}
-          {visible.map((item, index) => (
-            <Fragment key={item.key ?? item.label}>
-              {item.separatorBefore && index > 0 && (
-                <DropdownMenu.Separator className="menuSeparator" />
-              )}
-              <MenuRow item={item} />
-            </Fragment>
-          ))}
+          <MenuRows items={items} />
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
+  );
+}
+
+function MenuRows({ items }: { items: MenuEntry[] | (() => MenuEntry[]) }) {
+  const visible = (typeof items === "function" ? items() : items).filter(
+    (item): item is MenuItem => Boolean(item),
+  );
+  return (
+    <>
+      {visible.map((item, index) => (
+        <Fragment key={item.key ?? item.label}>
+          {item.separatorBefore && index > 0 && (
+            <DropdownMenu.Separator className="menuSeparator" />
+          )}
+          <MenuRow item={item} />
+        </Fragment>
+      ))}
+    </>
   );
 }
 
@@ -397,13 +431,12 @@ function MenuRow({ item }: { item: MenuItem }) {
   }
   return (
     <DropdownMenu.Item
-      asChild={Boolean(item.href) && !disabled}
       className="menuItem"
       data-tone={item.tone}
       disabled={disabled}
       onSelect={() => item.onSelect?.()}
     >
-      {item.href && !disabled ? <a href={item.href}>{content}</a> : content}
+      {content}
     </DropdownMenu.Item>
   );
 }
@@ -588,7 +621,6 @@ export function Segmented<T extends string>({
 
 export type TabItem<T extends string> = {
   count?: number | string | null;
-  countTone?: "bad" | "warn";
   href?: string;
   id: T;
   label: string;
@@ -628,9 +660,7 @@ export function Tabs<T extends string>({
     <>
       {item.label}
       {item.count !== undefined && item.count !== null && item.count !== 0 && (
-        <span className="tabCount" data-tone={item.countTone}>
-          {item.count}
-        </span>
+        <span className="tabCount">{item.count}</span>
       )}
     </>
   );
@@ -706,7 +736,8 @@ export function followInApp(
     return;
   }
   event.preventDefault();
-  navigate();
+  // A double click means the same as one.
+  if (event.detail < 2) navigate();
 }
 
 /** Larger exclusive choices that each need a line of explanation. */
@@ -775,13 +806,11 @@ export function Checkbox({
 export function Switch({
   checked,
   disabled,
-  hint,
   label,
   onChange,
 }: {
   checked: boolean;
   disabled?: boolean;
-  hint?: ReactNode;
   label: ReactNode;
   onChange: (checked: boolean) => void;
 }) {
@@ -799,7 +828,6 @@ export function Switch({
       />
       <span id={id} onClick={() => !disabled && onChange(!checked)}>
         {label}
-        {hint && <small>{hint}</small>}
       </span>
     </span>
   );
@@ -818,7 +846,6 @@ export function Field({
   hint,
   label,
   optional = false,
-  span,
 }: {
   children: ReactElement;
   error?: ReactNode;
@@ -826,7 +853,6 @@ export function Field({
   hint?: ReactNode;
   label: string;
   optional?: boolean;
-  span?: "full";
 }) {
   const generated = useId();
   const childProps = isValidElement(children)
@@ -837,7 +863,7 @@ export function Field({
     [hint && `${id}-hint`, error && `${id}-error`].filter(Boolean).join(" ") ||
     undefined;
   return (
-    <div className="field" data-span={span}>
+    <div className="field">
       <span className="fieldLabel">
         <label htmlFor={id}>
           {label}
@@ -957,6 +983,53 @@ export const Select = forwardRef<
     </select>
   );
 });
+
+/**
+ * A choice in a toolbar that says what it is about, so that filters, grouping
+ * and order are in sight and one click away. With `idle`, any other value
+ * stands out: a shortened list is never a surprise.
+ */
+export function ToolbarSelect<T extends string>({
+  idle,
+  label,
+  onChange,
+  options,
+  value,
+}: {
+  /** The value that filters nothing. */
+  idle?: T;
+  label: string;
+  onChange: (value: T) => void;
+  options: ReadonlyArray<{ count?: number; label: string; value: T }>;
+  value: T;
+}) {
+  return (
+    <label
+      className="toolbarSelect"
+      data-active={(idle !== undefined && value !== idle) || undefined}
+    >
+      <span>{label}</span>
+      <select
+        aria-label={label}
+        onChange={(event) => {
+          const next = options.find(
+            (option) => option.value === event.target.value,
+          );
+          if (next) onChange(next.value);
+        }}
+        value={value}
+      >
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.count === undefined
+              ? option.label
+              : `${option.label} (${option.count.toLocaleString()})`}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
 
 const DURATION_UNITS = [
   { label: "seconds", seconds: 1 },

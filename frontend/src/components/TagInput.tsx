@@ -12,7 +12,6 @@ import "./tagInput.css";
 export function TagInput({
   disabled = false,
   id,
-  label,
   limits = TAG_LIMITS,
   onChange,
   value,
@@ -22,8 +21,6 @@ export function TagInput({
   "aria-invalid"?: boolean;
   disabled?: boolean;
   id?: string;
-  /** Accessible name when no Field label points at the input. */
-  label?: string;
   limits?: TagLimits;
   onChange: (tags: string[]) => void;
   value: readonly string[];
@@ -56,7 +53,6 @@ export function TagInput({
         disabled={disabled}
         exclude={value}
         id={id}
-        label={label}
         limits={limits}
         onBackspace={() => onChange(value.slice(0, -1))}
         onPick={(tags) => onChange(withTags(value, tags))}

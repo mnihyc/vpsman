@@ -1,5 +1,4 @@
-import { ApiResponseError, ApiTransportError } from "./api";
-import { wasRefused } from "./runRequest";
+import { wasUnanswered } from "./runRequest";
 
 /** Somebody waits for the answer, so two more attempts have to do. */
 export const SHORT_PATIENCE_MS: readonly number[] = [500, 1_500];
@@ -22,17 +21,9 @@ export async function sendPatiently<Answer>(
     try {
       return await send();
     } catch (error) {
-      if (!isPassing(error)) throw error;
+      if (!wasUnanswered(error)) throw error;
       await new Promise((resolve) => globalThis.setTimeout(resolve, delay));
     }
   }
   return send();
-}
-
-/** The control plane had a bad moment, rather than a reason to say no. */
-function isPassing(error: unknown): boolean {
-  return (
-    error instanceof ApiTransportError ||
-    (error instanceof ApiResponseError && !wasRefused(error))
-  );
 }

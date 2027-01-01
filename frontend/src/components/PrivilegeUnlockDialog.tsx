@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { errorText } from "../errorText";
+import { onReturn } from "../historyEntryState";
 import {
   EMPTY_UNLOCK_DRAFT,
   readSalt,
@@ -77,6 +78,8 @@ function UnlockForm({
       abandonedRef.current = true;
     };
   }, []);
+  // Back leaves what it was asked for.
+  useEffect(() => onReturn(onClose), [onClose]);
 
   function edit(change: Partial<UnlockDraft>) {
     setDraft((current) => ({ ...current, ...change }));

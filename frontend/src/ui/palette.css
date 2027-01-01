@@ -117,12 +117,7 @@
 }
 
 .scopeSaved li > .btn {
-  opacity: 0;
-}
-
-.scopeSaved li:hover > .btn,
-.scopeSaved li > .btn:focus-visible {
-  opacity: 1;
+  color: var(--ink-3);
 }
 
 .scopeNaming {
@@ -130,17 +125,17 @@
   gap: var(--s2);
 }
 
-/* The pin appears when the header is under the pointer, or once it is set. */
 .pinButton {
   align-self: center;
   margin: -6px 0 -6px -6px;
-  opacity: 0;
 }
 
-.pageHead:hover .pinButton,
-.pinButton:focus-within,
-.pinButton[data-active="true"] {
-  opacity: 1;
+.pinButton .btn {
+  color: var(--ink-3);
+}
+
+.pinButton[data-active="true"] .btn {
+  color: var(--accent-ink);
 }
 
 .pageError {
@@ -151,13 +146,6 @@
 .pageError pre {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
-}
-
-@media (hover: none) {
-  .pinButton,
-  .scopeSaved li > .btn {
-    opacity: 1;
-  }
 }
 
 /* There is no sidebar to pin to; pinned pages are in the "More" menu. */

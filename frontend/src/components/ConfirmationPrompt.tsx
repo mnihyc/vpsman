@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useEffect,
   useLayoutEffect,
   useId,
@@ -11,20 +12,11 @@ import { Button, Field, TextInput } from "../ui/controls";
 import { Notice } from "../ui/display";
 import { Dialog, firstField } from "../ui/overlays";
 
-export type ConfirmationPromptItem =
-  | {
-      label: string;
-      /** Keeps the value out of tooltips and other copies of it. */
-      sensitive: true;
-      title?: never;
-      value: ReactNode;
-    }
-  | {
-      label: string;
-      sensitive?: false;
-      title?: string;
-      value: ReactNode;
-    };
+export type ConfirmationPromptItem = {
+  label: string;
+  title?: string;
+  value: ReactNode;
+};
 
 const REPEAT_CLICK_WINDOW_MS = 600;
 let blockRepeatsUntil = 0;
@@ -71,7 +63,6 @@ export function ConfirmationPrompt({
   size,
   title,
   tone = "normal",
-  typedConfirmationLabel,
   typedConfirmationText,
 }: {
   cancelLabel?: string;
@@ -88,7 +79,6 @@ export function ConfirmationPrompt({
   size?: "lg" | "md" | "xl";
   title: string;
   tone?: "danger" | "normal" | "warning";
-  typedConfirmationLabel?: string;
   typedConfirmationText?: string;
 }) {
   const contentRef = useRef<HTMLDivElement>(null);
@@ -109,7 +99,7 @@ export function ConfirmationPrompt({
   }
 
   // A failure and the ability to dismiss or retry must appear together.
-  // An Escape immediately after the message used to see a stale busy flag.
+  // Otherwise Escape, right after the message, meets a stale busy flag.
   useLayoutEffect(() => {
     if (pending) {
       sawPendingRef.current = true;
@@ -143,7 +133,6 @@ export function ConfirmationPrompt({
 
   return (
     <Dialog
-      className="confirmDialog"
       closeDisabled={busy}
       footer={
         <>
@@ -180,18 +169,16 @@ export function ConfirmationPrompt({
         {items.length > 0 && (
           <dl className="facts confirmFacts">
             {items.map((item) => (
-              <ConfirmFact item={item} key={item.label} />
+              <Fragment key={item.label}>
+                <dt>{item.label}</dt>
+                <dd title={item.title}>{item.value}</dd>
+              </Fragment>
             ))}
           </dl>
         )}
         {children}
         {typedConfirmationText && (
-          <Field
-            label={
-              typedConfirmationLabel ??
-              `Type ${typedConfirmationText} to confirm`
-            }
-          >
+          <Field label={`Type ${typedConfirmationText} to confirm`}>
             <TextInput
               autoComplete="off"
               code
@@ -208,19 +195,5 @@ export function ConfirmationPrompt({
         )}
       </div>
     </Dialog>
-  );
-}
-
-function ConfirmFact({ item }: { item: ConfirmationPromptItem }) {
-  return (
-    <>
-      <dt>{item.label}</dt>
-      <dd
-        data-sensitive={item.sensitive || undefined}
-        title={item.sensitive ? undefined : item.title}
-      >
-        {item.value}
-      </dd>
-    </>
   );
 }

@@ -28,7 +28,6 @@ import type {
   PolicyGroupRequest as GeneratedPolicyGroupRequest,
   PolicyRuleRecord as GeneratedPolicyRuleRecord,
   PolicyRuleRequest as GeneratedPolicyRuleRequest,
-  PolicyRuleStateRecord as GeneratedPolicyRuleStateRecord,
   TrafficAccountingRecord as GeneratedTrafficAccountingRecord,
   TrafficAccountingSelectorBreakdown as GeneratedTrafficAccountingSelectorBreakdown,
   VpsRuleChangePreview as GeneratedVpsRuleChangePreview,
@@ -615,22 +614,18 @@ export type TrafficAccountingSelectorBreakdown =
   GeneratedTrafficAccountingSelectorBreakdown;
 export type TrafficAccountingRecord = GeneratedTrafficAccountingRecord;
 export type AlertPolicyRuleKind = "metric" | "state" | "occurrence";
-export type AlertPolicyCorrelationMode = "natural_key" | "subject" | "global";
 export type AlertPolicyMetaCondition =
   | { kind: "immediate" }
   | { kind: "sustained"; seconds: number }
   | { kind: "count"; confirmations: number; within_seconds: number }
   | { kind: "elapsed_since_trigger"; seconds: number };
 export type PolicyRuleRecord = GeneratedPolicyRuleRecord;
-export type PolicyGroupRecord = GeneratedPolicyGroupRecord;
 export type FleetAlertPolicyRecord = GeneratedPolicyGroupRecord;
 export type PolicyRuleRequest = GeneratedPolicyRuleRequest;
-export type PolicyGroupRequest = GeneratedPolicyGroupRequest;
 export type FleetAlertPolicyRequest = GeneratedPolicyGroupRequest;
 export type PolicyDryRunRequest = GeneratedPolicyDryRunRequest;
 export type PolicyDryRunRulePreview = GeneratedPolicyDryRunRulePreview;
 export type PolicyDryRunResponse = GeneratedPolicyDryRunResponse;
-export type PolicyRuleStateRecord = GeneratedPolicyRuleStateRecord;
 
 export type FleetAlertNotificationChannelRecord = {
   id: string;
@@ -4037,7 +4032,8 @@ export type HistoryExportRecord = {
 export type TagView = {
   name: string;
   display_order: number;
-  clients: AgentView[];
+  /** Only when they were asked for. */
+  clients?: AgentView[];
 };
 
 export type TagOrderState = {

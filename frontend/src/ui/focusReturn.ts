@@ -62,6 +62,17 @@ export function captureFocusTrail(): HTMLElement[] {
   return [...trail];
 }
 
+/** The focus is being put back right now, which nobody did by themselves. */
+let returning = false;
+
+export const focusReturns = (): boolean => returning;
+
+function focusAgain(element: HTMLElement | null) {
+  returning = true;
+  element?.focus({ preventScroll: true });
+  returning = false;
+}
+
 export function returnFocus(candidates: HTMLElement[]): void {
   for (const element of candidates) {
     if (
@@ -75,10 +86,8 @@ export function returnFocus(candidates: HTMLElement[]): void {
     ) {
       continue;
     }
-    element.focus({ preventScroll: true });
+    focusAgain(element);
     if (document.activeElement === element) return;
   }
-  document
-    .getElementById("console-main-content")
-    ?.focus({ preventScroll: true });
+  focusAgain(document.getElementById("console-main-content"));
 }

@@ -1,10 +1,19 @@
-import { useEffect, useState, type RefObject } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useState,
+  type RefObject,
+} from "react";
 import type {
   ColumnSizingState,
   SortingState,
   VisibilityState,
 } from "@tanstack/react-table";
-import type { ConsoleDataGridColumn, ConsoleDataGridGroup } from "./types";
+import type {
+  ConsoleDataGridAction,
+  ConsoleDataGridColumn,
+  ConsoleDataGridGroup,
+} from "./types";
 
 export const DEFAULT_COLUMN_SIZE = 160;
 export const DEFAULT_COLUMN_MIN_SIZE = 88;
@@ -78,21 +87,48 @@ export function singularOf(label: string): string {
   return label;
 }
 
-/** The grid-template track of one column. */
+/**
+ * The grid-template track of one column. `tight` says that the columns do not
+ * fit although all that can step aside did. Then the longest texts are cut,
+ * and numbers stay whole.
+ */
 export function columnTrack<T>(
   column: ConsoleDataGridColumn<T> | undefined,
   primary: boolean,
   userSize: number | null,
+  tight = false,
 ): string {
   if (userSize !== null) return `${Math.round(userSize)}px`;
   const share = column?.size ?? DEFAULT_COLUMN_SIZE;
   const floor = column?.minSize ?? DEFAULT_COLUMN_MIN_SIZE;
-  // The row's own name is what people read first; it is never cut to fit.
-  if (primary && column?.width !== "grow") {
-    return `minmax(max-content, ${share}fr)`;
+  const whole = primary ? column?.width !== "grow" : column?.width === "fit";
+  if (!whole) return `minmax(${floor}px, ${share}fr)`;
+  // The row's own name is what people read first, so it gets spare room too.
+  // An `auto` track does, but only once every text is whole.
+  if (tight && column?.align !== "end") {
+    return primary ? "minmax(0, auto)" : "minmax(0, max-content)";
   }
-  if (column?.width === "fit") return "max-content";
-  return `minmax(${floor}px, ${share}fr)`;
+  return primary ? `minmax(max-content, ${share}fr)` : "max-content";
+}
+
+/**
+ * What the bar offers for a single ticked row: all that its own menu has, then
+ * what is left of the actions for several rows. Nothing stands there twice.
+ */
+export function actionsForOne<T>(
+  own: readonly ConsoleDataGridAction<T>[],
+  several: readonly ConsoleDataGridAction<T>[],
+): readonly ConsoleDataGridAction<T>[] {
+  // A page that puts both together by itself keeps its order.
+  if (own.every(({ label }) => several.some((bulk) => bulk.label === label))) {
+    return several;
+  }
+  return [
+    ...own,
+    ...several.filter(
+      (bulk) => !own.some(({ label }) => label === (bulk.sameAs ?? bulk.label)),
+    ),
+  ];
 }
 
 export type GridGroup<T> = ConsoleDataGridGroup & { index: number; rows: T[] };
@@ -143,21 +179,21 @@ export function useMediaQuery(query: string): boolean {
   return matches;
 }
 
-/** Width of an element, in steps, so a drag does not re-render per pixel. */
-export function useElementWidth(
-  ref: RefObject<HTMLElement | null>,
-  step = 20,
-): number {
+/** In steps of 20 px, so that a drag does not draw a table for every pixel. */
+export function widthInSteps(element: HTMLElement): number {
+  return Math.round(element.clientWidth / 20) * 20;
+}
+
+export function useWidthInSteps(ref: RefObject<HTMLElement | null>): number {
   const [width, setWidth] = useState(Number.POSITIVE_INFINITY);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return undefined;
-    const measure = () =>
-      setWidth(Math.round(element.clientWidth / step) * step);
+    const measure = () => setWidth(widthInSteps(element));
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [ref, step]);
+  }, [ref]);
   return width;
 }

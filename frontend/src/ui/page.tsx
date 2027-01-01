@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import { isFolded, rememberFolded } from "./folds";
 
 /**
  * The shell owns one page header: title, summary, actions and tabs. Pages
@@ -111,7 +112,6 @@ export function usePageHeading(heading: PageHeading | null) {
     });
     return () => setHeading(null);
     // The icon is decorative and derived from the same object as the title.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [parentHref, parentLabel, setHeading, title]);
 }
 
@@ -121,7 +121,6 @@ export function Section({
   description,
   flush,
   id,
-  level = 2,
   reading,
   title,
 }: {
@@ -131,12 +130,10 @@ export function Section({
   /** Lets a table run edge to edge under the section title. */
   flush?: boolean;
   id?: string;
-  level?: 2 | 3;
   /** Limits the width for forms and prose. */
   reading?: boolean;
   title?: ReactNode;
 }) {
-  const Heading = level === 2 ? "h2" : "h3";
   return (
     <section
       aria-label={typeof title === "string" ? title : undefined}
@@ -148,7 +145,7 @@ export function Section({
       {(title || actions) && (
         <div className="sectionHead">
           <div>
-            {title && <Heading>{title}</Heading>}
+            {title && <h2>{title}</h2>}
             {description && <p>{description}</p>}
           </div>
           {actions}
@@ -163,12 +160,10 @@ export function Section({
 export function Panel({
   actions,
   children,
-  description,
   title,
 }: {
   actions?: ReactNode;
   children: ReactNode;
-  description?: ReactNode;
   title?: ReactNode;
 }) {
   return (
@@ -178,10 +173,7 @@ export function Panel({
     >
       {(title || actions) && (
         <div className="sectionHead">
-          <div>
-            {title && <h2>{title}</h2>}
-            {description && <p>{description}</p>}
-          </div>
+          <div>{title && <h2>{title}</h2>}</div>
           {actions}
         </div>
       )}
@@ -191,17 +183,26 @@ export function Panel({
 }
 
 /**
- * Rarely needed options, folded away. The fold opens by itself when something
- * inside is to be seen or corrected, and never closes by itself: that would
- * take the field away from the person who is just correcting it.
+ * A titled part that can be folded. Give it a name in `daily` when it holds
+ * something people read or set from day to day: it is there without a click,
+ * and stays folded only in a browser where somebody folded it. Without the
+ * name it holds what hardly anybody needs, such as internal ids, raw data or
+ * help on writing an expression, and starts folded.
+ *
+ * It opens by itself when something inside is to be seen or corrected, and
+ * never closes by itself: that would take the field away from the person who
+ * is just correcting it.
  */
 export function Disclosure({
   children,
+  daily,
   label,
   needed,
   summary,
 }: {
   children: ReactNode;
+  /** Unique name of the part, e.g. "tunnel.routing". */
+  daily?: string;
   label: ReactNode;
   /** What there is to see inside, or what is wrong. Anything new opens it. */
   needed?: unknown;
@@ -209,44 +210,32 @@ export function Disclosure({
   summary?: ReactNode;
 }) {
   const fold = useRef<HTMLDetailsElement>(null);
+  const [startsOpen] = useState(() => daily !== undefined && !isFolded(daily));
   useLayoutEffect(() => {
     // Before the next frame, so that a field inside can take the focus.
     if (needed && fold.current) fold.current.open = true;
   }, [needed]);
   return (
-    <details className="disclosure" ref={fold}>
-      <summary>
+    <details
+      className="disclosure"
+      data-daily={daily !== undefined || undefined}
+      open={startsOpen}
+      ref={fold}
+    >
+      <summary
+        onClick={() => {
+          // The browser opens or closes it right after this.
+          if (daily !== undefined && fold.current) {
+            rememberFolded(daily, fold.current.open);
+          }
+        }}
+      >
         <ChevronRight aria-hidden />
         {label}
         {summary && <span className="muted">{summary}</span>}
       </summary>
       <div>{children}</div>
     </details>
-  );
-}
-
-export function Steps({
-  current,
-  labels,
-}: {
-  current: number;
-  labels: readonly string[];
-}) {
-  return (
-    <ol aria-label="Progress" className="steps">
-      {labels.map((label, index) => (
-        <li
-          aria-current={index === current ? "step" : undefined}
-          data-state={
-            index < current ? "done" : index === current ? "current" : "next"
-          }
-          key={label}
-        >
-          <b>{index + 1}</b>
-          {label}
-        </li>
-      ))}
-    </ol>
   );
 }
 
@@ -273,7 +262,6 @@ export function SaveBar({
 export function ListRow({
   detail,
   href,
-  icon,
   meta,
   onClick,
   title,
@@ -281,7 +269,6 @@ export function ListRow({
 }: {
   detail?: ReactNode;
   href?: string;
-  icon?: ReactNode;
   meta?: ReactNode;
   onClick?: () => void;
   title: ReactNode;
@@ -289,7 +276,6 @@ export function ListRow({
 }) {
   const body = (
     <>
-      {icon}
       <span className="listRowMain">
         <strong>{title}</strong>
         {detail && <small>{detail}</small>}

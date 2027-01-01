@@ -1,4 +1,11 @@
-import { ArrowDown, ArrowUp, ChevronDown, Columns3, X } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  Columns3,
+  Search,
+  X,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import {
   Button,
@@ -18,40 +25,38 @@ export function GridToolbar({
   columnMenu,
   count,
   search,
-  selection,
 }: {
-  /** Filters of this table; they give way to the actions while selecting. */
+  /** Filters of this table. */
   children?: ReactNode;
   columnMenu?: ReactNode;
   count: ReactNode;
   search?: ReactNode;
-  selection?: ReactNode;
 }) {
   return (
-    <div
-      className="toolbar gridToolbar"
-      data-selecting={selection ? "true" : undefined}
-    >
-      {search && <span data-grow="">{search}</span>}
-      {selection || children}
-      <span className="toolbarSpacer" />
-      {!selection && (
-        <span className="gridCount" role="status">
-          {count}
-        </span>
-      )}
-      {!selection && columnMenu}
+    <div className="toolbar gridToolbar">
+      <div className="gridFilters">
+        {search && <span data-grow="">{search}</span>}
+        {children}
+      </div>
+      <span className="gridCount" role="status">
+        {count}
+      </span>
+      {columnMenu}
     </div>
   );
 }
 
-/** What can be done with the selected rows, in reach while they are visible. */
+/**
+ * What can be done with the selected rows. It comes up below them: the filters
+ * stay usable to find more, and no row moves away under the pointer.
+ */
 export function SelectionActions<T>({
   actions,
   matching,
   menuItems,
   onClear,
   onInvoke,
+  onSearch,
   onSelectAll,
   outside,
   rows,
@@ -62,6 +67,8 @@ export function SelectionActions<T>({
   menuItems: (actions: ConsoleDataGridAction<T>[], rows: T[]) => MenuItem[];
   onClear: () => void;
   onInvoke: (action: ConsoleDataGridAction<T>, rows: T[]) => void;
+  /** Leads back to a search that scrolls away, to find more rows. */
+  onSearch?: () => void;
   onSelectAll: () => void;
   outside?: { count: number; label: string; onDeselect: () => void };
   rows: T[];
@@ -101,6 +108,14 @@ export function SelectionActions<T>({
         <Button onClick={outside.onDeselect} variant="link">
           Deselect {outside.count} {outside.label}
         </Button>
+      )}
+      {onSearch && (
+        <IconButton
+          icon={Search}
+          label="Search for more"
+          onClick={onSearch}
+          size="sm"
+        />
       )}
       {buttons.map((action) => {
         const disabled = action.disabled?.(rows) ?? false;

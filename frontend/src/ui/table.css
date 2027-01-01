@@ -32,13 +32,34 @@
   overflow: hidden;
 }
 
+/* Filters that need another line take it below the search. The number of rows
+   and the choice of columns keep their place at the right. */
 .gridToolbar {
   flex: none;
+  flex-wrap: nowrap;
+  align-items: flex-start;
   min-height: calc(var(--ctl) + 24px);
 }
 
-/* While rows are selected, the filters give way to what can be done. */
-.gridToolbar[data-selecting="true"] {
+.gridFilters {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+/* Below the rows, so that none of them moves when the first one is ticked. */
+.gridSelectionBar {
+  position: sticky;
+  bottom: 0;
+  z-index: 4;
+  flex: none;
+  display: grid;
+  gap: var(--s2);
+  padding: 8px var(--gutter);
+  border-top: 1px solid var(--accent-line);
   background: var(--accent-soft);
 }
 
@@ -69,15 +90,13 @@
 }
 
 .gridCount {
+  display: flex;
+  align-items: center;
+  min-height: var(--ctl);
   color: var(--ink-3);
   font-size: var(--fs-sm);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
-}
-
-.gridSelectionPanel {
-  padding: 0 var(--gutter) var(--s3);
-  background: var(--accent-soft);
 }
 
 .gridTable {
@@ -327,6 +346,16 @@ button.gridHeaderButton:hover {
   width: 100%;
 }
 
+/* A state without enough room ends in "…" like any other text. */
+.gridCellContent > .status {
+  max-width: 100%;
+}
+
+.gridCellContent > .status > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .gridPrimary > .gridCellContent {
   color: var(--ink);
   font-weight: var(--fw-bold);
@@ -371,20 +400,25 @@ button.gridHeaderButton:hover {
   padding-left: 0;
 }
 
-.gridRowMenu .btn {
-  opacity: 0;
+/* What is done with a row day after day stands in the row itself. */
+.gridRowActions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
 }
 
-.gridRow:hover .gridRowMenu .btn,
-.gridRow:focus-within .gridRowMenu .btn,
-.gridRowMenu .btn[data-state="open"] {
-  opacity: 1;
+/* Keeps the buttons of a row without a menu below those of the others. */
+.gridNoMenu {
+  width: var(--ctl-sm);
 }
 
-@media (hover: none) {
-  .gridRowMenu .btn {
-    opacity: 1;
-  }
+.gridRowActions .btn {
+  color: var(--ink-3);
+}
+
+.gridRowActions .btn:hover,
+.gridRowActions .btn[data-state="open"] {
+  color: var(--ink);
 }
 
 .gridFooter {
@@ -436,23 +470,20 @@ button.gridHeaderButton:hover {
   padding: 5px 0;
 }
 
-@media (hover: hover) {
-  .columnChooser li > .btn {
-    opacity: 0;
-  }
+.columnChooser li > .btn {
+  color: var(--ink-3);
 }
 
-.columnChooser li:hover > .btn,
-.columnChooser li > .btn:focus-visible {
-  opacity: 1;
+.columnChooser li > .btn:hover {
+  color: var(--ink);
 }
 
 /* Cards designed by a page share the rows, order and selection of its table. */
 .gridBoard {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
-  gap: var(--s3);
-  padding: var(--s4) var(--gutter);
+  grid-template-columns: repeat(auto-fill, minmax(min(284px, 100%), 1fr));
+  gap: 10px;
+  padding: var(--s3) var(--gutter);
   border-top: 1px solid var(--line);
   overflow-y: auto;
 }
@@ -472,11 +503,16 @@ button.gridHeaderButton:hover {
   padding: 0;
 }
 
+/* More room for cards that say more. */
+.gridBoard:has(> .gridBoardItem > .vitals[data-size="detailed"]) {
+  grid-template-columns: repeat(auto-fill, minmax(min(352px, 100%), 1fr));
+}
+
 .gridBoardItem {
   min-width: 0;
-  padding: var(--s3);
+  padding: 9px 12px 10px;
   border: 1px solid var(--line);
-  border-radius: var(--r-lg);
+  border-radius: 9px;
   background: var(--surface);
 }
 
@@ -598,33 +634,42 @@ button.gridHeaderButton:hover {
   }
 
   .gridToolbar {
+    flex-wrap: wrap;
+    align-items: center;
     padding-block: var(--s2);
   }
 
   /* Keep the display controls beside search. Whole filter names wrap
      below them rather than disappearing beyond the edge of the screen. */
-  .gridToolbar > [data-grow] {
+  .gridFilters {
+    display: contents;
+  }
+  .gridFilters > [data-grow] {
     flex-basis: calc(100% - var(--ctl) - var(--s2));
     order: -2;
   }
-  .gridToolbar > .btn[data-icon-only] {
+  :is(.gridToolbar, .gridFilters) > .btn[data-icon-only] {
     order: -1;
   }
-  .gridToolbar > .segmented {
+  .gridToolbar:has(> .gridFilters > .btn[data-icon-only])
+    > .gridFilters
+    > [data-grow] {
+    flex-basis: calc(100% - 2 * (var(--ctl) + var(--s2)));
+  }
+  .gridFilters > .segmented {
     height: auto;
     flex-wrap: wrap;
   }
-  .gridToolbar > .segmented > button {
+  .gridFilters > .segmented > button {
     min-height: calc(var(--ctl) - 4px);
   }
+  .gridCount { min-height: 0; }
   .gridCount:empty { display: none; }
   .gridHeaderCell { height: var(--ctl); }
   .gridTable .gridPrimary > .gridCellContent {
     white-space: normal;
     overflow-wrap: anywhere;
   }
-  .gridTable .gridRowMenu > .btn { opacity: 1; }
-  .columnChooser li > .btn { opacity: 1; }
   .gridSelection {
     width: 100%;
     column-gap: 6px;
@@ -638,33 +683,11 @@ button.gridHeaderButton:hover {
     padding-inline: 6px;
   }
 
-  .gridToolbar > .toolbarSpacer {
-    display: none;
-  }
-
-  .gridToolbar[data-selecting="true"] {
-    position: sticky;
-    top: 0;
-    z-index: 4;
-  }
-
-  /* Give the search and selection bar the sticky slot until selection ends.
-     The page tabs would cover the search field at the same top position. */
-  .main:has(.pageBody .gridToolbar[data-selecting="true"])
-    .pageHead > :is(.tabs, .pageObjectTabs) {
-    position: static;
-  }
-
-  /* Keep a focused row below the actions, search, gap, padding and outline.
-     Focusing the bar itself should leave the current rows in place. */
-  .main:has(.pageBody .gridToolbar[data-selecting="true"]) {
-    scroll-padding-top: calc(
-      var(--grid-selection-limit) + var(--ctl) + 3 * var(--s2) + var(--s1)
+  /* Keep a focused row above the actions, with their padding and outline. */
+  .main:has(.pageBody .gridSelectionBar) {
+    scroll-padding-bottom: calc(
+      var(--grid-selection-limit) + 2 * var(--s2) + var(--s1)
     );
-  }
-
-  .main:has(.pageBody .gridToolbar[data-selecting="true"]:focus-within) {
-    scroll-padding-top: 0;
   }
 }
 

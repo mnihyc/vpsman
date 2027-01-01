@@ -1,6 +1,5 @@
 import { expect, test } from "@playwright/test";
 import {
-  formatBillingRenewal,
   formatFullTime,
   formatTime,
   formatUptimeStartTime,
@@ -96,10 +95,4 @@ test("overrides only uniform non-total selector directions on monitor cards", ()
   ]) {
     expect(trafficNonTotalSelectorDirection({ selector_breakdown })).toBeNull();
   }
-});
-
-test("displays standard or shorthand billing anchors as MM-DD", () => {
-  expect(formatBillingRenewal("15", "m")).toBe("Renews day 15");
-  expect(formatBillingRenewal("06-15", "q")).toBe("Renews 06-15");
-  expect(formatBillingRenewal("6-5", "y")).toBe("Renews 06-05");
 });

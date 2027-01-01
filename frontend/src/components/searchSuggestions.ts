@@ -20,7 +20,6 @@ export function buildParseableSearchValueSuggestions<T>(
   items: T[],
   valuesForItem: (item: T) => SearchValue[],
   fieldsForItem: (item: T) => SearchFields,
-  limit = MAX_SEARCH_VALUE_SUGGESTIONS,
 ): string[] {
   const terms = new Map<string, { item: T; rows: number }>();
   for (const item of items) {
@@ -50,7 +49,8 @@ export function buildParseableSearchValueSuggestions<T>(
   const matching: string[] = [];
   const nonMatching: string[] = [];
   for (const [term, { item }] of ranked) {
-    if (matching.length + nonMatching.length >= limit) break;
+    if (matching.length + nonMatching.length >= MAX_SEARCH_VALUE_SUGGESTIONS)
+      break;
     if (!isParseableSearchSuggestion(term)) continue;
     const found = filterBySearchExpression([item], term, fieldsOf);
     (found.items.length > 0 ? matching : nonMatching).push(term);
