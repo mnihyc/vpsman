@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { goTo, openConsoleAt } from "./support/configActions";
+import { setAddress, openConsoleAt } from "./support/configActions";
 
 type TrackedRequest = { method: string; url: string };
 
@@ -74,8 +74,21 @@ const countOpenReads = (page: Page) =>
     };
   });
 
-const openReads = (page: Page) =>
-  page.evaluate(() => (window as Counted).__openReads);
+/**
+ * Nothing is being read any more. A request also takes the lock of the session
+ * before it leaves and once its answer is there; on a busy machine that lasts
+ * longer than the request itself, and a page that comes meanwhile joins it.
+ */
+const atRest = (page: Page) =>
+  page.evaluate(async () => {
+    for (let look = 0; look < 3; look += 1) {
+      const { held = [], pending = [] } = await navigator.locks.query();
+      const open = (window as Counted).__openReads ?? 0;
+      if (open + held.length + pending.length > 0) return false;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    return true;
+  });
 
 test("Configuration and Tags read only what they show", async ({
   page,
@@ -88,13 +101,13 @@ test("Configuration and Tags read only what they show", async ({
   await countOpenReads(page);
   for (const [address, expected] of Object.entries(PAGES)) {
     // A page joins what is still being read, so every page starts from rest.
-    await expect.poll(() => openReads(page)).toBe(0);
+    await expect.poll(() => atRest(page)).toBe(true);
     await page.evaluate(() => {
       (
         window as typeof window & { __vpsmanFetchRequests?: TrackedRequest[] }
       ).__vpsmanFetchRequests = [];
     });
-    await goTo(page, address);
+    await setAddress(page, address);
     await expect
       .poll(() => sharedReads(page), { message: address })
       .toEqual([...expected].sort());

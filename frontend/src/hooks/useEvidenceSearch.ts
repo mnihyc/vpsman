@@ -9,6 +9,7 @@ import { useConsole } from "../console/ConsoleContext";
 import { SEARCH_TYPING_DELAY_MS } from "../constants";
 import { errorText } from "../errorText";
 import { jobSearchCompletion, type JobSearchField } from "../jobHistorySearch";
+import { useListPage } from "../listMemory";
 import { composeJobQuery } from "../panels/jobs/jobQuery";
 import { useSteadyRefresh } from "./useSteadyRefresh";
 
@@ -59,7 +60,6 @@ export function useEvidenceSearch<T, Summary = never>(
   const [request, setRequest] = useState<ConsoleDataGridRemoteRequest | null>(
     options.initialRequest ?? null,
   );
-  const [page, setPage] = useState(0);
   const [revision, setRevision] = useState(0);
   const [result, setResult] = useState<{
     key: string;
@@ -85,7 +85,11 @@ export function useEvidenceSearch<T, Summary = never>(
     members,
     condition,
   ]);
-  useEffect(() => setPage(0), [scopeKey]);
+  const [page, setPage] = useListPage(
+    // A single record beside the list is not a page of it.
+    options.initialRequest ? `${endpoint} ${condition}` : endpoint,
+    request && JSON.stringify([scopeKey, request]),
+  );
   const body =
     options.enabled !== false &&
     request &&
@@ -105,7 +109,6 @@ export function useEvidenceSearch<T, Summary = never>(
     if (requested.current === signature) return;
     requested.current = signature;
     setRequest(next);
-    setPage(0);
   }, []);
   useEffect(() => {
     if (!body || !apiToken || !documentVisible) return;
@@ -169,6 +172,7 @@ export function useEvidenceSearch<T, Summary = never>(
     body,
     key,
     page,
+    setPage,
     revision,
     options.revision,
     options.source,
@@ -207,7 +211,7 @@ export function useEvidenceSearch<T, Summary = never>(
       pageIndex: page,
       total: shown?.total ?? 0,
     }),
-    [error, fields, help, loading, onRequest, page, request, shown],
+    [error, fields, help, loading, onRequest, page, request, setPage, shown],
   );
   return {
     rows: shown?.rows ?? [],

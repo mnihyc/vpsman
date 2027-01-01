@@ -2,6 +2,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useRef,
   useState,
   type ReactNode,
@@ -11,6 +12,7 @@ import {
   type ConfirmationPromptItem,
 } from "../components/ConfirmationPrompt";
 import { errorText } from "../errorText";
+import { onReturn } from "../historyEntryState";
 
 export type ConfirmRequest = {
   cancelLabel?: string;
@@ -65,6 +67,9 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const cancel = useCallback(() => settle(false), [settle]);
+  // Back leaves what the question is about. Nothing is done unasked then, and
+  // leaving asks its own question if something would be lost.
+  useEffect(() => (pending ? undefined : onReturn(cancel)), [cancel, pending]);
 
   async function run(current: ConfirmRequest) {
     setPending(true);

@@ -6,6 +6,7 @@ import {
 } from "@playwright/test";
 import {
   expectPrivilegeVerifiedForViewport,
+  setAddress as goTo,
   unlockPrivilegeFromTop,
 } from "./support/consoleNavigation";
 import { readCanonicalAuthSession } from "./support/authSessionStorage";
@@ -37,9 +38,9 @@ const preferences = {
 
 async function expectConsole(page: Page, heading = "Home") {
   await expect(page.locator(".app")).toBeVisible();
-  await expect(
-    page.getByRole("heading", { exact: true, level: 1, name: heading }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    new RegExp(`${heading}$`),
+  );
 }
 
 async function expectSignIn(page: Page) {
@@ -67,13 +68,6 @@ const unlockDialog = (page: Page) =>
 
 const loading = (page: Page) =>
   page.getByRole("status", { name: /^Loading|^Connecting/ });
-
-/** Opens a page of the console without reloading the browser. */
-async function goTo(page: Page, address: string) {
-  await page.evaluate((hash) => {
-    window.location.hash = hash;
-  }, address);
-}
 
 test("keeps ordinary bearer login authenticated across browser reload", async ({
   page,
@@ -319,7 +313,7 @@ test("sign out revokes the bearer session and clears privilege before reauthenti
 
   await signIn(page);
   // The person returns to where they were, but has to unlock again.
-  await expectConsole(page, "Settings");
+  await expectConsole(page, "My account");
   await expect(page).toHaveURL(/#\/settings\/account$/);
   await expect(page.getByRole("main")).toContainText("Locked. Running jobs");
   expect(
@@ -359,12 +353,17 @@ test("sign out clears local authentication when server revocation fails", async 
   });
 });
 
+/** Every test that starts like this loads the page again right afterwards. */
 async function signInForRecovery(page: Page) {
   await page.goto("/");
   await signIn(page);
   await expectConsole(page);
-  // The first reads of this page must not be counted as those after a reload.
   await page.waitForLoadState("networkidle");
+  // What a test counts must come from the page it loads. A busy machine can
+  // leave this one with something still to ask for, so it asks no more.
+  await page.evaluate(() => {
+    window.fetch = () => new Promise(() => undefined);
+  });
 }
 
 async function savePrivilegeGrant(page: Page) {
@@ -387,6 +386,23 @@ async function openRecoveryPeer(context: BrowserContext) {
     await auth.initializeAuthSession();
   });
   return peer;
+}
+
+/**
+ * The network is back in the other tab. It repeats the last failed renewal that
+ * it knows, and hears of one in this tab a moment later.
+ */
+async function peerComesOnline(peer: Page) {
+  await expect
+    .poll(() =>
+      peer.evaluate(async () => {
+        const path = "/src/authSession.ts";
+        const auth = await import(path);
+        return auth.readSessionCredentials(auth.getCurrentAuthSession())?.attempt;
+      }),
+    )
+    .toBe((await readCanonicalAuthSession(peer))?.attempt?.id);
+  await peer.evaluate(() => window.dispatchEvent(new Event("online")));
 }
 
 async function resumeSessionPage(page: Page, trigger: string) {
@@ -638,7 +654,7 @@ test("late renewal failure cannot strand saved privilege after another tab alrea
     await page.reload();
     await page.waitForFunction(() => (window as typeof window & { __failureHeld?: boolean }).__failureHeld);
     available = true;
-    await peer.evaluate(() => window.dispatchEvent(new Event("online")));
+    await peerComesOnline(peer);
     await expect.poll(async () => (await readCanonicalAuthSession(peer))?.revision).toBe(1);
     await page.evaluate(() => (window as typeof window & { __releaseFailure: () => void }).__releaseFailure());
     await expectPrivilegeVerifiedForViewport(page);
@@ -739,7 +755,7 @@ for (const { trigger, lateOutcome, newerOutcome } of [
       expect(refreshes).toBe(2);
       if (newerOutcome === "success") {
         available = true;
-        await peer.evaluate(() => window.dispatchEvent(new Event("online")));
+        await peerComesOnline(peer);
         await expect.poll(async () => (await readCanonicalAuthSession(peer))?.revision).toBe(1);
       } else {
         available = false;
@@ -754,7 +770,7 @@ for (const { trigger, lateOutcome, newerOutcome } of [
             await api.apiGet("/api/v1/auth/me", auth.getCurrentAuthSession()).catch(() => undefined);
           });
         } else {
-          await peer.evaluate(() => window.dispatchEvent(new Event("online")));
+          await peerComesOnline(peer);
         }
         await expect.poll(async () => (await readCanonicalAuthSession(peer))?.attempt?.error).toContain("502");
         await expect(notice).toBeVisible();
@@ -993,14 +1009,9 @@ async function installAuthSessionApiMock(
         fleet_alerts: available([]),
         monitoring_cards: available([]),
         jobs: available([]),
-        file_transfers: available([]),
-        terminal_sessions: available([]),
         backups: available([]),
-        backup_artifacts: available([]),
-        audit: available([]),
         schedules: available([]),
         system_dashboard: unavailable("auth_fixture_source_not_projected"),
-        dashboard_overview: unavailable("auth_fixture_source_not_projected"),
       },
     });
   });
@@ -1056,8 +1067,6 @@ async function installAuthSessionApiMock(
         "fleet_alert_notifications",
         "fleet_alert_policies",
         "fleet_alerts",
-        "current_policy_alerts",
-        "policy_alerts",
         "traffic_accounting",
         "vps_rule_values",
         "webhook_rule_deliveries",
@@ -1065,36 +1074,10 @@ async function installAuthSessionApiMock(
       ]) {
         response[key] = available([]);
       }
-      response.current_policy_alerts_truncated = false;
-      response.policy_alerts_truncated = false;
       response.fleet_alert_notifications_truncated = false;
       response.webhook_rule_deliveries_truncated = false;
     }
     await route.fulfill({ contentType: "application/json", json: response });
-  });
-  await page.route("**/api/v1/fleet/summary", async (route) => {
-    if (!isAuthorized(route.request())) {
-      await route.fulfill({
-        contentType: "application/json",
-        json: { error: "missing_bearer_token" },
-        status: 401,
-      });
-      return;
-    }
-    await route.fulfill({
-      contentType: "application/json",
-      json: {
-        never: 0,
-        online: 1,
-        offline: 0,
-        revoked: 0,
-        stale: 0,
-        running_jobs: 0,
-        total: 1,
-        unknown: 0,
-        warnings: 0,
-      },
-    });
   });
   await page.route("**/api/v1/dashboard/overview**", async (route) => {
     if (!isAuthorized(route.request())) {
@@ -1177,72 +1160,9 @@ async function installAuthSessionApiMock(
       },
     });
   });
-  await page.route("**/api/v1/agents", async (route) => {
-    if (!isAuthorized(route.request())) {
-      await route.fulfill({
-        contentType: "application/json",
-        json: { error: "missing_bearer_token" },
-        status: 401,
-      });
-      return;
-    }
-    await route.fulfill({
-      contentType: "application/json",
-      json: [
-        {
-          capabilities: {
-            can_apply_process_limits: true,
-            can_attempt_privileged_ops: true,
-            can_manage_runtime_tunnels: true,
-            effective_uid: 0,
-            privilege_mode: "root",
-            unprivileged_hint: null,
-          },
-          display_name: "session-edge-01",
-          id: "session-agent-01",
-          status: "online",
-          tags: ["edge"],
-        },
-      ],
-    });
-  });
-  await page.route("**/api/v1/telemetry/rollups**", async (route) => {
-    if (!isAuthorized(route.request())) {
-      await route.fulfill({
-        contentType: "application/json",
-        json: { error: "missing_bearer_token" },
-        status: 401,
-      });
-      return;
-    }
-    await route.fulfill({ contentType: "application/json", json: [] });
-  });
-  await page.route("**/api/v1/telemetry/network-rates**", async (route) => {
-    if (!isAuthorized(route.request())) {
-      await route.fulfill({
-        contentType: "application/json",
-        json: { error: "missing_bearer_token" },
-        status: 401,
-      });
-      return;
-    }
-    await route.fulfill({ contentType: "application/json", json: [] });
-  });
-  await page.route("**/api/v1/telemetry/tunnels**", async (route) => {
-    if (!isAuthorized(route.request())) {
-      await route.fulfill({
-        contentType: "application/json",
-        json: { error: "missing_bearer_token" },
-        status: 401,
-      });
-      return;
-    }
-    await route.fulfill({ contentType: "application/json", json: [] });
-  });
   for (const path of [
     "auth/me",
     "fleet-alerts",
-    "fleet-alert-states",
     "fleet-alert-policies",
     "fleet-alert-notification-channels",
     "fleet-alert-notifications",
@@ -1259,7 +1179,6 @@ async function installAuthSessionApiMock(
     "schedules",
     "backups",
     "backup-policies",
-    "backup-artifacts",
     "restore-plans",
     "migration-links",
     "audit",
@@ -1267,7 +1186,6 @@ async function installAuthSessionApiMock(
     "history/export",
     "network/observations",
     "network/observation-trends",
-    "network/ospf-recommendations",
     "network/ospf-update-plans",
   ]) {
     await page.route(`**/api/v1/${path}**`, async (route) => {

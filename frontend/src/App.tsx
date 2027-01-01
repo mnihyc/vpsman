@@ -41,6 +41,7 @@ import type {
   JobDispatchPreset,
   JobDispatchPresetInput,
 } from "./jobDispatchPreset";
+import { ListMemory } from "./listMemory";
 import { PanelDisplayProvider } from "./panelDisplay";
 import { AuthPanel } from "./panels/AuthPanel";
 import { RemoteBackgroundProvider } from "./panels/remote/background";
@@ -239,13 +240,17 @@ export function App() {
                       onCloseAddServer={() => setAddServerOpen(false)}
                     >
                       <Shell counts={counts}>
-                        <PageBoundary resetKey={page.id}>
-                          <Suspense
-                            fallback={<LoadingRows label="Loading the page" />}
-                          >
-                            <Page />
-                          </Suspense>
-                        </PageBoundary>
+                        <ListMemory key={sectionForPage(page).id}>
+                          <PageBoundary resetKey={page.id}>
+                            <Suspense
+                              fallback={
+                                <LoadingRows label="Loading the page" />
+                              }
+                            >
+                              <Page />
+                            </Suspense>
+                          </PageBoundary>
+                        </ListMemory>
                       </Shell>
                     </CommandHost>
                     <PrivilegeUnlockDialog

@@ -54,6 +54,9 @@ import type {
 import { errorText } from "../errorText";
 import { retainMutationSuccessAfterRefresh } from "../utils";
 
+/** Without the servers of each tag: the console knows them, and they repeat for every tag. */
+const TAG_ORDER_PATH = "/api/v1/tags/order?include_clients=false";
+
 export function useInventoryData(
   apiToken: AuthSession | null,
   onUnauthorized: () => void,
@@ -142,10 +145,7 @@ export function useInventoryData(
         currentApiToken.current === apiToken &&
         tagOrderLoadGeneration.current === generation;
       try {
-        const state = await apiGet<TagOrderState>(
-          "/api/v1/tags/order",
-          apiToken,
-        );
+        const state = await apiGet<TagOrderState>(TAG_ORDER_PATH, apiToken);
         // An order saved meanwhile is newer than this answer.
         if (
           !isLatest() ||
@@ -428,7 +428,7 @@ export function useInventoryData(
       const operationGeneration = tagOrderMutationGeneration.current + 1;
       tagOrderMutationGeneration.current = operationGeneration;
       const response = await apiPut<TagOrderState>(
-        "/api/v1/tags/order",
+        TAG_ORDER_PATH,
         apiToken,
         request,
       );

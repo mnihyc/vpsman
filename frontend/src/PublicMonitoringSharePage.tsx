@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { HistorySection } from "./components/charts/HistoryView";
 import type { ChartRange } from "./components/charts/range";
 import {
+  onReturn,
   pushHistoryEntry,
   replaceHistoryEntry,
   useHistoryEntryState,
@@ -211,10 +212,10 @@ function useOpenServer(
       }
     };
     window.addEventListener("hashchange", follow);
-    window.addEventListener("popstate", follow);
+    const stopFollowing = onReturn(follow);
     return () => {
       window.removeEventListener("hashchange", follow);
-      window.removeEventListener("popstate", follow);
+      stopFollowing();
     };
   }, [link]);
 

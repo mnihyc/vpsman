@@ -6,14 +6,10 @@ import {
   buildListPath,
   isApiUnauthorized,
   LatestReadConsumer,
+  type ActivityQuery,
 } from "../api";
 import { HISTORY_DETAIL_LIMIT } from "../constants";
 import { errorText } from "../errorText";
-import {
-  snapshotSourceAvailable,
-  snapshotSourceError,
-  type SnapshotSource,
-} from "../homeSnapshot";
 import type {
   AuditLogRecord,
   HistoryExportRecord,
@@ -43,10 +39,6 @@ export function useAuditData(apiToken: AuthSession | null, onUnauthorized: () =>
   const retentionPolicyLoadConsumer = useRef(
     new LatestReadConsumer<HistoryRetentionPolicyRecord[]>(),
   );
-  const homeAuditHydrationRef = useRef<{
-    auditLogGeneration: number;
-    operationGeneration: number;
-  } | null>(null);
   const auditProjectionFailuresRef = useRef<AuditProjectionFailures>({
     auditLog: null,
     retentionPolicies: null,
@@ -63,7 +55,6 @@ export function useAuditData(apiToken: AuthSession | null, onUnauthorized: () =>
     retentionPolicyLoadGeneration.current += 1;
     auditLogLoadConsumer.current.discardPending([]);
     retentionPolicyLoadConsumer.current.discardPending([]);
-    homeAuditHydrationRef.current = null;
     auditProjectionFailuresRef.current = {
       auditLog: null,
       retentionPolicies: null,
@@ -188,58 +179,14 @@ export function useAuditData(apiToken: AuthSession | null, onUnauthorized: () =>
     })();
   }, [apiToken, handleAuditUnauthorized]);
 
-  const beginHomeAuditHydration = useCallback(() => {
-    const operationGeneration = ++auditLoadOperationGeneration.current;
-    const auditLogGeneration = ++auditLogLoadGeneration.current;
-    homeAuditHydrationRef.current = {
-      auditLogGeneration,
-      operationGeneration,
-    };
-    auditProjectionFailuresRef.current.auditLog = null;
-    setAuditError(
-      formatAuditProjectionFailures(auditProjectionFailuresRef.current),
-    );
-    setAuditLoading(true);
-    return operationGeneration;
-  }, []);
-
-  const hydrateHomeAudit = useCallback(
-    (generation: number, source: SnapshotSource<AuditLogRecord[]>) => {
-      if (currentApiToken.current !== apiToken) {
-        return;
-      }
-      const hydration = homeAuditHydrationRef.current;
-      if (
-        hydration?.operationGeneration !== generation ||
-        auditLogLoadGeneration.current !== hydration.auditLogGeneration
-      ) {
-        return;
-      }
-      if (snapshotSourceAvailable(source)) {
-        setAudits(source.data);
-        setAuditsTruncated(source.data.length >= HISTORY_DETAIL_LIMIT);
-      }
-      auditProjectionFailuresRef.current.auditLog = snapshotSourceError(
-        "Activity log",
-        source,
-      );
-      setAuditError(
-        formatAuditProjectionFailures(auditProjectionFailuresRef.current),
-      );
-      if (auditLoadOperationGeneration.current === generation) {
-        setAuditLoading(false);
-      }
-    },
-    [apiToken],
-  );
-
   /**
-   * One page of the log, newest first. The search text is matched against
-   * event, operator, action, target and command hash by the control plane.
-   * The result belongs to the caller and does not replace the shared rows.
+   * One page of the log, newest first. A text is matched against event,
+   * operator, action, target and command hash by the control plane, which
+   * takes far longer in a long log than the other questions. The result
+   * belongs to the caller and does not replace the shared rows.
    */
   const queryAuditLogs = useCallback(
-    async (query: { limit: number; offset?: number; q?: string }) => {
+    async (query: ActivityQuery & { limit: number; offset?: number }) => {
       try {
         return await apiGet<AuditLogRecord[]>(
           buildListPath("/api/v1/audit", {
@@ -344,7 +291,6 @@ export function useAuditData(apiToken: AuthSession | null, onUnauthorized: () =>
     retentionPolicyLoadGeneration.current += 1;
     auditLogLoadConsumer.current.discardPending([]);
     retentionPolicyLoadConsumer.current.discardPending([]);
-    homeAuditHydrationRef.current = null;
     auditProjectionFailuresRef.current = {
       auditLog: null,
       retentionPolicies: null,
@@ -359,13 +305,11 @@ export function useAuditData(apiToken: AuthSession | null, onUnauthorized: () =>
 
   return {
     auditError,
-    beginHomeAuditHydration,
     auditLoading,
     audits,
     auditsTruncated,
     clearAudits,
     historyRetentionPolicies,
-    hydrateHomeAudit,
     loadAuditLogs,
     loadAuditEvent,
     loadHistoryExport,
