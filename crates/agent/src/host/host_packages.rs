@@ -513,6 +513,14 @@ async fn query_package_updates(
             Ok(updates)
         }
         HostPackageProvider::Pacman => {
+            // With nothing to upgrade pacman ends with 1 and says nothing; an
+            // error or a missing database is explained on stderr.
+            let up_to_date = result.exit_code == Some(1)
+                && result.stdout.trim_ascii().is_empty()
+                && result.stderr.trim_ascii().is_empty();
+            if up_to_date {
+                return Ok(Vec::new());
+            }
             ensure_exit_codes("pacman cached upgrade plan", &result, &[0])?;
             Ok(parse_pacman_updates(&result.stdout))
         }
@@ -599,7 +607,9 @@ fn parse_apt_updates(output: &[u8]) -> Vec<HostPackageUpdateRecord> {
         .filter_map(|line| {
             let remainder = line.strip_prefix("Inst ")?;
             let name_end = remainder.find(char::is_whitespace)?;
-            let name = remainder[..name_end].trim();
+            // "libc6:i386" is libc6 for a second architecture, which is also
+            // named at the end of the line.
+            let name = remainder[..name_end].split(':').next()?.trim();
             if !is_portable_package_name(name) {
                 return None;
             }
@@ -608,39 +618,28 @@ fn parse_apt_updates(output: &[u8]) -> Vec<HostPackageUpdateRecord> {
                 .strip_prefix('[')
                 .and_then(|value| value.split_once(']'))
                 .map(|(version, _)| version.trim().to_string());
-            let candidate_start = detail.find('(')? + 1;
-            let candidate_detail = &detail[candidate_start..];
-            let candidate_version = candidate_detail.split_whitespace().next()?.trim();
+            // "(version source [architecture])". Packages that wait for each
+            // other can follow in brackets of their own.
+            let (_, candidate) = detail.split_once('(')?;
+            let candidate = candidate.split(')').next()?.trim();
+            let (candidate_version, source) = candidate
+                .split_once(char::is_whitespace)
+                .unwrap_or((candidate, ""));
             if candidate_version.is_empty() {
                 return None;
             }
-            let architecture = candidate_detail
-                .rsplit_once('[')
-                .and_then(|(_, value)| value.strip_suffix(')'))
-                .and_then(|value| value.strip_suffix(']'))
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(str::to_string);
-            let repository = candidate_detail
-                .strip_suffix(')')
-                .and_then(|value| value.split_once(char::is_whitespace))
-                .map(|(_, value)| value.trim())
-                .map(|value| {
-                    value
-                        .strip_suffix(']')
-                        .and_then(|value| value.rsplit_once(" ["))
-                        .map(|(repository, _)| repository)
-                        .unwrap_or(value)
-                        .trim()
-                })
-                .filter(|value| !value.is_empty())
-                .map(str::to_string);
+            let (repository, architecture) = source
+                .strip_suffix(']')
+                .and_then(|source| source.rsplit_once('['))
+                .unwrap_or((source, ""));
+            let known =
+                |value: &str| Some(value.trim().to_string()).filter(|text| !text.is_empty());
             Some(HostPackageUpdateRecord {
                 name: name.to_string(),
-                architecture,
+                architecture: known(architecture),
                 current_version,
                 candidate_version: candidate_version.to_string(),
-                repository,
+                repository: known(repository),
             })
         })
         .collect()
@@ -910,7 +909,7 @@ fn first_diagnostic_line(result: &CommandResult) -> Option<String> {
         .map(|line| {
             let mut value = String::from_utf8_lossy(line).trim().to_string();
             if value.len() > 240 {
-                value.truncate(237);
+                value.truncate(value.floor_char_boundary(237));
                 value.push_str("...");
             }
             value

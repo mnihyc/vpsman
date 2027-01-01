@@ -1055,7 +1055,7 @@ fn first_diagnostic_line(result: &CommandResult) -> Option<String> {
         .map(|line| {
             let mut value = String::from_utf8_lossy(line).trim().to_string();
             if value.len() > 240 {
-                value.truncate(237);
+                value.truncate(value.floor_char_boundary(237));
                 value.push_str("...");
             }
             value

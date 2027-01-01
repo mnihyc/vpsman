@@ -205,7 +205,7 @@ fn process_command(proc_root: &Path, pid: u32) -> Option<String> {
         .collect::<Vec<_>>()
         .join(" ");
     if command.len() > 256 {
-        command.truncate(256);
+        command.truncate(command.floor_char_boundary(256));
         command.push_str("...");
     }
     Some(command)

@@ -2212,6 +2212,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_long_command_line_in_another_script_keeps_the_process_list() {
+        let job_id = uuid::Uuid::new_v4();
+        let root = std::env::temp_dir().join(format!("vpsman-process-letters-{job_id}"));
+        std::fs::create_dir_all(root.join("42")).unwrap();
+        std::fs::write(
+            root.join("42/status"),
+            "Name:\tplayer\nState:\tS (sleeping)\nPPid:\t1\nUid:\t0\t0\t0\t0\nVmRSS:\t100 kB\n",
+        )
+        .unwrap();
+        // The letters take three bytes each and one of them crosses byte 256.
+        std::fs::write(
+            root.join("42/cmdline"),
+            format!("{}音楽\0", "a".repeat(255)),
+        )
+        .unwrap();
+        let config = AgentConfig {
+            execution: AgentExecutionConfig {
+                process_proc_root: root.to_string_lossy().to_string(),
+                ..AgentExecutionConfig::default()
+            },
+            ..AgentConfig::default()
+        };
+
+        let outputs = execute_job_command_with_config_and_output_sink(
+            &config,
+            job_id,
+            &JobCommand::ProcessList { limit: 8 },
+            5,
+            None,
+        )
+        .await
+        .unwrap();
+        let snapshot: serde_json::Value = serde_json::from_slice(&stdout_bytes(&outputs)).unwrap();
+
+        assert_eq!(
+            snapshot["processes"][0]["command"],
+            format!("{}...", "a".repeat(255))
+        );
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
     async fn execute_process_list_uses_custom_json_source() {
         let job_id = uuid::Uuid::new_v4();
         let root = std::env::temp_dir().join(format!("vpsman-process-source-{job_id}"));

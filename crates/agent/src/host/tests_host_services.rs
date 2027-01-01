@@ -256,3 +256,20 @@ async fn truncated_service_inventory_includes_failures_beyond_the_alphabetical_l
     assert_eq!(list.services[0].name, "z.service");
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn a_long_error_is_cut_between_letters() {
+    let line = |text: String| {
+        first_diagnostic_line(&CommandResult {
+            stdout: Vec::new(),
+            stderr: text.into_bytes(),
+            exit_code: Some(1),
+            stdout_truncated: false,
+            stderr_truncated: false,
+        })
+        .unwrap()
+    };
+    // Letters of two bytes each.
+    assert_eq!(line("ü".repeat(120)), "ü".repeat(120));
+    assert_eq!(line("ü".repeat(200)), format!("{}...", "ü".repeat(118)));
+}

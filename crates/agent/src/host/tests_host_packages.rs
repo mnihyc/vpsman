@@ -303,6 +303,55 @@ fn parses_apt_simulation_across_debian_and_ubuntu_shapes() {
 }
 
 #[test]
+fn apt_packages_that_wait_for_each_other_keep_their_source() {
+    let updates = parse_apt_updates(
+        b"Inst libc6-dev [2.41-12+deb13u3] (2.41-12+deb13u6 Debian-Security:13/stable-security [amd64]) []\n\
+          Inst libc6:i386 [2.41-12+deb13u3] (2.41-12+deb13u6 Debian:13.8/stable, Debian-Security:13/stable-security [i386]) [libc6:amd64 on libc6:i386] [libc6:amd64 ]\n\
+          Inst new-library (1.0-1 Debian:13.8/stable [all])\n\
+          Inst local-build [1.0] (1.1)\n",
+    );
+    let seen = updates
+        .iter()
+        .map(|update| {
+            (
+                update.name.as_str(),
+                update.current_version.as_deref(),
+                update.candidate_version.as_str(),
+                update.repository.as_deref(),
+                update.architecture.as_deref(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        seen,
+        [
+            (
+                "libc6-dev",
+                Some("2.41-12+deb13u3"),
+                "2.41-12+deb13u6",
+                Some("Debian-Security:13/stable-security"),
+                Some("amd64"),
+            ),
+            (
+                "libc6",
+                Some("2.41-12+deb13u3"),
+                "2.41-12+deb13u6",
+                Some("Debian:13.8/stable, Debian-Security:13/stable-security"),
+                Some("i386"),
+            ),
+            (
+                "new-library",
+                None,
+                "1.0-1",
+                Some("Debian:13.8/stable"),
+                Some("all"),
+            ),
+            ("local-build", Some("1.0"), "1.1", None, None),
+        ]
+    );
+}
+
+#[test]
 fn parses_dnf_and_yum_check_update_lines() {
     let updates = parse_rpm_provider_updates(
         b"bash.x86_64 5.1.8-9.el9 baseos\npython3-libs.x86_64 3.9.18-3.el9 appstream\n",
@@ -322,6 +371,52 @@ fn parses_pacman_full_upgrade_plan() {
     assert_eq!(updates[0].name, "linux");
     assert_eq!(updates[0].current_version.as_deref(), Some("6.8.1.arch1-1"));
     assert_eq!(updates[0].candidate_version, "6.8.2.arch1-1");
+}
+
+/// Answers like pacman: one update until `-Su` has run, then nothing and 1.
+#[tokio::test]
+async fn an_arch_system_without_updates_is_up_to_date_and_not_an_error() {
+    let (root, mut environment) = test_environment();
+    write_os_release(&environment, "arch", None);
+    install_provider_fixture(&root, &mut environment, HostPackageProvider::Pacman);
+    let done = root.join("upgraded");
+    write_executable(
+        environment.pacman.as_deref().unwrap(),
+        &format!(
+            "#!/bin/sh\ncase \"$1\" in\n\
+             -Su) touch '{done}' ;;\n\
+             -Qu) [ -e '{done}' ] && exit 1; echo 'linux 6.8.1-1 -> 6.8.2-1' ;;\n\
+             esac\n",
+            done = done.display()
+        ),
+    );
+    let plan = || {
+        collect_package_update_plan(&environment, None, false, 30, CommandCancelToken::default())
+    };
+    let waiting = plan().await.unwrap();
+    assert_eq!(waiting.packages.len(), 1);
+
+    let applied = apply_package_update_plan(
+        &environment,
+        HostPackageProvider::Pacman,
+        waiting.plan_hash.as_deref().unwrap(),
+        30,
+        CommandCancelToken::default(),
+    )
+    .await
+    .unwrap();
+    assert!(applied.completed);
+    assert_eq!(applied.applied_package_count, 1);
+    assert!(plan().await.unwrap().packages.is_empty());
+
+    // The same exit code with an explanation is a failure.
+    write_executable(
+        environment.pacman.as_deref().unwrap(),
+        "#!/bin/sh\necho \"warning: database file for 'core' does not exist\" >&2\nexit 1\n",
+    );
+    let error = plan().await.unwrap_err();
+    assert!(error.to_string().contains("database file for 'core'"));
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -361,4 +456,21 @@ fn plan_hash_is_order_sensitive_until_callers_sort() {
         .unwrap(),
         package_plan_hash(&capability, HostPackageProvider::Apt, &[right, left]).unwrap()
     );
+}
+
+#[test]
+fn a_long_error_is_cut_between_letters() {
+    let line = |text: String| {
+        first_diagnostic_line(&CommandResult {
+            stdout: Vec::new(),
+            stderr: text.into_bytes(),
+            exit_code: Some(1),
+            stdout_truncated: false,
+            stderr_truncated: false,
+        })
+        .unwrap()
+    };
+    // Letters of two bytes each.
+    assert_eq!(line("ü".repeat(120)), "ü".repeat(120));
+    assert_eq!(line("ü".repeat(200)), format!("{}...", "ü".repeat(118)));
 }

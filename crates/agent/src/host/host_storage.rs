@@ -162,51 +162,48 @@ async fn probe_storage_capability(
             ..HostStorageCapability::default()
         };
     };
-    let version = match run_command(lsblk, &["--version"], 5, cancel_token.clone()).await {
-        Ok(result) => match command_text("lsblk --version", &result) {
-            Ok(value) => first_nonempty_line(&value),
-            Err(error) => {
-                return HostStorageCapability {
-                    status: HostStorageCapabilityStatus::ProbeFailed,
-                    reason: Some(error.to_string()),
-                    ..HostStorageCapability::default()
-                };
-            }
-        },
-        Err(error) => {
-            return HostStorageCapability {
-                status: HostStorageCapabilityStatus::ProbeFailed,
-                reason: Some(format!("cannot execute lsblk --version: {error:#}")),
-                ..HostStorageCapability::default()
-            };
-        }
+    let probe_failed = |version: Option<String>, error: anyhow::Error| HostStorageCapability {
+        status: HostStorageCapabilityStatus::ProbeFailed,
+        provider_version: version,
+        reason: Some(format!("{error:#}")),
+        ..HostStorageCapability::default()
     };
-    let help = match run_command(lsblk, &["--help"], 5, cancel_token).await {
-        Ok(result) => match command_text("lsblk --help", &result) {
-            Ok(value) => value,
-            Err(error) => {
-                return HostStorageCapability {
-                    status: HostStorageCapabilityStatus::ProbeFailed,
-                    provider_version: version,
-                    reason: Some(error.to_string()),
-                    ..HostStorageCapability::default()
-                };
-            }
-        },
-        Err(error) => {
-            return HostStorageCapability {
-                status: HostStorageCapabilityStatus::ProbeFailed,
-                provider_version: version,
-                reason: Some(format!("cannot execute lsblk --help: {error:#}")),
-                ..HostStorageCapability::default()
-            };
-        }
+    let version = match probe_text(lsblk, "--version", cancel_token.clone()).await {
+        Ok(text) => first_nonempty_line(&text),
+        Err(error) => return probe_failed(None, error),
     };
-    capability_from_help(version, &help)
+    let help = match probe_text(lsblk, "--help", cancel_token.clone()).await {
+        Ok(text) => text,
+        Err(error) => return probe_failed(version, error),
+    };
+    // util-linux 2.40 moved the table of columns out of --help.
+    if !help.contains("--list-columns") {
+        return capability_from_help(version, &help, &help);
+    }
+    match probe_text(lsblk, "--list-columns", cancel_token).await {
+        Ok(columns) => capability_from_help(version, &help, &columns),
+        Err(error) => probe_failed(version, error),
+    }
 }
 
-fn capability_from_help(version: Option<String>, help: &str) -> HostStorageCapability {
-    let available = available_storage_columns(help);
+async fn probe_text(
+    lsblk: &Path,
+    option: &str,
+    cancel_token: CommandCancelToken,
+) -> Result<String> {
+    let result = run_command(lsblk, &[option], 5, cancel_token)
+        .await
+        .with_context(|| format!("cannot execute lsblk {option}"))?;
+    command_text(&format!("lsblk {option}"), &result)
+}
+
+/// `columns` is the text with one output column per line, first word its name.
+fn capability_from_help(
+    version: Option<String>,
+    help: &str,
+    columns: &str,
+) -> HostStorageCapability {
+    let available = available_storage_columns(columns);
     let missing = REQUIRED_STORAGE_COLUMNS
         .iter()
         .filter(|column| !available.contains(**column))
@@ -344,9 +341,10 @@ fn empty_snapshot(
     }
 }
 
-fn available_storage_columns(help: &str) -> BTreeSet<String> {
+fn available_storage_columns(columns: &str) -> BTreeSet<String> {
     let known = STORAGE_COLUMNS.iter().copied().collect::<BTreeSet<_>>();
-    help.lines()
+    columns
+        .lines()
         .filter_map(|line| line.split_whitespace().next())
         .map(|token| token.trim_matches(','))
         .filter(|token| known.contains(token))
@@ -813,7 +811,7 @@ fn first_diagnostic_line(result: &CommandResult) -> Option<String> {
         .map(|line| {
             let mut value = String::from_utf8_lossy(line).trim().to_string();
             if value.len() > 240 {
-                value.truncate(237);
+                value.truncate(value.floor_char_boundary(237));
                 value.push_str("...");
             }
             value

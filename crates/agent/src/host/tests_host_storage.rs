@@ -6,12 +6,12 @@ const HELP_PAIRS: &str = "Usage: lsblk [options]\n  -P, --pairs output pairs\n  
 
 #[test]
 fn selects_one_advertised_machine_provider_and_keeps_usage_support_explicit() {
-    let json = capability_from_help(Some("lsblk 2.39".to_string()), HELP_JSON);
+    let json = capability_from_help(Some("lsblk 2.39".to_string()), HELP_JSON, HELP_JSON);
     assert_eq!(json.status, HostStorageCapabilityStatus::Supported);
     assert_eq!(json.provider, Some(HostStorageProvider::LsblkJson));
     assert!(json.can_report_filesystem_usage);
 
-    let pairs = capability_from_help(Some("lsblk 2.23".to_string()), HELP_PAIRS);
+    let pairs = capability_from_help(Some("lsblk 2.23".to_string()), HELP_PAIRS, HELP_PAIRS);
     assert_eq!(pairs.status, HostStorageCapabilityStatus::Supported);
     assert_eq!(pairs.provider, Some(HostStorageProvider::LsblkPairs));
     assert!(!pairs.can_report_filesystem_usage);
@@ -23,9 +23,11 @@ fn selects_one_advertised_machine_provider_and_keeps_usage_support_explicit() {
 
 #[test]
 fn refuses_unstructured_or_incomplete_lsblk_instead_of_falling_back() {
+    let unstructured_help = "--paths\nNAME name\nTYPE type\nSIZE size\nRO read only\n";
     let unstructured = capability_from_help(
         Some("lsblk 2.19".to_string()),
-        "--paths\nNAME name\nTYPE type\nSIZE size\nRO read only\n",
+        unstructured_help,
+        unstructured_help,
     );
     assert_eq!(
         unstructured.status,
@@ -33,15 +35,91 @@ fn refuses_unstructured_or_incomplete_lsblk_instead_of_falling_back() {
     );
     assert_eq!(unstructured.provider, None);
 
+    let incomplete_help = "--pairs\n--paths\nNAME name\nTYPE type\nRO read only\n";
     let incomplete = capability_from_help(
         Some("lsblk 2.20".to_string()),
-        "--pairs\n--paths\nNAME name\nTYPE type\nRO read only\n",
+        incomplete_help,
+        incomplete_help,
     );
     assert_eq!(incomplete.status, HostStorageCapabilityStatus::Unsupported);
     assert!(incomplete
         .reason
         .as_deref()
         .is_some_and(|reason| reason.contains("SIZE")));
+}
+
+/// Answers like lsblk of util-linux 2.40 and later: --help only names the
+/// option that lists the columns.
+const LSBLK_WITH_LIST_COLUMNS: &str = r#"#!/bin/sh
+case "$1" in
+--version) echo 'lsblk from util-linux 2.41' ;;
+--help) cat <<'TEXT'
+Usage:
+ lsblk [options] [<device> ...]
+
+Options:
+ -J, --json           use JSON output format
+ -P, --pairs          use key="value" output format
+ -o, --output <list>  output columns (see --list-columns)
+ -p, --paths          print complete device path
+
+ -H, --list-columns   list the available columns
+TEXT
+;;
+--list-columns) cat <<'TEXT'
+     FSAVAIL <string|number> filesystem size available for unprivileged users
+      FSUSE% <string>        filesystem use percentage
+        NAME <string>        device name
+          RO <boolean>       read-only device
+        SIZE <string|number> size of the device, use <number> if --bytes is given
+        TYPE <string>        device type
+TEXT
+;;
+-b) [ "$5" = 'NAME,TYPE,SIZE,FSAVAIL,FSUSE%,RO' ] || { echo "unexpected columns: $5" >&2; exit 1; }
+cat <<'TEXT'
+{"blockdevices": [{"name": "/dev/sda", "type": "disk", "size": 1099511627776, "fsavail": null, "fsuse%": null, "ro": false}]}
+TEXT
+;;
+*) echo "unexpected arguments: $*" >&2; exit 1 ;;
+esac
+"#;
+
+#[tokio::test]
+async fn lists_disks_when_lsblk_keeps_its_columns_out_of_the_help_text() {
+    let root = std::env::temp_dir().join(format!("vpsman-host-storage-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    let lsblk = root.join("lsblk");
+    std::fs::write(&lsblk, LSBLK_WITH_LIST_COLUMNS).unwrap();
+    std::fs::set_permissions(&lsblk, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mountinfo = root.join("mountinfo");
+    std::fs::write(
+        &mountinfo,
+        "36 25 8:0 / /srv rw,relatime - ext4 /dev/sda rw\n",
+    )
+    .unwrap();
+
+    let snapshot = collect_storage_snapshot(
+        StorageEnvironment {
+            lsblk: Some(lsblk),
+            mountinfo,
+        },
+        false,
+        64,
+        CommandCancelToken::default(),
+    )
+    .await
+    .unwrap();
+
+    assert!(
+        snapshot.capability.supported(),
+        "{:?}",
+        snapshot.capability.reason
+    );
+    assert!(snapshot.capability.can_report_filesystem_usage);
+    assert_eq!(snapshot.devices.len(), 1);
+    assert_eq!(snapshot.devices[0].size_bytes, 1_099_511_627_776);
+    assert_eq!(snapshot.devices[0].mount_points, vec!["/srv"]);
+    std::fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
@@ -87,4 +165,21 @@ fn parses_mountinfo_escapes_and_filters_only_explicit_pseudo_filesystems() {
 fn malformed_machine_output_is_rejected_without_parser_fallback() {
     assert!(parse_json_devices("NAME=\"/dev/sda\"").is_err());
     assert!(parse_pairs_devices("NAME=/dev/sda").is_err());
+}
+
+#[test]
+fn a_long_error_is_cut_between_letters() {
+    let line = |text: String| {
+        first_diagnostic_line(&CommandResult {
+            stdout: Vec::new(),
+            stderr: text.into_bytes(),
+            exit_code: Some(1),
+            stdout_truncated: false,
+            stderr_truncated: false,
+        })
+        .unwrap()
+    };
+    // Letters of two bytes each.
+    assert_eq!(line("ü".repeat(120)), "ü".repeat(120));
+    assert_eq!(line("ü".repeat(200)), format!("{}...", "ü".repeat(118)));
 }
