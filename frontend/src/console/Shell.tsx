@@ -1,19 +1,23 @@
 import {
   Bell,
   House,
+  LayoutGrid,
+  List,
   ListChecks,
   Menu as MenuIcon,
   Pin,
   PinOff,
-  Server,
+  Waypoints,
 } from "lucide-react";
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
   type ReactNode,
   type RefObject,
 } from "react";
+import { onReturn } from "../historyEntryState";
 import { setAppearance, useAppearance } from "../ui/appearance";
 import { Button, IconButton, Tabs, followInApp } from "../ui/controls";
 import { Notice } from "../ui/display";
@@ -25,45 +29,29 @@ import { useConsole } from "./ConsoleContext";
 import { useNavigation } from "./navigation";
 import { rememberVisit } from "./recent";
 import {
-  pageForRoute,
+  listedPages,
+  pageById,
+  pageName,
+  parseRouteHash,
   routeForPage,
   routeHash,
   sectionForPage,
+  SECTIONS,
+  shownPage,
   showsOwnPage,
   type ConsolePage,
 } from "./routes";
 import { useScrollMemory } from "./scrollMemory";
-import {
-  pageName,
-  SERVER_PIN,
-  Sidebar,
-  type LiveState,
-  type NavCount,
-} from "./Sidebar";
+import { SERVER_PIN, Sidebar, type LiveState, type NavCount } from "./Sidebar";
 
+/** One tap away on a phone; everything else is in the menu. */
 const PHONE_TABS = [
-  { icon: House, id: "home", label: "Home", subpage: "overview", view: "Home" },
-  {
-    icon: Server,
-    id: "servers",
-    label: "Servers",
-    subpage: "instances",
-    view: "Fleet",
-  },
-  {
-    icon: Bell,
-    id: "alerts",
-    label: "Alerts",
-    subpage: "alerts",
-    view: "Fleet",
-  },
-  {
-    icon: ListChecks,
-    id: "jobs",
-    label: "Jobs",
-    subpage: "history",
-    view: "Jobs",
-  },
+  { icon: House, id: "home", label: "Home" },
+  { icon: List, id: "servers", label: "List" },
+  { icon: LayoutGrid, id: "servers.cards", label: "Cards" },
+  { icon: Waypoints, id: "network.tunnels", label: "Tunnels" },
+  { icon: Bell, id: "alerts", label: "Alerts" },
+  { icon: ListChecks, id: "jobs", label: "Jobs" },
 ] as const;
 
 /** Sidebar, page header and problem notices around every signed-in page. */
@@ -82,13 +70,18 @@ export function Shell({
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const live = useLiveState(dashboard.wsState);
-  const page = pageForRoute(route);
+  const page = shownPage(route);
   const title = header.heading?.title ?? pageName(page);
 
   const address = routeHash(route);
   useScrollMemory(mainRef, address);
-  // Back and palette links can change pages while the phone menu is open.
-  useEffect(() => setMenuOpen(false), [address]);
+  // What lies over a page goes with it, also when Back changes only a part.
+  const closeOverlays = useCallback(() => {
+    setMenuOpen(false);
+    setPaletteOpen(false);
+  }, []);
+  useEffect(closeOverlays, [address, closeOverlays]);
+  useEffect(() => onReturn(closeOverlays), [closeOverlays]);
   useShortcuts(mainRef, () => setPaletteOpen(true));
 
   useEffect(() => {
@@ -171,20 +164,17 @@ function PageHead({
   title: string;
 }) {
   const { permissions } = useConsole();
-  const { go, route } = useNavigation();
+  const { openPage, route } = useNavigation();
   const section = sectionForPage(page);
-  const tabs = section.pages.filter(
-    (candidate) =>
-      !candidate.linkOnly && (!candidate.adminOnly || permissions.admin),
-  );
+  const tabs = listedPages(section, permissions.admin);
   const aboutOneObject = showsOwnPage(route);
+  const [first] = section.pages;
+  const ofObject = header.heading?.parent;
+  // Several areas have a page called "Servers" or "Files".
   const parent =
-    header.heading?.parent ??
-    (aboutOneObject
-      ? {
-          href: routeHash(routeForPage(section.pages[0])),
-          label: section.label,
-        }
+    ofObject ??
+    (section.pages.length > 1
+      ? { href: routeHash(routeForPage(first)), label: section.label }
       : undefined);
   return (
     <header className="pageHead">
@@ -193,14 +183,28 @@ function PageHead({
           <h1>
             {header.heading?.icon}
             {parent && (
-              <a className="pageParent" href={parent.href}>
+              <a
+                className="pageParent"
+                // "Servers" alone would be the list of servers.
+                data-needed={
+                  SECTIONS.some(({ label }) => label === page.label) ||
+                  undefined
+                }
+                href={parent.href}
+                // The area is an entry of the menu here as well.
+                onClick={
+                  ofObject
+                    ? undefined
+                    : (event) => followInApp(event, () => openPage(first))
+                }
+              >
                 {parent.label}
               </a>
             )}
             <span>
               {header.heading
                 ? title
-                : aboutOneObject
+                : section.pages.length > 1
                   ? page.label
                   : section.label}
             </span>
@@ -210,6 +214,7 @@ function PageHead({
         </div>
         <div className="pageActions" ref={header.setActions} />
       </div>
+      {/* The sidebar lists them. A phone has it behind a button. */}
       {!aboutOneObject && tabs.length > 1 && (
         <Tabs
           items={tabs.map((tab) => ({
@@ -220,7 +225,7 @@ function PageHead({
           label={section.label}
           onChange={(id) => {
             const next = tabs.find((tab) => tab.id === id);
-            if (next) go(next.view, next.subpage);
+            if (next) openPage(next);
           }}
           value={page.id}
         />
@@ -366,22 +371,31 @@ function PhoneBar({
   menuOpen: boolean;
   onOpenMenu: () => void;
 }) {
-  const { go, href, route } = useNavigation();
-  const active = sectionForPage(pageForRoute(route)).id;
-  const inBar = PHONE_TABS.some((tab) => tab.id === active);
+  const { listHref, openPage, route } = useNavigation();
+  const open = shownPage(route);
+  // A server belongs to the form of the list it was opened from.
+  const page =
+    open.id === "server"
+      ? shownPage(parseRouteHash(listHref("Fleet", "instances"))!)
+      : open;
+  // A page without a tab of its own belongs to the first one of its area.
+  const active =
+    PHONE_TABS.find((tab) => tab.id === page.id) ??
+    PHONE_TABS.find((tab) =>
+      sectionForPage(page).pages.some(({ id }) => id === tab.id),
+    );
   return (
     <nav aria-label="Shortcuts" className="mobileTabs">
       {PHONE_TABS.map((tab) => {
         const Icon = tab.icon;
         const count = counts[tab.id];
+        const target = pageById(tab.id)!;
         return (
           <a
-            aria-current={tab.id === active ? "page" : undefined}
-            href={href(tab.view, tab.subpage)}
+            aria-current={tab === active ? "page" : undefined}
+            href={routeHash(routeForPage(target))}
             key={tab.id}
-            onClick={(event) =>
-              followInApp(event, () => go(tab.view, tab.subpage))
-            }
+            onClick={(event) => followInApp(event, () => openPage(target))}
           >
             <Icon aria-hidden />
             {tab.label}
@@ -399,7 +413,7 @@ function PhoneBar({
         );
       })}
       <button
-        aria-current={!inBar ? "page" : undefined}
+        aria-current={!active ? "page" : undefined}
         aria-expanded={menuOpen}
         onClick={onOpenMenu}
         type="button"

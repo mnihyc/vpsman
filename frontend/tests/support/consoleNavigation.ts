@@ -1,9 +1,10 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import {
-  pageForRoute,
   resolveRoute,
   routeHash,
   sectionForPage,
+  shownPage,
+  showsOwnPage,
 } from "../../src/console/routes";
 import type { ActiveView } from "../../src/types";
 
@@ -11,75 +12,7 @@ const PAGE_READY_TIMEOUT_MS = 60_000;
 const SHELL_LOAD_ATTEMPTS = 3;
 const SIGN_IN_HEADING = /^(Sign in|Create )/;
 
-/** Labels pages had before the redesign, for specs that still use them. */
-const FORMER_LABELS: Record<string, string> = {
-  "Access/Gateway sessions": "gateway_sessions",
-  "Access/Operators": "operators",
-  "Access/Overview": "overview",
-  "Access/Privilege vault": "privilege_vault",
-  "Access/VPS identities": "vps_identities",
-  "Audit/Events": "events",
-  "Audit/Job evidence": "job_evidence",
-  "Audit/Retention & export": "retention_export",
-  "Audit/Sessions": "sessions",
-  "Automation/Agent updates": "agent_updates",
-  "Automation/OS updates": "os_updates",
-  "Automation/Rollouts": "rollouts",
-  "Automation/Runbooks": "runbooks",
-  "Automation/Schedules": "schedules",
-  "Backups/Artifacts": "artifacts",
-  "Backups/Migration": "migration",
-  "Backups/Overview": "overview",
-  "Backups/Policies": "policies",
-  "Backups/Requests": "requests",
-  "Backups/Restore": "restore",
-  "Config/Overview": "overview",
-  "Config/Per-VPS": "per_vps",
-  "Config/Rules": "rules",
-  "Config/Sources": "sources",
-  "Config/VPS override patch": "bulk_patch",
-  "Fleet/Alerts": "alerts",
-  "Fleet/Assignments": "group_assignments",
-  "Fleet/Bulk groups": "group_bulk",
-  "Fleet/Groups": "groups",
-  "Fleet/Instance detail": "instance_detail",
-  "Fleet/Instances": "instances",
-  "Fleet/Monitor": "monitor",
-  "Home/Overview": "overview",
-  "Jobs/Approvals": "approvals",
-  "Jobs/Artifacts": "artifacts",
-  "Jobs/Dispatch": "dispatch",
-  "Jobs/History": "history",
-  "Jobs/Scheduled runs": "scheduled_runs",
-  "Network/Evidence": "evidence",
-  "Network/Graph": "graph",
-  "Network/OSPF": "ospf",
-  "Network/Overview": "overview",
-  "Network/Port forwards": "port_forwards",
-  "Network/Tests": "tests",
-  "Network/Tunnel plans": "tunnel_plans",
-  "Observability/Alerts": "alerts",
-  "Observability/Dashboards": "dashboards",
-  "Observability/Event webhooks": "webhooks",
-  "Observability/Fleet metrics": "fleet_metrics",
-  "Observability/Network metrics": "network_metrics",
-  "Observability/Ping targets": "ping_targets",
-  "Observability/Shared views": "shared_views",
-  "Remote Operations/Bulk files": "bulk_files",
-  "Remote Operations/Files": "files",
-  "Remote Operations/Processes": "processes",
-  "Remote Operations/Services": "services",
-  "Remote Operations/Storage": "storage",
-  "Remote Operations/Terminal": "terminal",
-  "Remote Operations/Transfers": "transfers",
-  "System/Capacity": "capacity",
-  "System/Maintenance": "maintenance",
-  "System/Overview": "overview",
-  "System/Preferences": "preferences",
-  "System/Suite config": "suite_config",
-};
-
-export async function activate(locator: Locator) {
+async function activate(locator: Locator) {
   await expect(locator).toBeVisible({ timeout: 10_000 });
   await expect(locator).toBeEnabled({ timeout: 10_000 });
   await locator.evaluate((element) => (element as HTMLElement).click());
@@ -112,10 +45,18 @@ export async function waitForConsoleShell(page: Page, timeout = 10_000) {
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 
+/** Another page of the open area: in the sidebar, on a phone under the title. */
+export async function openListedPage(page: Page, name: string) {
+  await page
+    .locator('nav[aria-label="Main"], .pageHead > .tabs')
+    .getByRole("link", { exact: true, name })
+    .click();
+}
+
 /**
- * Opens a page by its internal ids or by the labels it had before the
- * redesign, and waits until it has rendered. Clicking through the sidebar and
- * tabs is covered by the navigation spec.
+ * Opens a page by its area and its internal id, and waits until it has
+ * rendered. An id no page has opens the first page of the area, as in the
+ * console. Clicking through the sidebar is covered by console-shell.spec.ts.
  */
 export async function openConsoleSubpage(
   page: Page,
@@ -123,23 +64,39 @@ export async function openConsoleSubpage(
   subpage: string,
 ) {
   await waitForConsoleShell(page);
-  const route = resolveRoute(
-    view as ActiveView,
-    FORMER_LABELS[`${view}/${subpage}`] ?? subpage,
-  );
+  const route = resolveRoute(view as ActiveView, subpage);
+  await setAddress(page, routeHash(route));
+  const target = shownPage(route);
+  const section = sectionForPage(target);
+  const heading =
+    showsOwnPage(route) || section.pages.length === 1
+      ? section.label
+      : target.label;
+  await expect(page.getByRole("heading", { level: 1 })).toContainText(heading, {
+    timeout: 10_000,
+  });
+  await waitForPageReady(page);
+}
+
+/** Opens an address the way a pasted one does, without loading the console. */
+export async function setAddress(page: Page, address: string) {
   await page.evaluate((hash) => {
     window.location.hash = hash;
-  }, routeHash(route));
-  const target = pageForRoute(route);
-  const heading = sectionForPage(target).label;
-  await expect(
-    page.getByRole("heading", { level: 1, name: heading }),
-  ).toBeVisible({ timeout: 10_000 });
+  }, address);
+}
+
+/** The same, and waits until its page is there. */
+export async function goTo(page: Page, address: string) {
+  await setAddress(page, address);
   await waitForPageReady(page);
 }
 
 /** The page module has loaded and its first data is on screen. */
 export async function waitForPageReady(page: Page) {
+  // On a busy machine it may not even have begun to load. Each has a title.
+  await expect(page.locator("h1, .pageError").first()).toBeAttached({
+    timeout: PAGE_READY_TIMEOUT_MS,
+  });
   await expect(
     page.getByRole("status", { name: "Loading the page" }),
   ).toHaveCount(0, { timeout: PAGE_READY_TIMEOUT_MS });
@@ -291,4 +248,11 @@ async function reloadConsole(page: Page) {
     }
   }
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
+}
+
+/** The box that selects the row of this object, in a table or on a card. */
+export function rowBox(within: Page | Locator, id: string): Locator {
+  return within
+    .locator(`[data-row-id="${id}"]`)
+    .getByRole("checkbox", { name: /^Select / });
 }

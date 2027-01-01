@@ -3,7 +3,9 @@ import { useEffect, type ComponentType } from "react";
 import {
   chooseServer,
   chosenServer,
+  chosenView,
 } from "../../panels/remote/chosenServer";
+import { readFilesMemory } from "../../panels/remote/files/filesMemory";
 import { ServerFiles } from "../../panels/remote/files/ServerFiles";
 import { ManyFilesPage } from "../../panels/remote/many/ManyFilesPage";
 import { pageUrl, readPageParam } from "../../panels/remote/pageParam";
@@ -20,7 +22,7 @@ import { ServerStorage } from "../../panels/remote/storage/ServerStorage";
 import { AllTerminals } from "../../panels/remote/terminal/AllTerminals";
 import { ServerTerminal } from "../../panels/remote/terminal/ServerTerminal";
 import { TransfersPage } from "../../panels/remote/transfers/TransfersPage";
-import { replaceHistoryEntry } from "../../historyEntryState";
+import { replaceHistoryEntry, useHistoryEntryState } from "../../historyEntryState";
 import { followInApp, LinkButton } from "../../ui/controls";
 import { Empty, LoadingRows } from "../../ui/display";
 import { PageActions } from "../../ui/page";
@@ -31,7 +33,7 @@ import { NoServers } from "../NoServers";
 
 type Tool = {
   /** What to show before a server is chosen, for tools that have such a view. */
-  All?: ComponentType;
+  All?: ComponentType<{ onChoose: (clientId: string | null) => void }>;
   One: ComponentType<{ clientId: string }>;
   /** Address parameters of links made up to v0.5.44. */
   former?: { server: string; views: Record<string, Record<string, string>> };
@@ -61,6 +63,7 @@ const TOOLS: Record<string, Tool> = {
   terminal: { All: AllTerminals, One: ServerTerminal },
 };
 
+/** The tools of a server, its transfers, and the same file task on many. */
 export default function RemotePages() {
   const { route } = useNavigation();
   // These two are about no single server.
@@ -79,26 +82,41 @@ export default function RemotePages() {
 function ToolPage({ subpage, tool }: { subpage: string; tool: Tool }) {
   const { All, One } = tool;
   const { dashboard } = useConsole();
-  const { go, openServer, route, serverHref } = useNavigation();
+  const { go, href, openServer, route, serverHref } = useNavigation();
   const { byId } = useServers();
   const { item } = route;
   const formerServer = tool.former ? readPageParam(tool.former.server) : null;
-  const wanted = item ?? formerServer ?? chosenServer();
+  // A step that began without a server is found like that by Back, also when
+  // one has been chosen since.
+  const [atFirst] = useHistoryEntryState("remote:server", () => chosenServer());
+  const wanted = item ?? formerServer ?? atFirst;
 
   useEffect(() => {
     if (item || !wanted) return;
     // Read before the address changes: old links name the view beside it.
-    const view = formerView(tool);
+    const view = formerView(tool) ?? chosenView(subpage);
     go("Remote Operations", subpage, { force: true, item: wanted, replace: true });
-    if (view) replaceHistoryEntry(pageUrl(view));
+    if (view) replaceHistoryEntry(pageUrl({ view }));
   }, [go, item, subpage, tool, wanted]);
   useEffect(() => {
-    if (item) chooseServer(item);
-  }, [item]);
+    if (item || !wanted) chooseServer(item);
+  }, [item, wanted]);
 
   function choose(clientId: string | null) {
+    // The next server shows the same: the open view, or the open folder.
+    const same = {
+      path: item && subpage === "files" ? openFolder(item) : null,
+      view: readPageParam("view") ?? chosenView(subpage),
+    };
     chooseServer(clientId);
     go("Remote Operations", subpage, { item: clientId });
+    // Unless unsaved work kept the former server open.
+    if (
+      (same.path || same.view) &&
+      window.location.hash === href("Remote Operations", subpage, { item: clientId })
+    ) {
+      replaceHistoryEntry(pageUrl(same));
+    }
   }
 
   const known = item !== null && byId.has(item);
@@ -131,7 +149,7 @@ function ToolPage({ subpage, tool }: { subpage: string; tool: Tool }) {
           Choose another one in the header.
         </Empty>
       ) : All ? (
-        <All />
+        <All onChoose={choose} />
       ) : byId.size === 0 ? (
         <NoServers />
       ) : (
@@ -144,11 +162,16 @@ function ToolPage({ subpage, tool }: { subpage: string; tool: Tool }) {
   );
 }
 
+/** The folder that Files shows for a server. */
+function openFolder(clientId: string): string | null {
+  return readPageParam("path") ?? readFilesMemory().folders[clientId] ?? null;
+}
+
 /** The view an old link asked for, in the words of today's address. */
-function formerView(tool: Tool): Record<string, string> | null {
+function formerView(tool: Tool): string | null {
   for (const [name, values] of Object.entries(tool.former?.views ?? {})) {
     const value = readPageParam(name);
-    if (value && values[value]) return { view: values[value] };
+    if (value && values[value]) return values[value];
   }
   return null;
 }

@@ -7,7 +7,7 @@ import type {
   PingTargetView,
 } from "../../src/types";
 
-export const screenshotPingTargetId = "11111111-aaaa-4111-8111-111111111111";
+const screenshotPingTargetId = "11111111-aaaa-4111-8111-111111111111";
 
 export async function installMonitoringManagementApiMock(page: Page) {
   const pingTargets = pingTargetFixtures();

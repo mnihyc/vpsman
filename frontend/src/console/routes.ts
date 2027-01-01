@@ -17,18 +17,33 @@ import {
 import type { ActiveView } from "../types";
 
 /**
- * One table drives the sidebar, the tabs in the page header, URLs, page
- * titles, the command palette and pinned pages. `view` and `subpage` are the
- * keys the data layer loads by; people only ever see `label` and `path`.
+ * One table drives the sidebar, URLs, page titles, the command palette and
+ * pinned pages. Whatever has a job of its own is one click away in the
+ * sidebar, also when it is part of a page that loads the same data; what only
+ * narrows a list stays a filter on that page.
+ * `view` and `subpage` are the keys the data layer loads by; people only ever
+ * see `label` and `path`.
  */
 
 export type ConsolePage = {
   /** Hidden from people who are not admins. */
   adminOnly?: boolean;
+  /**
+   * What an address asks the list for, such as the alerts of one rule. The page
+   * takes it over into filters of its own.
+   */
+  asks?: RegExp;
+  /**
+   * Pages with the same name here show the same things in another form. Going
+   * from one to the other keeps search, filters and selection.
+   */
+  filters?: string;
   /** Stable id, stored with pinned pages and the start page. */
   id: string;
   /** Pages about one object, such as one server or one job. */
   item?: {
+    /** It says what the whole page is about, such as the server of a tool. */
+    chosen?: boolean;
     /** Prefix the data layer uses for this object, e.g. "history:job:". */
     key?: string;
     /**
@@ -42,20 +57,33 @@ export type ConsolePage = {
   /** Extra words that find this page in the command palette. */
   keywords?: string;
   label: string;
-  /** Reachable by link only; not shown as a tab in the page header. */
+  /** Reachable by link only; not listed in the sidebar. */
   linkOnly?: boolean;
   path: string;
   subpage: string;
+  /**
+   * A part of the page with the same view and subpage: it opens with this tab
+   * and is listed on its own.
+   */
+  tab?: string;
   /** The data layer needs the open tab too, as "<subpage>:<tab>". */
   tabInKey?: boolean;
+  /** Other tabs of this part, such as those of its sheets. */
+  tabs?: RegExp;
   view: ActiveView;
+  /**
+   * What only narrows the list of this page, as it stands in the address. A
+   * list is found as it was left while somebody moves within its area.
+   */
+  views?: RegExp;
 };
 
 export type ConsoleSection = {
-  group: string;
   icon: LucideIcon;
   id: string;
   label: string;
+  /** Its pages are listed in the sidebar until somebody folds them. */
+  open?: boolean;
   pages: readonly ConsolePage[];
 };
 
@@ -68,9 +96,9 @@ export type ConsoleRoute = {
   view: ActiveView;
 };
 
+/** What people look at first, then what they do with it, then upkeep. */
 export const SECTIONS: readonly ConsoleSection[] = [
   {
-    group: "",
     icon: House,
     id: "home",
     label: "Home",
@@ -86,17 +114,27 @@ export const SECTIONS: readonly ConsoleSection[] = [
     ],
   },
   {
-    group: "",
     icon: Server,
     id: "servers",
     label: "Servers",
+    open: true,
     pages: [
       {
+        filters: "servers",
         id: "servers",
-        keywords: "vps fleet instances monitor cards inventory agents",
-        label: "All servers",
+        keywords: "vps fleet instances table inventory agents all",
+        label: "List",
         path: "servers",
         subpage: "instances",
+        view: "Fleet",
+      },
+      {
+        filters: "servers",
+        id: "servers.cards",
+        keywords: "vps fleet monitor status board tiles",
+        label: "Cards",
+        path: "servers/cards",
+        subpage: "cards",
         view: "Fleet",
       },
       {
@@ -119,52 +157,65 @@ export const SECTIONS: readonly ConsoleSection[] = [
     ],
   },
   {
-    group: "",
-    icon: Bell,
-    id: "alerts",
-    label: "Alerts",
+    icon: Waypoints,
+    id: "network",
+    label: "Network",
+    open: true,
     pages: [
       {
-        id: "alerts",
-        item: { path: "alert" },
-        keywords: "inbox incidents acknowledge mute resolve",
-        label: "Current",
-        path: "alerts",
-        subpage: "alerts",
-        view: "Fleet",
+        asks: /^(?:problems|unconfirmed|healthy|routing|off)$/,
+        id: "network.tunnels",
+        item: { ownPage: true, path: "network/tunnel" },
+        keywords: "wireguard gre openvpn plans ospf routing tests speed",
+        label: "Tunnels",
+        path: "network/tunnels",
+        subpage: "tunnel_plans",
+        view: "Network",
       },
       {
-        id: "alerts.history",
-        keywords: "past alerts resolved",
-        label: "History",
-        path: "alerts/history",
-        subpage: "alert_history",
-        view: "Fleet",
+        id: "network.results",
+        keywords: "tunnel ping speed iperf observations evidence history",
+        label: "Test results",
+        path: "network/tunnels/results",
+        subpage: "tunnel_plans",
+        tab: "results",
+        view: "Network",
       },
       {
-        id: "alerts.rules",
-        item: { key: "alerts:policy:", path: "alerts/rule" },
-        keywords: "policies thresholds conditions checks",
-        label: "Rules",
-        path: "alerts/rules",
-        subpage: "alerts",
-        view: "Observability",
+        asks: /^(?:problems|unconfirmed|healthy|routing)$/,
+        id: "network",
+        keywords: "topology graph overview health",
+        label: "Map",
+        path: "network/map",
+        subpage: "graph",
+        view: "Network",
       },
       {
-        id: "alerts.notifications",
-        keywords: "webhooks channels telegram email destinations deliveries integrations",
-        label: "Notifications",
-        path: "alerts/notifications",
-        subpage: "webhooks",
-        view: "Observability",
+        id: "network.forwarding",
+        item: { path: "network/port-forward" },
+        keywords: "nat dnat nftables ports redirect",
+        label: "Port forwarding",
+        path: "network/port-forwarding",
+        subpage: "port_forwards",
+        view: "Network",
+        views: /^(?:problems|waiting|off)$/,
+      },
+      {
+        id: "network.adapters",
+        item: { path: "network/adapter" },
+        keywords: "custom scripts runtime routing cost",
+        label: "Adapters",
+        path: "network/adapters",
+        subpage: "adapters",
+        view: "Network",
       },
     ],
   },
   {
-    group: "",
     icon: ChartLine,
     id: "monitoring",
     label: "Monitoring",
+    open: true,
     pages: [
       {
         id: "monitoring",
@@ -203,88 +254,77 @@ export const SECTIONS: readonly ConsoleSection[] = [
     ],
   },
   {
-    group: "Operate",
-    icon: Play,
-    id: "run",
-    label: "Run",
+    icon: Bell,
+    id: "alerts",
+    label: "Alerts",
     pages: [
       {
-        id: "run",
-        keywords: "dispatch execute command shell script saved runbooks templates",
-        label: "Command",
-        path: "run",
-        subpage: "dispatch",
-        view: "Jobs",
+        asks: /^(?:rule|server)-/,
+        id: "alerts",
+        item: { path: "alert" },
+        keywords: "inbox incidents acknowledge mute resolve",
+        label: "Current",
+        path: "alerts",
+        subpage: "alerts",
+        view: "Fleet",
+        views: /^(?:acknowledged|muted|no_data|all)$/,
       },
       {
-        id: "run.files",
-        keywords: "bulk files copy push fetch compare many servers",
-        label: "Files",
-        path: "run/files",
-        subpage: "bulk_files",
-        view: "Remote Operations",
+        id: "alerts.history",
+        keywords: "past alerts resolved",
+        label: "History",
+        path: "alerts/history",
+        subpage: "alert_history",
+        view: "Fleet",
+      },
+      {
+        id: "alerts.rules",
+        item: { key: "alerts:policy:", path: "alerts/rule" },
+        keywords: "policies thresholds conditions checks",
+        label: "Rules",
+        path: "alerts/rules",
+        subpage: "alerts",
+        view: "Observability",
+      },
+      {
+        id: "alerts.notifications",
+        keywords: "notifications channels telegram discord integrations",
+        label: "Webhooks",
+        path: "alerts/notifications",
+        subpage: "webhooks",
+        view: "Observability",
+      },
+      {
+        id: "alerts.manual",
+        keywords: "notifications channels destinations send message",
+        label: "Manual sends",
+        path: "alerts/notifications/manual",
+        subpage: "webhooks",
+        tab: "manual",
+        tabs: /^(?:destination-|new-destination$|send$)/,
+        view: "Observability",
+      },
+      {
+        id: "alerts.log",
+        keywords: "notifications deliveries failed retry sent messages",
+        label: "Message log",
+        path: "alerts/notifications/log",
+        subpage: "webhooks",
+        tab: "log",
+        tabs: /^message-/,
+        view: "Observability",
       },
     ],
   },
   {
-    group: "Operate",
-    icon: ListChecks,
-    id: "jobs",
-    label: "Jobs",
-    pages: [
-      {
-        id: "jobs",
-        item: { key: "history:job:", ownPage: true, path: "job" },
-        keywords: "history results output runs approvals scheduled staged rollouts",
-        label: "Jobs",
-        path: "jobs",
-        subpage: "history",
-        view: "Jobs",
-      },
-    ],
-  },
-  {
-    group: "Operate",
-    icon: CalendarClock,
-    id: "automation",
-    label: "Automation",
-    pages: [
-      {
-        id: "automation",
-        item: { path: "automation/schedule" },
-        keywords: "cron timer recurring schedules events",
-        label: "Schedules",
-        path: "automation/schedules",
-        subpage: "schedules",
-        view: "Automation",
-      },
-      {
-        id: "automation.os",
-        keywords: "packages apt dnf upgrade security",
-        label: "OS updates",
-        path: "automation/os-updates",
-        subpage: "os_updates",
-        view: "Automation",
-      },
-      {
-        id: "automation.agent",
-        keywords: "release rollback version upgrade",
-        label: "Agent updates",
-        path: "automation/agent-updates",
-        subpage: "agent_updates",
-        view: "Automation",
-      },
-    ],
-  },
-  {
-    group: "Operate",
     icon: SquareTerminal,
     id: "remote",
     label: "Remote",
+    open: true,
     pages: [
       {
         id: "remote",
-        item: {},
+        item: { chosen: true },
         keywords: "shell ssh console sessions",
         label: "Terminal",
         path: "remote/terminal",
@@ -293,7 +333,7 @@ export const SECTIONS: readonly ConsoleSection[] = [
       },
       {
         id: "remote.files",
-        item: {},
+        item: { chosen: true },
         keywords: "browser editor upload download",
         label: "Files",
         path: "remote/files",
@@ -302,7 +342,7 @@ export const SECTIONS: readonly ConsoleSection[] = [
       },
       {
         id: "remote.processes",
-        item: {},
+        item: { chosen: true },
         keywords: "supervisor managed memory cpu ps top",
         label: "Processes",
         path: "remote/processes",
@@ -311,7 +351,7 @@ export const SECTIONS: readonly ConsoleSection[] = [
       },
       {
         id: "remote.services",
-        item: {},
+        item: { chosen: true },
         keywords: "systemd restart units logs",
         label: "Services",
         path: "remote/services",
@@ -320,7 +360,7 @@ export const SECTIONS: readonly ConsoleSection[] = [
       },
       {
         id: "remote.storage",
-        item: {},
+        item: { chosen: true },
         keywords: "disks mounts capacity",
         label: "Storage",
         path: "remote/storage",
@@ -334,54 +374,123 @@ export const SECTIONS: readonly ConsoleSection[] = [
         path: "remote/transfers",
         subpage: "transfers",
         view: "Remote Operations",
+        views: /^(?:moving|broken|ready|history)$/,
       },
     ],
   },
   {
-    group: "Infrastructure",
-    icon: Waypoints,
-    id: "network",
-    label: "Network",
+    icon: Play,
+    id: "run",
+    label: "Run",
     pages: [
       {
-        id: "network",
-        keywords: "topology graph overview health",
-        label: "Map",
-        path: "network",
-        subpage: "graph",
-        view: "Network",
+        id: "run",
+        keywords: "dispatch execute command shell script",
+        label: "Command",
+        path: "run",
+        subpage: "dispatch",
+        view: "Jobs",
       },
       {
-        id: "network.tunnels",
-        item: { ownPage: true, path: "network/tunnel" },
-        keywords: "wireguard gre openvpn plans ospf routing tests results speed",
-        label: "Tunnels",
-        path: "network/tunnels",
-        subpage: "tunnel_plans",
-        view: "Network",
+        id: "run.saved",
+        keywords: "runbooks templates library snippets",
+        label: "Saved commands",
+        path: "run/saved",
+        subpage: "dispatch",
+        tab: "saved",
+        view: "Jobs",
       },
       {
-        id: "network.forwarding",
-        item: { path: "network/port-forward" },
-        keywords: "nat dnat nftables ports redirect",
-        label: "Port forwarding",
-        path: "network/port-forwarding",
-        subpage: "port_forwards",
-        view: "Network",
-      },
-      {
-        id: "network.adapters",
-        item: { path: "network/adapter" },
-        keywords: "custom scripts runtime routing cost",
-        label: "Adapters",
-        path: "network/adapters",
-        subpage: "adapters",
-        view: "Network",
+        id: "run.files",
+        keywords: "bulk files copy push fetch compare many servers",
+        label: "Files",
+        path: "run/files",
+        subpage: "bulk_files",
+        view: "Remote Operations",
       },
     ],
   },
   {
-    group: "Infrastructure",
+    icon: ListChecks,
+    id: "jobs",
+    label: "Jobs",
+    pages: [
+      {
+        id: "jobs",
+        item: { key: "history:job:", ownPage: true, path: "job" },
+        keywords: "history results output runs scheduled staged rollouts",
+        label: "All jobs",
+        path: "jobs",
+        subpage: "history",
+        view: "Jobs",
+        views: /^(?:running|failed|mine|scheduled|staged)$/,
+      },
+      {
+        id: "jobs.approvals",
+        keywords: "waiting confirm review second person",
+        label: "Approvals",
+        path: "jobs/approvals",
+        subpage: "history",
+        tab: "approvals",
+        view: "Jobs",
+      },
+      {
+        id: "jobs.artifacts",
+        keywords: "files output stored downloads backups builds",
+        label: "Artifacts",
+        path: "jobs/artifacts",
+        subpage: "history",
+        tab: "artifacts",
+        view: "Jobs",
+      },
+    ],
+  },
+  {
+    icon: CalendarClock,
+    id: "automation",
+    label: "Automation",
+    pages: [
+      {
+        id: "automation",
+        item: { path: "automation/schedule" },
+        keywords: "cron timer recurring schedules events",
+        label: "Schedules",
+        path: "automation/schedules",
+        subpage: "schedules",
+        view: "Automation",
+        views: /^(?:on|paused|attention)$/,
+      },
+      {
+        id: "automation.os",
+        keywords: "packages apt dnf upgrade security",
+        label: "OS updates",
+        path: "automation/os-updates",
+        subpage: "os_updates",
+        view: "Automation",
+        views: /^(?:updates|restart|unchecked|attention)$/,
+      },
+      {
+        id: "automation.agent",
+        keywords: "release rollback version upgrade",
+        label: "Agent updates",
+        path: "automation/agent-updates",
+        subpage: "agent_updates",
+        view: "Automation",
+      },
+      {
+        id: "automation.builds",
+        keywords: "release registered download activate rollback hash",
+        label: "Agent builds",
+        path: "automation/agent-updates/releases",
+        subpage: "agent_updates",
+        tab: "releases",
+        // A build opens over its list, under its own id.
+        tabs: /^(?!jobs$)/,
+        view: "Automation",
+      },
+    ],
+  },
+  {
     icon: Archive,
     id: "backups",
     label: "Backups",
@@ -393,6 +502,7 @@ export const SECTIONS: readonly ConsoleSection[] = [
         path: "backups",
         subpage: "overview",
         view: "Backups",
+        views: /^attention$/,
       },
       {
         id: "backups.plans",
@@ -402,6 +512,7 @@ export const SECTIONS: readonly ConsoleSection[] = [
         path: "backups/plans",
         subpage: "policies",
         view: "Backups",
+        views: /^(?:on|paused|attention)$/,
       },
       {
         id: "backups.history",
@@ -411,6 +522,7 @@ export const SECTIONS: readonly ConsoleSection[] = [
         path: "backups/history",
         subpage: "requests",
         view: "Backups",
+        views: /^(?:all|ready|failed|no_file|stopped)$/,
       },
       {
         id: "backups.restore",
@@ -421,10 +533,27 @@ export const SECTIONS: readonly ConsoleSection[] = [
         subpage: "restore",
         view: "Backups",
       },
+      {
+        id: "backups.restores",
+        item: {},
+        keywords: "results tests undo report past",
+        label: "Recent restores",
+        path: "backups/restore/recent",
+        subpage: "restore_history",
+        view: "Backups",
+      },
+      {
+        id: "backups.prepared",
+        item: {},
+        keywords: "drafts later migration links replaced servers",
+        label: "Prepared restores",
+        path: "backups/restore/prepared",
+        subpage: "restore_drafts",
+        view: "Backups",
+      },
     ],
   },
   {
-    group: "Infrastructure",
     icon: SlidersHorizontal,
     id: "config",
     label: "Configuration",
@@ -436,6 +565,7 @@ export const SECTIONS: readonly ConsoleSection[] = [
         path: "config",
         subpage: "overview",
         view: "Config",
+        views: /^(?:attention|sending|waiting)$/,
       },
       {
         id: "config.presets",
@@ -454,6 +584,7 @@ export const SECTIONS: readonly ConsoleSection[] = [
         path: "config/traffic",
         subpage: "rules",
         view: "Config",
+        views: /^(?:empty|fix)$/,
       },
       {
         id: "config.server",
@@ -468,7 +599,6 @@ export const SECTIONS: readonly ConsoleSection[] = [
         id: "config.change",
         keywords: "bulk patch override toml templates",
         label: "Change settings",
-        linkOnly: true,
         path: "config/change",
         subpage: "bulk_patch",
         view: "Config",
@@ -476,24 +606,33 @@ export const SECTIONS: readonly ConsoleSection[] = [
     ],
   },
   {
-    group: "Admin",
     icon: Activity,
     id: "activity",
     label: "Activity",
     pages: [
       {
+        asks: /^(?:person|server|session|terminal):/,
         id: "activity",
         item: { key: "events:id:", path: "activity/event" },
-        keywords: "audit log events history who evidence",
-        label: "Activity",
+        keywords: "audit events history who evidence",
+        label: "Log",
         path: "activity",
         subpage: "events",
+        view: "Audit",
+        views: /^(?:jobs|terminal|servers|sign-ins|team|settings)$/,
+      },
+      {
+        id: "activity.sessions",
+        keywords: "terminal shell recorded output login evidence",
+        label: "Terminal sessions",
+        path: "activity/sessions",
+        subpage: "events",
+        tab: "sessions",
         view: "Audit",
       },
     ],
   },
   {
-    group: "Admin",
     icon: Settings,
     id: "settings",
     label: "Settings",
@@ -526,12 +665,34 @@ export const SECTIONS: readonly ConsoleSection[] = [
       },
       {
         adminOnly: true,
+        id: "settings.sessions",
+        keywords: "operators signed in browsers devices revoke",
+        label: "Sign-in sessions",
+        path: "settings/team/sessions",
+        subpage: "operators",
+        tab: "sessions",
+        tabs: /^sessions-/,
+        view: "Access",
+        views: /^sessions-/,
+      },
+      {
+        adminOnly: true,
         id: "settings.keys",
         item: { path: "settings/server-key" },
-        keywords: "identities register install agent rotate revoke gateway connections",
+        keywords: "identities register install agent rotate revoke",
         label: "Server keys",
         path: "settings/server-keys",
         subpage: "vps_identities",
+        view: "Access",
+        views: /^retired$/,
+      },
+      {
+        id: "settings.connections",
+        keywords: "gateway sessions agents connected address",
+        label: "Connections",
+        path: "settings/server-keys/connections",
+        subpage: "vps_identities",
+        tab: "connections",
         view: "Access",
       },
       {
@@ -554,11 +715,24 @@ export const SECTIONS: readonly ConsoleSection[] = [
       {
         adminOnly: true,
         id: "settings.maintenance",
-        keywords: "cleanup artifacts prune stale selectors",
-        label: "Maintenance",
+        keywords: "maintenance stale selectors targets schedules plans",
+        label: "Saved server lists",
         path: "settings/maintenance",
         subpage: "maintenance",
         tabInKey: true,
+        view: "System",
+      },
+      {
+        adminOnly: true,
+        id: "settings.files",
+        keywords: "maintenance cleanup artifacts prune storage",
+        label: "Stored files",
+        path: "settings/maintenance/files",
+        subpage: "maintenance",
+        tab: "files",
+        tabInKey: true,
+        // Their names in earlier versions.
+        tabs: /^(?:artifacts|jobs)$/,
         view: "System",
       },
       {
@@ -597,7 +771,7 @@ const MERGED: Record<
   "Backups/migration": { subpage: "restore", view: "Backups" },
   "Fleet/group_assignments": { subpage: "groups", view: "Fleet" },
   "Fleet/group_bulk": { subpage: "groups", view: "Fleet" },
-  "Fleet/monitor": { subpage: "instances", tab: "cards", view: "Fleet" },
+  "Fleet/monitor": { subpage: "cards", view: "Fleet" },
   "Jobs/approvals": { subpage: "history", tab: "approvals", view: "Jobs" },
   "Jobs/artifacts": { subpage: "history", tab: "artifacts", view: "Jobs" },
   "Jobs/scheduled_runs": { subpage: "history", tab: "scheduled", view: "Jobs" },
@@ -638,8 +812,10 @@ export const PAGES: readonly ConsolePage[] = SECTIONS.flatMap(
 );
 
 const PAGE_BY_ID = new Map(PAGES.map((page) => [page.id, page]));
-const PAGE_BY_KEY = new Map(PAGES.map((page) => [keyOf(page), page]));
-const PAGE_BY_PATH = new Map(PAGES.map((page) => [page.path, page]));
+/** Parts share the address and the data of their page, so it stands for them. */
+const WHOLE_PAGES = PAGES.filter((page) => page.tab === undefined);
+const PAGE_BY_KEY = new Map(WHOLE_PAGES.map((page) => [keyOf(page), page]));
+const PAGE_BY_PATH = new Map(WHOLE_PAGES.map((page) => [page.path, page]));
 const SECTION_BY_PAGE_ID = new Map(
   SECTIONS.flatMap((section) =>
     section.pages.map((page) => [page.id, section] as const),
@@ -658,6 +834,32 @@ const HOME: ConsoleRoute = {
   view: "Home",
 };
 
+/** What the sidebar and other lists of pages offer this person. */
+export function listedPages(
+  section: ConsoleSection,
+  admin: boolean,
+): ConsolePage[] {
+  return section.pages.filter(
+    (page) => !page.linkOnly && (!page.adminOnly || admin),
+  );
+}
+
+/** A page's name on its own, e.g. "Network: Map" outside of its area. */
+export function pageName(page: ConsolePage): string {
+  const section = sectionForPage(page);
+  return section.pages.length === 1 || section.label === page.label
+    ? section.label
+    : `${section.label}: ${page.label}`;
+}
+
+/** Both pages show the same things, so filters mean the same on either. */
+export function sharesFilters(left: ConsolePage, right: ConsolePage): boolean {
+  return (
+    left === right ||
+    (left.filters !== undefined && left.filters === right.filters)
+  );
+}
+
 function keyOf(page: { subpage: string; view: ActiveView }): string {
   return `${page.view}/${page.subpage}`;
 }
@@ -669,6 +871,40 @@ export function pageById(id: string): ConsolePage | null {
 export function pageForRoute(route: ConsoleRoute): ConsolePage {
   return (
     PAGE_BY_KEY.get(`${route.view}/${baseSubpage(route.subpage)}`) ?? PAGES[0]
+  );
+}
+
+/** What the sidebar and the title name: the part that is open, or the page. */
+export function shownPage(route: ConsoleRoute): ConsolePage {
+  const page = pageForRoute(route);
+  const { item, tab } = route;
+  if (item !== null || tab === null) return page;
+  const parts = PAGES.filter(
+    (part) => part.tab !== undefined && keyOf(part) === keyOf(page),
+  );
+  return (
+    parts.find((part) => part.tab === tab) ??
+    parts.find((part) => part.tabs?.test(tab)) ??
+    page
+  );
+}
+
+/** The page whose list this address shows, or null for anything else on it. */
+export function listShown(route: ConsoleRoute): ConsolePage | null {
+  const page = shownPage(route);
+  const asked = route.item ?? route.tab;
+  return asked === null || asked === page.tab || page.views?.test(asked)
+    ? page
+    : null;
+}
+
+/** Whether an address opens a list, all of it or the part that it asks for. */
+export function opensList(route: ConsoleRoute): boolean {
+  const { asks, item } = shownPage(route);
+  return (
+    listShown(route) !== null ||
+    item?.chosen === true ||
+    (route.item === null && asks?.test(route.tab ?? "") === true)
   );
 }
 
@@ -745,7 +981,7 @@ export function showsOwnPage(route: ConsoleRoute): boolean {
 }
 
 export function routeForPage(page: ConsolePage): ConsoleRoute {
-  return resolveRoute(page.view, page.subpage);
+  return resolveRoute(page.view, page.subpage, { tab: page.tab });
 }
 
 export function routeHash(route: ConsoleRoute): string {

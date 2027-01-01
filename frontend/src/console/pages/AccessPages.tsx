@@ -7,7 +7,12 @@ import { pageForRoute } from "../routes";
 /** My account, Team and Server keys, under Settings. */
 export default function AccessPages() {
   const page = pageForRoute(useNavigation().route);
-  if (page.id === "settings.keys") return <ServerKeysPage />;
-  if (page.id === "settings.team") return <TeamPage />;
-  return <AccountPage />;
+  switch (page.id) {
+    case "settings.keys":
+      return <ServerKeysPage />;
+    case "settings.team":
+      return <TeamPage />;
+    default:
+      return <AccountPage />;
+  }
 }

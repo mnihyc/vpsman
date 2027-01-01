@@ -1,6 +1,7 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import {
   Activity,
+  ArrowRightLeft,
   Bookmark,
   CalendarClock,
   ChartLine,
@@ -38,13 +39,18 @@ import { jobStatusLook, jobTypeLabel } from "../jobLabels";
 import { isBackgroundStep } from "../panels/jobs/jobQuery";
 import { serverCount } from "../runTargets";
 import { setAppearance, useResolvedTheme } from "../ui/appearance";
-import { formatMoment } from "../utils";
+import { formatMoment, UUID } from "../utils";
 import { useOpenMessages } from "./Messages";
 import { useConsole } from "./ConsoleContext";
 import { useNavigation, useServers } from "./navigation";
 import { readRecent } from "./recent";
-import { PAGES, routeForPage, routeHash, sectionForPage } from "./routes";
-import { pageName } from "./Sidebar";
+import {
+  PAGES,
+  pageName,
+  routeForPage,
+  routeHash,
+  sectionForPage,
+} from "./routes";
 
 type PaletteItem = {
   detail?: string;
@@ -80,7 +86,6 @@ const RUN_WORDS = ["run", "command", "exec"];
 
 const GROUP_LIMIT: Record<string, number> = { Servers: 12 };
 const DEFAULT_GROUP_LIMIT = 6;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function CommandPalette({
   onClose,
@@ -241,7 +246,8 @@ function usePaletteItems(): PaletteItem[] {
   const { dashboard } = app;
 
   return useMemo(() => {
-    const { go, href, openJob, jobHref, openServer, serverHref } = navigation;
+    const { go, href, openJob, jobHref, openPage, openServer, serverHref } =
+      navigation;
     const items: PaletteItem[] = [];
 
     for (const entry of readRecent()) {
@@ -279,15 +285,13 @@ function usePaletteItems(): PaletteItem[] {
     if (loadingAccount || app.permissions.manageNetwork) {
       act("tunnel", Waypoints, "New tunnel", () =>
         go("Network", "tunnel_plans", { tab: "new" }), "create wireguard gre connect");
-      act("forward", Waypoints, "New port forward", () =>
-        go("Network", "port_forwards", { tab: "new" }), "create nat");
+      act("forward", ArrowRightLeft, "Forward a port", () =>
+        go("Network", "port_forwards", { tab: "new" }), "new create port forward nat");
     }
     if (loadingAccount || app.permissions.manageBackupPlans) act("plan", CalendarClock, "New backup plan", () =>
       go("Backups", "policies", { tab: "new" }), "create backup policy");
     if (loadingAccount || app.permissions.manageAlerts) act("rule", Plus, "New alert rule", () =>
       go("Observability", "alerts", { tab: "new" }), "create alert policy");
-    act("artifacts", Files, "Job artifacts", () => go("Jobs", "history", { tab: "artifacts" }), "saved files backups agent builds");
-    act("sessions", SquareTerminal, "Terminal sessions", () => go("Audit", "events", { tab: "sessions" }), "sign-ins history replay");
     act(
       "theme",
       theme === "dark" ? Sun : Moon,
@@ -312,7 +316,7 @@ function usePaletteItems(): PaletteItem[] {
         id: `page:${page.id}`,
         keywords: `${page.keywords ?? ""} ${section.label}`,
         label: pageName(page),
-        run: () => go(page.view, page.subpage),
+        run: () => openPage(page),
       });
     }
 
@@ -360,7 +364,7 @@ function usePaletteItems(): PaletteItem[] {
         label: tag.name,
         run: () => {
           app.scope.setFleetQuery(`tag:${JSON.stringify(tag.name)}`);
-          go("Fleet", "instances");
+          go("Fleet", "instances", { fresh: true });
         },
       });
     }
@@ -373,7 +377,7 @@ function usePaletteItems(): PaletteItem[] {
         label: view.name,
         run: () => {
           app.scope.applySavedFleetView(view.id);
-          go("Fleet", "instances");
+          go("Fleet", "instances", { fresh: true });
         },
       });
     }

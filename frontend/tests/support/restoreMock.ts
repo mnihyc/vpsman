@@ -49,7 +49,42 @@ const sha256 = (data: Buffer | string) =>
 
 const now = () => new Date().toISOString();
 
-export class RestoreMock {
+/** A restore that has ended, for the list of recent ones. */
+export const endedRestore = (entry: Partial<RestoreEntry>): RestoreEntry => ({
+  backup_id: BACKUP_ID,
+  client_id: "agent-sfo-01",
+  created_at: now(),
+  exit_code: 0,
+  job_id: randomUUID(),
+  kind: "restore",
+  message: null,
+  name: "edge-sfo-01",
+  report: null,
+  source_restore_job_id: null,
+  status: "completed",
+  ...entry,
+});
+
+/** A restore of edge-sfo-01's backup that was only written down. */
+export const preparedRestore = (
+  plan: Partial<RestorePlanRecord> & { target_client_id: string },
+): RestorePlanRecord => ({
+  actor_id: null,
+  command_scope: `client:${plan.target_client_id}`,
+  created_at: now(),
+  destination_root: "/srv/rehearsal",
+  id: randomUUID(),
+  include_config: false,
+  note: null,
+  paths: Object.keys(SAVED),
+  payload_hash: "0".repeat(64),
+  source_backup_request_id: BACKUP_ID,
+  source_client_id: "agent-sfo-01",
+  status: "planned_metadata_only",
+  ...plan,
+});
+
+class RestoreMock {
   /** Every restore and undo that was sent, in order. */
   readonly jobs: CreateJobRequest[] = [];
   readonly links: MigrationLinkRecord[] = [];
@@ -287,21 +322,14 @@ export class RestoreMock {
 
   private savePlan(request: CreateRestorePlanRequest): RestorePlanRecord {
     this.planRequests.push(request);
-    const plan = {
-      actor_id: null,
-      command_scope: `client:${request.target_client_id}`,
-      created_at: now(),
+    const plan = preparedRestore({
       destination_root: request.destination_root,
-      id: randomUUID(),
       include_config: request.include_config,
       note: request.note ?? null,
       paths: request.paths,
-      payload_hash: "0".repeat(64),
       source_backup_request_id: request.source_backup_request_id,
-      source_client_id: "agent-sfo-01",
-      status: "planned_metadata_only",
       target_client_id: request.target_client_id,
-    } as RestorePlanRecord;
+    });
     this.plans.push(plan);
     return plan;
   }

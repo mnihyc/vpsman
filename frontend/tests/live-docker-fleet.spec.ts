@@ -112,12 +112,15 @@ test.describe("on a wide screen", () => {
 
   test("the fleet is counted, filtered and opened", async ({ page }) => {
     await open(page, "#/home");
+    const fleet = page.getByRole("region", { name: "Fleet" });
     await expect(
-      page.getByRole("region", { name: "Fleet" }).getByRole("link"),
+      fleet
+        .getByRole("group", { exact: true, name: "Servers" })
+        .getByRole("link"),
     ).toHaveCount(TOTAL, { timeout: 30_000 });
-    await expect(page.locator(".pageSummary")).toContainText(
-      `${TOTAL} servers`,
-    );
+    await expect(
+      fleet.getByRole("link", { exact: true, name: `${TOTAL} Servers` }),
+    ).toBeVisible();
 
     await open(page, "#/servers");
     await filterServers(page, "", TOTAL);
@@ -140,7 +143,7 @@ test.describe("on a wide screen", () => {
     await servers(page)
       .getByRole("checkbox", { name: "Select all Servers" })
       .check();
-    await page.getByRole("button", { name: "Edit tags…" }).click();
+    await page.getByRole("button", { name: "Edit tags" }).click();
     const dialog = page.getByRole("dialog", { name: /^Tags of/ });
     await dialog.getByRole("combobox").fill(tag);
     await page.keyboard.press("Enter");
@@ -153,7 +156,7 @@ test.describe("on a wide screen", () => {
     await servers(page)
       .getByRole("checkbox", { name: "Select all Servers" })
       .check();
-    await page.getByRole("button", { name: "Edit tags…" }).click();
+    await page.getByRole("button", { name: "Edit tags" }).click();
     await remove.click();
     await expect(remove).toHaveCount(0, { timeout: 30_000 });
     await page.keyboard.press("Escape");
@@ -215,7 +218,6 @@ test.describe("on a wide screen", () => {
     await open(page, "#/settings/maintenance/files");
     await page.getByRole("checkbox", { name: "Job output" }).uncheck();
     await page.getByRole("spinbutton", { name: /^Older than/ }).fill("0");
-    await page.getByText("More conditions").click();
     await page
       .getByRole("textbox", { name: "Path starts with" })
       .fill("file-transfer-sources/");

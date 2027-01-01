@@ -45,6 +45,37 @@ export async function expectRows(
     .toEqual(ids);
 }
 
+/** Moves to another page of the area the way people do. */
+export async function openFromSidebar(page: Page, area: string, name: string) {
+  await page
+    .getByRole("list", { exact: true, name: area })
+    .getByRole("link", { exact: true, name })
+    .click();
+}
+
+/** The search box of a list. */
+export function searchBox(page: Page, title: NetworkList): Locator {
+  return grid(page, title).getByRole("combobox", { name: /^Search / });
+}
+
+/** Searches a list and closes the suggestions, which lie over the rows. */
+export async function searchFor(page: Page, title: NetworkList, words: string) {
+  await searchBox(page, title).fill(words);
+  await searchBox(page, title).blur();
+}
+
+/** An action that stands in the row itself, such as "Edit". */
+export function quickAction(
+  page: Page,
+  title: NetworkList,
+  id: string,
+  action: string,
+): Locator {
+  return row(page, title, id).getByRole("button", {
+    name: new RegExp(`^${action}: `),
+  });
+}
+
 /** Opens the "…" menu of one row. */
 export async function openRowMenu(
   page: Page,

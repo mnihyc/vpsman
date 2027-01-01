@@ -6,5 +6,9 @@ import { pageForRoute } from "../routes";
 /** The activity log, and under Settings how long history is kept. */
 export default function ActivityPages() {
   const page = pageForRoute(useNavigation().route);
-  return page.id === "settings.retention" ? <RetentionPage /> : <ActivityPage />;
+  return page.id === "settings.retention" ? (
+    <RetentionPage />
+  ) : (
+    <ActivityPage />
+  );
 }

@@ -4,12 +4,17 @@ import { exactServerExpression, parseServerChoice } from "../src/serverChoice";
 import { agentsMatchingExpression } from "../src/searchExpression";
 import { isLeftOut, setChartExclusion } from "../src/monitoring/ranking";
 import {
-  unlockPrivilegeFromTop,
   fillUnlockDialog,
+  rowBox,
+  unlockPrivilegeFromTop,
 } from "./support/consoleNavigation";
 import { installRestoreMock, BACKUP_ID } from "./support/restoreMock";
 import { selectServers } from "./support/serverHelpers";
-import { openMonitoring, MONITORED } from "./support/monitoringHistoryMock";
+import {
+  chooseMetric,
+  MONITORED,
+  openMonitoring,
+} from "./support/monitoringHistoryMock";
 import { fleetOf, jobStories, JOB_IDS } from "./support/jobFixtures";
 import {
   answerWith,
@@ -97,7 +102,6 @@ test("ordinary pushes can opt into a canary and open the rollout controls", asyn
   await form
     .getByLabel("Save it as", { exact: true })
     .fill("/srv/app/app.conf");
-  await form.locator("summary").filter({ hasText: "Order" }).click();
   await form.getByRole("button", { name: "In stages" }).click();
   await form
     .getByLabel("First server", { exact: true })
@@ -155,20 +159,22 @@ test("distinct JSON output can be searched and compared across a fleet", async (
     agentListOverride: fleet as never,
     ...data,
   });
-  const compare = page.getByRole("button", {
-    name: /Compare results · 16 groups/,
-  });
-  await expect(compare).toBeVisible();
+  await expect(page.getByText("16 different outputs")).toBeVisible();
   await page.getByLabel("Find a server or output").fill("r15");
   const visible = page.getByRole("group", { name: "Results by server" });
   await expect(visible).toContainText("r15");
   await expect(visible.locator("[data-server]")).toHaveCount(1);
-  await compare.click();
-  const table = page.getByRole("dialog", { name: "Results by server" });
+  await page.getByRole("button", { exact: true, name: "Table" }).click();
+  const table = page.getByRole("group", { name: "Job results data grid" });
+  await expect(table.locator("[data-row-id]")).toHaveCount(1);
+  await expect(table).toContainText("r15");
+  await page
+    .getByPlaceholder("Server, status, exit code, reason or output")
+    .fill("");
   await expect(table).toContainText("r16");
-  await table.getByRole("button", { name: "Load all inline output" }).click();
+  await page.getByRole("button", { name: "Load all output" }).click();
   await expect(
-    table.getByRole("button", { name: "Refresh output" }),
+    page.getByRole("button", { name: "Refresh output" }),
   ).toBeVisible();
   await expect(table).toContainText("r15");
 });
@@ -179,7 +185,6 @@ test("a restore draft can be saved on its source without copying or replacing", 
   const mock = await installRestoreMock(page);
   await page.goto("/#/backups/restore/" + BACKUP_ID);
   const sheet = page.getByRole("dialog", { name: /Restore edge-sfo-01/ });
-  await sheet.locator("summary").filter({ hasText: "Save draft" }).click();
   await sheet.getByLabel("Draft note").fill("備".repeat(342));
   await expect(
     sheet.getByRole("button", { name: "Save restore draft" }),
@@ -232,13 +237,15 @@ test("twelve resource lines are drawn and one exclusion affects one row", async 
     cpu: (92 - i * 3) / 100,
   }));
   await openMonitoring(page, "#/monitoring", { servers });
-  await page.getByRole("button", { name: "Chart settings" }).click();
-  await page
-    .getByLabel("Resource chart servers", { exact: true })
-    .selectOption("12");
+  const shown = page.getByLabel("Servers in the chart", { exact: true });
+  await shown.selectOption("12");
   await expect(page.locator(".monSwatch[style]")).toHaveCount(12);
-  await expect(page.getByLabel("Network and traffic servers")).toHaveValue("8");
-  await page.keyboard.press("Escape");
+  // Metrics that are added up have a number of their own.
+  await chooseMetric(page, "Network");
+  await page.getByRole("button", { name: "By server" }).click();
+  await expect(shown).toHaveValue("8");
+  await chooseMetric(page, "CPU");
+  await expect(shown).toHaveValue("12");
   await page
     .locator(".monRow")
     .filter({ hasText: /^Node 1 / })
@@ -334,12 +341,7 @@ test("changing the speed of a staged send cannot silently start a simultaneous t
   await form
     .getByLabel("Save it as", { exact: true })
     .fill("/srv/app/app.conf");
-  await form.locator("summary").filter({ hasText: "Order" }).click();
   await form.getByRole("button", { name: "In stages" }).click();
-  await form
-    .locator("summary")
-    .filter({ hasText: "Permissions, owner and speed" })
-    .click();
   await form.getByLabel("Speed limit").fill("5");
   await expect(
     form.getByRole("button", { name: /^Review change/ }),
@@ -351,18 +353,19 @@ test("changing the speed of a staged send cannot silently start a simultaneous t
   expect(await submittedJobs(page)).toHaveLength(0);
 });
 
-test("changing jobs starts with no rollout while an explicit repeat keeps it", () => {
+test("a new job starts with no rollout while a chosen or repeated one is kept", () => {
   const previous = newRun();
   previous.staged = true;
   previous.stages = { ...previous.stages, firstServer: "sfo" };
   const fresh = { requestId: "run", mode: "shell" as const };
-  for (const next of [
-    withKind(previous, "script"),
-    withPreset(previous, fresh).state,
-  ]) {
-    expect(next?.staged).toBe(false);
-    expect(next?.stages.firstServer).toBe("");
-  }
+  const next = withPreset(previous, fresh).state;
+  expect(next?.staged).toBe(false);
+  expect(next?.stages.firstServer).toBe("");
+  // Another kind for the same draft: the order was chosen for these servers.
+  expect(withKind(previous, "script")).toMatchObject({
+    staged: true,
+    stages: previous.stages,
+  });
   expect(
     withPreset(previous, {
       ...fresh,
@@ -379,7 +382,7 @@ test("registered-only policy blocks an unpinned rollback without blocking update
     requireRegisteredUpdates: true,
   });
   const grid = page.getByRole("group", { name: "Agent versions data grid" });
-  await grid.getByLabel("Select Agent versions row agent-sfo-01").check();
+  await rowBox(grid, "agent-sfo-01").check();
   const toolbar = page.getByRole("toolbar", { name: "Selection" });
   await expect(
     toolbar.getByRole("button", { name: /Roll back/ }),
@@ -432,11 +435,9 @@ test("All servers has a direct agent update for one row or several", async ({
   await unlockPrivilegeFromTop(page);
   const bar = page.getByRole("toolbar", { name: "Selection" });
   await selectServers(page, ["agent-sfo-01"]);
-  await expect(
-    bar.getByRole("button", { name: "Update agent…" }),
-  ).toBeVisible();
+  await expect(bar.getByRole("button", { name: "Update agent" })).toBeVisible();
   await selectServers(page, ["agent-fra-02"]);
-  await bar.getByRole("button", { name: "Update agents…" }).click();
+  await bar.getByRole("button", { name: "Update agents" }).click();
   const review = page.getByRole("dialog", {
     name: "Update the agent on 2 servers?",
   });

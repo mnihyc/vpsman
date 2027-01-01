@@ -59,8 +59,6 @@ import type {
   VpsRuleValueRecord,
 } from "../../src/types";
 
-export { sha256Hex } from "./backupArtifactFixture";
-
 type FixtureJobOutput = {
   client_id: string;
   created_at?: string;
@@ -991,7 +989,7 @@ const suiteConfigRedacted = {
   version: 1,
 };
 
-/** `SuiteConfig::validation_report` in `crates/common/src/config/suite_config.rs`. */
+/** `SuiteConfig::validation_summary` in `crates/common/src/config/suite_config.rs`. */
 const suiteConfigValidation = {
   hot_reload_fields: [
     "capacity.dispatcher_batch",
@@ -1923,55 +1921,6 @@ const trafficAccounting: TrafficAccountingRecord[] = [
     total_bytes: 2410000000000,
     tx_bytes: 1900000000000,
     updated_at: "2026-06-23T07:31:30Z",
-  },
-];
-
-const policyAlerts = [
-  {
-    actual_value: 2410000000000,
-    category: "traffic",
-    client_id: "agent-sfo-01",
-    created_at: "2026-06-23T07:31:30Z",
-    detail: "traffic.cycle.total reached traffic.quota.total * 0.8",
-    id: "policy-alert-fixture-01",
-    last_confirmed_at: "2026-06-23T07:33:00Z",
-    lifecycle_state: "persisting",
-    observed_at: "2026-06-23T07:31:00Z",
-    payload: {
-      alert: { category: "traffic", severity: "warning" },
-      traffic: { cycle_percent: 80.33, reset_day: 14 },
-    },
-    policy_group_id: "fbfbfbfb-1111-4111-8111-111111111111",
-    policy_rule_id: "fbfbfbfb-2222-4111-8111-111111111111",
-    resolution_reason: null,
-    resolved_at: null,
-    severity: "warning",
-    threshold_value: 2400000000000,
-    title: "Traffic quota threshold reached",
-    trigger_generation: 2,
-  },
-  {
-    actual_value: 2405000000000,
-    category: "traffic",
-    client_id: "agent-sfo-01",
-    created_at: "2026-05-20T07:31:30Z",
-    detail: "traffic.cycle.total reached traffic.quota.total * 0.8",
-    id: "policy-alert-fixture-resolved-01",
-    last_confirmed_at: "2026-05-20T07:35:00Z",
-    lifecycle_state: "resolved",
-    observed_at: "2026-05-20T07:31:00Z",
-    payload: {
-      alert: { category: "traffic", severity: "warning" },
-      traffic: { cycle_percent: 80.16, reset_day: 14 },
-    },
-    policy_group_id: "fbfbfbfb-1111-4111-8111-111111111111",
-    policy_rule_id: "fbfbfbfb-2222-4111-8111-111111111111",
-    resolution_reason: "condition_recovered",
-    resolved_at: "2026-05-20T07:40:00Z",
-    severity: "warning",
-    threshold_value: 2400000000000,
-    title: "Traffic quota threshold reached",
-    trigger_generation: 1,
   },
 ];
 
@@ -3028,7 +2977,7 @@ const keyLifecycleReport = {
   revocation_count: clientKeyRevocations.length,
 };
 
-export const backupId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+const backupId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 
 const backupRequests = [
   {
@@ -3062,13 +3011,13 @@ const backupArtifacts = [
   },
 ];
 
-function tunnelRuntimeConfigFixture(clientId: string, enabled: boolean) {
+function tunnelRuntimeConfigFixture(clientId: string) {
   return {
     client_id: clientId,
-    desired: enabled ? "present" : "absent",
+    desired: "present",
     error: null,
     job_id: "4f200000-0000-4000-8000-000000000001",
-    status: enabled ? "applied" : "removed",
+    status: "applied",
     updated_at: "2026-05-31T10:09:00Z",
   };
 }
@@ -3096,8 +3045,8 @@ export const tunnelPlans = [
     connection_assessment_note: null,
     connection_assessed_at: null,
     connection_assessed_by: null,
-    left_runtime_config: tunnelRuntimeConfigFixture("agent-sfo-01", true),
-    right_runtime_config: tunnelRuntimeConfigFixture("agent-fra-02", true),
+    left_runtime_config: tunnelRuntimeConfigFixture("agent-sfo-01"),
+    right_runtime_config: tunnelRuntimeConfigFixture("agent-fra-02"),
     ospf_status: "review_required",
     desired_ospf_cost: 22,
     updated_at: "2026-05-31T10:09:00Z",
@@ -3233,8 +3182,8 @@ export const tunnelPlans = [
       "Application traffic verified; provider blocks ICMP",
     connection_assessed_at: "2026-05-31T10:05:00Z",
     connection_assessed_by: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-    left_runtime_config: tunnelRuntimeConfigFixture("agent-sfo-01", true),
-    right_runtime_config: tunnelRuntimeConfigFixture("agent-fra-02", true),
+    left_runtime_config: tunnelRuntimeConfigFixture("agent-sfo-01"),
+    right_runtime_config: tunnelRuntimeConfigFixture("agent-fra-02"),
     ospf_status: "disabled",
     desired_ospf_cost: null,
     updated_at: "2026-05-31T10:04:00Z",
@@ -3309,6 +3258,7 @@ const networkJobs = [
     command_type: "shell_argv",
     completed_at: null,
     created_at: "2026-06-02T10:00:00Z",
+    has_rollout: true,
     id: rolloutJobId,
     max_timeout_secs: 60,
     payload_hash: "5".repeat(64),
@@ -4084,35 +4034,6 @@ const topologyGraph = {
   start_unix: 1780135800,
 };
 
-const ospfRecommendations = [
-  {
-    configured_bandwidth_mbps: 100,
-    confidence: "measured",
-    cost_delta: 8,
-    degraded_count: 0,
-    evidence_summary:
-      "12.4 ms avg; 0.25% loss; 10.1 Mbps avg, 11.8 Mbps max; 5 samples; latest 2026-05-31T10:09:00Z",
-    effective_bandwidth_mbps: 10,
-    interface_name: "tunab",
-    latest_observed_at: "2026-05-31T10:09:00Z",
-    latency_avg_ms: 12.4,
-    left_client_id: "agent-sfo-01",
-    packet_loss_avg_ratio: 0.0025,
-    plan_id: tunnelPlans[0].id,
-    plan_name: "sfo-fra-gre",
-    plan_ospf_cost: 14,
-    reason: "derived from persisted probe/speed-test trends",
-    recommendation_id: "ospf-1234abcd5678ef90",
-    recommended_ospf_cost: 22,
-    left_recommended_ospf_cost: 20,
-    right_recommended_ospf_cost: 20,
-    right_client_id: "agent-fra-02",
-    sample_count: 5,
-    throughput_avg_mbps: 10.1,
-    throughput_max_mbps: 11.8,
-  },
-];
-
 export const ospfUpdatePlans = [
   {
     approval_scope: ["client:agent-sfo-01", "client:agent-fra-02"],
@@ -4193,9 +4114,6 @@ export async function installConsoleApiMock(
     bulkResolveFailure?: boolean;
     configurationSourceApplyFailure?: boolean;
     configurationSourceSyncFailure?: boolean;
-    dashboardLatestSampleAtOverride?: string;
-    dashboardCountsTruncated?: boolean;
-    dashboardSummaryOverride?: Partial<typeof dashboardOverview.summary>;
     fileTransferSourceArtifactsOverride?: typeof fileTransferSourceArtifacts;
     fileTransfersOverride?: typeof fileTransfers;
     fleetAlertStateFailure?: boolean;
@@ -4208,20 +4126,16 @@ export async function installConsoleApiMock(
     fleetAlertEmptyTruncated?: boolean;
     /** Alerts, rules, webhooks and messages in the shape they are stored. */
     realisticAlerts?: boolean;
-    fleetAlertSourceFailure?: "current" | "history" | "both";
+    fleetAlertSourceFailure?: "current" | "history";
     fleetAlertNotificationChannelsOverride?: FleetAlertNotificationChannelRecord[];
     requireRegisteredUpdates?: boolean;
-    fleetSnapshotAfterDeleteDelayMs?: number;
     holdInitialFleetSnapshots?: boolean;
     holdInitialHomeSnapshot?: boolean;
-    homeSnapshotSourceFailure?: "monitoring_cards" | "system_dashboard";
+    homeSnapshotSourceFailure?: "monitoring_cards";
     recordPagesSaturated?: boolean;
     runtimeConfigApplyFailure?: boolean;
     failNextApplication?: Record<string,import("../../src/types").RuntimeRetryScope>;
-    runtimeConfigBulkAgentCount?: number;
     runtimeConfigBulkPreviewStateDrift?: boolean;
-    runtimeConfigBulkNoOpClientIds?: string[];
-    runtimeConfigBulkStorageOnlyClientIds?: string[];
     runtimeConfigShadowedOverrideClientIds?: string[];
     runtimeConfigWorkspaceRefreshFailureAfterApply?: boolean;
     hostServiceInventoryOverride?: ReturnType<typeof hostServiceInventory>;
@@ -4234,11 +4148,8 @@ export async function installConsoleApiMock(
     jobTargetsOverride?: Record<string, JobTargetRecord[]>;
     jobRolloutsOverride?: JobRolloutRecord[];
     jobsOverride?: JobHistoryRecord[];
-    jobTargetDelayMs?: number;
     monitoringCardsDelayMs?: number;
     monitoringCardsOverride?: MonitoringCardView[];
-    monitoringNetworkRateExpectedOverride?: boolean;
-    monitoringPingStateCoverage?: boolean;
     monitoringRangeOverride?: Partial<{
       effective_points: number;
       effective_resolution_secs: number;
@@ -4276,7 +4187,7 @@ export async function installConsoleApiMock(
     };
     tagOrderUpdateDelayMs?: number;
     tagOrderUpdateFailure?: boolean;
-    telemetryFailurePath?: "network-rates" | "rollups" | "tunnels";
+    telemetryFailurePath?: "tunnels";
     telemetryNetworkRateScales?: number[];
     trafficAccountingOverride?: Partial<(typeof trafficAccounting)[number]>;
     trafficAfterRuleChange?: Partial<TrafficAccountingRecord>;
@@ -4286,10 +4197,7 @@ export async function installConsoleApiMock(
     totpSetupSwitchSession?: boolean;
     portSpeedRulesDelayMs?: number;
     portSpeedRulesOverride?: VpsRuleValueRecord[];
-    vpsRulesApplyDelayMs?: number;
-    vpsRulesEffectiveDelayMsByClient?: Record<string, number>;
     vpsRulesEffectiveFailureClientIds?: string[];
-    vpsRulesEffectiveGatedClientIds?: string[];
     vpsRuleValuesAdditional?: VpsRuleValueRecord[];
   } = {},
 ) {
@@ -4372,9 +4280,6 @@ export async function installConsoleApiMock(
       configurationSourceApplyFailureFixture,
       configurationSourceSyncFailureFixture,
       dashboardOverviewFixture,
-      dashboardLatestSampleAtOverrideFixture,
-      dashboardCountsTruncatedFixture,
-      dashboardSummaryOverrideFixture,
       systemDashboardFixture,
       configurationPresetsFixture,
       configurationSourcesFixture,
@@ -4386,8 +4291,6 @@ export async function installConsoleApiMock(
       runtimeTunnelForcedFieldsFixture,
       runtimeConfigApplyFailureFixture,
       runtimeConfigBulkPreviewStateDriftFixture,
-      runtimeConfigBulkNoOpClientIdsFixture,
-      runtimeConfigBulkStorageOnlyClientIdsFixture,
       runtimeConfigShadowedOverrideClientIdsFixture,
       runtimeConfigWorkspaceRefreshFailureAfterApplyFixture,
       runtimeConfigPatchGeneratorsFixture,
@@ -4410,14 +4313,9 @@ export async function installConsoleApiMock(
       fleetAlertStatesFixture,
       fleetAlertsFixture,
       requireRegisteredUpdates,
-      fleetSnapshotAfterDeleteDelayMsFixture,
       holdInitialFleetSnapshotsFixture,
       holdInitialHomeSnapshotFixture,
       homeSnapshotSourceFailureFixture,
-      currentPolicyAlertsFixture,
-      currentPolicyAlertsTruncatedFixture,
-      policyAlertsFixture,
-      policyAlertsTruncatedFixture,
       policyDryRunFixture,
       portForwardRulesFixture,
       fileTransferSourceArtifactsFixture,
@@ -4429,11 +4327,8 @@ export async function installConsoleApiMock(
       hostStorageInventoryFixture,
       jobApprovalsFixture,
       jobRolloutsFixture,
-      jobTargetDelayMsFixture,
       monitoringCardsDelayMsFixture,
       monitoringCardsOverrideFixture,
-      monitoringNetworkRateExpectedOverrideFixture,
-      monitoringPingStateCoverageFixture,
       monitoringRangeOverrideFixture,
       networkSpeedSecondDispatchFailureFixture,
       jobRequestsFixture,
@@ -4442,7 +4337,6 @@ export async function installConsoleApiMock(
       jobsFixture,
       networkObservationsFixture,
       networkObservationFieldsFixture,
-      ospfRecommendationsFixture,
       ospfUpdatePlansFixture,
       networkTrendsFixture,
       operatorPreferencesFixture,
@@ -4480,10 +4374,7 @@ export async function installConsoleApiMock(
       trafficAfterRuleChange,
       tunnelPlansFixture,
       portSpeedRulesDelayMsFixture,
-      vpsRulesApplyDelayMsFixture,
-      vpsRulesEffectiveDelayMsByClientFixture,
       vpsRulesEffectiveFailureClientIdsFixture,
-      vpsRulesEffectiveGatedClientIdsFixture,
       vpsRuleValuesFixture,
       webhookDeliveriesFixture,
       webhookRulesFixture,
@@ -4528,23 +4419,6 @@ export async function installConsoleApiMock(
           for (const resolve of homeSnapshotWaiters.splice(0)) resolve();
         },
       });
-      const vpsRulesEffectiveGateResolvers = new Map<string, () => void>();
-      const vpsRulesEffectiveGates = new Map(
-        vpsRulesEffectiveGatedClientIdsFixture.map((clientId) => [
-          clientId,
-          new Promise<void>((resolve) => {
-            vpsRulesEffectiveGateResolvers.set(clientId, resolve);
-          }),
-        ]),
-      );
-      (
-        window as typeof window & {
-          __releaseVpsRulesEffective?: (clientId: string) => void;
-        }
-      ).__releaseVpsRulesEffective = (clientId) => {
-        vpsRulesEffectiveGateResolvers.get(clientId)?.();
-        vpsRulesEffectiveGateResolvers.delete(clientId);
-      };
       const runtimeTunnelConfig = (clientId: string, enabled: boolean) => ({
         client_id: clientId,
         desired: enabled ? "present" : "absent",
@@ -4745,8 +4619,6 @@ export async function installConsoleApiMock(
           jobsFixture.unshift(createdJob);
         }
       }
-      const backendAgents = () =>
-        agentsFixture.filter((agent) => !deletedAgentIds.has(agent.id));
       const dashboardAgents = () =>
         (agentListOverrideFixture ?? agentsFixture).filter(
           (agent) => !deletedAgentIds.has(agent.id),
@@ -4760,10 +4632,6 @@ export async function installConsoleApiMock(
       );
       let nextTagOrderGetGate: Promise<void> | null = null;
       let releaseNextTagOrderGet: (() => void) | null = null;
-      let nextRuntimeConfigApplyGate: Promise<void> | null = null;
-      let releaseNextRuntimeConfigApply: (() => void) | null = null;
-      let nextBulkResolveGate: Promise<void> | null = null;
-      let releaseNextBulkResolve: (() => void) | null = null;
       let terminalInputAcksHeld = false;
       const heldTerminalInputAcks: Array<() => void> = [];
       Object.defineProperty(window, "__vpsmanSetTagOrderState", {
@@ -4785,36 +4653,6 @@ export async function installConsoleApiMock(
         value: () => {
           releaseNextTagOrderGet?.();
           releaseNextTagOrderGet = null;
-        },
-      });
-      Object.defineProperty(window, "__vpsmanGateNextRuntimeConfigApply", {
-        configurable: true,
-        value: () => {
-          nextRuntimeConfigApplyGate = new Promise<void>((resolve) => {
-            releaseNextRuntimeConfigApply = resolve;
-          });
-        },
-      });
-      Object.defineProperty(window, "__vpsmanReleaseRuntimeConfigApply", {
-        configurable: true,
-        value: () => {
-          releaseNextRuntimeConfigApply?.();
-          releaseNextRuntimeConfigApply = null;
-        },
-      });
-      Object.defineProperty(window, "__vpsmanGateNextBulkResolve", {
-        configurable: true,
-        value: () => {
-          nextBulkResolveGate = new Promise<void>((resolve) => {
-            releaseNextBulkResolve = resolve;
-          });
-        },
-      });
-      Object.defineProperty(window, "__vpsmanReleaseNextBulkResolve", {
-        configurable: true,
-        value: () => {
-          releaseNextBulkResolve?.();
-          releaseNextBulkResolve = null;
         },
       });
       Object.defineProperty(window, "__vpsmanGateTerminalInputAcks", {
@@ -4958,7 +4796,6 @@ export async function installConsoleApiMock(
         configurationPresetMutations: [] as unknown[],
         configurationSourceOverrides: [] as unknown[],
         networkAdapterMutations: [] as unknown[],
-        runtimeConfigPatchGenerators: [] as unknown[],
         agentIdentities: [] as unknown[],
         clientKeyRevocations: [] as unknown[],
         fleetAlertNotificationDispatches: [] as unknown[],
@@ -4976,18 +4813,13 @@ export async function installConsoleApiMock(
         historyRetentionPolicies: [] as unknown[],
         historyRetentionPrunes: [] as unknown[],
         jobs: [] as unknown[],
-        jobTargetStatusReads: [] as unknown[],
-        jobApprovals: [] as unknown[],
         jobApprovalDecisions: [] as unknown[],
         jobRolloutActions: [] as unknown[],
         jobOutputComparisons: [] as unknown[],
-        commandTemplates: [] as unknown[],
-        migrationLinks: [] as unknown[],
         operatorActions: [] as unknown[],
         operatorPreferences: [] as unknown[],
         privilegeVerifications: [] as unknown[],
         portForwardRules: [] as unknown[],
-        restorePlans: [] as unknown[],
         scheduleActions: [] as unknown[],
         scheduleEventPreviews: [] as unknown[],
         schedulePrivilegeChecks: [] as unknown[],
@@ -4997,7 +4829,6 @@ export async function installConsoleApiMock(
         terminalControlAcks: [] as unknown[],
         terminalControls: [] as unknown[],
         totpSetups: [] as unknown[],
-        tunnelPlanAllocations: [] as unknown[],
         tunnelPlanEnabledMutations: [] as unknown[],
         tunnelPlanConnectionAssessments: [] as unknown[],
         tunnelPlanDeletes: [] as unknown[],
@@ -5789,7 +5620,6 @@ export async function installConsoleApiMock(
             status: 200,
           }),
         );
-      const emptyArrayResponse = () => jsonResponse([]);
       const approvalDecisionResponse = (
         approval: Record<string, unknown>,
         job: Record<string, unknown> | null,
@@ -6749,7 +6579,7 @@ export async function installConsoleApiMock(
         const cardAgents = fixedClientId
           ? visibleAgents().filter((client) => client.id === fixedClientId)
           : visibleAgents();
-        const items = cardAgents.map((client, clientIndex) => ({
+        const items = cardAgents.map((client) => ({
           billing:
             client.id === "agent-sfo-01"
               ? {
@@ -6769,11 +6599,9 @@ export async function installConsoleApiMock(
               (rule) =>
                 rule.client_id === client.id && rule.key === "product.name",
             )?.value_raw ?? null,
-          network_rate_expected:
-            monitoringNetworkRateExpectedOverrideFixture ?? true,
+          network_rate_expected: true,
           network:
-            client.id === "agent-sfo-01" &&
-            monitoringNetworkRateExpectedOverrideFixture !== false
+            client.id === "agent-sfo-01"
               ? [
                   {
                     bucket_secs: 60,
@@ -6792,8 +6620,7 @@ export async function installConsoleApiMock(
                 ]
               : [],
           network_history:
-            client.id === "agent-sfo-01" &&
-            monitoringNetworkRateExpectedOverrideFixture !== false
+            client.id === "agent-sfo-01"
               ? [
                   [9_600_000, 9_200_000],
                   [14_400_000, 13_800_000],
@@ -6825,59 +6652,8 @@ export async function installConsoleApiMock(
             client.id === "agent-sfo-01"
               ? { bps: 1_500_000_000, display: "1.5 Gbps" }
               : null,
-          primary_ping:
-            monitoringPingStateCoverageFixture && clientIndex < 2
-              ? {
-                  checked_at: new Date().toISOString(),
-                  enabled: true,
-                  generation: 1,
-                  latency_avg_ms: clientIndex === 0 ? 18.5 : 68,
-                  loss_ratio: clientIndex === 0 ? 0 : 0.2,
-                  reason: clientIndex === 0 ? null : "Intermittent packet loss",
-                  state: clientIndex === 0 ? "ok" : "degraded",
-                  status: clientIndex === 0 ? "ok" : "degraded",
-                  target_id:
-                    clientIndex === 0
-                      ? "61000000-0000-4000-8000-000000000001"
-                      : "61000000-0000-4000-8000-000000000002",
-                  target_name:
-                    clientIndex === 0
-                      ? "Fixture healthy gateway"
-                      : "Fixture degraded gateway",
-                }
-              : null,
-          primary_ping_history:
-            monitoringPingStateCoverageFixture && clientIndex < 2
-              ? [
-                  {
-                    bucket_secs: 60,
-                    bucket_start: new Date().toISOString(),
-                    client_id: client.id,
-                    generation: 1,
-                    is_primary: true,
-                    latency_avg_ms: clientIndex === 0 ? 18.5 : 68,
-                    latency_max_ms: clientIndex === 0 ? 19 : 70,
-                    latency_min_ms: clientIndex === 0 ? 18 : 66,
-                    latest_checked_at: new Date().toISOString(),
-                    latest_reason:
-                      clientIndex === 0 ? null : "Intermittent packet loss",
-                    latest_status: clientIndex === 0 ? "ok" : "degraded",
-                    loss_ratio_avg: clientIndex === 0 ? 0 : 0.2,
-                    loss_ratio_max: clientIndex === 0 ? 0 : 0.2,
-                    sample_count: 3,
-                    success_count: clientIndex === 0 ? 3 : 2,
-                    target_id:
-                      clientIndex === 0
-                        ? "61000000-0000-4000-8000-000000000001"
-                        : "61000000-0000-4000-8000-000000000002",
-                    target_name:
-                      clientIndex === 0
-                        ? "Fixture healthy gateway"
-                        : "Fixture degraded gateway",
-                    updated_at: new Date().toISOString(),
-                  },
-                ]
-              : [],
+          primary_ping: null,
+          primary_ping_history: [],
           resource_history: [],
           resources:
             client.id === "agent-sfo-01"
@@ -7142,6 +6918,13 @@ export async function installConsoleApiMock(
         data: null,
         error,
       });
+      /** A source the reader does without is not part of the answer. */
+      const leaveOut = (snapshot: Record<string, unknown>, url: string) => {
+        const { searchParams } = new URL(url, window.location.href);
+        for (const source of searchParams.get("omit")?.split(",") ?? []) {
+          delete snapshot[source];
+        }
+      };
       /** A list the account may not read is answered with a code, not data. */
       const readableSnapshotSource = (
         needed: string[],
@@ -7463,30 +7246,8 @@ export async function installConsoleApiMock(
         return {
           ...dashboardOverviewFixture,
           group_by: requestedGroupBy,
-          label_clusters: dashboardOverviewFixture.label_clusters.map(
-            (cluster) => ({
-              ...cluster,
-              counts_truncated:
-                dashboardCountsTruncatedFixture || cluster.counts_truncated,
-            }),
-          ),
-          operations: {
-            ...dashboardOverviewFixture.operations,
-            alerts_truncated:
-              dashboardCountsTruncatedFixture ||
-              dashboardOverviewFixture.operations.alerts_truncated,
-            backups_truncated:
-              dashboardCountsTruncatedFixture ||
-              dashboardOverviewFixture.operations.backups_truncated,
-            running_jobs_truncated:
-              dashboardCountsTruncatedFixture ||
-              dashboardOverviewFixture.operations.running_jobs_truncated,
-          },
           resource_curve: {
             ...dashboardOverviewFixture.resource_curve,
-            latest_sample_at:
-              dashboardLatestSampleAtOverrideFixture ??
-              dashboardOverviewFixture.resource_curve.latest_sample_at,
             metric: requestedResourceMetric,
             sampled_clients: scopedResourceSeries.length,
             series: scopedResourceSeries,
@@ -7497,18 +7258,11 @@ export async function installConsoleApiMock(
           },
           summary: {
             ...dashboardOverviewFixture.summary,
-            ...dashboardSummaryOverrideFixture,
             ...(scopeKind==="clients"?{
               total:scopedAgents.length,
               online:scopedAgents.filter(agent=>agent.status==="online").length,
               offline:scopedAgents.filter(agent=>agent.status==="offline").length,
             }:{}),
-            running_jobs_truncated:
-              dashboardCountsTruncatedFixture ||
-              dashboardOverviewFixture.summary.running_jobs_truncated,
-            warnings_truncated:
-              dashboardCountsTruncatedFixture ||
-              dashboardOverviewFixture.summary.warnings_truncated,
           },
           scope: {
             kind: scopeKind,
@@ -7651,21 +7405,16 @@ export async function installConsoleApiMock(
           }
           const fleetSummary = availableSnapshotSource(fleetSummaryPayload());
           const fleetAgents = availableSnapshotSource(dashboardAgents());
-          const telemetryRollups =
-            telemetryFailurePathFixture === "rollups"
-              ? unavailableSnapshotSource("telemetry_rollups_unavailable")
-              : availableSnapshotSource([]);
-          const telemetryNetworkRates =
-            telemetryFailurePathFixture === "network-rates"
-              ? unavailableSnapshotSource("telemetry_network_rates_unavailable")
-              : availableSnapshotSource(telemetryNetworkRatesPayload());
-          const fleetAlerts = ["current", "both"].includes(
-            fleetAlertSourceFailureFixture ?? "",
-          )
-            ? unavailableSnapshotSource(
-                "Simulated current fleet alert source failure.",
-              )
-            : availableSnapshotSource(fleetAlertsFixture.slice(0,200));
+          const telemetryRollups = availableSnapshotSource([]);
+          const telemetryNetworkRates = availableSnapshotSource(
+            telemetryNetworkRatesPayload(),
+          );
+          const fleetAlerts =
+            fleetAlertSourceFailureFixture === "current"
+              ? unavailableSnapshotSource(
+                  "Simulated current fleet alert source failure.",
+                )
+              : availableSnapshotSource(fleetAlertsFixture.slice(0,200));
           let homeMonitoringCards;
           if (homeSnapshotSourceFailureFixture === "monitoring_cards") {
             homeMonitoringCards = unavailableSnapshotSource(
@@ -7681,19 +7430,14 @@ export async function installConsoleApiMock(
               monitoringCardItemsPayload(null),
             );
           }
-          const homeSystemDashboard =
-            homeSnapshotSourceFailureFixture === "system_dashboard"
-              ? unavailableSnapshotSource(
-                  "home_snapshot_system_dashboard_unavailable",
-                )
-              : availableSnapshotSource(
-                  new URL(url, window.location.href).searchParams.get(
-                    "include_system_history",
-                  ) === "false"
-                    ? { ...systemDashboardFixture, series: [] }
-                    : systemDashboardFixture,
-                );
-          return jsonResponse({
+          const homeSystemDashboard = availableSnapshotSource(
+            new URL(url, window.location.href).searchParams.get(
+              "include_system_history",
+            ) === "false"
+              ? { ...systemDashboardFixture, series: [] }
+              : systemDashboardFixture,
+          );
+          const snapshot: Record<string, unknown> = {
             generated_at: "2026-06-05T20:44:58Z",
             operator: operatorView(currentOperatorRecord),
             summary: fleetSummary,
@@ -7720,7 +7464,9 @@ export async function installConsoleApiMock(
             dashboard_overview: availableSnapshotSource(
               dashboardOverviewPayload(url),
             ),
-          });
+          };
+          leaveOut(snapshot, url);
+          return jsonResponse(snapshot);
         }
         if (pathname === "/api/v1/dashboard/overview") {
           const selected=method==="POST"?await readJsonBody(input,init) as {client_ids:string[]}:null;
@@ -7805,18 +7551,6 @@ export async function installConsoleApiMock(
               fleetSnapshotWaiters.push(resolve),
             );
           }
-          if (
-            deletedAgentIds.size > 0 &&
-            fleetSnapshotAfterDeleteDelayMsFixture > 0
-          ) {
-            await new Promise((resolve) =>
-              window.setTimeout(
-                resolve,
-                requireRegisteredUpdates,
-      fleetSnapshotAfterDeleteDelayMsFixture,
-              ),
-            );
-          }
           const mode = new URL(url, window.location.href).searchParams.get(
             "mode",
           );
@@ -7832,14 +7566,10 @@ export async function installConsoleApiMock(
           }
           const summary = availableSnapshotSource(fleetSummaryPayload());
           const agents = availableSnapshotSource(dashboardAgents());
-          const telemetryRollups =
-            telemetryFailurePathFixture === "rollups"
-              ? unavailableSnapshotSource("telemetry_rollups_unavailable")
-              : availableSnapshotSource([]);
-          const telemetryNetworkRates =
-            telemetryFailurePathFixture === "network-rates"
-              ? unavailableSnapshotSource("telemetry_network_rates_unavailable")
-              : availableSnapshotSource(telemetryNetworkRatesPayload());
+          const telemetryRollups = availableSnapshotSource([]);
+          const telemetryNetworkRates = availableSnapshotSource(
+            telemetryNetworkRatesPayload(),
+          );
           const telemetryTunnels =
             telemetryFailurePathFixture === "tunnels"
               ? unavailableSnapshotSource("telemetry_tunnels_unavailable")
@@ -7857,26 +7587,19 @@ export async function installConsoleApiMock(
               uptimeSourceWindow.__vpsmanTestTelemetryUptimesSource,
           };
           if (mode === "full") {
-            const fleetAlerts = ["current", "both"].includes(
-              fleetAlertSourceFailureFixture ?? "",
-            )
-              ? unavailableSnapshotSource(
-                  "Simulated current fleet alert source failure.",
-                )
-              : availableSnapshotSource(fleetAlertsFixture.slice(0,200));
-            const fleetAlertHistory = ["history", "both"].includes(
-              fleetAlertSourceFailureFixture ?? "",
-            )
-              ? unavailableSnapshotSource(
-                  "Simulated fleet alert history source failure.",
-                )
-              : availableSnapshotSource(fleetAlertHistoryFixture.slice(0,200));
+            const fleetAlerts =
+              fleetAlertSourceFailureFixture === "current"
+                ? unavailableSnapshotSource(
+                    "Simulated current fleet alert source failure.",
+                  )
+                : availableSnapshotSource(fleetAlertsFixture.slice(0,200));
+            const fleetAlertHistory =
+              fleetAlertSourceFailureFixture === "history"
+                ? unavailableSnapshotSource(
+                    "Simulated fleet alert history source failure.",
+                  )
+                : availableSnapshotSource(fleetAlertHistoryFixture.slice(0,200));
             Object.assign(snapshot, {
-              current_policy_alerts: availableSnapshotSource(
-                currentPolicyAlertsFixture,
-              ),
-              current_policy_alerts_truncated:
-                currentPolicyAlertsTruncatedFixture,
               fleet_alert_notification_channels: readableSnapshotSource(
                 ["integrations:read"],
                 availableSnapshotSource(fleetAlertNotificationChannelsFixture),
@@ -7902,8 +7625,6 @@ export async function installConsoleApiMock(
                 "forbidden",
               ),
               fleet_alerts_truncated: fleetAlertsTruncatedFixture,
-              policy_alerts: availableSnapshotSource(policyAlertsFixture),
-              policy_alerts_truncated: policyAlertsTruncatedFixture,
               traffic_accounting: availableSnapshotSource(
                 trafficAccountingFixture,
               ),
@@ -7922,6 +7643,7 @@ export async function installConsoleApiMock(
               ),
             });
           }
+          leaveOut(snapshot, url);
           return jsonResponse(snapshot);
         }
         if (pathname === "/api/v1/fleet/summary") {
@@ -8221,21 +7943,6 @@ export async function installConsoleApiMock(
             next_cursor: hasMore ? `fixture-event-cursor:${nextOffset}` : null,
           });
         }
-        if (pathname === "/api/v1/fleet-alerts" && method === "GET") {
-          if (
-            fleetAlertSourceFailureFixture === "current" ||
-            fleetAlertSourceFailureFixture === "both"
-          ) {
-            return jsonResponse(
-              {
-                error: "fleet_alerts_unavailable",
-                message: "Simulated current fleet alert source failure.",
-              },
-              503,
-            );
-          }
-          return jsonResponse(fleetAlertsFixture);
-        }
         if (pathname === "/api/v1/fleet-alerts/search" && method === "POST") {
           const query = (await readJsonBody(input, init)) as {
             view: "current" | "history" | "conditions";
@@ -8250,7 +7957,6 @@ export async function installConsoleApiMock(
           const history = query.view === "history";
           if (
             (!history && fleetAlertsTruncatedFixture && !fleetAlertsFixture.length) ||
-            fleetAlertSourceFailureFixture === "both" ||
             fleetAlertSourceFailureFixture === (history ? "history" : "current")
           ) {
             return jsonResponse(
@@ -8284,24 +7990,6 @@ export async function installConsoleApiMock(
             has_more: more,
             next_cursor: more ? items.at(-1)?.id : null,
           });
-        }
-        if (pathname === "/api/v1/fleet-alert-history" && method === "GET") {
-          if (
-            fleetAlertSourceFailureFixture === "history" ||
-            fleetAlertSourceFailureFixture === "both"
-          ) {
-            return jsonResponse(
-              {
-                error: "fleet_alert_history_unavailable",
-                message: "Simulated fleet alert history source failure.",
-              },
-              503,
-            );
-          }
-          return jsonResponse(fleetAlertHistoryFixture);
-        }
-        if (pathname === "/api/v1/fleet-alert-states" && method === "GET") {
-          return jsonResponse(fleetAlertStatesFixture);
         }
         if (
           pathname === "/api/v1/fleet-alert-states/bulk" &&
@@ -8436,81 +8124,11 @@ export async function installConsoleApiMock(
             states,
           });
         }
-        if (pathname === "/api/v1/fleet-alert-states" && method === "POST") {
-          const body = await readJsonBody(input, init);
-          requests.fleetAlertStates.push(body);
-          if (fleetAlertStateFailureFixture) {
-            return jsonResponse(
-              {
-                error: "fleet_alert_state_update_failed",
-                message: "Simulated fleet alert triage failure.",
-              },
-              500,
-            );
-          }
-          const request = body as {
-            action?: string;
-            alert_id?: string;
-            muted_for_secs?: number | null;
-            reason?: string | null;
-          };
-          const alertId = request.alert_id ?? fleetAlertsFixture[0].id;
-          const currentAlert = [
-            ...fleetAlertsFixture,
-            ...fleetAlertEventsFixture,
-          ].find((alert) => alert.id === alertId);
-          const state =
-            request.action === "clear"
-              ? "open"
-              : request.action === "mute"
-                ? "muted"
-                : request.action === "escalate"
-                  ? "escalated"
-                  : "acknowledged";
-          const mutedUntilUnix = state === "muted" ? 1_900_000_000 : null;
-          const escalationLevel =
-            state === "escalated"
-              ? (currentAlert?.escalation_level ?? 0) + 1
-              : state === "open"
-                ? 0
-                : (currentAlert?.escalation_level ?? 0);
-          for (const alert of [
-            ...fleetAlertsFixture,
-            ...fleetAlertEventsFixture,
-          ]) {
-            if (alert.id === alertId) {
-              alert.operator_state = state;
-              alert.muted_until_unix = mutedUntilUnix;
-              alert.escalation_level = escalationLevel;
-              alert.state_actor_id = "99999999-aaaa-4bbb-8ccc-000000000001";
-              alert.state_reason = request.reason ?? null;
-              alert.state_revision = (alert.state_revision ?? 0) + 1;
-              alert.state_updated_at = "2026-06-02T10:02:00Z";
-            }
-          }
-          return jsonResponse({
-            actor_id: "99999999-aaaa-4bbb-8ccc-000000000001",
-            alert_id: alertId,
-            created_at: "2026-06-02T10:02:00Z",
-            escalation_level: escalationLevel,
-            muted_until_unix: mutedUntilUnix,
-            reason: request.reason ?? null,
-            revision: currentAlert?.state_revision ?? 1,
-            state,
-            updated_at: "2026-06-02T10:02:00Z",
-          });
-        }
         const effectiveVpsRulesMatch = pathname.match(
           /^\/api\/v1\/vps-rules\/effective\/([^/]+)$/,
         );
         if (effectiveVpsRulesMatch && method === "GET") {
           const clientId = decodeURIComponent(effectiveVpsRulesMatch[1]);
-          await vpsRulesEffectiveGates.get(clientId);
-          const delayMs =
-            vpsRulesEffectiveDelayMsByClientFixture[clientId] ?? 0;
-          if (delayMs > 0) {
-            await new Promise((resolve) => window.setTimeout(resolve, delayMs));
-          }
           if (vpsRulesEffectiveFailureClientIdsFixture.includes(clientId)) {
             return jsonResponse(
               {
@@ -8551,11 +8169,6 @@ export async function installConsoleApiMock(
         ) {
           const body = await readJsonBody(input, init);
           requests.vpsRules.push({ body, pathname });
-          if (vpsRulesApplyDelayMsFixture > 0) {
-            await new Promise((resolve) =>
-              window.setTimeout(resolve, vpsRulesApplyDelayMsFixture),
-            );
-          }
           const operation = pathname.endsWith("/bulk-unset")
             ? "unset"
             : "upsert";
@@ -8654,9 +8267,6 @@ export async function installConsoleApiMock(
           }
           return jsonResponse(response);
         }
-        if (pathname === "/api/v1/traffic-accounting" && method === "GET") {
-          return jsonResponse(trafficAccountingFixture);
-        }
         if (pathname === "/api/v1/monitoring/cards" && method === "GET") {
           if (monitoringCardsDelayMsFixture > 0) {
             await new Promise((resolve) =>
@@ -8715,20 +8325,6 @@ export async function installConsoleApiMock(
             });
           }
           return jsonResponse(detail);
-        }
-        const trafficAccountingMatch = pathname.match(
-          /^\/api\/v1\/traffic-accounting\/([^/]+)$/,
-        );
-        if (trafficAccountingMatch && method === "GET") {
-          const clientId = decodeURIComponent(trafficAccountingMatch[1]);
-          return jsonResponse(
-            trafficAccountingFixture.find(
-              (row) => row.client_id === clientId,
-            ) ?? null,
-          );
-        }
-        if (pathname === "/api/v1/policy-alerts" && method === "GET") {
-          return jsonResponse(policyAlertsFixture);
         }
         if (pathname === "/api/v1/fleet-alert-policies" && method === "GET") {
           return jsonResponse(fleetAlertPoliciesFixture);
@@ -8828,12 +8424,6 @@ export async function installConsoleApiMock(
         }
         if (
           pathname === "/api/v1/fleet-alert-notification-channels" &&
-          method === "GET"
-        ) {
-          return jsonResponse(fleetAlertNotificationChannelsFixture);
-        }
-        if (
-          pathname === "/api/v1/fleet-alert-notification-channels" &&
           method === "POST"
         ) {
           const body = await readJsonBody(input, init);
@@ -8861,37 +8451,6 @@ export async function installConsoleApiMock(
             body,
           );
           return jsonResponse(result.body, result.status);
-        }
-        const notificationChannelMatch = pathname.match(
-          /^\/api\/v1\/fleet-alert-notification-channels\/([^/]+)$/,
-        );
-        if (notificationChannelMatch && method === "DELETE") {
-          const channelId = decodeURIComponent(notificationChannelMatch[1]);
-          const channelIndex = (
-            fleetAlertNotificationChannelsFixture as Array<
-              Record<string, unknown>
-            >
-          ).findIndex((channel) => channel.id === channelId);
-          if (channelIndex >= 0) {
-            fleetAlertNotificationChannelsFixture.splice(channelIndex, 1);
-          }
-          for (const delivery of fleetAlertNotificationsFixture as Array<
-            Record<string, unknown>
-          >) {
-            if (
-              delivery.channel_id === channelId &&
-              ["queued", "failed", "in_progress"].includes(
-                String(delivery.status),
-              )
-            ) {
-              delivery.status = "canceled_disabled";
-              delivery.error = "fleet alert notification channel deleted";
-              delivery.next_attempt_at = null;
-              delivery.delivered_at = null;
-            }
-          }
-          requests.fleetAlertNotificationChannels.push({ delete: channelId });
-          return jsonResponse({ deleted: true, id: channelId });
         }
         const deliveryHistory=(list:Record<string,unknown>[])=>{
           const params=new URL(url,window.location.href).searchParams;
@@ -8957,9 +8516,6 @@ export async function installConsoleApiMock(
                 status: body?.dry_run ? "delivery_dry_run" : "delivered",
               })),
           );
-        }
-        if (pathname === "/api/v1/webhook-rules" && method === "GET") {
-          return jsonResponse(webhookRulesFixture);
         }
         if (pathname === "/api/v1/webhook-rules" && method === "POST") {
           const body = (await readJsonBody(input, init)) as Record<
@@ -9084,35 +8640,6 @@ export async function installConsoleApiMock(
             ),
           );
         }
-        const webhookRuleMatch = pathname.match(
-          /^\/api\/v1\/webhook-rules\/([^/]+)$/,
-        );
-        if (webhookRuleMatch && method === "DELETE") {
-          const ruleId = decodeURIComponent(webhookRuleMatch[1]);
-          const ruleIndex = (
-            webhookRulesFixture as Array<Record<string, unknown>>
-          ).findIndex((rule) => rule.id === ruleId);
-          if (ruleIndex >= 0) {
-            webhookRulesFixture.splice(ruleIndex, 1);
-          }
-          for (const delivery of webhookDeliveriesFixture as Array<
-            Record<string, unknown>
-          >) {
-            if (
-              delivery.rule_id === ruleId &&
-              ["queued", "failed", "in_progress"].includes(
-                String(delivery.status),
-              )
-            ) {
-              delivery.status = "canceled_disabled";
-              delivery.error = "webhook rule deleted";
-              delivery.next_attempt_at = null;
-              delivery.delivered_at = null;
-            }
-          }
-          requests.webhookRules.push({ delete: ruleId });
-          return jsonResponse({ deleted: true, id: ruleId });
-        }
         if (pathname === "/api/v1/webhook-deliveries" && method === "GET") {
           return jsonResponse(deliveryHistory(webhookDeliveriesFixture));
         }
@@ -9198,9 +8725,6 @@ export async function installConsoleApiMock(
           );
           return jsonResponse({ outcomes });
         }
-        const deleteAgentMatch = pathname.match(
-          /^\/api\/v1\/agents\/([^/]+)\/delete$/,
-        );
         const suspensionMatch = pathname.match(
           /^\/api\/v1\/agents\/([^/]+)\/(suspend|unsuspend)$/,
         );
@@ -9268,37 +8792,6 @@ export async function installConsoleApiMock(
           );
           return jsonResponse({ outcomes });
         }
-        if (deleteAgentMatch && method === "POST") {
-          if (agentDeleteDelayMsFixture > 0) {
-            await new Promise((resolve) =>
-              window.setTimeout(resolve, agentDeleteDelayMsFixture),
-            );
-          }
-          const clientId = decodeURIComponent(deleteAgentMatch[1]);
-          const body = (await readJsonBody(input, init)) as Record<
-            string,
-            unknown
-          > | null;
-          requests.agentDeletes.push({
-            bulk: false,
-            client_id: clientId,
-            ...(body ?? {}),
-          });
-          if (
-            agentDeleteRequestFailureFixture ||
-            agentDeleteRequestFailureClientIdsFixture.includes(clientId)
-          ) {
-            return jsonResponse(
-              {
-                error: "fixture_delete_refused",
-                message:
-                  "Fixture refused the VPS deletion before changing inventory.",
-              },
-              503,
-            );
-          }
-          return jsonResponse(successfulDeleteFixture(clientId));
-        }
         if (pathname === "/api/v1/agents") {
           return jsonResponse(dashboardAgents());
         }
@@ -9362,6 +8855,15 @@ export async function installConsoleApiMock(
             pathname === "/api/v1/auth/bootstrap") &&
           method === "POST"
         ) {
+          const { username } = (await readJsonBody(input, init)) as {
+            username: string;
+          };
+          const other = operatorRecords.find(
+            (record) =>
+              record.username === username &&
+              record.id !== currentOperatorRecord.id,
+          );
+          if (other) Object.assign(currentOperatorRecord, other);
           return jsonResponse({
             access_token:
               "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -9708,26 +9210,6 @@ export async function installConsoleApiMock(
           });
           return jsonResponse({ outcomes });
         }
-        const operatorSessionRevokeMatch = pathname.match(
-          /^\/api\/v1\/operator-sessions\/([^/]+)\/revoke$/,
-        );
-        if (operatorSessionRevokeMatch && method === "POST") {
-          const sessionId = decodeURIComponent(operatorSessionRevokeMatch[1]);
-          const body = asFixtureRecord(await readJsonBody(input, init)) ?? {};
-          requests.operatorActions.push({
-            action: "session-revoke",
-            body,
-            session_id: sessionId,
-          });
-          const session = operatorSessions.find(
-            (item) => item.id === sessionId,
-          );
-          if (!session)
-            return jsonResponse({ error: "not found" }, { status: 404 });
-          session.revoked = true;
-          session.revoked_at = "2026-01-03T00:15:00Z";
-          return jsonResponse(session);
-        }
         if (pathname === "/api/v1/operator-auth-events" && method === "GET")
           return jsonResponse(
             operatorAuthEventsFixture ?? [
@@ -9849,40 +9331,6 @@ export async function installConsoleApiMock(
             ],
           });
         }
-        if (
-          pathname === "/api/v1/telemetry/rollups" &&
-          method === "GET" &&
-          telemetryFailurePathFixture === "rollups"
-        ) {
-          return jsonResponse({ error: "telemetry_rollups_unavailable" }, 503);
-        }
-        if (pathname === "/api/v1/telemetry/rollups" && method === "GET")
-          return emptyArrayResponse();
-        if (
-          pathname === "/api/v1/telemetry/network-rates" &&
-          method === "GET" &&
-          telemetryFailurePathFixture === "network-rates"
-        ) {
-          return jsonResponse(
-            { error: "telemetry_network_rates_unavailable" },
-            503,
-          );
-        }
-        if (
-          pathname === "/api/v1/telemetry/network-rates" &&
-          method === "GET"
-        ) {
-          return jsonResponse(telemetryNetworkRatesPayload());
-        }
-        if (
-          pathname === "/api/v1/telemetry/tunnels" &&
-          method === "GET" &&
-          telemetryFailurePathFixture === "tunnels"
-        ) {
-          return jsonResponse({ error: "telemetry_tunnels_unavailable" }, 503);
-        }
-        if (pathname === "/api/v1/telemetry/tunnels" && method === "GET")
-          return jsonResponse(telemetryTunnelsPayload());
         if (pathname === "/api/v1/configuration-presets" && method === "GET") {
           const behavior = new URL(url, window.location.href).searchParams.get(
             "behavior",
@@ -10189,9 +9637,7 @@ export async function installConsoleApiMock(
           pathname === "/api/v1/runtime-config/patch-generators" &&
           method === "POST"
         ) {
-          const body = await readJsonBody(input, init);
-          requests.runtimeConfigPatchGenerators.push(body);
-          const request = body as {
+          const request = (await readJsonBody(input, init)) as {
             category?: string;
             description?: string;
             docs_metadata?: Record<string, unknown>;
@@ -10442,11 +9888,6 @@ export async function installConsoleApiMock(
             reason?: string | null;
           };
           requests.runtimeConfigPatches.push({ ...body, body, pathname });
-          if (action === "apply") {
-            const gate = nextRuntimeConfigApplyGate;
-            nextRuntimeConfigApplyGate = null;
-            if (gate) await gate;
-          }
           const beforeWorkspace = runtimeWorkspaceFixture(clientId);
           const candidate = body.candidate ?? { type: "structured", value: {} };
           const candidateOverride =
@@ -10767,9 +10208,6 @@ export async function installConsoleApiMock(
         if (pathname === "/api/v1/job-approvals" && method === "GET") {
           return jsonResponse(currentJobApprovals);
         }
-        if (pathname === "/api/v1/job-rollouts" && method === "GET") {
-          return jsonResponse(mutableJobRollouts);
-        }
         const jobRolloutActionMatch = pathname.match(
           /^\/api\/v1\/job-rollouts\/([^/]+)\/(pause|resume)$/,
         );
@@ -10820,52 +10258,6 @@ export async function installConsoleApiMock(
           return rollout
             ? jsonResponse(rollout)
             : jsonResponse({ error: "job_rollout_not_found" }, 404);
-        }
-        if (pathname === "/api/v1/job-approvals" && method === "POST") {
-          const body = (await readJsonBody(input, init)) as {
-            approval_id?: string;
-            job?: Record<string, unknown>;
-            reason?: string | null;
-            risk?: string | null;
-          } | null;
-          requests.jobApprovals.push(body);
-          const job = body?.job ?? {};
-          const targetClientIds = Array.isArray(job.target_client_ids)
-            ? (job.target_client_ids as string[])
-            : [];
-          const approval = {
-            id: body?.approval_id ?? "abababab-3333-4444-8555-666666666666",
-            status: "pending",
-            job_id: job.job_id ?? "abababab-4444-4555-8666-777777777777",
-            command_type:
-              commandTypeForOperation(
-                job.operation as Record<string, unknown> | undefined,
-              ) ??
-              job.command ??
-              "shell_argv",
-            selector_expression: job.selector_expression ?? "",
-            target_client_ids: targetClientIds,
-            target_count: targetClientIds.length,
-            privileged: job.privileged ?? true,
-            destructive: job.destructive ?? false,
-            force_unprivileged: job.force_unprivileged ?? false,
-            max_timeout_secs: job.max_timeout_secs ?? 30,
-            payload_hash: "e".repeat(64),
-            request_fingerprint: "f".repeat(64),
-            requester_id: "99999999-aaaa-4bbb-8ccc-000000000001",
-            requester_username: "console-admin",
-            requester_role: "admin",
-            requested_at: "2026-06-02T10:13:00Z",
-            request_reason: body?.reason ?? null,
-            risk:
-              body?.risk ?? (job.destructive ? "destructive" : "privileged"),
-            decision_by: null,
-            decision_username: null,
-            decision_reason: null,
-            decided_at: null,
-          };
-          currentJobApprovals.unshift(approval);
-          return jsonResponse(approval, 201);
         }
         if (
           /^\/api\/v1\/job-approvals\/[^/]+\/request$/.test(pathname) &&
@@ -11090,9 +10482,7 @@ export async function installConsoleApiMock(
           return jsonResponse(matches.slice(offset, offset + limit));
         }
         if (pathname === "/api/v1/command-templates" && method === "POST") {
-          const body = await readJsonBody(input, init);
-          requests.commandTemplates.push(body);
-          const request = body as {
+          const request = (await readJsonBody(input, init)) as {
             review?: { rename?: { id: string };replace?: {id:string} };
             display_group?: string | null;
             defaults?: Record<string, unknown> | null;
@@ -11474,12 +10864,6 @@ export async function installConsoleApiMock(
           return jsonResponse(networkTrendsFixture);
         }
         if (
-          pathname === "/api/v1/network/ospf-recommendations" &&
-          method === "GET"
-        ) {
-          return jsonResponse(ospfRecommendationsFixture);
-        }
-        if (
           pathname === "/api/v1/network/ospf-update-plans" &&
           method === "GET"
         ) {
@@ -11509,7 +10893,6 @@ export async function installConsoleApiMock(
           const body = (await readJsonBody(input, init)) as {
             items?: Array<{ client_id?: string; job_id?: string }>;
           };
-          requests.jobTargetStatusReads.push(body);
           const exactTargets = (body.items ?? []).map((item) =>
             jobTargetsFor(String(item.job_id ?? "")).find(
               (target) => target.client_id === item.client_id,
@@ -11521,11 +10904,6 @@ export async function installConsoleApiMock(
           return jsonResponse(exactTargets);
         }
         if (targetMatch && method === "GET") {
-          if (jobTargetDelayMsFixture > 0) {
-            await new Promise((resolve) =>
-              window.setTimeout(resolve, jobTargetDelayMsFixture),
-            );
-          }
           return jsonResponse(jobTargetsFor(targetMatch[1]));
         }
         const comparisonMatch = pathname.match(
@@ -11988,6 +11366,7 @@ export async function installConsoleApiMock(
             summary: found.length
               ? {
                   total: inventory.length,
+                  ready: inventory.filter((row) => row.state === "ready").length,
                   failed: inventory.filter((row) => row.state === "failed").length,
                   stopped: inventory.filter((row) => row.state === "stopped").length,
                   missing: inventory.filter(
@@ -12357,27 +11736,6 @@ export async function installConsoleApiMock(
           schedule.updated_at = "2026-06-02T10:08:00Z";
           return jsonResponse(schedule);
         }
-        const scheduleTargetsMatch = pathname.match(
-          /^\/api\/v1\/schedules\/([^/]+)\/targets$/,
-        );
-        if (scheduleTargetsMatch && method === "POST") {
-          const body = await readJsonBody(input, init);
-          requests.scheduleActions.push({ body, method, path: pathname });
-          const schedule = findSchedule(scheduleTargetsMatch[1]);
-          if (!schedule) {
-            return jsonResponse({ error: "schedule_not_found" }, 404);
-          }
-          schedule.target_client_ids = scheduleTargetIdsFromSelector(
-            schedule.selector_expression,
-          );
-          schedule.definition_revision =
-            Number(schedule.definition_revision) + 1;
-          if (schedule.trigger_kind === "event") {
-            schedule.event_armed_at = "2026-06-02T10:06:30Z";
-          }
-          schedule.updated_at = "2026-06-02T10:06:30Z";
-          return jsonResponse(schedule);
-        }
         const scheduleActionMatch = pathname.match(
           /^\/api\/v1\/schedules\/([^/]+)\/(enable|disable|defer|apply-now)$/,
         );
@@ -12550,9 +11908,6 @@ export async function installConsoleApiMock(
               },
             ],
           });
-        }
-        if (pathname === "/api/v1/backup-artifacts" && method === "GET") {
-          return jsonResponse(artifactsFixture);
         }
         const backupArtifactHandoffMatch = pathname.match(
           /^\/api\/v1\/backups\/([^/]+)\/artifact-handoff$/,
@@ -13005,44 +12360,6 @@ export async function installConsoleApiMock(
             sync: [...syncByClient.values()],
           });
         }
-        const tunnelPlanEnabledMatch = pathname.match(
-          /^\/api\/v1\/tunnel-plans\/([^/]+)\/(enable|disable)$/,
-        );
-        if (tunnelPlanEnabledMatch && method === "POST") {
-          const planId = decodeURIComponent(tunnelPlanEnabledMatch[1]);
-          const enabled = tunnelPlanEnabledMatch[2] === "enable";
-          const body = (await readJsonBody(input, init)) as {
-            expected_revision?: number;
-          };
-          requests.tunnelPlanEnabledMutations.push({
-            enabled,
-            plan_id: planId,
-          });
-          const plan = tunnelPlansFixture.find(
-            (record) => record.id === planId,
-          );
-          if (plan) {
-            if (body.expected_revision !== plan.revision) {
-              return jsonResponse(
-                { error: "tunnel_plan_snapshot_stale", status: 409 },
-                409,
-              );
-            }
-            plan.enabled = enabled;
-            plan.revision += 1;
-            plan.connection_assessment = "automatic";
-            plan.connection_assessment_note = null;
-            plan.connection_assessed_at = null;
-            plan.connection_assessed_by = null;
-            plan.updated_at = "2026-06-02T10:08:00Z";
-            const sync = setRuntimeTunnelConfig(
-              plan as unknown as Record<string, unknown>,
-              enabled,
-            );
-            return jsonResponse({ plan, sync });
-          }
-          return jsonResponse({ code: "tunnel_plan_not_found" }, 400);
-        }
         const tunnelPlanAssessmentMatch = pathname.match(
           /^\/api\/v1\/tunnel-plans\/([^/]+)\/connection-assessment$/,
         );
@@ -13211,7 +12528,6 @@ export async function installConsoleApiMock(
             include_ipv4?: boolean;
             include_ipv6?: boolean;
           };
-          requests.tunnelPlanAllocations.push(body);
           return jsonResponse({
             ipv4_tunnel:
               body.include_ipv4 === false
@@ -13341,7 +12657,6 @@ export async function installConsoleApiMock(
         }
         if (pathname === "/api/v1/restore-plans" && method === "POST") {
           const body = await readJsonBody(input, init);
-          requests.restorePlans.push(body);
           return jsonResponse({
             actor_id: null,
             created_at: "2026-05-31T10:02:00Z",
@@ -13360,7 +12675,6 @@ export async function installConsoleApiMock(
         }
         if (pathname === "/api/v1/migration-links" && method === "POST") {
           const body = await readJsonBody(input, init);
-          requests.migrationLinks.push(body);
           return jsonResponse({
             actor_id: null,
             created_at: "2026-05-31T10:03:00Z",
@@ -13501,11 +12815,6 @@ export async function installConsoleApiMock(
         if (pathname === "/api/v1/bulk/resolve" && method === "POST") {
           const body = await readJsonBody(input, init);
           requests.bulkResolve.push(body);
-          const gate = nextBulkResolveGate;
-          nextBulkResolveGate = null;
-          if (gate) {
-            await gate;
-          }
           if (bulkResolveDelayMsFixture > 0) {
             await new Promise((resolve) =>
               window.setTimeout(resolve, bulkResolveDelayMsFixture),
@@ -13532,11 +12841,6 @@ export async function installConsoleApiMock(
             items?: Array<{ selector_expression?: string }>;
           } | null;
           requests.bulkResolve.push(body);
-          const gate = nextBulkResolveGate;
-          nextBulkResolveGate = null;
-          if (gate) {
-            await gate;
-          }
           if (bulkResolveDelayMsFixture > 0) {
             await new Promise((resolve) =>
               window.setTimeout(resolve, bulkResolveDelayMsFixture),
@@ -13584,10 +12888,6 @@ export async function installConsoleApiMock(
           const targets = visibleAgents().filter((agent) =>
             targetIds.includes(agent.id),
           );
-          const noOpClientIds = new Set(runtimeConfigBulkNoOpClientIdsFixture);
-          const storageOnlyClientIds = new Set(
-            runtimeConfigBulkStorageOnlyClientIdsFixture,
-          );
           const previewStateDrifted =
             runtimeConfigBulkPreviewStateDriftFixture &&
             pathname.endsWith("/preview") &&
@@ -13631,16 +12931,13 @@ export async function installConsoleApiMock(
                 .map((field) => field.path),
             );
             const inherited = runtimeInheritedFor(agent.id);
-            const noOp =
-              noOpClientIds.has(agent.id) ||
-              runtimeFixtureChanges(saved, next).length === 0;
-            const changes =
-              noOp || storageOnlyClientIds.has(agent.id)
-                ? []
-                : runtimeFixtureChanges(
-                    mergeRuntimeFixture(inherited, saved),
-                    mergeRuntimeFixture(inherited, next),
-                  );
+            const noOp = runtimeFixtureChanges(saved, next).length === 0;
+            const changes = noOp
+              ? []
+              : runtimeFixtureChanges(
+                  mergeRuntimeFixture(inherited, saved),
+                  mergeRuntimeFixture(inherited, next),
+                );
             return {
               changes,
               clientId: agent.id,
@@ -14455,17 +13752,7 @@ export async function installConsoleApiMock(
       });
     },
     {
-      agentListOverrideFixture:
-        options.runtimeConfigBulkAgentCount === undefined
-          ? (options.agentListOverride ?? null)
-          : Array.from(
-              { length: options.runtimeConfigBulkAgentCount },
-              (_, index) => ({
-                ...agents[0],
-                display_name: `runtime-scale-${String(index + 1).padStart(3, "0")}`,
-                id: `runtime-scale-${String(index + 1).padStart(3, "0")}`,
-              }),
-            ),
+      agentListOverrideFixture: options.agentListOverride ?? null,
       agentDeleteDelayMsFixture: options.agentDeleteDelayMs ?? 0,
       agentDeleteFailedClientIdsFixture:
         options.agentDeleteFailedClientIds ?? [],
@@ -14535,11 +13822,6 @@ export async function installConsoleApiMock(
       configurationSourceSyncFailureFixture:
         options.configurationSourceSyncFailure ?? false,
       dashboardOverviewFixture: dashboardOverview,
-      dashboardLatestSampleAtOverrideFixture:
-        options.dashboardLatestSampleAtOverride ?? null,
-      dashboardCountsTruncatedFixture:
-        options.dashboardCountsTruncated ?? false,
-      dashboardSummaryOverrideFixture: options.dashboardSummaryOverride ?? null,
       systemDashboardFixture: systemDashboard,
       configurationPresetsFixture: configurationPresets,
       configurationSourcesFixture: configurationSources,
@@ -14553,10 +13835,6 @@ export async function installConsoleApiMock(
         options.runtimeConfigApplyFailure ?? false,
       runtimeConfigBulkPreviewStateDriftFixture:
         options.runtimeConfigBulkPreviewStateDrift ?? false,
-      runtimeConfigBulkNoOpClientIdsFixture:
-        options.runtimeConfigBulkNoOpClientIds ?? [],
-      runtimeConfigBulkStorageOnlyClientIdsFixture:
-        options.runtimeConfigBulkStorageOnlyClientIds ?? [],
       runtimeConfigShadowedOverrideClientIdsFixture:
         options.runtimeConfigShadowedOverrideClientIds ?? [],
       runtimeConfigWorkspaceRefreshFailureAfterApplyFixture:
@@ -14570,8 +13848,6 @@ export async function installConsoleApiMock(
         options.fleetAlertNotificationChannelsOverride ??
         fleetAlertNotificationChannels,
       requireRegisteredUpdates: options.requireRegisteredUpdates,
-      fleetSnapshotAfterDeleteDelayMsFixture:
-        options.fleetSnapshotAfterDeleteDelayMs ?? 0,
       holdInitialFleetSnapshotsFixture:
         options.holdInitialFleetSnapshots ?? false,
       holdInitialHomeSnapshotFixture: options.holdInitialHomeSnapshot ?? false,
@@ -14732,20 +14008,6 @@ export async function installConsoleApiMock(
                           ),
                         ]
                       : fleetAlerts,
-      policyAlertsFixture: options.alertEvidenceSaturated
-        ? Array.from({ length: 200 }, (_, index) => ({
-            ...policyAlerts[0],
-            id: `policy-alert-saturated-${String(index).padStart(3, "0")}`,
-          }))
-        : policyAlerts,
-      currentPolicyAlertsFixture: options.alertEvidenceSaturated
-        ? Array.from({ length: 200 }, (_, index) => ({
-            ...policyAlerts[0],
-            id: `policy-alert-saturated-${String(index).padStart(3, "0")}`,
-          }))
-        : [policyAlerts[0]],
-      currentPolicyAlertsTruncatedFixture: options.alertEvidenceSaturated,
-      policyAlertsTruncatedFixture: options.alertEvidenceSaturated === true,
       policyDryRunFixture,
       portForwardRulesFixture: portForwardRules,
       fileTransferSourceArtifactsFixture:
@@ -14777,13 +14039,8 @@ export async function installConsoleApiMock(
         hostStorageInventory("agent-sfo-01"),
       jobApprovalsFixture: jobApprovals,
       jobRolloutsFixture: options.jobRolloutsOverride ?? jobRollouts,
-      jobTargetDelayMsFixture: options.jobTargetDelayMs ?? 0,
       monitoringCardsDelayMsFixture: options.monitoringCardsDelayMs ?? 0,
       monitoringCardsOverrideFixture: options.monitoringCardsOverride ?? null,
-      monitoringNetworkRateExpectedOverrideFixture:
-        options.monitoringNetworkRateExpectedOverride,
-      monitoringPingStateCoverageFixture:
-        options.monitoringPingStateCoverage ?? false,
       monitoringRangeOverrideFixture: options.monitoringRangeOverride ?? null,
       networkSpeedSecondDispatchFailureFixture:
         options.networkSpeedSecondDispatchFailure ?? false,
@@ -14826,7 +14083,6 @@ export async function installConsoleApiMock(
         : networkJobs,
       networkObservationsFixture: networkObservations,
       networkObservationFieldsFixture: NETWORK_OBSERVATION_FIELDS,
-      ospfRecommendationsFixture: ospfRecommendations,
       ospfUpdatePlansFixture:
         options.ospfUpdatePlansOverride ?? ospfUpdatePlans,
       networkTrendsFixture: networkTrends,
@@ -14872,13 +14128,8 @@ export async function installConsoleApiMock(
       trafficAccountingOverride: options.trafficAccountingOverride,
       tunnelPlansFixture: options.adapterTunnelPlans ?? tunnelPlans,
       portSpeedRulesDelayMsFixture: options.portSpeedRulesDelayMs ?? 0,
-      vpsRulesApplyDelayMsFixture: options.vpsRulesApplyDelayMs ?? 0,
-      vpsRulesEffectiveDelayMsByClientFixture:
-        options.vpsRulesEffectiveDelayMsByClient ?? {},
       vpsRulesEffectiveFailureClientIdsFixture:
         options.vpsRulesEffectiveFailureClientIds ?? [],
-      vpsRulesEffectiveGatedClientIdsFixture:
-        options.vpsRulesEffectiveGatedClientIds ?? [],
       vpsRuleValuesFixture: [
         ...vpsRuleValues,
         ...(options.portSpeedRulesOverride ?? []),

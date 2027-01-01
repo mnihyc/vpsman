@@ -1,4 +1,5 @@
 import {
+  ChevronRight,
   CircleUser,
   LockKeyhole,
   LockKeyholeOpen,
@@ -14,7 +15,13 @@ import {
   WifiOff,
   type LucideIcon,
 } from "lucide-react";
-import type { ReactElement, ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import { setAppearance, useAppearance } from "../ui/appearance";
 import { IconButton, Menu, Tooltip, followInApp } from "../ui/controls";
 import { Kbd } from "../ui/display";
@@ -22,12 +29,14 @@ import { useConfirm } from "./confirm";
 import { useConsole } from "./ConsoleContext";
 import { useNavigation, useServers } from "./navigation";
 import {
+  listedPages,
   pageById,
-  pageForRoute,
+  pageName,
   routeForPage,
   routeHash,
   sectionForPage,
   SECTIONS,
+  shownPage,
   type ConsolePage,
   type ConsoleSection,
 } from "./routes";
@@ -42,7 +51,7 @@ export type NavCount = {
   value: string;
 };
 
-export const IS_MAC =
+const IS_MAC =
   typeof navigator !== "undefined" &&
   /mac|iphone|ipad/i.test(navigator.platform);
 
@@ -60,12 +69,15 @@ export function Sidebar({
   onOpenPalette: () => void;
   rail: boolean;
 }) {
+  const { permissions } = useConsole();
   const { go, route } = useNavigation();
-  const appearance = useAppearance();
-  const page = pageForRoute(route);
-  const activeSection = sectionForPage(page);
-  const groups = groupSections();
-  const pins = appearance.pinned;
+  const { pinned } = useAppearance();
+  const nav = useRef<HTMLElement>(null);
+  const place = `${shownPage(route).id} ${route.item ?? ""}`;
+  // Admins get more pages listed, as soon as it is known that they are one.
+  useEffect(() => {
+    if (nav.current) showOpenPage(nav.current);
+  }, [permissions.admin, place]);
 
   return (
     <aside className="sidebar">
@@ -100,11 +112,10 @@ export function Sidebar({
         </button>
       </RailTip>
       <ScopeControl rail={rail} />
-      <nav aria-label="Main" className="sideNav">
-        {pins.length > 0 && (
-          <div className="navGroup">
-            <span className="navGroupLabel">Pinned</span>
-            {pins.map((pin) => (
+      <nav aria-label="Main" className="sideNav" ref={nav}>
+        {pinned.length > 0 && (
+          <ul aria-label="Pinned" className="navPins">
+            {pinned.map((pin) => (
               <PinnedLink
                 key={pin}
                 onNavigate={onNavigate}
@@ -112,29 +123,19 @@ export function Sidebar({
                 rail={rail}
               />
             ))}
-          </div>
+          </ul>
         )}
-        {groups.map(([group, sections]) => (
-          <div className="navGroup" key={group || "main"}>
-            {group && <span className="navGroupLabel">{group}</span>}
-            {sections.map((section) => (
-              <NavLink
-                active={section.id === activeSection.id}
-                count={counts[section.id]}
-                href={routeHash(routeForPage(section.pages[0]))}
-                icon={section.icon}
-                key={section.id}
-                label={section.label}
-                onSelect={() => {
-                  const first = section.pages[0];
-                  go(first.view, first.subpage);
-                  onNavigate?.();
-                }}
-                rail={rail}
-              />
-            ))}
-          </div>
-        ))}
+        <ul className="navTree">
+          {SECTIONS.map((section) => (
+            <NavSection
+              count={counts[section.id]}
+              key={section.id}
+              onNavigate={onNavigate}
+              rail={rail}
+              section={section}
+            />
+          ))}
+        </ul>
       </nav>
       <div className="sideFoot">
         {live !== "connected" && (
@@ -147,12 +148,35 @@ export function Sidebar({
             </span>
           </RailTip>
         )}
-        <MessagesButton onNavigate={onNavigate} rail={rail} />
-        <UnlockRow onNavigate={onNavigate} rail={rail} />
-        <AccountRow onNavigate={onNavigate} />
+        <div className="sideFootRow">
+          <UnlockRow onNavigate={onNavigate} rail={rail} />
+          <MessagesButton onNavigate={onNavigate} />
+          <AccountRow onNavigate={onNavigate} />
+        </div>
       </div>
     </aside>
   );
+}
+
+/**
+ * Scrolls the menu so that the open page can be seen in it, with the pages
+ * beside it. A pin that shows the page already is enough.
+ */
+function showOpenPage(nav: HTMLElement) {
+  const { bottom, top } = nav.getBoundingClientRect();
+  const marks = [...nav.querySelectorAll('[aria-current="page"]')];
+  const pinInView = marks.some((mark) => {
+    const box = mark.getBoundingClientRect();
+    return (
+      mark.closest(".navPins") !== null &&
+      box.top >= top &&
+      box.bottom <= Math.min(bottom, window.innerHeight)
+    );
+  });
+  const mark = marks[marks.length - 1];
+  if (pinInView || !mark) return;
+  mark.closest(".navSection")?.scrollIntoView({ block: "nearest" });
+  mark.scrollIntoView({ block: "nearest" });
 }
 
 const LIVE_TEXT: Record<LiveState, string> = {
@@ -161,38 +185,144 @@ const LIVE_TEXT: Record<LiveState, string> = {
   offline: "No connection",
 };
 
-function groupSections(): Array<[string, ConsoleSection[]]> {
-  const groups: Array<[string, ConsoleSection[]]> = [];
-  for (const section of SECTIONS) {
-    const last = groups[groups.length - 1];
-    if (last && last[0] === section.group) last[1].push(section);
-    else groups.push([section.group, [section]]);
-  }
-  return groups;
+/**
+ * An area and its pages. The area opens its first page. Its pages stay listed
+ * until somebody folds them; a folded area still shows the page that is open.
+ * The narrow sidebar has only room for the areas, and lists the pages beside
+ * the one under the pointer.
+ */
+function NavSection({
+  count,
+  onNavigate,
+  rail,
+  section,
+}: {
+  count?: NavCount;
+  onNavigate?: () => void;
+  rail: boolean;
+  section: ConsoleSection;
+}) {
+  const { openPage, route } = useNavigation();
+  const { permissions } = useConsole();
+  const { unfolded } = useAppearance();
+  const listId = useId();
+  const current = shownPage(route);
+  const active = sectionForPage(current) === section;
+  const pages = listedPages(section, permissions.admin);
+  const [first] = pages;
+  const only = pages.length === 1;
+  const open = unfolded[section.id] ?? section.open ?? active;
+  const listed =
+    open || rail ? pages : pages.filter((page) => page === current);
+  const item = useRef<HTMLLIElement>(null);
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    // Unfolding an area at the lower edge brings its pages into view.
+    if (open && !wasOpen.current) {
+      item.current?.scrollIntoView({ block: "nearest" });
+    }
+    wasOpen.current = open;
+  }, [open]);
+  const fold = (next: boolean) =>
+    setAppearance({ unfolded: { ...unfolded, [section.id]: next } });
+  const visit = (page: ConsolePage) => {
+    openPage(page);
+    onNavigate?.();
+  };
+  return (
+    <li
+      className="navSection"
+      onFocus={rail ? placeFlyout : undefined}
+      onPointerEnter={rail ? placeFlyout : undefined}
+      ref={item}
+    >
+      <div className="navSectionHead">
+        <NavLink
+          active={active}
+          count={count}
+          current={only && active}
+          href={routeHash(routeForPage(first))}
+          icon={section.icon}
+          label={section.label}
+          onSelect={() => {
+            if (!only && !open) fold(true);
+            visit(first);
+          }}
+          rail={rail && only}
+        />
+        {!only && (
+          <button
+            aria-controls={listId}
+            aria-expanded={open}
+            aria-label={`Pages of ${section.label}`}
+            className="navFold"
+            onClick={() => fold(!open)}
+            type="button"
+          >
+            <ChevronRight aria-hidden />
+          </button>
+        )}
+      </div>
+      {!only && listed.length > 0 && (
+        <ul aria-label={section.label} className="navPages" id={listId}>
+          {listed.map((page) => (
+            <li key={page.id}>
+              <a
+                aria-current={page === current ? "page" : undefined}
+                className="navPage"
+                href={routeHash(routeForPage(page))}
+                onClick={(event) => followInApp(event, () => visit(page))}
+              >
+                {page.label}
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+/** Beside its area, and never beyond the lower edge of the window. */
+function placeFlyout(event: { currentTarget: HTMLElement }) {
+  const section = event.currentTarget;
+  const height = section.querySelector<HTMLElement>(".navPages")?.offsetHeight;
+  if (!height) return;
+  const top = Math.min(
+    section.getBoundingClientRect().top,
+    window.innerHeight - height - 8,
+  );
+  section.style.setProperty("--flyout-top", `${Math.max(8, top)}px`);
 }
 
 function NavLink({
   active,
   count,
+  current = active,
   href,
   icon: Icon,
   label,
   onSelect,
   rail,
 }: {
+  /** The open page belongs to it. */
   active: boolean;
   count?: NavCount;
+  /** It is the open page itself. */
+  current?: boolean;
   href: string;
   icon: LucideIcon;
   label: string;
   onSelect: () => void;
+  /** Names the icon in a tooltip. */
   rail: boolean;
 }) {
   return (
     <RailTip enabled={rail} text={count ? `${label}: ${count.label}` : label}>
       <a
-        aria-current={active ? "page" : undefined}
+        aria-current={current ? "page" : undefined}
         className="navLink"
+        data-active={active || undefined}
         href={href}
         onClick={(event) => followInApp(event, onSelect)}
       >
@@ -222,51 +352,49 @@ function PinnedLink({
   pin: string;
   rail: boolean;
 }) {
-  const { go, openServer, route, serverHref } = useNavigation();
+  const { openPage, openServer, route, serverHref } = useNavigation();
   const { byId, name } = useServers();
   if (pin.startsWith(SERVER_PIN)) {
     const id = pin.slice(SERVER_PIN.length);
     if (!byId.has(id)) return null;
     return (
-      <NavLink
-        active={route.subpage.startsWith("instance_detail") && route.item === id}
-        href={serverHref(id)}
-        icon={Server}
-        label={name(id)}
-        onSelect={() => {
-          openServer(id);
-          onNavigate?.();
-        }}
-        rail={rail}
-      />
+      <li>
+        <NavLink
+          active={
+            route.subpage.startsWith("instance_detail") && route.item === id
+          }
+          href={serverHref(id)}
+          icon={Server}
+          label={name(id)}
+          onSelect={() => {
+            openServer(id);
+            onNavigate?.();
+          }}
+          rail={rail}
+        />
+      </li>
     );
   }
   const page = pageById(pin);
   if (!page) return null;
   return (
-    <NavLink
-      active={pageForRoute(route).id === page.id && !route.item}
-      href={routeHash(routeForPage(page))}
-      icon={sectionForPage(page).icon}
-      label={pageName(page)}
-      onSelect={() => {
-        go(page.view, page.subpage);
-        onNavigate?.();
-      }}
-      rail={rail}
-    />
+    <li>
+      <NavLink
+        active={shownPage(route).id === page.id && !route.item}
+        href={routeHash(routeForPage(page))}
+        icon={sectionForPage(page).icon}
+        label={pageName(page)}
+        onSelect={() => {
+          openPage(page);
+          onNavigate?.();
+        }}
+        rail={rail}
+      />
+    </li>
   );
 }
 
 export const SERVER_PIN = "server:";
-
-/** A page's name on its own, e.g. "Network map" outside of its area. */
-export function pageName(page: ConsolePage): string {
-  const section = sectionForPage(page);
-  return section.pages.length === 1 || section.label === page.label
-    ? section.label
-    : `${section.label}: ${page.label}`;
-}
 
 function UnlockRow({
   onNavigate,
@@ -369,13 +497,15 @@ function AccountRow({ onNavigate }: { onNavigate?: () => void }) {
       trigger={
         <button
           aria-label={`Account: ${name}`}
-          className="sideFootButton"
+          className="sideFootIcon"
+          title={name}
           type="button"
         >
-          <span aria-hidden className="avatar" data-initial={name.slice(0, 1).toUpperCase()} />
-          <span>
-            <span>{name}</span>
-          </span>
+          <span
+            aria-hidden
+            className="avatar"
+            data-initial={name.slice(0, 1).toUpperCase()}
+          />
         </button>
       }
     />

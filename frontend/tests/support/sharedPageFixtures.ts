@@ -360,17 +360,11 @@ export async function installPublicPageApiMock(
     detailAllowed = true,
     diskUnavailable = false,
     directionalUnlimited = false,
-    duplicateSortNames = false,
     edgeCases = false,
     identityContext = false,
-    metricSortContract = false,
     mixedTrafficQuotas = false,
-    nearQuota = false,
     networkRateExpected = true,
     noResetTraffic = false,
-    pingLatencyMs = 18.5,
-    pingLossRatio = 0,
-    pingStateCoverage = false,
     pingTargetName = "Customer gateway",
     projectionDelayMs,
     projectionDelayTrafficOnly = false,
@@ -385,17 +379,11 @@ export async function installPublicPageApiMock(
     detailAllowed?: boolean;
     diskUnavailable?: boolean;
     directionalUnlimited?: boolean;
-    duplicateSortNames?: boolean;
     edgeCases?: boolean;
     identityContext?: boolean;
-    metricSortContract?: boolean;
     mixedTrafficQuotas?: boolean;
-    nearQuota?: boolean;
     networkRateExpected?: boolean;
     noResetTraffic?: boolean;
-    pingLatencyMs?: number | null;
-    pingLossRatio?: number | null;
-    pingStateCoverage?: boolean;
     pingTargetName?: string;
     projectionDelayMs?: number;
     projectionDelayTrafficOnly?: boolean;
@@ -461,8 +449,8 @@ export async function installPublicPageApiMock(
       : [],
     primary_ping: {
       checked_at: observedAt,
-      latency_avg_ms: pingLatencyMs,
-      loss_ratio: pingLossRatio,
+      latency_avg_ms: 18.5,
+      loss_ratio: 0,
       state: "ok",
       status: "ok",
       target_name: pingTargetName,
@@ -483,10 +471,10 @@ export async function installPublicPageApiMock(
         bucket_secs: 60,
         bucket_start: new Date(rangeEnd * 1_000).toISOString(),
         checked_at: observedAt,
-        latency_avg_ms: pingLatencyMs,
-        loss_ratio: pingLossRatio ?? 0,
+        latency_avg_ms: 18.5,
+        loss_ratio: 0,
         sample_count: 3,
-        success_count: pingLatencyMs === null ? 0 : 3,
+        success_count: 3,
         status: "ok",
         target_name: pingTargetName,
       },
@@ -585,13 +573,6 @@ export async function installPublicPageApiMock(
     card.traffic.rx_bytes = 0;
     card.traffic.total_bytes = 1_000;
     card.traffic.tx_bytes = 1_000;
-  }
-  if (nearQuota && card.traffic) {
-    card.traffic.cycle_percent = 80;
-    card.traffic.quota_total_bytes = 12_000;
-    card.traffic.rx_bytes = 6_400;
-    card.traffic.total_bytes = 9_600;
-    card.traffic.tx_bytes = 3_200;
   }
   if (directionalUnlimited && card.traffic) {
     delete card.traffic.cycle_percent;
@@ -746,7 +727,7 @@ export async function installPublicPageApiMock(
       bucket_secs: 60,
       bucket_start: new Date(bucket * 1_000).toISOString(),
       checked_at: new Date(bucket * 1_000).toISOString(),
-      latency_avg_ms: (pingLatencyMs ?? 18.5) + Math.sin(index / 3) * 2.5,
+      latency_avg_ms: 18.5 + Math.sin(index / 3) * 2.5,
       loss_ratio: index % 8 === 0 ? 0.03 : 0,
       sample_count: 3,
       success_count: 3,
@@ -859,35 +840,14 @@ export async function installPublicPageApiMock(
           udp_sockets: (card.resources.udp_sockets ?? 4) + index,
         }
       : undefined;
-    const primaryPing =
-      pingStateCoverage && index === 2
-        ? undefined
-        : card.primary_ping
-          ? {
-              ...card.primary_ping,
-              latency_avg_ms:
-                (card.primary_ping.latency_avg_ms ?? 18) + index * 6,
-              loss_ratio:
-                pingStateCoverage && index === 1
-                  ? 0.2
-                  : card.primary_ping.loss_ratio,
-              state:
-                (pingStateCoverage && index === 1) ||
-                (!pingStateCoverage && index === 4)
-                  ? "degraded"
-                  : "ok",
-              status:
-                (pingStateCoverage && index === 1) ||
-                (!pingStateCoverage && index === 4)
-                  ? "degraded"
-                  : "ok",
-              target_name: pingStateCoverage
-                ? index === 1
-                  ? "Fixture degraded gateway"
-                  : "Fixture healthy gateway"
-                : card.primary_ping.target_name,
-            }
-          : undefined;
+    const primaryPing = card.primary_ping
+      ? {
+          ...card.primary_ping,
+          latency_avg_ms: (card.primary_ping.latency_avg_ms ?? 18) + index * 6,
+          state: index === 4 ? "degraded" : "ok",
+          status: index === 4 ? "degraded" : "ok",
+        }
+      : undefined;
     return {
       ...card,
       client_key: `${publicClientKey}-${index + 1}`,
@@ -901,8 +861,6 @@ export async function installPublicPageApiMock(
           }
         : undefined,
       primary_ping: primaryPing,
-      primary_ping_history:
-        pingStateCoverage && index === 2 ? [] : card.primary_ping_history,
       resources: resource,
       status,
       tags: identityContext
@@ -918,129 +876,6 @@ export async function installPublicPageApiMock(
         : card.traffic,
     };
   });
-  if (duplicateSortNames && cards.length >= 3) {
-    cards[1] = { ...cards[1], display_name: "Duplicate node" };
-    cards[2] = { ...cards[2], display_name: "Duplicate node" };
-  }
-  if (metricSortContract && cards.length >= 4) {
-    const profiles = [
-      {
-        connections: 0,
-        cores: 1,
-        cpu: 0,
-        diskRatio: 0,
-        diskTotal: 100,
-        load: 0,
-        memoryRatio: 0,
-        memoryTotal: 100,
-        network: 0,
-        trafficConfigured: false,
-        trafficRatio: null,
-        trafficRaw: 0,
-        unlimitedTraffic: false,
-      },
-      {
-        connections: 2,
-        cores: 2,
-        cpu: 0.1,
-        diskRatio: 0.05,
-        diskTotal: 200,
-        load: 0.1,
-        memoryRatio: 0.05,
-        memoryTotal: 200,
-        network: 10,
-        trafficConfigured: true,
-        trafficRatio: null,
-        trafficRaw: 900,
-        unlimitedTraffic: true,
-      },
-      {
-        connections: 10,
-        cores: 4,
-        cpu: 0.9,
-        diskRatio: 0.2,
-        diskTotal: 10_000,
-        load: 2,
-        memoryRatio: 0.4,
-        memoryTotal: 1_000,
-        network: 100,
-        trafficConfigured: true,
-        trafficRatio: 90,
-        trafficRaw: 100,
-        unlimitedTraffic: false,
-      },
-      {
-        connections: 50,
-        cores: 1,
-        cpu: 0.5,
-        diskRatio: 0.8,
-        diskTotal: 1_000,
-        load: 1.5,
-        memoryRatio: 0.1,
-        memoryTotal: 10_000,
-        network: 500,
-        trafficConfigured: true,
-        trafficRatio: 50,
-        trafficRaw: 500,
-        unlimitedTraffic: false,
-      },
-    ] as const;
-    const names = [
-      "A No traffic online",
-      "B Unlimited stale",
-      "C Ratio leader",
-      "D Raw leader",
-    ];
-    for (let index = 0; index < profiles.length; index += 1) {
-      const profile = profiles[index];
-      const existing = cards[index];
-      if (!existing) continue;
-      const resource = card.resources!;
-      cards[index] = {
-        ...existing,
-        display_name: names[index],
-        network: {
-          observed_at: observedAt,
-          rate_expected: true,
-          rx_bps: profile.network / 2,
-          tx_bps: profile.network / 2,
-        },
-        primary_ping: undefined,
-        resources: {
-          ...resource,
-          connections_observed_at: observedAt,
-          cpu_cores: profile.cores,
-          cpu_usage_avg: profile.cpu,
-          disk_available_bytes: profile.diskTotal * (1 - profile.diskRatio),
-          disk_sample_count: 1,
-          disk_total_bytes: profile.diskTotal,
-          disk_used_ratio_avg: profile.diskRatio,
-          load_1: profile.load,
-          memory_available_bytes:
-            profile.memoryTotal * (1 - profile.memoryRatio),
-          memory_total_bytes: profile.memoryTotal,
-          memory_used_ratio_avg: profile.memoryRatio,
-          observed_at: observedAt,
-          tcp_sockets: Math.max(0, profile.connections - 1),
-          udp_sockets: Math.min(1, profile.connections),
-        },
-        status: index === 1 ? "stale" : "online",
-        traffic: profile.trafficConfigured
-          ? {
-              configured: true,
-              cycle_percent: profile.trafficRatio ?? undefined,
-              quota_total_bytes: profile.unlimitedTraffic ? -1 : 1_000,
-              reset_day: 14,
-              rx_bytes: Math.floor(profile.trafficRaw / 2),
-              state: "ok",
-              total_bytes: profile.trafficRaw,
-              tx_bytes: Math.ceil(profile.trafficRaw / 2),
-            }
-          : { configured: false, state: "unconfigured" },
-      };
-    }
-  }
-
   await page.route(
     /\/api\/v1\/public\/monitoring-shares\/[^/?]+\/(?:bootstrap|data)(?:\?.*)?$/,
     async (route) => {

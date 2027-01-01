@@ -592,7 +592,7 @@ export async function installTransferJobApiMock(page: Page) {
           type: "file_list_dir",
         };
       };
-      const statusForClient = async (clientId: string) => {
+      const operationStatus = async () => {
         const path = operation.path ?? "/";
         if (operation.type === "file_list_dir") {
           return directoryListing(path);
@@ -678,7 +678,7 @@ export async function installTransferJobApiMock(page: Page) {
       };
       const outputs = [];
       for (const [index, clientId] of clientIds.entries()) {
-        const status = await statusForClient(clientId);
+        const status = await operationStatus();
         outputs.push({
           client_id: clientId,
           created_at: "2026-05-31T10:11:00Z",

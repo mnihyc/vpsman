@@ -54,6 +54,7 @@ export default function HomePage() {
     board: () => (
       <FleetBoard
         complete={complete}
+        counts={counts}
         highlight={highlight}
         onHighlight={setHighlight}
         rows={rows}
@@ -68,7 +69,8 @@ export default function HomePage() {
 
   return (
     <>
-      {known && scope.agents.length > 0 && (
+      {/* The board begins with the same numbers. */}
+      {known && scope.agents.length > 0 && !visible.includes("board") && (
         <PageSummary>
           {counts.total} {counts.total === 1 ? "server" : "servers"}
           {counts.attention > 0
@@ -79,7 +81,7 @@ export default function HomePage() {
       <PageActions>
         <CustomizeHome />
         {permissions.admin && (
-          <Button icon={Plus} onClick={addServer}>
+          <Button icon={Plus} iconOnPhone onClick={addServer}>
             Add server
           </Button>
         )}

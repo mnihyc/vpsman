@@ -1,7 +1,7 @@
-import type { Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { installConsoleApiMock } from "./consoleLayoutFixtures";
 import { manyServers, measuredCard } from "./serverFixtures";
-import { visit, type MockOptions } from "./serverHelpers";
+import { visit } from "./serverHelpers";
 
 export type MonitoredServer = {
   cores: number;
@@ -88,11 +88,9 @@ export async function openMonitoring(
   page: Page,
   address: string,
   {
-    options = {},
     servers = MONITORED,
     states = {},
   }: {
-    options?: MockOptions;
     servers?: readonly MonitoredServer[];
     /** By server ID, for those that are not online. */
     states?: Record<string, string>;
@@ -118,7 +116,6 @@ export async function openMonitoring(
   const now = new Date().toISOString();
   await installConsoleApiMock(page, {
     storedAuthSession: true,
-    ...options,
     agentListOverride: agents as never,
     monitoringCardsOverride: servers.map((server, index) =>
       measuredCard(agents[index], now, {
@@ -367,4 +364,15 @@ function answerHistories(servers: readonly MonitoredServer[]) {
       },
     );
   };
+}
+
+/** Chooses a metric: from buttons, or from a list where those do not fit. */
+export async function chooseMetric(page: Page, label: string) {
+  const list = page
+    .locator("select")
+    .and(page.getByLabel("Metric", { exact: true }));
+  const buttons = page.getByRole("group", { exact: true, name: "Metric" });
+  await expect(list.or(buttons)).toBeVisible();
+  if ((await list.count()) > 0) await list.selectOption({ label });
+  else await buttons.getByRole("button", { exact: true, name: label }).click();
 }

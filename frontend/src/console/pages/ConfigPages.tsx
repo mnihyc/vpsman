@@ -3,6 +3,7 @@ import { ConfigServers } from "../../panels/config/ConfigServers";
 import { PresetsPage } from "../../panels/config/PresetsPage";
 import { ServerConfiguration } from "../../panels/config/ServerConfiguration";
 import { TrafficPage } from "../../panels/config/TrafficPage";
+import { useListMemory } from "../../listMemory";
 import { PageActions, usePageHeading } from "../../ui/page";
 import { RouteButton, useNavigation, useServers } from "../navigation";
 import { pageForRoute } from "../routes";
@@ -27,8 +28,13 @@ export default function ConfigPages() {
 function OneServer({ clientId }: { clientId: string }) {
   const { href } = useNavigation();
   const { name } = useServers();
+  // The way back leads to the same part of the list.
+  const [tab] = useListMemory<string | null>("config:view", null);
   usePageHeading({
-    parent: { href: href("Config"), label: "Configuration" },
+    parent: {
+      href: href("Config", "overview", { tab }),
+      label: "Configuration",
+    },
     title: name(clientId),
   });
   return (

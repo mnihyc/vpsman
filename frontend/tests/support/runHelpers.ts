@@ -2,6 +2,8 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { installConsoleApiMock } from "./consoleLayoutFixtures";
 import { waitForConsoleShell, waitForPageReady } from "./consoleNavigation";
 
+export { goTo } from "./consoleNavigation";
+
 type MockOptions = Parameters<typeof installConsoleApiMock>[1];
 
 /** Opens one page of a signed-in console, with the given mock data. */
@@ -9,14 +11,6 @@ export async function openAt(page: Page, hash: string, options?: MockOptions) {
   await installConsoleApiMock(page, { storedAuthSession: true, ...options });
   await page.goto(`/${hash}`);
   await waitForConsoleShell(page);
-  await waitForPageReady(page);
-}
-
-/** Moves to another page of the console without loading it again. */
-export async function goTo(page: Page, hash: string) {
-  await page.evaluate((next) => {
-    window.location.hash = next;
-  }, hash);
   await waitForPageReady(page);
 }
 

@@ -125,41 +125,39 @@ export function useOpenMessages() {
   return useContext(Inbox)?.open;
 }
 
-export function MessagesButton({
-  onNavigate,
-  rail,
-}: {
-  onNavigate?: () => void;
-  rail: boolean;
-}) {
+export function MessagesButton({ onNavigate }: { onNavigate?: () => void }) {
   const inbox = useContext(Inbox);
   if (!inbox) return null;
-  const button = (
-    <button
-      className="sideFootButton"
-      type="button"
-      onClick={() => {
-        onNavigate?.();
-        inbox.open();
-      }}
+  return (
+    <Tooltip
+      content={
+        inbox.count > 0
+          ? `Recent messages, ${inbox.count} to retry`
+          : "Recent messages"
+      }
+      side="top"
     >
-      <History aria-hidden />
-      <span>
-        <span>Recent messages</span>
-      </span>
-      {inbox.count > 0 && (
-        <span className="sideFootAction" data-warning>
-          {inbox.count} to retry
-        </span>
-      )}
-    </button>
-  );
-  return rail ? (
-    <Tooltip content="Recent messages" side="right">
-      {button}
+      <button
+        aria-label={
+          inbox.count > 0
+            ? `Recent messages, ${inbox.count} to retry`
+            : "Recent messages"
+        }
+        className="sideFootIcon"
+        onClick={() => {
+          onNavigate?.();
+          inbox.open();
+        }}
+        type="button"
+      >
+        <History aria-hidden />
+        {inbox.count > 0 && (
+          <span aria-hidden className="navCount" data-tone="warn">
+            {inbox.count}
+          </span>
+        )}
+      </button>
     </Tooltip>
-  ) : (
-    button
   );
 }
 
@@ -277,12 +275,12 @@ function MessageList({
           <ol>
             {shown.map((item) => (
               <li key={item.id}>
-                <div>
-                  <Status tone={item.tone}>{labels[item.tone]}</Status>
-                  <Time value={item.at} />
-                </div>
-                <strong>{item.title}</strong>
-                {item.detail && <p>{item.detail}</p>}
+                <Status tone={item.tone}>{labels[item.tone]}</Status>
+                <p>
+                  <strong>{item.title}</strong>
+                  {item.detail && <span>{item.detail}</span>}
+                </p>
+                <Time value={item.at} />
               </li>
             ))}
           </ol>

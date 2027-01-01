@@ -7,10 +7,12 @@ import {
   routeHash,
   sameRoute,
   SECTIONS,
+  shownPage,
 } from "../src/console/routes";
 import { holdRequests } from "./support/configActions";
 import { installConsoleApiMock } from "./support/consoleLayoutFixtures";
 import {
+  goTo,
   lockPrivilegeFromVault,
   openConsoleSubpage,
   unlockPrivilegeFromTop,
@@ -86,6 +88,32 @@ test.describe("routes", () => {
     }
   });
 
+  test("a part of a page is named and marked on its own", () => {
+    for (const [address, id] of [
+      ["#/network/tunnels", "network.tunnels"],
+      ["#/network/tunnels/problems", "network.tunnels"],
+      ["#/network/tunnels/results", "network.results"],
+      ["#/network/tunnel/results", "network.tunnels"],
+      ["#/alerts/notifications/new", "alerts.notifications"],
+      ["#/alerts/notifications/destination-1", "alerts.manual"],
+      ["#/alerts/notifications/message-1", "alerts.log"],
+      ["#/automation/agent-updates/jobs", "automation.agent"],
+      ["#/automation/agent-updates/4f1c", "automation.builds"],
+      ["#/settings/team/sessions-7", "settings.sessions"],
+      ["#/system/maintenance%3Aartifacts", "settings.files"],
+      ["#/job/artifacts", "jobs"],
+    ]) {
+      const route = parseRouteHash(address);
+      expect(route && shownPage(route).id, address).toBe(id);
+    }
+    for (const page of PAGES) {
+      if (page.linkOnly) continue;
+      const route = parseRouteHash(`#/${page.path}`);
+      expect(route && routeHash(route), page.id).toBe(`#/${page.path}`);
+      expect(route && shownPage(route).id, page.path).toBe(page.id);
+    }
+  });
+
   test("an unknown address is not mistaken for a page", () => {
     expect(parseRouteHash("#/nowhere/at-all")).toBeNull();
     expect(parseRouteHash("#/share/id/secret")).toBeNull();
@@ -146,7 +174,7 @@ test.describe("shell", () => {
     });
   });
 
-  test("the sidebar and the header tabs reach every page", async ({
+  test("the sidebar lists every page, one click away", async ({
     page,
     isMobile,
   }) => {
@@ -154,26 +182,207 @@ test.describe("shell", () => {
     await page.goto("/");
     await waitForConsoleShell(page);
     const sidebar = page.getByRole("navigation", { name: "Main" });
+    const title = page.getByRole("heading", { level: 1 });
     for (const section of SECTIONS) {
-      await sidebar
-        .getByRole("link", { name: new RegExp(`^${section.label}`) })
-        .click();
-      await expect(
-        page.getByRole("heading", { level: 1, name: section.label }),
-      ).toBeVisible();
-      const tabs = section.pages.filter((candidate) => !candidate.linkOnly);
-      if (tabs.length < 2) continue;
-      for (const tab of tabs) {
-        const link = page
-          .getByRole("navigation", { name: section.label })
-          .getByRole("link", { exact: true, name: tab.label });
+      const pages = section.pages.filter((candidate) => !candidate.linkOnly);
+      if (pages.length === 1) {
+        await sidebar
+          .getByRole("link", { name: new RegExp(`^${section.label}`) })
+          .click();
+        await expect(title).toHaveText(section.label);
+        continue;
+      }
+      const list = sidebar.getByRole("list", {
+        exact: true,
+        name: section.label,
+      });
+      const fold = sidebar.getByRole("button", {
+        name: `Pages of ${section.label}`,
+      });
+      // What is used every day is listed from the start.
+      if (!section.open) await fold.click();
+      await expect(fold).toHaveAttribute("aria-expanded", "true");
+      await expect(list.getByRole("link")).toHaveText(
+        pages.map(({ label }) => label),
+      );
+      for (const target of pages) {
+        const link = list.getByRole("link", {
+          exact: true,
+          name: target.label,
+        });
         await link.click();
         await expect(link).toHaveAttribute("aria-current", "page");
         await expect(page).toHaveURL(
-          new RegExp(`${routeHash(routeForPage(tab)).replace("#", "#")}$`),
+          new RegExp(`${routeHash(routeForPage(target))}$`),
+        );
+        await expect(title).toHaveText(
+          new RegExp(`^${section.label}.*${target.label}$`),
         );
       }
     }
+  });
+
+  test("an area opens its first page, and folds and stays folded", async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(isMobile, "the phone menu has its own test");
+    await page.goto("/");
+    await waitForConsoleShell(page);
+    const sidebar = page.getByRole("navigation", { name: "Main" });
+    const area = (name: string) =>
+      sidebar.getByRole("list", { exact: true, name }).getByRole("link");
+    const all = (id: string) =>
+      SECTIONS.find((section) => section.id === id)!.pages.filter(
+        (candidate) => !candidate.linkOnly,
+      ).length;
+    // An area that is folded opens together with its first page.
+    await expect(area("Alerts")).toHaveCount(0);
+    await sidebar.getByRole("link", { name: /^Alerts/ }).click();
+    await expect(page).toHaveURL(/#\/alerts$/);
+    await expect(area("Alerts")).toHaveCount(all("alerts"));
+    await sidebar.getByRole("link", { exact: true, name: "Network" }).click();
+    await expect(page).toHaveURL(/#\/network\/tunnels$/);
+    await expect(area("Alerts")).toHaveCount(all("alerts"));
+
+    // Folded, only the page that is open is still listed.
+    await sidebar.getByRole("button", { name: "Pages of Network" }).click();
+    await expect(area("Network")).toHaveText(["Tunnels"]);
+    await sidebar.getByRole("button", { name: "Pages of Alerts" }).click();
+    await expect(area("Alerts")).toHaveCount(0);
+    await page.reload();
+    await waitForConsoleShell(page);
+    await expect(area("Network")).toHaveText(["Tunnels"]);
+    await expect(area("Alerts")).toHaveCount(0);
+    await expect(area("Servers")).toHaveCount(all("servers"));
+  });
+
+  test("the sidebar shows the open page, however far down it is", async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(isMobile, "the phone menu has its own test");
+    // Too low for every area at once.
+    await page.setViewportSize({ height: 700, width: 1366 });
+    await page.goto("/#/settings/retention");
+    await waitForConsoleShell(page);
+    const sidebar = page.getByRole("navigation", { name: "Main" });
+    const openPage = sidebar
+      .getByRole("list", { exact: true, name: "Settings" })
+      .getByRole("link", { name: "Retention" });
+    await expect(openPage).toBeInViewport({ ratio: 1 });
+    await page.getByRole("link", { name: "vpsman" }).click();
+    await expect(
+      sidebar.getByRole("link", { name: "Home" }),
+    ).toBeInViewport({ ratio: 1 });
+
+    // Unfolding an area at the lower edge brings its pages into view.
+    await sidebar.getByRole("button", { name: "Pages of Activity" }).click();
+    await expect(
+      sidebar.getByRole("link", { name: "Terminal sessions" }),
+    ).toBeInViewport({ ratio: 1 });
+
+    // A pin shows the page already, so the menu stays where it is.
+    await page.goto("/#/settings/retention");
+    await page.getByRole("button", { name: "Pin to the sidebar" }).click();
+    await page.reload();
+    await waitForConsoleShell(page);
+    await expect(
+      sidebar.getByRole("link", { name: "Settings: Retention" }),
+    ).toBeInViewport({ ratio: 1 });
+    await expect(openPage).not.toBeInViewport();
+  });
+
+  test("a phone reaches the pages of every day with one tap", async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(!isMobile, "the bar is for phones");
+    await page.goto("/#/home");
+    await waitForConsoleShell(page);
+    const bar = page.getByRole("navigation", { name: "Shortcuts" });
+    const title = page.getByRole("heading", { level: 1 });
+    for (const [name, shown] of [
+      ["List", "List"],
+      ["Cards", "Cards"],
+      ["Tunnels", "Tunnels"],
+      ["Alerts", "Current"],
+      ["Jobs", "All jobs"],
+    ]) {
+      const tab = bar.getByRole("link", { name: new RegExp(`^${name}`) });
+      await tab.click();
+      await expect(title).toHaveText(new RegExp(`${shown}$`));
+      await expect(tab).toHaveAttribute("aria-current", "page");
+    }
+    // The other pages of an area belong to the same tab.
+    await page.goto("/#/network/adapters");
+    await expect(title).toHaveText(/Adapters$/);
+    await expect(bar.getByRole("link", { name: "Tunnels" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  });
+
+  test("the menu of a phone has rows for a finger, and unlocking in reach", async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(!isMobile, "this menu is for phones");
+    await page.goto("/#/settings/retention");
+    await waitForConsoleShell(page);
+    for (const size of [
+      { height: 844, width: 390 },
+      { height: 360, width: 740 },
+    ]) {
+      await page.setViewportSize(size);
+      await page.getByRole("button", { name: "More" }).click();
+      const menu = page.getByRole("dialog", { name: "Menu" });
+      // The open page can be seen in it, whatever is listed above.
+      await expect(
+        menu.getByRole("link", { exact: true, name: "Retention" }),
+      ).toBeInViewport({ ratio: 1 });
+      await expect(
+        menu.getByRole("button", { name: /^Locked/ }),
+      ).toBeInViewport({ ratio: 1 });
+      const heights = await menu
+        .locator(".navLink, .navPage, .navFold")
+        .evaluateAll((rows) =>
+          rows.map((row) => row.getBoundingClientRect().height),
+        );
+      expect(Math.min(...heights)).toBeGreaterThanOrEqual(36);
+      await page.keyboard.press("Escape");
+      await expect(menu).toHaveCount(0);
+    }
+  });
+
+  test("the narrow sidebar lists an area's pages beside it", async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(isMobile, "phones have no sidebar");
+    await page.goto("/#/home");
+    await waitForConsoleShell(page);
+    await page.getByRole("button", { name: "Narrow the sidebar" }).click();
+    const sidebar = page.getByRole("navigation", { name: "Main" });
+    const settings = sidebar.getByRole("list", {
+      exact: true,
+      name: "Settings",
+    });
+    await expect(settings).toBeHidden();
+    await sidebar.getByRole("link", { name: /^Settings/ }).hover();
+    await expect(settings).toBeVisible();
+    // The last area is near the lower edge, and its list still fits.
+    await expect(
+      settings.getByRole("link", { name: "Retention" }),
+    ).toBeInViewport({ ratio: 1 });
+    await settings.getByRole("link", { name: "Health" }).click();
+    await expect(page).toHaveURL(/#\/settings\/health$/);
+
+    // The keyboard finds the same list.
+    await sidebar.getByRole("link", { name: /^Network/ }).focus();
+    await expect(
+      sidebar.getByRole("list", { exact: true, name: "Network" }),
+    ).toBeVisible();
   });
 
   test("Back, Forward and reload keep the place", async ({ page }) => {
@@ -183,7 +392,7 @@ test.describe("shell", () => {
     await page.goBack();
     await expect(page).toHaveURL(/#\/network\/tunnels$/);
     await expect(
-      page.getByRole("heading", { level: 1, name: "Network" }),
+      page.getByRole("heading", { level: 1, name: "Tunnels" }),
     ).toBeVisible();
     await page.goForward();
     await expect(page).toHaveURL(/#\/jobs$/);
@@ -352,7 +561,8 @@ test.describe("shell", () => {
     await expect(skip).toBeFocused();
     await expect(skip).toBeInViewport();
     const reached: string[] = [];
-    for (let step = 0; step < 24; step += 1) {
+    // The account is the last stop of the frame.
+    while (!/^Account/.test(reached.at(-1) ?? "") && reached.length < 80) {
       await page.keyboard.press("Tab");
       reached.push(
         await page.evaluate(() => {
@@ -380,6 +590,11 @@ test.describe("shell", () => {
     await expect(
       page.locator(".gridSearch").getByRole("combobox"),
     ).toBeFocused();
+    await page.goto("/#/config/change");
+    const settings = page.getByRole("searchbox", { name: "Find a setting" });
+    await expect(settings).toBeVisible();
+    await page.keyboard.press("/");
+    await expect(settings).toBeFocused();
   });
 
   test("the chosen servers apply everywhere until they are cleared", async ({
@@ -391,7 +606,11 @@ test.describe("shell", () => {
     await waitForConsoleShell(page);
     await page.getByRole("button", { name: /^Showing All servers/ }).click();
     const editor = page.getByRole("dialog", { name: "Choose servers to show" });
-    await editor.getByRole("combobox", { name: "Servers to show" }).fill("sfo");
+    const words = editor.getByRole("combobox", { name: "Servers to show" });
+    await words.fill("sfo");
+    // It finds a server, so Enter does not put a suggestion in its place.
+    await words.press("Enter");
+    await expect(words).toHaveValue("sfo");
     await editor.getByRole("button", { name: "Save this filter" }).click();
     await editor.getByRole("textbox", { name: "Name" }).fill("West coast");
     await editor.getByRole("button", { exact: true, name: "Save" }).click();
@@ -537,6 +756,40 @@ test.describe("shell", () => {
     await expect(page).toHaveURL(/#\/automation\/schedules$/);
   });
 
+  test("Back takes the search and the unlock away with their page", async ({
+    isMobile,
+    page,
+  }) => {
+    test.skip(isMobile, "a phone has no keys, and unlocks in its menu");
+    await page.goto("/#/servers");
+    await waitForConsoleShell(page);
+    await goTo(page, "#/jobs");
+    await page.keyboard.press("Control+k");
+    const palette = page.getByRole("dialog", { name: "Search and commands" });
+    await expect(palette).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(/#\/servers$/);
+    await expect(palette).toHaveCount(0);
+
+    await goTo(page, "#/jobs");
+    await page.getByRole("button", { name: /^Locked/ }).click();
+    const unlock = page.getByRole("dialog", { name: /Unlock/ });
+    await expect(unlock).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(/#\/servers$/);
+    await expect(unlock).toHaveCount(0);
+
+    // Also when the step back stays on the page and only shows it otherwise.
+    await goTo(page, "#/server/agent-sfo-01/config");
+    await page.getByRole("button", { name: "Traffic & billing" }).click();
+    await expect(page).toHaveURL(/view=traffic/);
+    await page.keyboard.press("Control+k");
+    await expect(palette).toBeVisible();
+    await page.goBack();
+    await expect(page).not.toHaveURL(/view=traffic/);
+    await expect(palette).toHaveCount(0);
+  });
+
   test("the question about leaving goes once the form is saved", async ({
     page,
   }) => {
@@ -599,7 +852,7 @@ test.describe("shell", () => {
     ).toBeVisible();
   });
 
-  test("a message never lies on the buttons of a form", async ({
+  test("a message never lies on the buttons at the foot", async ({
     page,
     isMobile,
   }) => {
@@ -612,20 +865,27 @@ test.describe("shell", () => {
     await scope.getByRole("button", { name: "Save this filter" }).click();
     await scope.getByRole("button", { exact: true, name: "Save" }).click();
     const message = page.getByRole("region", { name: "Notifications" });
-    // A message stays for as long as the pointer rests on it.
-    await message.hover();
-    await page.evaluate(() => {
-      window.location.hash = "#/automation/schedules/new";
-    });
     const form = page.getByRole("dialog", { name: "New schedule" });
-    const save = form.getByRole("button", { name: "Review schedule" });
-    await expect(save).toBeVisible();
-    await expect(message).toContainText("saved");
-    const [above, button] = await Promise.all([
-      message.boundingBox(),
-      save.boundingBox(),
-    ]);
-    expect(above!.y + above!.height).toBeLessThan(button!.y);
+    for (const [address, button] of [
+      ["#/run", page.getByRole("button", { name: /^Review run/ })],
+      [
+        "#/automation/schedules/new",
+        form.getByRole("button", { name: "Review schedule" }),
+      ],
+    ] as const) {
+      // A message stays for as long as the pointer rests on it.
+      await message.hover();
+      await page.evaluate((hash) => {
+        window.location.hash = hash;
+      }, address);
+      await expect(button).toBeVisible();
+      await expect(message).toContainText("saved");
+      const [above, below] = await Promise.all([
+        message.boundingBox(),
+        button.boundingBox(),
+      ]);
+      expect(above!.y + above!.height, address).toBeLessThan(below!.y);
+    }
     // Answering the message says nothing about the form.
     await form.getByRole("textbox", { name: "Name" }).fill("nightly");
     await message.getByRole("button", { name: "Dismiss" }).click();
@@ -652,5 +912,16 @@ test.describe("shell", () => {
         .getByRole("navigation", { name: "Main" })
         .getByRole("link", { name: "Network: Tunnels" }),
     ).toBeVisible();
+
+    // It is there on every page, however far the areas below it scroll.
+    await page.setViewportSize({ height: 700, width: 1440 });
+    const menu = page.getByRole("navigation", { name: "Main" });
+    for (const area of ["Alerts", "Jobs", "Backups", "Settings"]) {
+      await menu.getByRole("link", { name: new RegExp(`^${area}`) }).click();
+      await expect(menu.locator('.navTree [aria-current="page"]')).toBeInViewport();
+      await expect(
+        menu.getByRole("link", { name: "Network: Tunnels" }),
+      ).toBeInViewport();
+    }
   });
 });

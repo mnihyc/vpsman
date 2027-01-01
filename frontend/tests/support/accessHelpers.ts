@@ -1,6 +1,9 @@
 import { expect, type Page } from "@playwright/test";
 import { pageProblems } from "./pageChecks";
 
+/** What the mock API has received so far, and the reads of one path. */
+export { readsOf as reads, sent as received } from "./serverHelpers";
+
 /** What is wrong with the page or dialog once nothing moves any more. */
 export async function problemsAtRest(page: Page): Promise<string[]> {
   await page.evaluate(() =>
@@ -16,38 +19,6 @@ export async function problemsAtRest(page: Page): Promise<string[]> {
     ),
   );
   return pageProblems(page);
-}
-
-/** What the mock API has received so far, under the name the mock keeps. */
-export function received<T = Record<string, unknown>>(
-  page: Page,
-  name: string,
-): Promise<T[]> {
-  return page.evaluate(
-    (key) =>
-      (
-        window as unknown as {
-          __vpsmanTestRequests: Record<string, unknown[]>;
-        }
-      ).__vpsmanTestRequests[key] as never,
-    name,
-  );
-}
-
-/** Query strings of every read of one path. */
-export async function reads(page: Page, path: string): Promise<string[]> {
-  const requests = await page.evaluate(
-    () =>
-      (
-        window as unknown as {
-          __vpsmanFetchRequests?: Array<{ method: string; url: string }>;
-        }
-      ).__vpsmanFetchRequests ?? [],
-  );
-  return requests.flatMap(({ method, url }) => {
-    const { pathname, search } = new URL(url, "http://localhost");
-    return method === "GET" && pathname === path ? [search] : [];
-  });
 }
 
 type Answer = { json: unknown; status?: number };

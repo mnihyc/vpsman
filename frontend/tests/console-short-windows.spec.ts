@@ -53,7 +53,6 @@ test("traffic choices stay above Review while tabbing and open their value in pl
   await page.setViewportSize({ width: 320, height: 568 });
   await openAt(page, "#/config/change/traffic");
   const field = (name: string) => page.getByLabel(name, { exact: true });
-  await reachable(field("Port speed"));
   await field("Product").focus();
   for (const name of ["Price", "Renews on", "Port speed", "Traffic quota"]) {
     await page.keyboard.press("Tab");
@@ -215,7 +214,7 @@ test("the selected list keeps its search, actions and focused rows reachable aft
   const search = main.getByRole("combobox", { name: "Search servers" });
   const update = main
     .getByRole("toolbar", { name: "Selection" })
-    .getByRole("button", { name: "Update agents…" });
+    .getByRole("button", { name: "Update agents" });
   for (const [width, height] of [
     [320, 568],
     [390, 844],
@@ -226,13 +225,14 @@ test("the selected list keeps its search, actions and focused rows reachable aft
       (element) => (element.scrollTop = element.scrollHeight),
     );
     await reachable(update);
-    await reachable(search);
-    const position = await main.evaluate((element) => element.scrollTop);
-    expect(position).toBeGreaterThan(0);
-    await search.focus();
+    const again = main.getByRole("button", { name: "Search for more" });
+    await reachable(again);
+    expect(await main.evaluate((element) => element.scrollTop)).toBeGreaterThan(
+      0,
+    );
+    await again.click();
     await expect(search).toBeFocused();
     await reachable(search);
-    expect(await main.evaluate((element) => element.scrollTop)).toBe(position);
     // Walk back through multiple cards, including links, actions and checkboxes.
     await rows.last().getByRole("checkbox").focus();
     for (let i = 0; i < 12; i++) {
@@ -252,7 +252,7 @@ test("Set up stages opens on the delivery order with the first server in reach",
   await selectServers(page, ["agent-sfo-01", "agent-fra-02"]);
   await page
     .getByRole("toolbar", { name: "Selection" })
-    .getByRole("button", { name: "Update agents…" })
+    .getByRole("button", { name: "Update agents" })
     .click();
   await page.getByRole("button", { name: "Set up stages" }).click();
   const stages = page.getByRole("button", { name: "In stages", exact: true });

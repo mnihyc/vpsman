@@ -46,6 +46,11 @@ export async function searchFor(page: Page, title: AlertList, text: string) {
   await search(page, title).press("Escape");
 }
 
+/** One of the filters above a list, such as "Severity". */
+export function filter(page: Page, title: AlertList, name: string): Locator {
+  return list(page, title).getByRole("combobox", { exact: true, name });
+}
+
 /** One of the views above a list, such as "Muted" or "Failed". */
 export function view(page: Page, name: string): Locator {
   return page

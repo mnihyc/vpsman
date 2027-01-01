@@ -18,7 +18,7 @@ import type {
 const ME = "99999999-aaaa-4bbb-8ccc-000000000001";
 const NOW = Date.now();
 
-export function minutesAgo(minutes: number): string {
+function minutesAgo(minutes: number): string {
   return new Date(NOW - minutes * 60_000).toISOString();
 }
 

@@ -6,6 +6,8 @@ import {
   waitForPageReady,
 } from "./consoleNavigation";
 
+export { goTo } from "./consoleNavigation";
+
 export type MockOptions = NonNullable<
   Parameters<typeof installConsoleApiMock>[1]
 >;
@@ -34,14 +36,6 @@ export async function reload(page: Page) {
   await waitForPageReady(page);
 }
 
-/** Moves on without loading the console again. */
-export async function goTo(page: Page, address: string) {
-  await page.evaluate((hash) => {
-    window.location.hash = hash;
-  }, address);
-  await waitForPageReady(page);
-}
-
 /* The list -------------------------------------------------------------------- */
 
 export function serverGrid(page: Page): Locator {
@@ -50,6 +44,13 @@ export function serverGrid(page: Page): Locator {
 
 export function serverRow(page: Page, id: string): Locator {
   return serverGrid(page).locator(`[data-row-id="${id}"]`);
+}
+
+/** The number of servers in a state, which is also the filter for it. */
+export function stateTile(page: Page, label: string): Locator {
+  return page
+    .getByRole("group", { name: "Show servers" })
+    .getByRole("button", { name: new RegExp(`${label}$`) });
 }
 
 /** The servers in the order they are shown in. */
@@ -128,6 +129,19 @@ export function readsOf(page: Page, path: string): Promise<string[]> {
         return method === "GET" && pathname === wanted ? [search] : [];
       }),
     path,
+  );
+}
+
+/** Every request so far, such as "GET /api/v1/jobs", in the order they left. */
+export function askedFor(page: Page): Promise<string[]> {
+  return page.evaluate(() =>
+    (
+      (window as typeof window & { __vpsmanFetchRequests?: Tracked[] })
+        .__vpsmanFetchRequests ?? []
+    ).map(
+      ({ method, url }) =>
+        `${method} ${new URL(url, window.location.href).pathname}`,
+    ),
   );
 }
 

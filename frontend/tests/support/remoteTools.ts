@@ -39,11 +39,32 @@ export function row(page: Page, id: string): Locator {
   return page.locator(`[data-row-id="${id}"]`);
 }
 
-/** Opens the "…" menu of a row and picks an action. */
+/** Picks an action of a row: a button in the row, or an entry of its "…" menu. */
 export async function chooseRowAction(page: Page, id: string, action: string) {
   await row(page, id).hover();
+  const inRow = row(page, id)
+    .getByRole("button")
+    .and(page.locator(`[aria-label^="${action}: "]`));
+  if ((await inRow.count()) > 0) {
+    await inRow.click();
+    return;
+  }
   await row(page, id).getByRole("button", { name: /^Actions for/ }).click();
   await page.getByRole("menuitem", { exact: true, name: action }).click();
+}
+
+/** What is rarely needed under Transfers. A phone has it in one menu. */
+export async function openRareTransferTool(
+  page: Page,
+  isMobile: boolean,
+  name: "Advanced transfer" | "Saved files",
+) {
+  if (isMobile) {
+    await page.getByRole("button", { name: "More for transfers" }).click();
+    await page.getByRole("menuitem", { name }).click();
+    return;
+  }
+  await page.getByRole("button", { exact: true, name }).click();
 }
 
 /** Answers the unlock dialog that an action has opened. */

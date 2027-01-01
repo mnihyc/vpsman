@@ -2,6 +2,8 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { installConsoleApiMock } from "./consoleLayoutFixtures";
 import { fillUnlockDialog, waitForConsoleShell } from "./consoleNavigation";
 
+export { setAddress } from "./consoleNavigation";
+
 type MockOptions = Parameters<typeof installConsoleApiMock>[1];
 
 /** What these pages do is the same on every width; how they look has own tests. */
@@ -45,12 +47,6 @@ export async function openChangeFor(
     localStorage.setItem(key, value);
   }, expression);
   await openConsoleAt(page, `#/config/change${kind}`, options, prepare);
-}
-
-export async function goTo(page: Page, hash: string) {
-  await page.evaluate((next) => {
-    window.location.hash = next;
-  }, hash);
 }
 
 type SentRequest = { body: Record<string, unknown>; pathname: string };
