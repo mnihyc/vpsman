@@ -3598,7 +3598,7 @@ async fn traffic_retention_plans_bound_actual_rows_with_large_unrelated_backlogs
         return;
     };
     let target = "traffic-plan-target";
-    let backlog = "traffic-plan-backlog";
+    let backlog = "traffic-plan-unrelated";
     sqlx::query(
         r#"
         INSERT INTO clients (id, display_name, public_key, status) VALUES
@@ -3998,7 +3998,8 @@ async fn traffic_retention_plans_bound_actual_rows_with_large_unrelated_backlogs
         .fetch_one(&db.pool)
         .await
         .unwrap();
-    assert_index_bounded_relation(&rollup_plan, "traffic_counter_rollups", 512, true);
+    // Each of the two origins may look 128 steps of three hours ahead.
+    assert_index_bounded_relation(&rollup_plan, "traffic_counter_rollups", 1_024, true);
 
     db.cleanup().await;
 }

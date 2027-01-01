@@ -1644,10 +1644,47 @@ pub(crate) struct UpdateTagOrderRequest {
     pub(crate) namespace_natural_sort_enabled: bool,
 }
 
+/// With the servers of each tag, or only the tags in their order.
 #[derive(Clone, Debug, Serialize)]
-pub(crate) struct TagOrderState {
-    pub(crate) tags: Vec<TagView>,
+pub(crate) struct TagOrderState<T = TagView> {
+    pub(crate) tags: Vec<T>,
     pub(crate) namespace_natural_sort_enabled: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct TagPlace {
+    pub(crate) name: String,
+    pub(crate) display_order: i64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(untagged)]
+pub(crate) enum TagOrderAnswer {
+    Servers(TagOrderState),
+    Places(TagOrderState<TagPlace>),
+}
+
+impl From<TagOrderState> for TagOrderState<TagPlace> {
+    fn from(order: TagOrderState) -> Self {
+        Self {
+            tags: order
+                .tags
+                .into_iter()
+                .map(|tag| TagPlace {
+                    name: tag.name,
+                    display_order: tag.display_order,
+                })
+                .collect(),
+            namespace_natural_sort_enabled: order.namespace_natural_sort_enabled,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TagOrderQuery {
+    /// `false` leaves out the servers, which repeat once for every tag.
+    pub(crate) include_clients: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize)]

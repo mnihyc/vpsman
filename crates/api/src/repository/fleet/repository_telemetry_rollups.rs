@@ -58,6 +58,8 @@ WITH requested AS MATERIALIZED (
           ON projection.client_id = sample.client_id
         WHERE sample.client_id = requested.client_id
           AND sample.accepted_seq <= projection.projected_seq
+          -- A report that has expired only waits for the next clean-up.
+          AND sample.observed_at >= now() - make_interval(days => $3)
         ORDER BY sample.observed_at ASC
         LIMIT 1
     ) first_raw ON TRUE
@@ -1927,6 +1929,7 @@ impl Repository {
                 let covers = sqlx::query_scalar::<_, bool>(RAW_TELEMETRY_COVERS_RANGE_START_SQL)
                     .bind(client_ids)
                     .bind(start_unix as i64)
+                    .bind(vpsman_common::DEFAULT_TELEMETRY_SAMPLE_RETENTION_DAYS)
                     .fetch_one(pool)
                     .await?;
                 Ok(covers)

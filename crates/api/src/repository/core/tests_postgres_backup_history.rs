@@ -252,8 +252,13 @@ async fn postgres_backup_history_joins_files_before_filters_and_covers_quiet_hos
     assert_eq!(report.page.total, 1);
     let summary = report.summary.unwrap();
     assert_eq!(
-        (summary.total, summary.stored_bytes, summary.failed),
-        (2, 4096, 1)
+        (
+            summary.total,
+            summary.stored_bytes,
+            summary.ready,
+            summary.failed
+        ),
+        (2, 4096, 1, 1)
     );
     let row = &report.page.rows[0];
     assert_eq!(row.backup.as_ref().unwrap().id, old);

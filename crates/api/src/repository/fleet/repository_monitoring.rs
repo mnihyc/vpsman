@@ -356,27 +356,6 @@ impl Repository {
         }
     }
 
-    async fn list_ping_target_records(&self) -> Result<Vec<PingTargetRecord>> {
-        match self {
-            Self::Postgres(pool) => {
-                let rows = sqlx::query(
-                    r#"
-                    SELECT
-                        id, name, host, probe_kind, port, enabled,
-                        selector_expression, generation, created_by, updated_by,
-                        created_at::text AS created_at,
-                        updated_at::text AS updated_at
-                    FROM ping_targets
-                    ORDER BY lower(name), id
-                    "#,
-                )
-                .fetch_all(pool)
-                .await?;
-                rows.into_iter().map(ping_target_record_from_row).collect()
-            }
-        }
-    }
-
     pub(crate) async fn list_ping_target_assignment_records(
         &self,
         target_id: Option<Uuid>,
@@ -862,47 +841,62 @@ impl Repository {
         }
     }
 
+    #[cfg(test)]
     pub(crate) async fn ping_targets_for_client(
         &self,
         client_id: &str,
     ) -> Result<Vec<AgentPingTarget>> {
-        let targets = self
-            .list_ping_target_records()
+        Ok(self
+            .ping_targets_for_clients(&[client_id])
             .await?
+            .remove(client_id)
+            .unwrap_or_default())
+    }
+
+    /// What each server has to probe, with one read for all of them. A server
+    /// without a target is left out.
+    pub(crate) async fn ping_targets_for_clients(
+        &self,
+        client_ids: &[&str],
+    ) -> Result<HashMap<String, Vec<AgentPingTarget>>> {
+        let Self::Postgres(pool) = self;
+        let rows = sqlx::query(
+            r#"
+            SELECT
+                assignment.client_id, target.id, target.name, target.host,
+                target.probe_kind, target.port, target.enabled,
+                target.selector_expression, target.generation, target.created_by,
+                target.created_at::text AS created_at, target.updated_at::text AS updated_at
+            FROM ping_target_assignments assignment
+            JOIN visible_clients client ON client.id = assignment.client_id
+            JOIN ping_targets target ON target.id = assignment.target_id
+            WHERE assignment.client_id = ANY($1::text[]) AND target.enabled
+            "#,
+        )
+        .bind(client_ids)
+        .fetch_all(pool)
+        .await?;
+        let mut assigned = rows
             .into_iter()
-            .map(|target| (target.id, target))
-            .collect::<HashMap<_, _>>();
-        let mut assigned = self
-            .list_ping_target_assignment_records(None)
-            .await?
-            .into_iter()
-            .filter(|assignment| assignment.client_id == client_id)
-            .filter_map(|assignment| targets.get(&assignment.target_id).cloned())
-            .filter(|target| target.enabled)
-            .collect::<Vec<_>>();
-        assigned.sort_by(|left, right| {
-            left.name
-                .to_lowercase()
-                .cmp(&right.name.to_lowercase())
-                .then_with(|| left.id.cmp(&right.id))
-        });
-        assigned
-            .into_iter()
-            .map(|target| {
-                Ok(AgentPingTarget {
-                    id: target.id.to_string(),
-                    generation: target.generation.max(1) as u64,
-                    name: target.name,
-                    host: target.host,
-                    kind: match target.probe_kind.as_str() {
-                        "icmp" => AgentPingProbeKind::Icmp,
-                        "tcp" => AgentPingProbeKind::Tcp,
-                        _ => bail!("persisted_ping_target_kind_invalid"),
-                    },
-                    port: target.port.map(|port| port as u16),
-                })
-            })
-            .collect()
+            .map(|row| Ok((row.try_get("client_id")?, ping_target_record_from_row(row)?)))
+            .collect::<Result<Vec<(String, PingTargetRecord)>>>()?;
+        assigned.sort_by_cached_key(|(_, target)| (target.name.to_lowercase(), target.id));
+        let mut targets = HashMap::<String, Vec<AgentPingTarget>>::new();
+        for (client_id, target) in assigned {
+            targets.entry(client_id).or_default().push(AgentPingTarget {
+                id: target.id.to_string(),
+                generation: target.generation.max(1) as u64,
+                name: target.name,
+                host: target.host,
+                kind: match target.probe_kind.as_str() {
+                    "icmp" => AgentPingProbeKind::Icmp,
+                    "tcp" => AgentPingProbeKind::Tcp,
+                    _ => bail!("persisted_ping_target_kind_invalid"),
+                },
+                port: target.port.map(|port| port as u16),
+            });
+        }
+        Ok(targets)
     }
 
     pub(crate) async fn current_primary_ping_for_clients(
@@ -1496,6 +1490,22 @@ impl Repository {
             Self::Postgres(pool) => {
                 let rows = sqlx::query(
                     r#"
+                    WITH asked AS MATERIALIZED (
+                        SELECT id, client_id, target_id, generation
+                        FROM telemetry_ping_series
+                        WHERE $1::TEXT IS NULL OR client_id = $1
+                    ), oldest AS MATERIALIZED (
+                        -- The time of the $2-th newest stored row: what is older
+                        -- cannot be among the newest $2. One server is read whole.
+                        SELECT CASE WHEN count(*) = $2 THEN min(newest.bucket_start) END AS at
+                        FROM (
+                            SELECT kept.bucket_start
+                            FROM telemetry_ping_rollups kept
+                            WHERE $1::TEXT IS NULL
+                            ORDER BY kept.bucket_start DESC
+                            LIMIT $2
+                        ) newest
+                    )
                     SELECT
                         series.client_id,
                         series.target_id,
@@ -1514,12 +1524,13 @@ impl Repository {
                         p.latest_status,
                         p.latest_reason,
                         p.latest_checked_at::text AS latest_checked_at
-                    FROM telemetry_ping_points p
-                    JOIN telemetry_ping_series series ON series.id = p.series_id
+                    FROM telemetry_ping_points_source(
+                        ARRAY(SELECT id FROM asked), (SELECT at FROM oldest), NULL, NULL
+                    ) p
+                    JOIN asked series ON series.id = p.series_id
                     JOIN ping_targets t ON t.id = series.target_id
                     LEFT JOIN ping_target_assignments a
                       ON a.target_id = series.target_id AND a.client_id = series.client_id
-                    WHERE $1::TEXT IS NULL OR series.client_id = $1
                     ORDER BY p.bucket_start DESC, series.client_id, lower(t.name), series.target_id
                     LIMIT $2
                     "#,

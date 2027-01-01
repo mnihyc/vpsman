@@ -15,7 +15,7 @@ impl Repository {
         request: EvidenceRequest,
         read_fleet: bool,
     ) -> Result<EvidencePage<TerminalSessionView>, ApiError> {
-        let mut sql = QueryBuilder::new("WITH access AS (SELECT ");
+        let mut sql = QueryBuilder::new("WITH access AS NOT MATERIALIZED (SELECT ");
         sql.push_bind(read_fleet).push(r#" AS names), sessions AS (
            SELECT t.session_id,t.client_id,t.job_id,t.state,t.last_status,t.argv,t.cwd,
                t.cols,t.rows,t.idle_timeout_secs,t.flow_window_bytes,t.output_first_seq,
@@ -24,11 +24,11 @@ impl Repository {
                t.last_input_seq,t.close_reason,t.last_event,t.opened_at::text AS opened_at,
                t.observed_at::text AS observed_at,t.observed_at AS observed_stamp,
                COALESCE(t.opened_at,t.observed_at) AS opened_stamp,
-               CASE WHEN a.names THEN c.display_name END AS display_name,
+               a.names, CASE WHEN a.names THEN c.display_name END AS display_name,
                (SELECT string_agg(arg,' ' ORDER BY n) FROM jsonb_array_elements_text(t.argv) WITH ORDINALITY p(arg,n)) AS program
            FROM terminal_sessions t
            JOIN visible_clients c ON c.id=t.client_id CROSS JOIN access a
-        ), records AS (
+        ), records AS NOT MATERIALIZED (
            SELECT sessions.*,
                concat_ws(' ',client_id,display_name,session_id,job_id,state,program,cwd,close_reason,last_status) AS search_text
            FROM sessions
@@ -48,10 +48,10 @@ impl Repository {
         request: EvidenceRequest,
         read_fleet: bool,
     ) -> Result<EvidencePage<FileTransferSessionView>, ApiError> {
-        let mut sql = QueryBuilder::new("WITH access AS (SELECT ");
+        let mut sql = QueryBuilder::new("WITH access AS NOT MATERIALIZED (SELECT ");
         sql.push_bind(read_fleet).push(
-            r#" AS names), records AS (
-           SELECT f.session_id,f.client_id,f.direction,f.status,f.status AS state,f.path,
+            r#" AS names), records AS NOT MATERIALIZED (
+           SELECT a.names,f.session_id,f.client_id,f.direction,f.status,f.status AS state,f.path,
                reverse(split_part(reverse(f.path),'/',1)) AS name,
                f.size_bytes,f.progress_bytes,f.progress_ratio,f.sha256_hex,f.chunk_size_bytes,
                f.last_chunk_size_bytes,f.last_chunk_sha256_hex,f.rate_limit_kbps,f.resumed,

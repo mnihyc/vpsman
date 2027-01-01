@@ -2237,7 +2237,9 @@ async fn client_monitoring_view(
             if !domains.ping {
                 return Ok(Vec::new());
             }
-            if range.source == "raw" {
+            // For two days minutes are kept and nothing else. Their statement
+            // begins at the right one, the other a day earlier.
+            if range.effective_resolution_secs == 60 {
                 state
                     .repo
                     .list_raw_ping_results(

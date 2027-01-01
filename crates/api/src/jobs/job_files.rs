@@ -2,9 +2,9 @@ use vpsman_common::{
     decode_chunked_file_payload, decode_inline_file_payload, validate_absolute_file_path,
     validate_file_mode, validate_file_transfer_chunk_request,
     validate_file_transfer_download_chunk_request, validate_file_transfer_download_session,
-    validate_file_transfer_session, validate_file_transfer_session_token, FileOwnershipPolicy,
-    FilePushChunk, FileTransferOwnership, FileTransferValidationError, JobCommand,
-    MAX_DIRECT_FILE_DOWNLOAD_BYTES, MAX_INLINE_FILE_PUSH_BYTES,
+    validate_file_transfer_session, validate_file_transfer_session_token, FilePushChunk,
+    FileTransferOwnership, FileTransferValidationError, JobCommand, MAX_DIRECT_FILE_DOWNLOAD_BYTES,
+    MAX_INLINE_FILE_PUSH_BYTES,
 };
 
 use crate::ApiError;
@@ -106,15 +106,9 @@ pub(crate) fn validate_file_command(command: &JobCommand) -> Option<Result<(), A
             group,
             uid,
             gid,
-            ownership_policy,
+            ownership_policy: _,
         } => validate_file_push(path, *mode, *size_bytes, sha256_hex, data_base64).and_then(|_| {
-            validate_ownership_request(
-                owner.as_deref(),
-                group.as_deref(),
-                *uid,
-                *gid,
-                *ownership_policy,
-            )
+            validate_ownership_request(owner.as_deref(), group.as_deref(), *uid, *gid)
         }),
         JobCommand::FilePushChunked {
             path,
@@ -127,17 +121,9 @@ pub(crate) fn validate_file_command(command: &JobCommand) -> Option<Result<(), A
             group,
             uid,
             gid,
-            ownership_policy,
+            ownership_policy: _,
         } => validate_chunked_file_push(path, *mode, *size_bytes, sha256_hex, chunks).and_then(
-            |_| {
-                validate_ownership_request(
-                    owner.as_deref(),
-                    group.as_deref(),
-                    *uid,
-                    *gid,
-                    *ownership_policy,
-                )
-            },
+            |_| validate_ownership_request(owner.as_deref(), group.as_deref(), *uid, *gid),
         ),
         JobCommand::FileTransferStart {
             session_id,
@@ -261,17 +247,11 @@ pub(crate) fn validate_file_command(command: &JobCommand) -> Option<Result<(), A
             uid,
             gid,
             recursive: _,
-            ownership_policy,
+            ownership_policy: _,
             policy: _,
         } => validate_file_path(path).and_then(|_| {
             validate_mutable_file_path(path)?;
-            validate_ownership_request(
-                owner.as_deref(),
-                group.as_deref(),
-                *uid,
-                *gid,
-                *ownership_policy,
-            )
+            validate_ownership_request(owner.as_deref(), group.as_deref(), *uid, *gid)
         }),
         JobCommand::FileCopy {
             path,
@@ -358,7 +338,6 @@ fn validate_transfer_ownership(ownership: Option<&FileTransferOwnership>) -> Res
         ownership.group.as_deref(),
         None,
         None,
-        ownership.policy,
     )
 }
 
@@ -367,13 +346,9 @@ fn validate_ownership_request(
     group: Option<&str>,
     uid: Option<u32>,
     gid: Option<u32>,
-    _ownership_policy: FileOwnershipPolicy,
 ) -> Result<(), ApiError> {
     if !valid_owner_group_request(owner, group, uid, gid) {
         return Err(ApiError::bad_request("invalid_owner_group"));
-    }
-    if owner.is_none() && group.is_none() && uid.is_none() && gid.is_none() {
-        return Ok(());
     }
     Ok(())
 }

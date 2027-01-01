@@ -2793,34 +2793,41 @@ async fn prune_sample_domain_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     policy: RetentionPolicy,
 ) -> Result<u64> {
-    let owner = sqlx::query(sample_prune_owner_query())
+    let owners = sqlx::query(sample_prune_owners_query())
         .bind(policy.retention_days)
-        .fetch_optional(&mut **tx)
+        .fetch_all(&mut **tx)
         .await?;
-    let Some(owner) = owner else {
-        return Ok(0);
-    };
-    let client_id: String = owner.try_get("client_id")?;
-    let due_through_seq: i64 = owner.try_get("due_through_seq")?;
-    let latest_projected_sample_id: Option<uuid::Uuid> =
-        owner.try_get("latest_projected_sample_id")?;
-    let expires_before: DateTime<Utc> = owner.try_get("expires_before")?;
 
     // Owner cursors and the canonical acceptance clock advance monotonically.
-    // Between these two statements a stale frontier/cutoff can therefore only
+    // Between these statements a stale frontier/cutoff can therefore only
     // retain extra rows. A newly projected latest row has a sequence above the
     // selected safe frontier, so the page cannot delete it. Keeping the exact
     // owner as bind parameters also gives generic prepared plans one ordered
     // client/accepted-sequence seek instead of a history-sized bitmap sort.
-    Ok(sqlx::query(sample_prune_query())
-        .bind(client_id)
-        .bind(due_through_seq)
-        .bind(latest_projected_sample_id)
-        .bind(expires_before)
-        .bind(policy.prune_limit)
-        .execute(&mut **tx)
-        .await?
-        .rows_affected())
+    let mut room = i64::from(policy.prune_limit);
+    let mut pruned = 0;
+    for owner in owners {
+        if room <= 0 {
+            break;
+        }
+        let client_id: String = owner.try_get("client_id")?;
+        let due_through_seq: i64 = owner.try_get("due_through_seq")?;
+        let latest_projected_sample_id: Option<uuid::Uuid> =
+            owner.try_get("latest_projected_sample_id")?;
+        let expires_before: DateTime<Utc> = owner.try_get("expires_before")?;
+        let deleted = sqlx::query(sample_prune_query())
+            .bind(client_id)
+            .bind(due_through_seq)
+            .bind(latest_projected_sample_id)
+            .bind(expires_before)
+            .bind(room)
+            .execute(&mut **tx)
+            .await?
+            .rows_affected();
+        room -= i64::try_from(deleted)?;
+        pruned += deleted;
+    }
+    Ok(pruned)
 }
 
 async fn prune_domain_has_remaining_work(
@@ -2964,9 +2971,12 @@ async fn prune_domain_next_at(
                         owner.latest_projected_sample_id
             ),
             frontier AS (
-                SELECT candidate.observed_at
-                         + make_interval(days => $1)
-                         + interval '1 microsecond' AS database_at
+                -- At the end of the minute, so that one wake clears what
+                -- expired in it on every server.
+                SELECT date_trunc(
+                           'minute',
+                           candidate.observed_at + make_interval(days => $1)
+                       ) + interval '1 minute' AS database_at
                 FROM owner_frontiers candidate
                 ORDER BY candidate.observed_at, candidate.client_id
                 LIMIT 1
@@ -3065,9 +3075,11 @@ async fn ping_fact_prune_next_at(
         sqlx::query_as(
             r#"
             WITH frontier AS (
-                SELECT fact.observed_at
-                         + make_interval(days => $1)
-                         + interval '1 microsecond' AS database_at
+                -- At the end of the minute, as for the reports themselves.
+                SELECT date_trunc(
+                           'minute',
+                           fact.observed_at + make_interval(days => $1)
+                       ) + interval '1 minute' AS database_at
                 FROM telemetry_ping_facts fact
                 ORDER BY fact.observed_at, fact.series_id,
                          fact.checked_unix, fact.source_checked_unix
@@ -3247,7 +3259,7 @@ fn ping_fact_prune_query() -> &'static str {
     "#
 }
 
-fn sample_prune_owner_query() -> &'static str {
+fn sample_prune_owners_query() -> &'static str {
     r#"
         WITH owners AS MATERIALIZED (
             SELECT head.client_id,
@@ -3266,7 +3278,7 @@ fn sample_prune_owner_query() -> &'static str {
             JOIN traffic_counter_minute_heads traffic_minute
               USING (client_id)
         ),
-        owner_frontiers AS MATERIALIZED (
+        due_owners AS MATERIALIZED (
             SELECT owner.client_id, owner.latest_projected_sample_id,
                    owner.safe_seq, owner.expires_before,
                    first_sample.observed_at
@@ -3283,38 +3295,28 @@ fn sample_prune_owner_query() -> &'static str {
                 LIMIT 1
             ) first_sample
             WHERE first_sample.observed_at < owner.expires_before
-        ),
-        selected_owner AS MATERIALIZED (
-            SELECT owner.*
-            FROM owner_frontiers owner
-            ORDER BY owner.observed_at, owner.client_id
-            LIMIT 1
-        ),
-        bounded_owner AS MATERIALIZED (
-            SELECT owner.client_id, owner.latest_projected_sample_id,
-                   owner.expires_before,
-                   LEAST(
-                       owner.safe_seq,
-                       COALESCE(first_current.accepted_seq - 1, owner.safe_seq)
-                   ) AS due_through_seq
-            FROM selected_owner owner
-            LEFT JOIN LATERAL (
-                SELECT sample.accepted_seq
-                FROM telemetry_samples sample
-                WHERE sample.client_id = owner.client_id
-                  AND sample.observed_at = (
-                        SELECT min(boundary.observed_at)
-                        FROM telemetry_samples boundary
-                        WHERE boundary.client_id = owner.client_id
-                          AND boundary.observed_at >= owner.expires_before
-                  )
-                ORDER BY sample.accepted_seq
-                LIMIT 1
-            ) first_current ON TRUE
         )
-        SELECT owner.client_id, owner.due_through_seq,
-               owner.latest_projected_sample_id, owner.expires_before
-        FROM bounded_owner owner
+        SELECT owner.client_id, owner.latest_projected_sample_id,
+               owner.expires_before,
+               LEAST(
+                   owner.safe_seq,
+                   COALESCE(first_current.accepted_seq - 1, owner.safe_seq)
+               ) AS due_through_seq
+        FROM due_owners owner
+        LEFT JOIN LATERAL (
+            SELECT sample.accepted_seq
+            FROM telemetry_samples sample
+            WHERE sample.client_id = owner.client_id
+              AND sample.observed_at = (
+                    SELECT min(boundary.observed_at)
+                    FROM telemetry_samples boundary
+                    WHERE boundary.client_id = owner.client_id
+                      AND boundary.observed_at >= owner.expires_before
+              )
+            ORDER BY sample.accepted_seq
+            LIMIT 1
+        ) first_current ON TRUE
+        ORDER BY owner.observed_at, owner.client_id
         "#
 }
 

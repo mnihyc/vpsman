@@ -253,5 +253,42 @@ async fn postgres_servers_an_install_never_reached_keep_their_update_list() {
         .await
         .unwrap()
         .is_empty());
+
+    // What ended last counts, not what was asked for last.
+    for table in ["jobs", "job_targets"] {
+        let id = if table == "jobs" { "id" } else { "job_id" };
+        sqlx::query(&format!(
+            "UPDATE {table} SET completed_at = now() + interval '1 hour' WHERE {id} = $1"
+        ))
+        .bind(checked)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    }
+    let newest = |hosts| db.repo.host_package_plan_job_evidence(hosts);
+    let checks = newest(&hosts).await.unwrap();
+    assert_eq!(
+        checks[hosts[1]].latest_attempt.as_ref().unwrap().job_id,
+        checked
+    );
+    // The same when the job was closed by a transaction that had started
+    // before the one that stored its last result.
+    sqlx::query(
+        "UPDATE jobs SET completed_at = (SELECT completed_at - interval '1 minute' FROM job_targets WHERE job_id = $2)
+        WHERE id = $1",
+    )
+    .bind(checked)
+    .bind(failed)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let checks = newest(&hosts).await.unwrap();
+    assert_eq!(
+        checks[hosts[1]].latest_attempt.as_ref().unwrap().job_id,
+        checked
+    );
+    // It is newer than the install as well, so nothing was installed since.
+    let installs = db.repo.package_installs_since_check(&hosts).await.unwrap();
+    assert!(installs.is_empty());
     db.cleanup().await;
 }

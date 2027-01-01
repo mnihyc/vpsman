@@ -5,7 +5,6 @@ use axum::{
     http::{HeaderMap, StatusCode},
     Json,
 };
-use futures_util::{stream, StreamExt};
 use uuid::Uuid;
 use vpsman_common::{runtime_config_content_hash, AgentRuntimeConfig};
 
@@ -28,16 +27,14 @@ use crate::{
         validate_network_adapter_definition,
     },
     runtime_config::{
-        clear_runtime_tunnel_credentials, compose_runtime_config_for_agent_with_read_model,
-        dispatch_runtime_config_for_clients,
+        clear_runtime_tunnel_credentials, compose_runtime_config_for_agent_with_managed_inputs,
+        dispatch_runtime_config_for_clients, load_runtime_config_managed_inputs,
     },
     security::{require_vps_rule_selector_scope, SCOPE_CONFIG_READ, SCOPE_NETWORK_READ},
     selector_expression::parse_selector_expression,
     state::AppState,
     ApiError,
 };
-
-const CONFIGURATION_SOURCE_SYNC_CONCURRENCY: usize = 8;
 
 pub(crate) async fn list_configuration_presets(
     State(state): State<AppState>,
@@ -647,43 +644,34 @@ async fn enrich_runtime_sync(
             "configuration_preset_patches_unavailable",
             "The configuration preset patches could not be loaded.",
         ))?;
-    let mut desired_hash_futures = Vec::with_capacity(client_ids.len());
-    for client_id in &client_ids {
-        let client_id = client_id.clone();
-        let agent = agents_by_id.get(&client_id).cloned();
-        let preset_toml = preset_patches.get(&client_id).cloned();
-        let tunnel_plans = tunnel_plans.as_slice();
-        desired_hash_futures.push(async move {
-            let agent =
-                agent.ok_or_else(|| ApiError::not_found("runtime_config_client_not_found"))?;
-            let preset_toml = preset_toml
-                .ok_or_else(|| ApiError::not_found("runtime_config_client_not_found"))?;
-            let desired = compose_runtime_config_for_agent_with_read_model(
-                state,
-                &agent,
-                1,
-                &preset_toml,
-                tunnel_plans,
+    let ids = client_ids.iter().map(String::as_str).collect::<Vec<_>>();
+    let overrides = state
+        .repo
+        .list_runtime_config_overrides_for_clients(&client_ids)
+        .await?
+        .into_iter()
+        .map(|record| (record.client_id, record.toml))
+        .collect::<HashMap<_, _>>();
+    let managed = load_runtime_config_managed_inputs(state, &ids, &tunnel_plans).await?;
+    let mut runtime_sync_by_client = HashMap::with_capacity(client_ids.len());
+    let mut desired_configs = HashMap::with_capacity(client_ids.len());
+    for client_id in client_ids {
+        let missing = || ApiError::not_found("runtime_config_client_not_found");
+        let desired = compose_runtime_config_for_agent_with_managed_inputs(
+            agents_by_id.get(&client_id).ok_or_else(missing)?,
+            1,
+            preset_patches.get(&client_id).ok_or_else(missing)?,
+            &tunnel_plans,
+            overrides.get(&client_id).map(String::as_str),
+            managed.get(&client_id).ok_or_else(missing)?,
+        )?;
+        let desired_hash = runtime_config_content_hash(&desired).map_err(|error| {
+            ApiError::internal(
+                "configuration_source_sync_hash_failed",
+                "The configuration sync preview could not be prepared.",
+                anyhow::Error::from(error),
             )
-            .await?;
-            let desired_hash = runtime_config_content_hash(&desired).map_err(|error| {
-                ApiError::internal(
-                    "configuration_source_sync_hash_failed",
-                    "The configuration sync preview could not be prepared.",
-                    anyhow::Error::from(error),
-                )
-            })?;
-            Ok::<_, ApiError>((client_id, desired, desired_hash))
-        });
-    }
-    let desired_hashes = stream::iter(desired_hash_futures)
-        .buffered(CONFIGURATION_SOURCE_SYNC_CONCURRENCY)
-        .collect::<Vec<_>>()
-        .await;
-    let mut runtime_sync_by_client = HashMap::with_capacity(desired_hashes.len());
-    let mut desired_configs = HashMap::with_capacity(desired_hashes.len());
-    for desired_hash in desired_hashes {
-        let (client_id, desired, desired_hash) = desired_hash?;
+        })?;
         let apply = applies.get(&client_id);
         let (sync_state, reason) = match apply {
             Some(record)

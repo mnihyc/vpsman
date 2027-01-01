@@ -131,7 +131,7 @@ impl Repository {
                         deleted_by, deleted_reason
                     FROM tunnel_plans
                     WHERE deleted_at IS NULL
-                    ORDER BY updated_at DESC, created_at DESC, id DESC
+                    ORDER BY tunnel_plans.updated_at DESC, tunnel_plans.created_at DESC, id DESC
                     LIMIT $1
                     "#,
                 )

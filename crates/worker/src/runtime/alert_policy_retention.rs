@@ -4,7 +4,7 @@ use sqlx::{PgPool, Row};
 use tracing::warn;
 use uuid::Uuid;
 
-const REQUIRED_RETENTION_INDEXES: [&str; 17] = [
+const REQUIRED_RETENTION_INDEXES: [&str; 19] = [
     "alert_policy_evaluation_states_active_episode_idx",
     "alert_policy_evaluation_states_last_evidence_id_idx",
     "alert_policy_evaluation_states_last_evidence_seq_idx",
@@ -17,6 +17,8 @@ const REQUIRED_RETENTION_INDEXES: [&str; 17] = [
     "schedule_event_receipts_event_idx",
     "schedule_event_receipts_episode_idx",
     "alert_lifecycle_events_episode_idx",
+    "alert_lifecycle_events_created_idx",
+    "alert_lifecycle_consumer_receipts_pkey",
     "alert_episodes_resolved_retention_idx",
     "webhook_events_kind_idx",
     "webhook_events_processed_retention_idx",

@@ -238,6 +238,36 @@ async fn query_rows(
     serde_json::to_value(rows).unwrap()
 }
 
+/// The newest check of each minute and health state, as the worker keeps it.
+const CLOSE_MINUTES: &str = r#"
+INSERT INTO network_observation_rollups(series_id,bucket_secs,bucket_start,health_state,sample_count,
+    transmitted_total,transmitted_sample_count,received_total,received_sample_count,latency_sample_count,
+    latency_min_ms,latency_max_ms,latency_mdev_sample_count,packet_loss_sample_count,packet_loss_min_ratio,
+    packet_loss_max_ratio,latest_observation_id,latest_stale_after_secs,latest_healthy,latest_transmitted,
+    latest_received,latest_latency_min_ms,latest_latency_avg_ms,latest_latency_max_ms,latest_latency_mdev_ms,
+    latest_packet_loss_ratio,latest_reason,latest_observed_at,latest_received_at)
+SELECT DISTINCT ON (checks.series_id,minute,state) series_id,60,minute,state,1,0,1,0,1,1,1,1,1,1,0,1,id,
+    (seen->>'stale_after_secs')::bigint,healthy,(seen->>'transmitted')::integer,(seen->>'received')::integer,
+    (seen->>'latency_min_ms')::double precision,(seen->>'latency_avg_ms')::double precision,
+    (seen->>'latency_max_ms')::double precision,(seen->>'latency_mdev_ms')::double precision,
+    (seen->>'packet_loss_ratio')::double precision,seen->>'reason',observed_at,received_at
+FROM (
+    SELECT locator.id,locator.automatic_series_id AS series_id,locator.observed_at,locator.received_at,
+        date_bin(interval '1 minute',locator.observed_at,'1970-01-01 00:00:00+00') AS minute,seen,
+        (seen->>'healthy')::boolean AS healthy,
+        (seen->>'healthy')::boolean::int AS state
+    FROM network_observations locator
+    JOIN telemetry_samples sample ON sample.id=locator.automatic_sample_id
+    CROSS JOIN LATERAL (
+        SELECT sample.payload->'tunnel_reachability'->(locator.automatic_payload_ordinal::integer-1) AS seen
+    ) checked
+    WHERE locator.source='automatic' AND seen->>'id'=locator.id::text
+      AND seen->>'healthy' IS NOT NULL
+) checks
+ORDER BY checks.series_id,minute,state,observed_at DESC,id DESC
+ON CONFLICT DO NOTHING
+"#;
+
 #[tokio::test]
 async fn postgres_bounded_exact_reads_preserve_view_filters_ranking_and_fallback() {
     let Some((admin, pool, name)) = database().await else {
@@ -376,7 +406,19 @@ async fn postgres_bounded_exact_reads_preserve_view_filters_ranking_and_fallback
         ..filter()
     });
     let mut connection = pool.acquire().await.unwrap();
-    for mode in ["force_custom_plan", "force_generic_plan"] {
+    // A check that a closed minute kept reads the same as from its report.
+    for (mode, minutes) in [
+        ("force_custom_plan", false),
+        ("force_generic_plan", false),
+        ("force_custom_plan", true),
+        ("force_generic_plan", true),
+    ] {
+        if minutes {
+            sqlx::raw_sql(CLOSE_MINUTES)
+                .execute(&mut *connection)
+                .await
+                .unwrap();
+        }
         sqlx::query(&format!("SET plan_cache_mode={mode}"))
             .execute(&mut *connection)
             .await
@@ -398,11 +440,42 @@ async fn postgres_bounded_exact_reads_preserve_view_filters_ranking_and_fallback
                             let actual = query_rows(&mut connection, &bounded, &case, cap).await;
                             assert_eq!(
                                 actual, expected,
-                                "mode={mode} graph={graph} cap={cap:?} filter={case:?}"
+                                "mode={mode} minutes={minutes} graph={graph} cap={cap:?} filter={case:?}"
                             );
                         }
                     }
                 }
+            }
+        }
+        // The export holds the newest of them all, whatever a report lacks.
+        let every = format!(
+            "SELECT {OBSERVATION_COLUMNS}
+            FROM network_observation_exact_evidence observation
+            WHERE observation.observed_at <= to_timestamp($1)
+            ORDER BY observation.observed_at DESC, observation.id DESC
+            LIMIT $2"
+        );
+        for end in [END, END - 2] {
+            for limit in [1_i64, 7, 1_000] {
+                let mut answers = Vec::new();
+                for sql in [&exact_reads::newest(), &every] {
+                    let rows = sqlx::query(sql)
+                        .bind(end)
+                        .bind(limit)
+                        .fetch_all(&mut *connection)
+                        .await
+                        .unwrap()
+                        .into_iter()
+                        .map(network_observation_from_row)
+                        .collect::<Result<Vec<_>, _>>()
+                        .unwrap();
+                    assert!(!rows.is_empty());
+                    answers.push(serde_json::to_value(rows).unwrap());
+                }
+                assert_eq!(
+                    answers[0], answers[1],
+                    "mode={mode} end={end} limit={limit}"
+                );
             }
         }
     }
@@ -426,12 +499,7 @@ async fn postgres_bounded_exact_reads_preserve_view_filters_ranking_and_fallback
     assert_eq!(serde_json::to_value(actual_fair).unwrap(), expected_fair);
     let actual_graph = repo
         .list_network_observations_for_topology(
-            &[(
-                plans[0],
-                "identity".into(),
-                "read-left".into(),
-                "read-right".into(),
-            )],
+            &HashMap::from([(plans[0], "identity".into())]),
             case.start_unix,
             case.end_unix,
             1,
@@ -515,6 +583,21 @@ fn plan_nodes<'a>(node: &'a serde_json::Value, nodes: &mut Vec<&'a serde_json::V
     }
 }
 
+/// How many rows of a table a plan looked at, also those it then left out.
+fn rows_read(nodes: &[&serde_json::Value], relation: &str) -> u64 {
+    nodes
+        .iter()
+        .filter(|node| node["Relation Name"] == relation)
+        .map(|node| {
+            let removed = |by: &str| node[by].as_u64().unwrap_or(0);
+            (node["Actual Rows"].as_u64().unwrap()
+                + removed("Rows Removed by Filter")
+                + removed("Rows Removed by Index Recheck"))
+                * node["Actual Loops"].as_u64().unwrap()
+        })
+        .sum()
+}
+
 #[tokio::test]
 async fn postgres_bounded_exact_reads_stop_payload_reads_at_each_physical_cap() {
     let Some((admin, pool, name)) = database().await else {
@@ -562,14 +645,11 @@ async fn postgres_bounded_exact_reads_stop_payload_reads_at_each_physical_cap() 
                 .unwrap();
             let mut nodes = Vec::new();
             plan_nodes(&plan[0]["Plan"], &mut nodes);
-            let payload_rows: u64 = nodes
-                .iter()
-                .filter(|node| node["Relation Name"] == "telemetry_samples")
-                .map(|node| {
-                    node["Actual Rows"].as_u64().unwrap() * node["Actual Loops"].as_u64().unwrap()
-                })
-                .sum();
-            assert_eq!(payload_rows, 16 * 7, "{mode} graph={graph}: {plan}");
+            assert_eq!(
+                rows_read(&nodes, "telemetry_samples"),
+                16 * 7,
+                "{mode} graph={graph}: {plan}"
+            );
             let cte_rows_visited: u64 = nodes
                 .iter()
                 .filter(|node| node["Node Type"] == "CTE Scan")
@@ -582,12 +662,12 @@ async fn postgres_bounded_exact_reads_stop_payload_reads_at_each_physical_cap() 
             let returned_rows = plan[0]["Plan"]["Actual Rows"].as_u64().unwrap();
             // With no manual/latest rows in this fixture, grouping consumes
             // each of the 16 series at most four times (two dictionary reads,
-            // raw candidates and latest lookup). The three source hydration
+            // raw candidates and latest lookup). The four source hydration
             // branches may each inspect every selected row once. Reattaching
             // selected rows to unindexed candidate/series CTEs violates this
             // linear work budget even when all data happen to be memory-hot.
             assert!(
-                cte_rows_visited <= 4 * 16 + 3 * returned_rows,
+                cte_rows_visited <= 4 * 16 + 4 * returned_rows,
                 "{mode} graph={graph}: {cte_rows_visited} CTE tuple visits: {plan}"
             );
             assert!(
@@ -600,6 +680,193 @@ async fn postgres_bounded_exact_reads_stop_payload_reads_at_each_physical_cap() 
             assert_eq!(actual, expected, "{mode} graph={graph}");
         }
     }
+    // The newest seven of them all: their own reports, and one look for the
+    // latest check of each of the 16 owners, which is among them as a rule.
+    sqlx::raw_sql(
+        r#"
+        INSERT INTO network_observation_latest(series_id,observation_id,stale_after_secs,healthy,
+            transmitted,received,latency_min_ms,latency_avg_ms,latency_max_ms,latency_mdev_ms,
+            packet_loss_ratio,metadata,observed_at,received_at)
+        SELECT id,md5(id || ':observation:2000')::uuid,180,true,3,3,4.0,5.0,15.0,1.0,0,'{}',
+            to_timestamp(2000000000),to_timestamp(2000000000)
+        FROM network_observation_series;
+        ANALYZE network_observation_latest;
+        "#,
+    )
+    .execute(&mut *connection)
+    .await
+    .unwrap();
+    for mode in ["force_custom_plan", "force_generic_plan"] {
+        sqlx::raw_sql(&format!(
+            "SET plan_cache_mode={mode}; PREPARE newest_read_bound_test AS {}",
+            exact_reads::newest()
+        ))
+        .execute(&mut *connection)
+        .await
+        .unwrap();
+        let plan: serde_json::Value = sqlx::query_scalar(&format!(
+            "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) EXECUTE newest_read_bound_test({END},7)"
+        ))
+        .fetch_one(&mut *connection)
+        .await
+        .unwrap();
+        sqlx::raw_sql("DEALLOCATE newest_read_bound_test")
+            .execute(&mut *connection)
+            .await
+            .unwrap();
+        let mut nodes = Vec::new();
+        plan_nodes(&plan[0]["Plan"], &mut nodes);
+        assert_eq!(plan[0]["Plan"]["Actual Rows"], 7, "{mode}: {plan}");
+        assert_eq!(rows_read(&nodes, "telemetry_samples"), 7, "{mode}: {plan}");
+        // Found in the order of time, looked up as evidence of either source,
+        // and the 16 latest ones. The merge may look one row ahead.
+        let located = rows_read(&nodes, "network_observations");
+        assert!(located <= 8 + 2 * 7 + 16, "{mode}: {located} rows: {plan}");
+    }
     drop(connection);
+    cleanup(admin, pool, name).await;
+}
+
+/// The graph gets sums instead of the checks behind them. They are the sums of
+/// the same checks, and what it shows of single checks is still there.
+#[tokio::test]
+async fn postgres_graph_evidence_adds_up_the_checks_of_the_exact_read() {
+    let Some((admin, pool, name)) = database().await else {
+        return;
+    };
+    seed(&pool, 90).await;
+    sqlx::raw_sql(
+        r#"
+        INSERT INTO jobs(id,command_type,status,payload_hash,request_fingerprint)
+        VALUES (md5('graph-job')::uuid,'network_speed_test','completed','fixture','fixture');
+        INSERT INTO job_targets(job_id,client_id,status) VALUES (md5('graph-job')::uuid,'read-left','completed');
+        INSERT INTO network_observations(id,job_id,client_id,peer_client_id,kind,source,plan_id,
+            topology_identity_hash,plan_name,interface_name,endpoint_side,seq,healthy,latency_avg_ms,
+            packet_loss_ratio,throughput_mbps,metadata,observed_at,received_at)
+        SELECT md5('graph-'||n)::uuid,md5('graph-job')::uuid,'read-left','read-right',
+            (ARRAY['tunnel_reachability','network_speed_test','network_status'])[1+n%3],'manual',
+            md5('read-plan-1')::uuid,CASE WHEN n%7=0 THEN 'old-identity' ELSE 'identity' END,'manual','tun0',
+            CASE WHEN n%5>0 THEN 'left' END,n,CASE WHEN n%4>0 THEN n%4=1 END,CASE WHEN n%6>0 THEN n END,
+            CASE WHEN n%9>0 THEN 0.5 END,CASE WHEN n%3=1 AND n%2=0 THEN 100+n END,
+            jsonb_build_object('runtime',jsonb_build_object('summary',jsonb_build_object('status','healthy','step',n))),
+            to_timestamp(2000000000-n*2),to_timestamp(2000000000)
+        FROM generate_series(1,60) n;
+        "#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut identities = HashMap::new();
+    for plan in ["read-plan-1", "read-plan-2"] {
+        let id: Uuid = sqlx::query_scalar("SELECT md5($1)::uuid")
+            .bind(plan)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        identities.insert(id, "identity".to_string());
+    }
+    let repo = Repository::Postgres(pool.clone());
+    for minutes in [false, true] {
+        if minutes {
+            sqlx::raw_sql(CLOSE_MINUTES).execute(&pool).await.unwrap();
+        }
+        for limit in [1, 30, 250] {
+            let (start, end) = (END - 86_400, END);
+            let every = repo
+                .list_network_observations_for_topology(&identities, start, end, limit)
+                .await
+                .unwrap();
+            let evidence = repo
+                .tunnel_check_evidence(&identities, start, end, limit as i64)
+                .await
+                .unwrap();
+            assert_eq!(evidence.len(), 2, "minutes={minutes} limit={limit}");
+            for (plan_id, tunnel) in evidence {
+                let checks = every
+                    .iter()
+                    .filter(|check| check.plan_id == Some(plan_id))
+                    .collect::<Vec<_>>();
+                let values = |kind: &str, value: fn(&NetworkObservationView) -> Option<f64>| {
+                    checks
+                        .iter()
+                        .filter(|check| check.kind == kind)
+                        .filter_map(|check| value(check))
+                        .collect::<Vec<_>>()
+                };
+                let same_average = |actual: Option<f64>, values: Vec<f64>| {
+                    let expected = values.iter().sum::<f64>() / values.len() as f64;
+                    assert_eq!(actual.is_none(), values.is_empty());
+                    assert!(
+                        (actual.unwrap_or(expected) - expected).abs() < 1e-9 || values.is_empty()
+                    );
+                };
+                assert_eq!(tunnel.sample_count, checks.len() as i64);
+                let failed = checks.iter().filter(|check| check.healthy == Some(false));
+                assert_eq!(tunnel.degraded_count, failed.count() as i64);
+                same_average(
+                    tunnel.latency_avg_ms,
+                    values("tunnel_reachability", |check| check.latency_avg_ms),
+                );
+                same_average(
+                    tunnel.packet_loss_avg_ratio,
+                    values("tunnel_reachability", |check| check.packet_loss_ratio),
+                );
+                let speeds = values("network_speed_test", |check| check.throughput_mbps);
+                assert_eq!(
+                    tunnel.throughput_max_mbps,
+                    speeds.iter().copied().reduce(f64::max)
+                );
+                same_average(tunnel.throughput_avg_mbps, speeds);
+                assert_eq!(
+                    tunnel.latest_observed_at.as_ref(),
+                    checks.iter().map(|check| &check.observed_at).max()
+                );
+
+                // Which single checks the graph looks at, by the exact read.
+                let mut wanted = std::collections::BTreeSet::new();
+                let mut groups = HashMap::<_, [i64; 4]>::new();
+                for check in &checks {
+                    let end = (&check.kind, &check.client_id, &check.endpoint_side);
+                    let seen = groups.entry(end).or_default();
+                    let mut newest = |position: usize, present: bool, limit: i64| {
+                        seen[position] += i64::from(present);
+                        present && seen[position] <= limit
+                    };
+                    if newest(0, true, 1)
+                        | newest(
+                            1,
+                            check.latency_avg_ms.is_some(),
+                            exact_reads::DRAWN_LATENCIES,
+                        )
+                        | newest(2, check.packet_loss_ratio.is_some(), 1)
+                        | newest(3, check.throughput_mbps.is_some(), 1)
+                        | (check.kind == "network_status")
+                    {
+                        wanted.insert(check.id);
+                    }
+                }
+                let shown = tunnel.checks.iter().map(|check| check.id).collect();
+                assert_eq!(wanted, shown, "minutes={minutes} limit={limit}");
+                for check in &tunnel.checks {
+                    let exact = checks.iter().find(|exact| exact.id == check.id).unwrap();
+                    assert_eq!(check.kind, exact.kind);
+                    assert_eq!(check.source, exact.source);
+                    assert_eq!(check.client_id, exact.client_id);
+                    assert_eq!(check.endpoint_side, exact.endpoint_side);
+                    assert_eq!(check.stale_after_secs, exact.stale_after_secs);
+                    assert_eq!(check.healthy, exact.healthy);
+                    assert_eq!(check.reason, exact.reason);
+                    assert_eq!(check.latency_avg_ms, exact.latency_avg_ms);
+                    assert_eq!(check.packet_loss_ratio, exact.packet_loss_ratio);
+                    assert_eq!(check.throughput_mbps, exact.throughput_mbps);
+                    assert_eq!(check.observed_at, exact.observed_at);
+                    if check.source == "manual" {
+                        assert_eq!(check.metadata, exact.metadata);
+                    }
+                }
+            }
+        }
+    }
+    drop(repo);
     cleanup(admin, pool, name).await;
 }

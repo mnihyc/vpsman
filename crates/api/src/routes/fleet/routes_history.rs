@@ -674,7 +674,7 @@ pub(crate) async fn export_history(
                     json!({
                         "exact": state
                             .repo
-                            .list_network_observations(limit, false)
+                            .export_network_observations(limit)
                             .await
                             .map_err(history_export_unavailable)?,
                         "tiered": state
@@ -690,7 +690,7 @@ pub(crate) async fn export_history(
                     domain.as_str().to_string(),
                     json!({
                         "graph": state.repo.topology_graph(limit, 0, crate::unix_now() as i64, &[]).await.map_err(history_export_unavailable)?,
-                        "trends": state.repo.list_network_observation_trends(limit, false).await.map_err(history_export_unavailable)?,
+                        "trends": state.repo.list_network_observation_trends(limit).await.map_err(history_export_unavailable)?,
                     }),
                 );
             }

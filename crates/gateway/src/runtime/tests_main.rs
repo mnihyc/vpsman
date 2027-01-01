@@ -852,6 +852,12 @@ fn telemetry_client_id_must_match_authenticated_session() {
 }
 
 #[test]
+fn the_reason_a_session_ended_is_cut_between_letters() {
+    let reason = session_end_reason(&anyhow::anyhow!("a{}", "ü".repeat(400)));
+    assert_eq!(reason, format!("a{}", "ü".repeat(255)));
+}
+
+#[test]
 fn gateway_runtime_config_reloads_suite_file_from_base_args() {
     with_cleared_gateway_env(GATEWAY_HOT_RELOAD_ENV, || {
         let path = temp_suite_config_path("gateway-hot-reload");

@@ -1766,7 +1766,7 @@ fn unix_now() -> u64 {
 
 fn session_end_reason(error: &anyhow::Error) -> String {
     let mut reason = error.to_string();
-    reason.truncate(512);
+    reason.truncate(reason.floor_char_boundary(512));
     reason
 }
 

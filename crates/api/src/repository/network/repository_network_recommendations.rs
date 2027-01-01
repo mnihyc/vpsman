@@ -286,23 +286,16 @@ impl Repository {
         let end_unix = Utc::now().timestamp();
         let since = end_unix.saturating_sub(OSPF_REACHABILITY_QUERY_HORIZON_SECS);
         let selected = plan_ids.iter().copied().collect::<HashSet<_>>();
-        let plan_topologies = self
+        let identities = self
             .list_tunnel_plans()
             .await?
             .into_iter()
             .filter(|plan| selected.contains(&plan.id))
-            .map(|plan| {
-                (
-                    plan.id,
-                    topology_identity_hash_for_plan(&plan),
-                    plan.left_client_id,
-                    plan.right_client_id,
-                )
-            })
-            .collect::<Vec<_>>();
+            .map(|plan| (plan.id, topology_identity_hash_for_plan(&plan)))
+            .collect::<HashMap<_, _>>();
         let observations = self
             .list_network_observations_for_topology(
-                &plan_topologies,
+                &identities,
                 since,
                 end_unix,
                 MAX_RECENT_PROBE_SAMPLES_PER_PLAN,

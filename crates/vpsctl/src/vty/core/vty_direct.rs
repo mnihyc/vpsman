@@ -2,7 +2,7 @@ use anyhow::Result;
 use vpsman_common::{operator_db_payload_hash, OperatorDbPayloadInput};
 
 use crate::commands_backups::{backup_policy_cap_notice, fetch_backup_policy_page};
-use crate::http::{http_get, http_post_json, http_put_json};
+use crate::http::{http_get, http_get_export, http_post_json, http_put_json};
 use crate::privilege::{build_privilege_for_db, DbPrivilegeRequest};
 use crate::vty_jobs::VtyPrivilegeContext;
 
@@ -969,7 +969,7 @@ fn submit_history_export(api_url: &str, token: Option<&str>, command: &str) -> R
             }
         }
     }
-    http_get(
+    http_get_export(
         api_url,
         &format!("/api/v1/history/export?{}", params.join("&")),
         token,

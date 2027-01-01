@@ -208,8 +208,8 @@ impl Repository {
                       CASE WHEN $1::boolean THEN 0
                            WHEN severity = 'critical' THEN 0
                            WHEN severity = 'warning' THEN 1 ELSE 2 END,
-                      triggered_at DESC,
-                      id DESC
+                      e.triggered_at DESC,
+                      e.id DESC
                     LIMIT $15
                     "#,
                     operational_episode_select_sql("")

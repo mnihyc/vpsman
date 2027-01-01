@@ -51,28 +51,33 @@ impl Repository {
         let Self::Postgres(pool) = self;
         let rows = sqlx::query(
             r#"
-            SELECT client_id, job_id, status, message,
-                   completed_at::text AS completed_at
-            FROM (
-                SELECT DISTINCT ON (t.client_id)
-                       t.client_id, t.job_id, t.status, t.message, t.completed_at
-                FROM job_targets t
-                JOIN jobs j ON j.id = t.job_id
-                WHERE t.client_id = ANY($1::text[])
-                  AND j.command_type IN ('package_update_batch', 'package_update_apply')
-                  AND t.status <> 'skipped'
-                  AND (t.completed_at IS NULL OR t.started_at IS NOT NULL)
-                ORDER BY t.client_id, (t.completed_at IS NULL) DESC,
-                         COALESCE(t.completed_at, j.created_at) DESC, t.job_id DESC
-            ) newest
-            WHERE completed_at IS NULL OR NOT EXISTS (
-                SELECT 1 FROM job_targets checked
-                JOIN jobs p ON p.id = checked.job_id
-                WHERE checked.client_id = newest.client_id
-                  AND p.command_type = 'package_update_plan'
-                  AND checked.status = 'completed'
-                  AND checked.completed_at > newest.completed_at
+            WITH installed AS (
+                SELECT DISTINCT ON (target.client_id)
+                       target.client_id, target.job_id, target.status, target.message,
+                       target.completed_at
+                FROM jobs job
+                JOIN job_targets target ON target.job_id = job.id
+                WHERE lower(job.command_type) IN ('package_update_batch', 'package_update_apply')
+                  AND target.client_id = ANY($1::text[])
+                  AND target.status <> 'skipped'
+                  AND (target.completed_at IS NULL OR target.started_at IS NOT NULL)
+                ORDER BY target.client_id, (target.completed_at IS NULL) DESC,
+                         COALESCE(target.completed_at, job.created_at) DESC, target.job_id DESC
+            ), checked AS (
+                SELECT target.client_id, max(target.completed_at) AS completed_at
+                FROM jobs job
+                JOIN job_targets target ON target.job_id = job.id
+                WHERE lower(job.command_type) = 'package_update_plan'
+                  AND target.client_id = ANY($1::text[])
+                  AND target.status = 'completed'
+                GROUP BY target.client_id
             )
+            SELECT installed.client_id, installed.job_id, installed.status, installed.message,
+                   installed.completed_at::text AS completed_at
+            FROM installed
+            LEFT JOIN checked ON checked.client_id = installed.client_id
+            WHERE installed.completed_at IS NULL OR checked.completed_at IS NULL
+               OR checked.completed_at <= installed.completed_at
             "#,
         )
         .bind(client_ids)
@@ -104,27 +109,39 @@ impl Repository {
         command_type: &str,
     ) -> Result<HashMap<String, HostJobEvidence>> {
         let Self::Postgres(pool) = self;
+        // The newest times come first and the jobs they belong to after them:
+        // to sort all results of a fleet takes far longer than to read them.
         let rows = sqlx::query(
             r#"
-            WITH attempts AS (
-                SELECT target.client_id, job.id AS job_id, target.status, target.message,
-                       target.completed_at::text AS completed_at,
+            WITH found AS MATERIALIZED (
+                SELECT target.client_id, target.job_id, target.status = 'completed' AS succeeded,
                        COALESCE(target.completed_at, job.created_at) AS observed_at
                 FROM jobs job
                 JOIN job_targets target ON target.job_id = job.id
-                WHERE job.command_type = $2
+                WHERE lower(job.command_type) = lower($2)
                   AND target.client_id = ANY($1::text[])
-            ), successes AS (
+            ), newest AS (
+                SELECT client_id, max(observed_at) AS attempted_at,
+                       max(observed_at) FILTER (WHERE succeeded) AS succeeded_at
+                FROM found
+                GROUP BY client_id
+            ), attempt AS (
                 SELECT DISTINCT ON (client_id) client_id, job_id
-                FROM attempts
-                WHERE status = 'completed'
-                ORDER BY client_id, observed_at DESC, job_id DESC
+                FROM found JOIN newest USING (client_id)
+                WHERE observed_at = attempted_at
+                ORDER BY client_id, job_id DESC
+            ), success AS (
+                SELECT DISTINCT ON (client_id) client_id, job_id
+                FROM found JOIN newest USING (client_id)
+                WHERE succeeded AND observed_at = succeeded_at
+                ORDER BY client_id, job_id DESC
             )
-            SELECT DISTINCT ON (attempts.client_id)
-                   attempts.*, successes.job_id AS latest_success_job_id
-            FROM attempts
-            LEFT JOIN successes ON successes.client_id = attempts.client_id
-            ORDER BY attempts.client_id, attempts.observed_at DESC, attempts.job_id DESC
+            SELECT client_id, attempt.job_id, target.status, target.message,
+                   target.completed_at::text AS completed_at,
+                   success.job_id AS latest_success_job_id
+            FROM attempt
+            JOIN job_targets target USING (client_id, job_id)
+            LEFT JOIN success USING (client_id)
             "#,
         )
         .bind(client_ids)

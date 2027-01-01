@@ -19,7 +19,6 @@ use crate::{
     },
     runtime_config::{
         clear_runtime_tunnel_credentials, compose_runtime_config_for_agent_with_managed_inputs,
-        compose_runtime_config_for_agent_with_read_model_and_override,
         load_runtime_config_managed_inputs, RuntimeConfigManagedInputs,
     },
     state::AppState,
@@ -68,7 +67,7 @@ pub(crate) async fn load_runtime_config_workspace(
 ) -> Result<RuntimeConfigWorkspaceView, ApiError> {
     let context = load_context(state, client_id).await?;
     let saved = context.saved_override.as_ref();
-    let inherited_config = compose_with_override(&context, state, None).await?;
+    let inherited_config = compose_with_override(&context, None)?;
     let parsed_result = saved.map(|record| parse_override_document(&record.toml));
     let parsed = parsed_result
         .as_ref()
@@ -76,15 +75,13 @@ pub(crate) async fn load_runtime_config_workspace(
     let (desired_config, diagnostic) = match (saved, parsed_result.as_ref()) {
         (None, _) => (inherited_config.clone(), None),
         (Some(_), Some(Err(error))) => (inherited_config.clone(), Some(concise_diagnostic(error))),
-        (Some(record), Some(Ok(_))) => {
-            match compose_with_override(&context, state, Some(&record.toml)).await {
-                Ok(desired) => (desired, None),
-                Err(error) => (
-                    inherited_config.clone(),
-                    Some(format!("stored override is invalid: {}", error.code)),
-                ),
-            }
-        }
+        (Some(record), Some(Ok(_))) => match compose_with_override(&context, Some(&record.toml)) {
+            Ok(desired) => (desired, None),
+            Err(error) => (
+                inherited_config.clone(),
+                Some(format!("stored override is invalid: {}", error.code)),
+            ),
+        },
         _ => (inherited_config.clone(), None),
     };
     let inherited = projected_runtime_config(&inherited_config)?;
@@ -141,9 +138,9 @@ pub(crate) async fn preview_runtime_config_override(
 ) -> Result<RuntimeConfigOverridePreviewView, ApiError> {
     let context = load_context(state, client_id).await?;
     let current = context.saved_override.as_ref();
-    let inherited_config = compose_with_override(&context, state, None).await?;
+    let inherited_config = compose_with_override(&context, None)?;
     let (current_config, recovery_sync_required) = match current {
-        Some(record) => match compose_with_override(&context, state, Some(&record.toml)).await {
+        Some(record) => match compose_with_override(&context, Some(&record.toml)) {
             Ok(config) => (config, false),
             Err(_) => (inherited_config.clone(), true),
         },
@@ -155,8 +152,7 @@ pub(crate) async fn preview_runtime_config_override(
         &runtime_config_field_policy(&projected_runtime_config(&inherited_config)?),
     )
     .map_err(runtime_config_candidate_error)?;
-    let candidate_config = compose_with_override(&context, state, parsed.canonical_toml.as_deref())
-        .await
+    let candidate_config = compose_with_override(&context, parsed.canonical_toml.as_deref())
         .map_err(normalize_candidate_composition_error)?;
     let current_desired = projected_runtime_config(&current_config)?;
     let desired = projected_runtime_config(&candidate_config)?;
@@ -213,8 +209,6 @@ pub(crate) async fn preview_runtime_config_bulk(
     let mut aggregate_candidate_bytes = 0usize;
     let mut aggregate_diff_bytes = 0usize;
     for (client_id, context) in target_client_ids.iter().zip(contexts) {
-        let managed =
-            load_runtime_config_managed_inputs(state, client_id, &context.tunnel_plans).await?;
         let current = context.saved_override.as_ref();
         let current_parsed = match current {
             Some(record) => parse_override_document(&record.toml)
@@ -226,12 +220,9 @@ pub(crate) async fn preview_runtime_config_bulk(
         };
         // Validate the stored document against the target's real inherited
         // layers before using it as the base of an incremental mutation.
-        let current_config = compose_with_override_and_managed(
-            &context,
-            current_parsed.canonical_toml.as_deref(),
-            &managed,
-        )
-        .map_err(|_| ApiError::conflict("runtime_config_bulk_stored_override_invalid"))?;
+        let current_config =
+            compose_with_override(&context, current_parsed.canonical_toml.as_deref())
+                .map_err(|_| ApiError::conflict("runtime_config_bulk_stored_override_invalid"))?;
         let candidate_value = apply_patch_operations(current_parsed.value.clone(), &operations)
             .map_err(runtime_config_bulk_patch_error)?;
         let candidate =
@@ -241,12 +232,8 @@ pub(crate) async fn preview_runtime_config_bulk(
             &runtime_config_field_policy(&projected_runtime_config(&current_config)?),
         )
         .map_err(runtime_config_bulk_candidate_error)?;
-        let candidate_config = compose_with_override_and_managed(
-            &context,
-            candidate.canonical_toml.as_deref(),
-            &managed,
-        )
-        .map_err(normalize_candidate_composition_error)?;
+        let candidate_config = compose_with_override(&context, candidate.canonical_toml.as_deref())
+            .map_err(normalize_candidate_composition_error)?;
         let before_desired = projected_runtime_config(&current_config)?;
         let after_desired = projected_runtime_config(&candidate_config)?;
         let changes = diff_values(&before_desired, &after_desired);
@@ -795,6 +782,7 @@ struct WorkspaceContext {
     tunnel_plans: Arc<[TunnelPlanView]>,
     sources: Vec<ConfigurationSourceView>,
     saved_override: Option<RuntimeConfigOverrideView>,
+    managed: RuntimeConfigManagedInputs,
 }
 
 async fn load_context(state: &AppState, client_id: &str) -> Result<WorkspaceContext, ApiError> {
@@ -811,12 +799,16 @@ async fn load_context(state: &AppState, client_id: &str) -> Result<WorkspaceCont
         .render_configuration_preset_patch_toml(client_id)
         .await
         .map_err(ApiError::from)?;
-    let tunnel_plans = state
+    let tunnel_plans: Arc<[TunnelPlanView]> = state
         .repo
         .list_tunnel_plans()
         .await
         .map_err(ApiError::from)?
         .into();
+    let managed = load_runtime_config_managed_inputs(state, &[client_id], &tunnel_plans)
+        .await?
+        .remove(client_id)
+        .ok_or_else(|| ApiError::not_found("runtime_config_client_not_found"))?;
     let sources = state
         .repo
         .list_configuration_sources(Some(client_id), None)
@@ -835,6 +827,7 @@ async fn load_context(state: &AppState, client_id: &str) -> Result<WorkspaceCont
         tunnel_plans,
         sources,
         saved_override,
+        managed,
     })
 }
 
@@ -869,6 +862,8 @@ async fn load_bulk_contexts(
         .render_configuration_preset_patches_for_clients(client_ids)
         .await
         .map_err(ApiError::from)?;
+    let ids = client_ids.iter().map(String::as_str).collect::<Vec<_>>();
+    let mut managed = load_runtime_config_managed_inputs(state, &ids, &tunnel_plans).await?;
     let mut contexts = Vec::with_capacity(client_ids.len());
     for client_id in client_ids {
         let agent = agents
@@ -886,6 +881,9 @@ async fn load_bulk_contexts(
             // same configuration-source presentation rows would be wasted.
             sources: Vec::new(),
             saved_override: overrides.remove(client_id),
+            managed: managed
+                .remove(client_id)
+                .ok_or_else(|| ApiError::not_found("runtime_config_client_not_found"))?,
         });
     }
     Ok(contexts)
@@ -902,13 +900,11 @@ pub(crate) async fn retry_content_hashes(
     for context in load_bulk_contexts(state, client_ids).await? {
         let config = compose_with_override(
             &context,
-            state,
             context
                 .saved_override
                 .as_ref()
                 .map(|record| record.toml.as_str()),
-        )
-        .await?;
+        )?;
         let hash = runtime_config_content_hash(&config)
             .map_err(|error| ApiError::from(anyhow::Error::from(error)))?;
         hashes.insert(context.agent.id, hash);
@@ -916,26 +912,9 @@ pub(crate) async fn retry_content_hashes(
     Ok(hashes)
 }
 
-async fn compose_with_override(
-    context: &WorkspaceContext,
-    state: &AppState,
-    override_toml: Option<&str>,
-) -> Result<AgentRuntimeConfig, ApiError> {
-    compose_runtime_config_for_agent_with_read_model_and_override(
-        state,
-        &context.agent,
-        1,
-        &context.preset_toml,
-        &context.tunnel_plans,
-        override_toml,
-    )
-    .await
-}
-
-fn compose_with_override_and_managed(
+fn compose_with_override(
     context: &WorkspaceContext,
     override_toml: Option<&str>,
-    managed: &RuntimeConfigManagedInputs,
 ) -> Result<AgentRuntimeConfig, ApiError> {
     compose_runtime_config_for_agent_with_managed_inputs(
         &context.agent,
@@ -943,7 +922,7 @@ fn compose_with_override_and_managed(
         &context.preset_toml,
         &context.tunnel_plans,
         override_toml,
-        managed,
+        &context.managed,
     )
 }
 

@@ -131,7 +131,7 @@ impl Repository {
                 LEFT JOIN job_outputs first ON j.operation->>'type' = 'process_status'
                     AND first.job_id = o.job_id AND first.client_id = o.client_id
                     AND first.seq = 0 AND first.stream = 'stdout'
-                WHERE j.command_type IN (
+                WHERE lower(j.command_type) IN (
                     'process_start', 'process_stop', 'process_restart', 'process_status', 'process_logs',
                     'scheduled_process_start', 'scheduled_process_stop', 'scheduled_process_restart',
                     'scheduled_process_status', 'scheduled_process_logs'

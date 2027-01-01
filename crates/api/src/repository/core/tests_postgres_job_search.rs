@@ -41,7 +41,7 @@ async fn history_fixture(db: &PgReliabilityTestDb) -> Vec<Uuid> {
         let id = Uuid::new_v4();
         sqlx::query(
             "INSERT INTO jobs(id,command_type,status,target_count,payload_hash,request_fingerprint,created_at,completed_at,alert_terminal_at)
-             VALUES ($1,'shell_argv',$2,2,'history-special','fixture',
+             VALUES ($1,'shell_argv',$2,2,encode(sha256('history-special'),'hex'),'fixture',
                '2026-01-02T00:00:00Z'::timestamptz + $3*interval '1 microsecond',
                CASE WHEN $2 IN ('queued','running') THEN NULL ELSE '2026-01-02T00:01:00Z'::timestamptz + $3*interval '2 microseconds' END,
                CASE WHEN $2='failed' THEN '2026-01-02T00:01:00Z'::timestamptz ELSE NULL END)"
@@ -97,6 +97,48 @@ async fn postgres_job_search_names_small_jobs_and_bounds_large_previews() {
         ["another-vps", "extra-1"]
     );
     assert_eq!(db.repo.list_job_targets(many).await.unwrap().len(), 1002);
+
+    // The hints name each of these servers once, whether it still exists or
+    // not, and find it by its name as well.
+    sqlx::query("INSERT INTO clients(id,display_name,public_key,status) VALUES('extra-7','Tokyo 7','\\x07','online'),('unused','Tokyo 8','\\x08','online')")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let hints = |prefix: &str| {
+        let query = JobSearchValuesQuery {
+            field: "target".into(),
+            prefix: prefix.into(),
+        };
+        let repo = &db.repo;
+        async move {
+            let hints = repo.job_search_values(&query).await.unwrap();
+            hints
+                .into_iter()
+                .map(|hint| (hint.value, hint.label))
+                .collect::<Vec<_>>()
+        }
+    };
+    let pair = |value: &str, label: &str| (value.to_owned(), label.to_owned());
+    assert_eq!(hints("tokyo").await, [pair("extra-7", "Tokyo 7")]);
+    assert_eq!(
+        hints("vps").await,
+        [
+            pair("another-vps", "another-vps"),
+            pair("gone-vps", "gone-vps")
+        ]
+    );
+    let first: Vec<String> = sqlx::query_scalar(
+        "SELECT 'extra-' || n AS value FROM generate_series(1,1000) n ORDER BY value LIMIT 20",
+    )
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    let values: Vec<String> = hints("extra")
+        .await
+        .into_iter()
+        .map(|hint| hint.0)
+        .collect();
+    assert_eq!(values, first);
     db.cleanup().await;
 }
 
@@ -232,16 +274,17 @@ async fn postgres_job_search_finds_older_records_and_correlates_target_evidence(
         .len(),
         2
     );
+    // sha256 of 'history-special', like every stored hash of a request.
     assert_eq!(
         search(
             &db,
-            "type in [/^shell_argv$/] && payload_hash = history-special"
+            "type in [/^shell_argv$/] && payload_hash = ad0dc2eb9a4928f6cf9e3d4c3ab1e1c555f0c16e6e63e76f0d247ff7f2a06566"
         )
         .await
         .len(),
         7
     );
-    assert_eq!(search(&db, "history-special && gone-vps").await.len(), 7);
+    assert_eq!(search(&db, "AD0DC2EB9A49 && gone-vps").await.len(), 7);
     assert!(
         search(&db, "type = shellXargv").await.is_empty(),
         "underscore is literal, not a LIKE wildcard"

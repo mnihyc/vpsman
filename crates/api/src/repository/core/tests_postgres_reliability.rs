@@ -16,6 +16,8 @@ mod evidence;
 mod fixed_identities;
 #[path = "tests_postgres_gateway_delivery.rs"]
 mod gateway_delivery;
+#[path = "tests_postgres_history_reads.rs"]
+mod history_reads;
 #[path = "tests_postgres_inventory_pages.rs"]
 mod inventory_pages;
 #[path = "tests_postgres_job_downloads.rs"]
@@ -10638,20 +10640,10 @@ async fn postgres_topology_evidence_is_bounded_per_plan_beyond_global_caps() {
     let observations = db
         .repo
         .list_network_observations_for_topology(
-            &[
-                (
-                    noisy_plan.id,
-                    noisy_identity.clone(),
-                    noisy_plan.left_client_id.clone(),
-                    noisy_plan.right_client_id.clone(),
-                ),
-                (
-                    quiet_plan.id,
-                    quiet_identity.clone(),
-                    quiet_plan.left_client_id.clone(),
-                    quiet_plan.right_client_id.clone(),
-                ),
-            ],
+            &HashMap::from([
+                (noisy_plan.id, noisy_identity.clone()),
+                (quiet_plan.id, quiet_identity.clone()),
+            ]),
             0,
             crate::unix_now() as i64,
             24,
@@ -12283,9 +12275,21 @@ async fn postgres_operational_evidence_hides_deleted_plans_but_history_retains_i
     )
     .await;
 
+    let shown = NetworkObservationFilter {
+        start_unix: 0,
+        end_unix: crate::unix_now() as i64 + 60,
+        plan_ids: Vec::new(),
+        client_id: None,
+        source: None,
+        kind: None,
+        health: None,
+        search: None,
+        limit: 10,
+        visible_only: true,
+    };
     assert_eq!(
         db.repo
-            .list_network_observations(10, true)
+            .list_network_observations_filtered(&shown)
             .await
             .unwrap()
             .len(),
@@ -12297,17 +12301,17 @@ async fn postgres_operational_evidence_hides_deleted_plans_but_history_retains_i
         .unwrap();
     assert!(db
         .repo
-        .list_network_observations(10, true)
+        .list_network_observations_filtered(&shown)
         .await
         .unwrap()
         .is_empty());
     assert!(db
         .repo
-        .list_network_observation_trends(10, true)
+        .list_network_observation_trends_filtered(&shown)
         .await
         .unwrap()
         .is_empty());
-    let history = db.repo.list_network_observations(10, false).await.unwrap();
+    let history = db.repo.export_network_observations(10).await.unwrap();
     assert_eq!(history.len(), 1);
     assert_eq!(history[0].id, observation_id);
     db.cleanup().await;
@@ -20407,6 +20411,13 @@ async fn postgres_tag_order_setting_governs_every_tag_creation_path_atomically()
     assert!(stale.to_string().contains("unknown_tag"));
     let after_rejection = db.repo.tag_order_state().await.unwrap();
     assert!(after_rejection.namespace_natural_sort_enabled);
+    // Without the servers the order is the same.
+    let places = db.repo.tag_order_places().await.unwrap();
+    assert_eq!(
+        places.tags,
+        crate::model::TagOrderState::from(after_rejection.clone()).tags
+    );
+    assert!(places.namespace_natural_sort_enabled);
     assert_eq!(
         after_rejection
             .tags
@@ -38748,6 +38759,35 @@ impl PgReliabilityTestDb {
         })
     }
 
+    /// A single connection, so that `rows_read` counts all that was asked.
+    async fn on_one_connection(self) -> Self {
+        let pool = PgPoolOptions::new()
+            .max_connections(1)
+            .connect_with((*self.pool.connect_options()).clone())
+            .await
+            .unwrap();
+        Self {
+            repo: Repository::Postgres(pool.clone()),
+            pool,
+            ..self
+        }
+    }
+
+    /// The rows of a table that have been read so far.
+    async fn rows_read(&self, table: &str) -> i64 {
+        sqlx::query("SELECT pg_stat_force_next_flush()")
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        sqlx::query_scalar(
+            "SELECT seq_tup_read + idx_tup_fetch FROM pg_stat_user_tables WHERE relname = $1",
+        )
+        .bind(table)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap()
+    }
+
     async fn cleanup(self) {
         let Self {
             repo,
@@ -50012,6 +50052,54 @@ async fn postgres_projected_network_shadow_membership_stays_with_exact_stream_ow
     .collect::<Vec<_>>();
     assert_eq!(rows, expected,
         "NULL edges, raw shadowing, exact owner identity, import/tie boundaries, gaps, late arrivals or admission changed");
+
+    // The value before a minute is one step in the index, however many minutes
+    // of the day are stored before it.
+    let mut day = db.pool.begin().await.unwrap();
+    sqlx::query("SET LOCAL session_replication_role = 'replica'")
+        .execute(&mut *day)
+        .await
+        .unwrap();
+    sqlx::query(
+        r#"
+        INSERT INTO traffic_counter_samples (
+            client_id, source_kind, interface, observed_at,
+            rx_bytes, tx_bytes, sample_source, sample_count,
+            rx_bytes_sum, tx_bytes_sum, latest_observed_at,
+            rx_usage_bytes, tx_usage_bytes, rx_reset_count, tx_reset_count,
+            usage_authoritative, updated_at
+        )
+        SELECT stream.client_id, 'host', stream.interface, earlier.at,
+               1, 1, 'agent_networks', 1, 1, 1, earlier.at, 0, 0, 0, 0, TRUE, earlier.at
+        FROM traffic_counter_streams stream
+        CROSS JOIN LATERAL (
+            SELECT TIMESTAMPTZ '2026-01-01 00:00:00+00' - n * interval '1 minute' AS at
+            FROM generate_series(1, 1000) n
+        ) earlier
+        "#,
+    )
+    .execute(&mut *day)
+    .await
+    .unwrap();
+    let mut read = Vec::new();
+    for clients in [vec![], vec![first_client, second_client]] {
+        sqlx::query("SELECT count(*) FROM telemetry_projected_raw_network_minutes_source($1)")
+            .bind(clients)
+            .execute(&mut *day)
+            .await
+            .unwrap();
+        let rows: i64 = sqlx::query_scalar(
+            "SELECT seq_tup_read + idx_tup_fetch FROM pg_stat_xact_user_tables
+             WHERE relname = 'traffic_counter_samples'",
+        )
+        .fetch_one(&mut *day)
+        .await
+        .unwrap();
+        read.push(rows);
+    }
+    // Nine times an interface in a minute, and at most two open minutes that are passed over.
+    assert!((1..=27).contains(&(read[1] - read[0])), "{read:?}");
+    day.rollback().await.unwrap();
     db.cleanup().await;
 }
 

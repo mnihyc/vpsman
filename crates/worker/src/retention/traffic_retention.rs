@@ -1595,12 +1595,12 @@ fn raw_promotion_sql() -> &'static str {
                            sample.interface, sample.observed_at,
                            sample.sample_source, sample.inbound_promoted
                     FROM traffic_counter_samples sample
-                    WHERE (sample.client_id, sample.source_kind,
-                           sample.interface, sample.observed_at) >= (
-                            $1, requested.source_kind, requested.interface,
-                            COALESCE($8::timestamptz,
-                                     '-infinity'::timestamptz)
-                    )
+                    WHERE sample.client_id = $1
+                      AND sample.source_kind = requested.source_kind
+                      AND sample.interface = requested.interface
+                      AND sample.observed_at >= COALESCE(
+                            $8::timestamptz, '-infinity'::timestamptz)
+                      AND sample.observed_at < cutoff.raw_cutoff
                     ORDER BY sample.client_id, sample.source_kind,
                              sample.interface, sample.observed_at
                     LIMIT $7

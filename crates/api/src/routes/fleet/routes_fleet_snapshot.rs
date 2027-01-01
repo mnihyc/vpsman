@@ -1,4 +1,4 @@
-use std::future::Future;
+use std::{collections::BTreeSet, future::Future};
 
 use crate::{
     error::ApiError,
@@ -20,6 +20,68 @@ use axum::{
 
 pub(crate) const FLEET_DETAIL_LIMIT: i64 = 200;
 
+/// Sources a client can do without. Servers and totals are always there.
+const OPTIONAL_SOURCES: [&str; 15] = [
+    "telemetry_rollups",
+    "telemetry_network_rates",
+    "telemetry_tunnels",
+    "telemetry_uptimes",
+    "fleet_alerts",
+    "fleet_alert_history",
+    "fleet_alert_policies",
+    "vps_rule_values",
+    "traffic_accounting",
+    "policy_alerts",
+    "current_policy_alerts",
+    "fleet_alert_notification_channels",
+    "fleet_alert_notifications",
+    "webhook_rules",
+    "webhook_rule_deliveries",
+];
+
+/// The sources of a snapshot its reader does without, in the order in which
+/// the snapshot lists the ones that are optional.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Omitted(Vec<&'static str>);
+
+impl Omitted {
+    /// Reads `omit=` of a snapshot. An unknown name is refused with `error`.
+    pub(crate) fn parse(
+        names: Option<&str>,
+        optional: &[&'static str],
+        error: &'static str,
+    ) -> Result<Self, ApiError> {
+        let names = names
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .collect::<BTreeSet<_>>();
+        let known = optional
+            .iter()
+            .copied()
+            .filter(|source| names.contains(source))
+            .collect::<Vec<_>>();
+        if known.len() != names.len() {
+            return Err(ApiError::bad_request(error));
+        }
+        Ok(Self(known))
+    }
+
+    pub(crate) fn names(&self) -> &[&'static str] {
+        &self.0
+    }
+
+    /// Reads a source, unless it is not needed.
+    pub(crate) async fn unless<T>(&self, source: &str, read: impl Future<Output = T>) -> Option<T> {
+        if self.0.contains(&source) {
+            None
+        } else {
+            Some(read.await)
+        }
+    }
+}
+
 pub(crate) async fn fleet_snapshot(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -27,17 +89,23 @@ pub(crate) async fn fleet_snapshot(
 ) -> Result<Json<FleetSnapshotResponse>, ApiError> {
     let operator = state.require_operator(&headers).await?;
     let mode = parse_snapshot_mode(query.mode.as_deref())?;
+    let omitted = Omitted::parse(
+        query.omit.as_deref(),
+        &OPTIONAL_SOURCES,
+        "fleet_snapshot_omit_invalid",
+    )?;
     let scopes = operator.operator.scopes.clone();
     let key = serde_json::json!({
         "endpoint": "fleet_snapshot",
         "auth": crate::state::read_singleflight_auth_key(operator.operator.id, &scopes),
         "mode": mode,
+        "omit": omitted.names(),
     })
     .to_string();
     let events = state.events.clone();
     let response = events
         .singleflight_fleet_snapshot(key, move || async move {
-            build_fleet_snapshot(&state, &scopes, mode).await
+            build_fleet_snapshot(&state, &scopes, mode, &omitted).await
         })
         .await?;
     Ok(Json(response))
@@ -47,11 +115,12 @@ async fn build_fleet_snapshot(
     state: &AppState,
     scopes: &[String],
     mode: &'static str,
+    omitted: &Omitted,
 ) -> Result<FleetSnapshotResponse, ApiError> {
     let context = load_snapshot_read_context(state, scopes, mode == "full").await;
     let (live, full) = tokio::join!(
-        load_live_sources(state, scopes, context.agents.clone()),
-        load_full_sources(state, scopes, mode == "full", &context),
+        load_live_sources(state, scopes, context.agents.clone(), omitted),
+        load_full_sources(state, scopes, mode == "full", &context, omitted),
     );
 
     let mut response = FleetSnapshotResponse {
@@ -84,24 +153,29 @@ async fn build_fleet_snapshot(
         webhook_rule_deliveries_truncated: None,
     };
     if let Some(full) = full {
-        response.fleet_alerts = Some(full.fleet_alerts);
-        response.fleet_alerts_truncated = Some(full.fleet_alerts_truncated);
-        response.fleet_alert_history = Some(full.fleet_alert_history);
-        response.fleet_alert_history_truncated = Some(full.fleet_alert_history_truncated);
-        response.fleet_alert_policies = Some(full.fleet_alert_policies);
-        response.vps_rule_values = Some(full.vps_rule_values);
-        response.traffic_accounting = Some(full.traffic_accounting);
-        response.policy_alerts = Some(full.policy_alerts);
-        response.policy_alerts_truncated = Some(full.policy_alerts_truncated);
-        response.current_policy_alerts = Some(full.current_policy_alerts);
-        response.current_policy_alerts_truncated = Some(full.current_policy_alerts_truncated);
-        response.fleet_alert_notification_channels = Some(full.fleet_alert_notification_channels);
-        response.fleet_alert_notifications = Some(full.fleet_alert_notifications);
-        response.fleet_alert_notifications_truncated =
-            Some(full.fleet_alert_notifications_truncated);
-        response.webhook_rules = Some(full.webhook_rules);
-        response.webhook_rule_deliveries = Some(full.webhook_rule_deliveries);
-        response.webhook_rule_deliveries_truncated = Some(full.webhook_rule_deliveries_truncated);
+        (response.fleet_alerts, response.fleet_alerts_truncated) = full.fleet_alerts.unzip();
+        (
+            response.fleet_alert_history,
+            response.fleet_alert_history_truncated,
+        ) = full.fleet_alert_history.unzip();
+        response.fleet_alert_policies = full.fleet_alert_policies;
+        response.vps_rule_values = full.vps_rule_values;
+        response.traffic_accounting = full.traffic_accounting;
+        (response.policy_alerts, response.policy_alerts_truncated) = full.policy_alerts.unzip();
+        (
+            response.current_policy_alerts,
+            response.current_policy_alerts_truncated,
+        ) = full.current_policy_alerts.unzip();
+        response.fleet_alert_notification_channels = full.fleet_alert_notification_channels;
+        (
+            response.fleet_alert_notifications,
+            response.fleet_alert_notifications_truncated,
+        ) = full.fleet_alert_notifications.unzip();
+        response.webhook_rules = full.webhook_rules;
+        (
+            response.webhook_rule_deliveries,
+            response.webhook_rule_deliveries_truncated,
+        ) = full.webhook_rule_deliveries.unzip();
     }
     Ok(response)
 }
@@ -165,10 +239,11 @@ fn parse_snapshot_mode(mode: Option<&str>) -> Result<&'static str, ApiError> {
 struct LiveSources {
     summary: FleetSnapshotSource<crate::model::FleetSummary>,
     agents: FleetSnapshotSource<Vec<crate::model::AgentView>>,
-    telemetry_rollups: FleetSnapshotSource<Vec<crate::model::TelemetryRollupView>>,
-    telemetry_network_rates: FleetSnapshotSource<Vec<crate::model::TelemetryNetworkRateView>>,
-    telemetry_tunnels: FleetSnapshotSource<Vec<crate::model::TelemetryTunnelView>>,
-    telemetry_uptimes: FleetSnapshotSource<Vec<crate::model::TelemetryUptimeView>>,
+    telemetry_rollups: Option<FleetSnapshotSource<Vec<crate::model::TelemetryRollupView>>>,
+    telemetry_network_rates:
+        Option<FleetSnapshotSource<Vec<crate::model::TelemetryNetworkRateView>>>,
+    telemetry_tunnels: Option<FleetSnapshotSource<Vec<crate::model::TelemetryTunnelView>>>,
+    telemetry_uptimes: Option<FleetSnapshotSource<Vec<crate::model::TelemetryUptimeView>>>,
 }
 
 pub(crate) struct HomeFleetSources {
@@ -256,6 +331,7 @@ async fn load_live_sources(
     state: &AppState,
     scopes: &[String],
     agents: FleetSnapshotSource<Vec<crate::model::AgentView>>,
+    omitted: &Omitted,
 ) -> LiveSources {
     let fleet_read = operator_has_scope(scopes, SCOPE_FLEET_READ);
     let telemetry_client_ids = visible_agent_ids(&agents);
@@ -269,10 +345,26 @@ async fn load_live_sources(
     ) = tokio::join!(
         load_source("summary", fleet_read, state.repo.fleet_summary()),
         async { agents },
-        load_snapshot_telemetry_rollups(state, fleet_read, telemetry_client_ids.as_deref(),),
-        load_snapshot_telemetry_network_rates(state, fleet_read, telemetry_client_ids.as_deref(),),
-        load_snapshot_telemetry_tunnels(state, fleet_read, telemetry_client_ids.as_deref()),
-        load_snapshot_telemetry_uptimes(state, fleet_read, telemetry_client_ids.as_deref(),),
+        omitted.unless(
+            "telemetry_rollups",
+            load_snapshot_telemetry_rollups(state, fleet_read, telemetry_client_ids.as_deref()),
+        ),
+        omitted.unless(
+            "telemetry_network_rates",
+            load_snapshot_telemetry_network_rates(
+                state,
+                fleet_read,
+                telemetry_client_ids.as_deref(),
+            ),
+        ),
+        omitted.unless(
+            "telemetry_tunnels",
+            load_snapshot_telemetry_tunnels(state, fleet_read, telemetry_client_ids.as_deref()),
+        ),
+        omitted.unless(
+            "telemetry_uptimes",
+            load_snapshot_telemetry_uptimes(state, fleet_read, telemetry_client_ids.as_deref()),
+        ),
     );
     LiveSources {
         summary,
@@ -385,37 +477,39 @@ async fn load_snapshot_telemetry_tunnels(
     .await
 }
 
+/// `None` is a source that is not needed. A list with a limit says whether it
+/// goes on.
 struct FullSources {
-    fleet_alerts: FleetSnapshotSource<Vec<crate::model::FleetAlertView>>,
-    fleet_alerts_truncated: bool,
-    fleet_alert_history: FleetSnapshotSource<Vec<crate::model::FleetAlertView>>,
-    fleet_alert_history_truncated: bool,
-    fleet_alert_policies: FleetSnapshotSource<Vec<crate::model_alert_policies::PolicyGroupRecord>>,
-    vps_rule_values: FleetSnapshotSource<Vec<crate::model_alert_policies::VpsRuleValueRecord>>,
+    fleet_alerts: Option<BoundedSource<crate::model::FleetAlertView>>,
+    fleet_alert_history: Option<BoundedSource<crate::model::FleetAlertView>>,
+    fleet_alert_policies:
+        Option<FleetSnapshotSource<Vec<crate::model_alert_policies::PolicyGroupRecord>>>,
+    vps_rule_values:
+        Option<FleetSnapshotSource<Vec<crate::model_alert_policies::VpsRuleValueRecord>>>,
     traffic_accounting:
-        FleetSnapshotSource<Vec<crate::model_alert_policies::TrafficAccountingRecord>>,
-    policy_alerts: FleetSnapshotSource<Vec<crate::model_alert_policies::PolicyAlertRecord>>,
-    policy_alerts_truncated: bool,
-    current_policy_alerts: FleetSnapshotSource<Vec<crate::model_alert_policies::PolicyAlertRecord>>,
-    current_policy_alerts_truncated: bool,
-    fleet_alert_notification_channels: FleetSnapshotSource<
-        Vec<crate::model_alert_notifications::FleetAlertNotificationChannelView>,
+        Option<FleetSnapshotSource<Vec<crate::model_alert_policies::TrafficAccountingRecord>>>,
+    policy_alerts: Option<BoundedSource<crate::model_alert_policies::PolicyAlertRecord>>,
+    current_policy_alerts: Option<BoundedSource<crate::model_alert_policies::PolicyAlertRecord>>,
+    fleet_alert_notification_channels: Option<
+        FleetSnapshotSource<
+            Vec<crate::model_alert_notifications::FleetAlertNotificationChannelView>,
+        >,
     >,
-    fleet_alert_notifications: FleetSnapshotSource<
-        Vec<crate::model_alert_notifications::FleetAlertNotificationDeliveryView>,
-    >,
-    fleet_alert_notifications_truncated: bool,
-    webhook_rules: FleetSnapshotSource<Vec<crate::model_webhook_rules::WebhookRuleView>>,
+    fleet_alert_notifications:
+        Option<BoundedSource<crate::model_alert_notifications::FleetAlertNotificationDeliveryView>>,
+    webhook_rules: Option<FleetSnapshotSource<Vec<crate::model_webhook_rules::WebhookRuleView>>>,
     webhook_rule_deliveries:
-        FleetSnapshotSource<Vec<crate::model_webhook_rules::WebhookRuleDeliveryView>>,
-    webhook_rule_deliveries_truncated: bool,
+        Option<BoundedSource<crate::model_webhook_rules::WebhookRuleDeliveryView>>,
 }
+
+type BoundedSource<T> = (FleetSnapshotSource<Vec<T>>, bool);
 
 async fn load_full_sources(
     state: &AppState,
     scopes: &[String],
     include: bool,
     context: &SnapshotReadContext,
+    omitted: &Omitted,
 ) -> Option<FullSources> {
     if !include {
         return None;
@@ -425,17 +519,23 @@ async fn load_full_sources(
     let config_read = operator_has_scope(scopes, SCOPE_CONFIG_READ);
     let integrations_read = operator_has_scope(scopes, SCOPE_INTEGRATIONS_READ);
     let webhook_read = integrations_read && operator_has_scope(scopes, SCOPE_JOBS_READ);
-    let vps_rule_values = if config_read {
-        context.vps_rule_values.clone().unwrap_or_else(|| {
-            FleetSnapshotSource::unavailable("fleet_snapshot_vps_rule_values_unavailable")
-        })
-    } else {
-        FleetSnapshotSource::unavailable("operator_scope_insufficient")
+    let agents = context.agents.data.as_deref();
+    let rules = context
+        .vps_rule_values
+        .as_ref()
+        .and_then(|source| source.data.as_deref());
+    let recent_policy_alerts = PolicyAlertQuery {
+        limit: Some(FLEET_DETAIL_LIMIT + 1),
+        client_id: None,
+        severity: None,
+        category: None,
+        policy_group_id: None,
     };
     let (
         fleet_alerts,
         fleet_alert_history,
         fleet_alert_policies,
+        vps_rule_values,
         traffic_accounting,
         policy_alerts,
         current_policy_alerts,
@@ -444,96 +544,95 @@ async fn load_full_sources(
         webhook_rules,
         webhook_rule_deliveries,
     ) = tokio::join!(
-        load_current_fleet_alerts(
-            state,
-            fleet_read && backups_read,
-            context.agents.data.as_deref(),
+        omitted.unless(
+            "fleet_alerts",
+            load_current_fleet_alerts(state, fleet_read && backups_read, agents),
         ),
-        load_fleet_alert_history(state, fleet_read && backups_read),
-        load_fleet_alert_policies_with_context(
-            state,
-            fleet_read,
-            config_read,
-            context.agents.data.as_deref(),
-            context
-                .vps_rule_values
-                .as_ref()
-                .and_then(|source| source.data.as_deref()),
+        omitted.unless(
+            "fleet_alert_history",
+            load_fleet_alert_history(state, fleet_read && backups_read),
         ),
-        load_snapshot_traffic_accounting(
-            state,
-            fleet_read,
-            context.agents.data.as_deref(),
-            context
-                .vps_rule_values
-                .as_ref()
-                .and_then(|source| source.data.as_deref()),
+        omitted.unless(
+            "fleet_alert_policies",
+            load_fleet_alert_policies_with_context(state, fleet_read, config_read, agents, rules),
         ),
-        load_bounded_source(
+        omitted.unless("vps_rule_values", async {
+            if config_read {
+                context.vps_rule_values.clone().unwrap_or_else(|| {
+                    FleetSnapshotSource::unavailable("fleet_snapshot_vps_rule_values_unavailable")
+                })
+            } else {
+                FleetSnapshotSource::unavailable("operator_scope_insufficient")
+            }
+        }),
+        omitted.unless(
+            "traffic_accounting",
+            load_snapshot_traffic_accounting(state, fleet_read, agents, rules),
+        ),
+        omitted.unless(
             "policy_alerts",
-            fleet_read,
-            state.repo.list_policy_alerts(&PolicyAlertQuery {
-                limit: Some(FLEET_DETAIL_LIMIT + 1),
-                client_id: None,
-                severity: None,
-                category: None,
-                policy_group_id: None,
-            }),
-        ),
-        load_current_policy_alerts(state, fleet_read),
-        load_source(
-            "fleet_alert_notification_channels",
-            integrations_read,
-            state.repo.list_all_fleet_alert_notification_channels(),
-        ),
-        load_bounded_source(
-            "fleet_alert_notifications",
-            integrations_read,
-            state.repo.list_fleet_alert_notification_deliveries(
-                FLEET_DETAIL_LIMIT + 1,
-                None,
-                None,
-                None,
+            load_bounded_source(
+                "policy_alerts",
+                fleet_read,
+                state.repo.list_policy_alerts(&recent_policy_alerts),
             ),
         ),
-        load_source(
-            "webhook_rules",
-            webhook_read,
-            state.repo.list_all_webhook_rules(),
+        omitted.unless(
+            "current_policy_alerts",
+            load_current_policy_alerts(state, fleet_read),
         ),
-        load_bounded_source(
+        omitted.unless(
+            "fleet_alert_notification_channels",
+            load_source(
+                "fleet_alert_notification_channels",
+                integrations_read,
+                state.repo.list_all_fleet_alert_notification_channels(),
+            ),
+        ),
+        omitted.unless(
+            "fleet_alert_notifications",
+            load_bounded_source(
+                "fleet_alert_notifications",
+                integrations_read,
+                state.repo.list_fleet_alert_notification_deliveries(
+                    FLEET_DETAIL_LIMIT + 1,
+                    None,
+                    None,
+                    None,
+                ),
+            ),
+        ),
+        omitted.unless(
+            "webhook_rules",
+            load_source(
+                "webhook_rules",
+                webhook_read,
+                state.repo.list_all_webhook_rules(),
+            ),
+        ),
+        omitted.unless(
             "webhook_rule_deliveries",
-            webhook_read,
-            state
-                .repo
-                .list_webhook_rule_deliveries(FLEET_DETAIL_LIMIT + 1, None, None, None,),
+            load_bounded_source(
+                "webhook_rule_deliveries",
+                webhook_read,
+                state
+                    .repo
+                    .list_webhook_rule_deliveries(FLEET_DETAIL_LIMIT + 1, None, None, None),
+            ),
         ),
     );
-    let (fleet_alerts, fleet_alerts_truncated) = fleet_alerts;
-    let (fleet_alert_history, fleet_alert_history_truncated) = fleet_alert_history;
-    let (policy_alerts, policy_alerts_truncated) = policy_alerts;
-    let (current_policy_alerts, current_policy_alerts_truncated) = current_policy_alerts;
-    let (fleet_alert_notifications, fleet_alert_notifications_truncated) =
-        fleet_alert_notifications;
-    let (webhook_rule_deliveries, webhook_rule_deliveries_truncated) = webhook_rule_deliveries;
     Some(FullSources {
         fleet_alerts,
-        fleet_alerts_truncated,
         fleet_alert_history,
-        fleet_alert_history_truncated,
         fleet_alert_policies,
         vps_rule_values,
         traffic_accounting,
         policy_alerts,
-        policy_alerts_truncated,
         current_policy_alerts,
-        current_policy_alerts_truncated,
         fleet_alert_notification_channels,
         fleet_alert_notifications,
-        fleet_alert_notifications_truncated,
         webhook_rules,
         webhook_rule_deliveries,
-        webhook_rule_deliveries_truncated,
     })
 }
 

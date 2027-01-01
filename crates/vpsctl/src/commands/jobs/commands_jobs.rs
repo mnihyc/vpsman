@@ -9,7 +9,7 @@ use vpsman_common::{
 };
 
 use crate::{
-    http::{http_get, http_get_to_file, http_post_json},
+    http::{http_get, http_get_export, http_get_to_file, http_post_json},
     jobs::{submit_privileged_operation, PrivilegedOperationRequest},
     privilege::{
         build_privilege_for_job_command_with_rollout_hash, load_super_password, load_super_salt_hex,
@@ -1039,7 +1039,7 @@ pub(crate) fn history_export(
     }
     println!(
         "{}",
-        http_get(
+        http_get_export(
             api_url,
             &format!("/api/v1/history/export?{}", params.join("&")),
             token,

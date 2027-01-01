@@ -58,6 +58,10 @@ pub(crate) fn validate_operator_credentials(
     if username.trim().is_empty() {
         return Err(ApiError::bad_request("username_required"));
     }
+    // Every attempt to sign in is recorded with the name that was typed.
+    if username.len() > 256 {
+        return Err(ApiError::bad_request("username_too_long"));
+    }
     if password.len() < 12 {
         return Err(ApiError::bad_request("password_too_short"));
     }

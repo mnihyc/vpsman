@@ -58,6 +58,17 @@ pub(crate) fn http_get(base_url: &str, path: &str, bearer_token: Option<&str>) -
     http_request(base_url, "GET", path, bearer_token, None)
 }
 
+/// For an answer that is put together from long histories.
+pub(crate) fn http_get_export(
+    base_url: &str,
+    path: &str,
+    bearer_token: Option<&str>,
+) -> Result<String> {
+    let timeout = API_BINARY_HTTP_TIMEOUT;
+    let response = http_request_bytes(base_url, "GET", path, bearer_token, None, timeout)?;
+    Ok(String::from_utf8_lossy(&response).trim().to_string())
+}
+
 pub(crate) fn http_delete(
     base_url: &str,
     path: &str,
@@ -71,7 +82,7 @@ pub(crate) fn http_get_bytes(
     path: &str,
     bearer_token: Option<&str>,
 ) -> Result<Vec<u8>> {
-    http_request_bytes(base_url, "GET", path, bearer_token, None)
+    http_request_bytes(base_url, "GET", path, bearer_token, None, API_HTTP_TIMEOUT)
 }
 
 pub(crate) fn http_get_to_file(
@@ -168,7 +179,8 @@ fn http_request(
     bearer_token: Option<&str>,
     body: Option<Vec<u8>>,
 ) -> Result<String> {
-    let response = http_request_bytes(base_url, method, path, bearer_token, body)?;
+    let response =
+        http_request_bytes(base_url, method, path, bearer_token, body, API_HTTP_TIMEOUT)?;
     Ok(String::from_utf8_lossy(&response).trim().to_string())
 }
 
@@ -178,6 +190,7 @@ fn http_request_bytes(
     path: &str,
     bearer_token: Option<&str>,
     body: Option<Vec<u8>>,
+    timeout: Duration,
 ) -> Result<Vec<u8>> {
     let parsed = parse_api_url(base_url)?;
     let request_path = parsed.request_path(path);
@@ -193,11 +206,11 @@ fn http_request_bytes(
     );
     let response = match parsed.scheme {
         ApiScheme::Http => {
-            let mut stream = connect_tcp(&parsed)?;
+            let mut stream = connect_tcp_with_timeout(&parsed, timeout)?;
             write_request_and_read_response(&mut stream, &request, &body)?
         }
         ApiScheme::Https => {
-            let tcp = connect_tcp(&parsed)?;
+            let tcp = connect_tcp_with_timeout(&parsed, timeout)?;
             let mut stream = tls_stream(tcp, &parsed)?;
             write_request_and_read_response(&mut stream, &request, &body)?
         }
@@ -260,14 +273,12 @@ fn build_request_with_len(
     Ok(request)
 }
 
-fn connect_tcp(parsed: &ParsedApiUrl) -> Result<TcpStream> {
-    connect_tcp_with_timeout(parsed, API_HTTP_TIMEOUT)
-}
-
 fn connect_tcp_with_timeout(parsed: &ParsedApiUrl, timeout: Duration) -> Result<TcpStream> {
     let mut last_error = None;
+    // A longer time is for the answer: whether the host can be reached shows soon.
+    let connect_timeout = timeout.min(API_HTTP_TIMEOUT);
     for addr in (parsed.host.as_str(), parsed.port).to_socket_addrs()? {
-        match TcpStream::connect_timeout(&addr, timeout) {
+        match TcpStream::connect_timeout(&addr, connect_timeout) {
             Ok(stream) => {
                 stream.set_read_timeout(Some(timeout))?;
                 stream.set_write_timeout(Some(timeout))?;

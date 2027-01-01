@@ -40,10 +40,40 @@ fn home_history_projections_cannot_reuse_each_others_cached_response() {
     )
     .unwrap();
     let prepared = prepare_dashboard_overview(&query, 1_788_710_400).unwrap();
-    assert_ne!(
-        home_snapshot_singleflight_key(&operator, &query, Some(&prepared), true),
-        home_snapshot_singleflight_key(&operator, &query, Some(&prepared), false),
+    let omit = |names| Omitted::parse(names, &OPTIONAL_SOURCES, "invalid").unwrap();
+    let key = |history, names| {
+        home_snapshot_singleflight_key(&operator, &query, Some(&prepared), history, &omit(names))
+    };
+    assert_ne!(key(true, None), key(false, None));
+    assert_ne!(key(true, None), key(true, Some("audit")));
+    // The same sources are one answer, however they are written.
+    assert_eq!(
+        key(true, Some("audit,backup_artifacts")),
+        key(true, Some(" backup_artifacts , audit,")),
     );
+}
+
+#[test]
+fn home_does_without_optional_sources_only() {
+    assert_eq!(
+        Omitted::parse(
+            Some("dashboard_overview,audit"),
+            &OPTIONAL_SOURCES,
+            "home_snapshot_omit_invalid",
+        )
+        .unwrap()
+        .names(),
+        ["audit", "dashboard_overview"],
+    );
+    for unknown in ["agents", "jobs", "audit,overview"] {
+        let error = Omitted::parse(
+            Some(unknown),
+            &OPTIONAL_SOURCES,
+            "home_snapshot_omit_invalid",
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "home_snapshot_omit_invalid");
+    }
 }
 
 #[tokio::test]

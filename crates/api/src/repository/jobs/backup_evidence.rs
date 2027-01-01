@@ -1,6 +1,6 @@
 //! Read backup orders and their attached file in one snapshot. Ordering
 //! separate recent lists can lose the file of an older backup recovered today.
-use super::{invalid, read_page, unavailable, EvidencePage, EvidenceRequest, Scope};
+use super::{invalid, page_from_rows, unavailable, EvidencePage, EvidenceRequest, Listed, Scope};
 use crate::{
     model::{BackupArtifactView, BackupRequestView},
     repository::Repository,
@@ -26,6 +26,7 @@ pub(crate) struct BackupCoverageRequest {
 #[derive(Serialize, Debug)]
 pub(crate) struct BackupSummary {
     pub(crate) total: i64,
+    pub(crate) ready: i64,
     pub(crate) failed: i64,
     pub(crate) stopped: i64,
     pub(crate) missing: i64,
@@ -47,6 +48,68 @@ const PAIR: &str = r#"
         'status', COALESCE(f.status, 'missing'),
         'content_available', COALESCE(f.status='active', false)
     ) END AS artifact
+"#;
+const FILE: &str = r#"
+    to_jsonb(a) || jsonb_build_object(
+        'status', COALESCE(f.status, 'missing'),
+        'content_available', COALESCE(f.status='active', false)
+    ) AS artifact
+"#;
+
+// The execution is looked up only for orders whose state depends on it. As a
+// plain join PostgreSQL would read every execution of every job for them.
+const BACKUP_ORDERS: &str = r#",
+    b.id, a.id AS file_id, b.client_id, access.fleet AS names,
+    COALESCE(c.display_name,b.client_id) AS name,
+    COALESCE(b.artifact_output_at,b.created_at) AS made,
+    b.source_schedule_id AS plan_id, b.source_job_id AS job_id,
+    b.artifact_output_job_id AS file_job_id, b.note, t.status AS target_status,
+    a.size_bytes,a.object_key,a.sha256_hex,
+    CASE WHEN b.source_schedule_id IS NULL THEN 'By hand'
+         ELSE COALESCE(s.name,'Scheduled') END AS origin,
+    concat_ws(' ',array_to_string(b.paths,' '), CASE WHEN b.include_config THEN 'Agent settings' END) AS contents,
+    CASE WHEN b.status='artifact_metadata_recorded'
+            THEN CASE WHEN f.status='active' THEN 'ready' ELSE 'file_missing' END
+         WHEN b.status='execution_failed' THEN 'failed'
+         WHEN b.status='execution_canceled' THEN 'stopped'
+         WHEN b.artifact_pruned_at IS NOT NULL THEN 'cleaned_up'
+         WHEN t.status IN ('queued','dispatching','running') THEN 'running'
+         WHEN t.status IN ('canceled','skipped') THEN 'stopped'
+         WHEN t.status IS NOT NULL AND t.status<>'completed' THEN 'failed'
+         ELSE 'no_file' END AS state,
+    CASE WHEN f.status='active' THEN a.size_bytes ELSE 0 END AS stored_bytes
+    FROM backup_requests b
+    CROSS JOIN access
+    LEFT JOIN backup_artifacts a ON a.id=b.artifact_id AND a.client_id=b.client_id
+    LEFT JOIN server_artifacts f ON f.object_key=a.object_key
+    LEFT JOIN clients c ON access.fleet AND c.id=b.client_id
+    LEFT JOIN LATERAL (
+        SELECT status FROM job_targets
+        WHERE access.fleet AND job_id=b.source_job_id AND client_id=b.client_id
+            AND b.status='requested_metadata_only' AND b.artifact_pruned_at IS NULL
+        OFFSET 0
+    ) t ON TRUE
+    LEFT JOIN schedules s ON s.id=b.source_schedule_id AND s.deleted_at IS NULL
+        AND (access.schedules OR (s.operation->>'type'='backup' AND EXISTS(
+          SELECT FROM backup_policies p WHERE p.schedule_id=s.id)))
+    WHERE access.ids IS NULL OR b.client_id=ANY(access.ids)
+"#;
+
+/// Files that belong to no order of the same server.
+const LONE_FILES: &str = r#",
+    a.id, a.id AS file_id, a.client_id, access.fleet AS names,
+    COALESCE(c.display_name,a.client_id) AS name, a.created_at AS made,
+    NULL::uuid AS plan_id, NULL::uuid AS job_id, NULL::uuid AS file_job_id,
+    NULL::text AS note, NULL::text AS target_status,
+    a.size_bytes,a.object_key,a.sha256_hex, NULL::text AS origin, '' AS contents,
+    'file_only' AS state,
+    CASE WHEN f.status='active' THEN a.size_bytes ELSE 0 END AS stored_bytes
+    FROM backup_artifacts a
+    CROSS JOIN access
+    LEFT JOIN server_artifacts f ON f.object_key=a.object_key
+    LEFT JOIN clients c ON access.fleet AND c.id=a.client_id
+    WHERE (access.ids IS NULL OR a.client_id=ANY(access.ids))
+      AND NOT EXISTS (SELECT 1 FROM backup_requests b WHERE b.artifact_id=a.id AND b.client_id=a.client_id)
 "#;
 
 fn pair(row: PgRow) -> Result<BackupEvidence, sqlx::Error> {
@@ -117,75 +180,65 @@ impl Repository {
     ) -> Result<BackupHistoryPage, ApiError> {
         // Scope the totals before applying the table's search and state tab.
         // Never filter out a backup because a later transfer changed its rank.
+        let Self::Postgres(pool) = self;
         let ids = request
             .client_ids
             .take()
             .map(exact_client_ids)
             .transpose()
             .map_err(invalid)?;
-        let mut sql = QueryBuilder::new("WITH access AS (SELECT ");
-        sql.push_bind(ids).push("::text[] AS ids, ")
-            .push_bind(read_fleet).push(" AS fleet, ")
-            .push_bind(read_schedules).push(" AS schedules), inventory AS (SELECT ")
-            .push(PAIR).push(r#",
-            COALESCE(b.id,a.id) AS id, a.id AS file_id,
-            COALESCE(b.client_id,a.client_id) AS client_id,
-            COALESCE(c.display_name,b.client_id,a.client_id) AS name,
-            COALESCE(b.artifact_output_at,b.created_at,a.created_at) AS made,
-            b.source_schedule_id AS plan_id, b.source_job_id AS job_id,
-            b.artifact_output_job_id AS file_job_id, b.note, t.status AS target_status,
-            a.size_bytes,a.object_key,a.sha256_hex,
-            CASE WHEN b.id IS NULL THEN NULL
-                 WHEN b.source_schedule_id IS NULL THEN 'By hand'
-                 ELSE COALESCE(s.name,'Scheduled') END AS origin,
-            concat_ws(' ',array_to_string(b.paths,' '), CASE WHEN b.include_config THEN 'Agent settings' END) AS contents,
-            CASE WHEN b.id IS NULL THEN 'file_only'
-                 WHEN b.status='artifact_metadata_recorded'
-                    THEN CASE WHEN f.status='active' THEN 'ready' ELSE 'file_missing' END
-                 WHEN b.status='execution_failed' THEN 'failed'
-                 WHEN b.status='execution_canceled' THEN 'stopped'
-                 WHEN b.artifact_pruned_at IS NOT NULL THEN 'cleaned_up'
-                 WHEN t.status IN ('queued','dispatching','running') THEN 'running'
-                 WHEN t.status IN ('canceled','skipped') THEN 'stopped'
-                 WHEN t.status IS NOT NULL AND t.status<>'completed' THEN 'failed'
-                 ELSE 'no_file' END AS state,
-            CASE WHEN f.status='active' THEN a.size_bytes ELSE 0 END AS stored_bytes
-            FROM backup_requests b
-            FULL JOIN backup_artifacts a ON a.id=b.artifact_id AND a.client_id=b.client_id
-            CROSS JOIN access
-            LEFT JOIN server_artifacts f ON f.object_key=a.object_key
-            LEFT JOIN clients c ON access.fleet AND c.id=COALESCE(b.client_id,a.client_id)
-            LEFT JOIN job_targets t ON access.fleet AND t.job_id=b.source_job_id AND t.client_id=b.client_id
-                AND b.status='requested_metadata_only' AND b.artifact_pruned_at IS NULL
-            LEFT JOIN schedules s ON s.id=b.source_schedule_id AND s.deleted_at IS NULL
-                AND (access.schedules OR (s.operation->>'type'='backup' AND EXISTS(
-                  SELECT FROM backup_policies p WHERE p.schedule_id=s.id)))
-            WHERE access.ids IS NULL OR COALESCE(b.client_id,a.client_id)=ANY(access.ids)
-        ), records AS (
-            SELECT inventory.*,
-                count(*) OVER () AS scope_total,
-                count(*) FILTER (WHERE state='failed') OVER () AS failed,
-                count(*) FILTER (WHERE state='stopped') OVER () AS stopped,
-                count(*) FILTER (WHERE state IN ('no_file','file_missing')) OVER () AS missing,
-                sum(stored_bytes) OVER ()::bigint AS scope_bytes,
-                concat_ws(' ',id,file_id,name,client_id,origin,contents,note,state,replace(state,'_',' '),
-                          plan_id,job_id,file_job_id,sha256_hex,object_key) AS search_text
-            FROM inventory
-        )"#);
-        let mut summary = None;
-        let page = read_page(self, Scope::Backup, sql, request, |row| {
-            if summary.is_none() {
-                summary = Some(BackupSummary {
+        let listed = Listed::read(pool, Scope::Backup, request).await?;
+        let mut sql = QueryBuilder::new("WITH access AS NOT MATERIALIZED (SELECT ");
+        sql.push_bind(ids)
+            .push("::text[] AS ids, ")
+            .push_bind(read_fleet)
+            .push(" AS fleet, ")
+            .push_bind(read_schedules)
+            .push(" AS schedules), records AS NOT MATERIALIZED (SELECT backups.*, concat_ws(' ',id,file_id,name,client_id,origin,contents,note,state,replace(state,'_',' '),plan_id,job_id,file_job_id,sha256_hex,object_key) AS search_text FROM (SELECT ")
+            .push(PAIR)
+            .push(BACKUP_ORDERS)
+            .push(" UNION ALL SELECT NULL::jsonb AS backup, ")
+            .push(FILE)
+            .push(LONE_FILES)
+            .push(") backups)");
+        // One pass over the narrow columns gives the totals, the matches and
+        // their order. The JSON is built for the rows of the page only.
+        sql.push(", scoped AS MATERIALIZED (SELECT ");
+        listed.push_columns(&mut sql);
+        sql.push(", r.state AS kept_state, r.stored_bytes AS kept_bytes, (");
+        listed.push_condition(&mut sql);
+        sql.push(
+            r#") AS matches FROM records r), summary AS (
+                SELECT count(*) AS scope_total,
+                    count(*) FILTER (WHERE kept_state='ready') AS ready,
+                    count(*) FILTER (WHERE kept_state='failed') AS failed,
+                    count(*) FILTER (WHERE kept_state='stopped') AS stopped,
+                    count(*) FILTER (WHERE kept_state IN ('no_file','file_missing')) AS missing,
+                    sum(kept_bytes)::bigint AS scope_bytes,
+                    count(*) FILTER (WHERE matches) AS match_count
+                FROM scoped)"#,
+        );
+        listed.push_page(&mut sql, "* FROM scoped WHERE matches");
+        sql.push(" SELECT r.*, summary.*");
+        listed.push_records(&mut sql);
+        sql.push(" CROSS JOIN summary");
+        listed.push_order(&mut sql);
+        let rows = sql.build().fetch_all(pool).await.map_err(unavailable)?;
+        let summary = rows
+            .first()
+            .map(|row| {
+                Ok::<_, sqlx::Error>(BackupSummary {
                     total: row.try_get("scope_total")?,
+                    ready: row.try_get("ready")?,
                     failed: row.try_get("failed")?,
                     stopped: row.try_get("stopped")?,
                     missing: row.try_get("missing")?,
                     stored_bytes: row.try_get("scope_bytes")?,
-                });
-            }
-            pair(row)
-        })
-        .await?;
+                })
+            })
+            .transpose()
+            .map_err(unavailable)?;
+        let page = page_from_rows(listed.fields, rows, pair)?;
         Ok(BackupHistoryPage { page, summary })
     }
 }

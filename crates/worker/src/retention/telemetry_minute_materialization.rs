@@ -590,10 +590,15 @@ async fn load_raw_minute(
                ping_source_checked_unix,
                network_admission_mask, tunnel_admission_mask
         FROM claims
-        JOIN telemetry_samples sample
-          ON sample.client_id = claims.client_id
-         AND sample.accepted_seq > claims.after_seq
-         AND sample.accepted_seq <= claims.through_seq
+        CROSS JOIN LATERAL (
+            SELECT reported.*
+            FROM telemetry_samples reported
+            WHERE reported.client_id = claims.client_id
+              AND reported.accepted_seq > claims.after_seq
+              AND reported.accepted_seq <= claims.through_seq
+            -- Keeps one lookup for each server; joined freely, PostgreSQL reads all reports of the day.
+            OFFSET 0
+        ) sample
         ORDER BY sample.client_id, sample.accepted_seq
         "#,
     )
@@ -742,10 +747,15 @@ async fn materialize_resource_minute(
                    sample.disk_total_bytes, sample.disk_available_bytes,
                    sample.tcp_sockets, sample.udp_sockets
             FROM claims
-            JOIN telemetry_samples sample
-              ON sample.client_id = claims.client_id
-             AND sample.accepted_seq > claims.after_seq
-             AND sample.accepted_seq <= claims.through_seq
+            CROSS JOIN LATERAL (
+                SELECT reported.*
+                FROM telemetry_samples reported
+                WHERE reported.client_id = claims.client_id
+                  AND reported.accepted_seq > claims.after_seq
+                  AND reported.accepted_seq <= claims.through_seq
+                -- Keeps one lookup for each server; joined freely, PostgreSQL reads all reports of the day.
+                OFFSET 0
+            ) sample
         )
         INSERT INTO telemetry_rollups (
             client_id, bucket_start, bucket_secs, sample_count,
@@ -891,18 +901,29 @@ async fn materialize_network_observation_minute(
         ), source_samples AS MATERIALIZED (
             SELECT sample.id, sample.payload
             FROM claims
-            JOIN telemetry_samples sample
-              ON sample.client_id = claims.client_id
-             AND sample.accepted_seq > claims.after_seq
-             AND sample.accepted_seq <= claims.through_seq
+            CROSS JOIN LATERAL (
+                SELECT reported.*
+                FROM telemetry_samples reported
+                WHERE reported.client_id = claims.client_id
+                  AND reported.accepted_seq > claims.after_seq
+                  AND reported.accepted_seq <= claims.through_seq
+                -- Keeps one lookup for each server; joined freely, PostgreSQL reads all reports of the day.
+                OFFSET 0
+            ) sample
         ), exact_rows AS MATERIALIZED (
             SELECT locator.automatic_series_id AS series_id,
                    locator.id, locator.observed_at, locator.received_at,
                    raw.observation
             FROM source_samples sample
-            JOIN network_observations locator
-              ON locator.automatic_sample_id = sample.id
-             AND locator.source = 'automatic'
+            CROSS JOIN LATERAL (
+                SELECT stored.id, stored.automatic_series_id,
+                       stored.automatic_payload_ordinal,
+                       stored.observed_at, stored.received_at
+                FROM network_observations stored
+                WHERE stored.automatic_sample_id = sample.id
+                  AND stored.source = 'automatic'
+                OFFSET 0
+            ) locator
             CROSS JOIN LATERAL (
                 SELECT sample.payload -> 'tunnel_reachability'
                              -> (locator.automatic_payload_ordinal::integer - 1)
@@ -1341,10 +1362,15 @@ async fn materialize_ping_minute(
                     fact.source_checked_unix DESC))[1] AS latest_reason,
                 max(fact.checked_unix)::bigint AS latest_checked_unix
             FROM requested
-            JOIN telemetry_ping_facts fact
-              ON fact.series_id = requested.series_id
-             AND fact.checked_unix >= requested.bucket_start_unix
-             AND fact.checked_unix < requested.bucket_start_unix + 60
+            CROSS JOIN LATERAL (
+                SELECT stored.*
+                FROM telemetry_ping_facts stored
+                WHERE stored.series_id = requested.series_id
+                  AND stored.checked_unix >= requested.bucket_start_unix
+                  AND stored.checked_unix < requested.bucket_start_unix + 60
+                -- Keeps one lookup for each series; joined freely, PostgreSQL reads all results of the day.
+                OFFSET 0
+            ) fact
             GROUP BY requested.series_id, requested.bucket_start_unix
         ), rollup_write AS (
             INSERT INTO telemetry_ping_rollups AS current (
@@ -1879,7 +1905,7 @@ mod tests {
     use crate::test_support::PgWorkerTestDb;
     use vpsman_common::{
         ConnectionStat, CpuStat, LoadAverage, MemoryStat, NetworkStat, PingTargetResult,
-        RuntimeTunnelStat,
+        RuntimeTunnelStat, TunnelReachabilityObservation, TunnelReachabilitySource,
     };
 
     fn minute_metrics(
@@ -3004,5 +3030,228 @@ mod tests {
             (2, 2, 0)
         );
         db.cleanup().await;
+    }
+    /// A day of reports lies in the tables, of which a closed minute needs two
+    /// for each server. Whatever PostgreSQL expects, nothing else is read.
+    #[tokio::test]
+    async fn closed_minute_reads_its_own_reports_and_not_the_whole_day() {
+        let Some(db) = PgWorkerTestDb::maybe_new().await else {
+            return;
+        };
+        let servers = (1..=12)
+            .map(|number| format!("minute-read-{number:02}"))
+            .collect::<Vec<_>>();
+        for client_id in &servers {
+            insert_client(&db.pool, client_id).await;
+        }
+        sqlx::query(
+            r#"
+            WITH plan AS (
+                INSERT INTO tunnel_plans (
+                    id, name, kind, left_client_id, right_client_id, input, plan
+                ) VALUES (gen_random_uuid(), 'minute-read', 'wireguard', $1[1], $1[2],
+                          '{}'::jsonb, '{}'::jsonb)
+                RETURNING id
+            )
+            INSERT INTO network_observation_series (
+                plan_id, topology_identity_hash, plan_name, interface_name,
+                client_id, peer_client_id, endpoint_side, address_family, target
+            )
+            SELECT plan.id, repeat('0', 64), 'minute-read', 'tun0',
+                   server, 'minute-read-01', 'left', 'ipv4', '192.0.2.1'
+            FROM plan, unnest($1) AS server
+            "#,
+        )
+        .bind(&servers)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+        let report = AgentMetrics {
+            tunnel_reachability: vec![TunnelReachabilityObservation {
+                id: Uuid::nil(),
+                source: TunnelReachabilitySource::Automatic,
+                plan_id: Uuid::nil(),
+                topology_identity_hash: "0".repeat(64),
+                endpoint_side: Default::default(),
+                peer_client_id: "minute-read-01".to_string(),
+                interface_name: "tun0".to_string(),
+                address_family: Default::default(),
+                target: "192.0.2.1".to_string(),
+                measured_unix: 1,
+                stale_after_secs: 60,
+                transmitted: 1,
+                received: 1,
+                latency_min_ms: None,
+                latency_avg_ms: None,
+                latency_max_ms: None,
+                latency_mdev_ms: None,
+                packet_loss_ratio: 0.0,
+                healthy: true,
+                reason: None,
+            }],
+            ..AgentMetrics::default()
+        };
+        // 300 earlier reports and the two of the minute, each with one tunnel check.
+        sqlx::query(
+            r#"
+            INSERT INTO telemetry_samples (
+                id, client_id, observed_at, cpu_cores,
+                cpu_load_1, cpu_load_5, cpu_load_15,
+                memory_total_bytes, memory_available_bytes,
+                tcp_sockets, udp_sockets, payload, accepted_seq, accepted_at,
+                source_gateway_id, source_gateway_session_id,
+                source_process_incarnation_id, source_telemetry_seq,
+                reported_observed_unix
+            )
+            SELECT md5(server || ':' || report)::uuid, server,
+                   date_trunc('minute', now()) - interval '2 minutes'
+                       + (report - 301) * interval '15 seconds',
+                   1, 1, 1, 1, 100, 50, 0, 0,
+                   jsonb_set($2, '{tunnel_reachability,0,id}', to_jsonb(
+                       md5('check:' || server || ':' || report)::uuid
+                   )),
+                   report, now(), 'minute-read', gen_random_uuid(),
+                   gen_random_uuid(), report, 1
+            FROM unnest($1) AS server, generate_series(1, 302) AS report
+            "#,
+        )
+        .bind(&servers)
+        .bind(SqlJson(report))
+        .execute(&db.pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            r#"
+            INSERT INTO network_observations (
+                id, source, automatic_series_id, automatic_sample_id,
+                automatic_payload_ordinal, plan_name, observed_at, received_at
+            )
+            SELECT (sample.payload #>> '{tunnel_reachability,0,id}')::uuid,
+                   'automatic', series.id, sample.id, 1, 'minute-read',
+                   sample.observed_at, sample.observed_at
+            FROM telemetry_samples sample
+            JOIN network_observation_series series USING (client_id)
+            "#,
+        )
+        .execute(&db.pool)
+        .await
+        .unwrap();
+        // One ping result for each earlier report; the two of the minute follow below.
+        let ping_target_id = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO ping_targets (id, name, host, probe_kind) \
+             VALUES ($1, 'minute-read', '127.0.0.1', 'icmp')",
+        )
+        .bind(ping_target_id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            r#"
+            WITH series AS (
+                INSERT INTO telemetry_ping_series (client_id, target_id, generation)
+                SELECT server, $2, 1 FROM unnest($1) AS server
+                RETURNING id, client_id
+            )
+            INSERT INTO telemetry_ping_facts (
+                series_id, observed_at, evidence_id, source_checked_unix,
+                checked_unix, status, latency_avg_ms, loss_ratio
+            )
+            SELECT series.id, sample.observed_at, sample.id, checked, checked, 'ok', 12, 0
+            FROM telemetry_samples sample
+            JOIN series USING (client_id),
+                 LATERAL (SELECT extract(epoch FROM sample.observed_at)::bigint AS checked) result
+            WHERE sample.accepted_seq <= 300
+            ORDER BY sample.accepted_seq -- of all servers in turn, as they arrive
+            "#,
+        )
+        .bind(&servers)
+        .bind(ping_target_id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+        for table in [
+            "telemetry_samples",
+            "network_observations",
+            "telemetry_ping_facts",
+        ] {
+            sqlx::query(&format!("ANALYZE {table}"))
+                .execute(&db.pool)
+                .await
+                .unwrap();
+        }
+        let bucket_start: DateTime<Utc> = sqlx::query_scalar(
+            "SELECT date_trunc('minute', min(observed_at)) FROM telemetry_samples \
+             WHERE accepted_seq = 301",
+        )
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+        let claims = servers
+            .iter()
+            .map(|client_id| ClosedMinuteClaim {
+                client_id: client_id.clone(),
+                after_seq: 300,
+                through_seq: 302,
+                bucket_start,
+            })
+            .collect::<Vec<_>>();
+
+        let mut tx = db.pool.begin().await.unwrap();
+        let mut read = Vec::new();
+        let mut samples = Vec::new();
+        for step in 0..4 {
+            let before = rows_read(&mut tx).await;
+            match step {
+                0 => {
+                    samples = load_raw_minute(&mut tx, &claims).await.unwrap();
+                    assert_eq!(samples.len(), 24);
+                }
+                1 => assert_eq!(
+                    materialize_resource_minute(&mut tx, &claims).await.unwrap(),
+                    12
+                ),
+                2 => assert_eq!(
+                    materialize_network_observation_minute(&mut tx, &claims)
+                        .await
+                        .unwrap(),
+                    12
+                ),
+                _ => {
+                    for sample in &mut samples {
+                        let checked = sample.observed_at.timestamp();
+                        sample.metrics.ping_results =
+                            minute_metrics(0, 0, 0, ping_target_id, checked as u64, 12.0)
+                                .ping_results;
+                        sample.ping_source_checked_unix = vec![checked];
+                    }
+                    assert_eq!(
+                        materialize_ping_minute(&mut tx, &samples).await.unwrap(),
+                        12
+                    );
+                }
+            }
+            let after = rows_read(&mut tx).await;
+            read.push((after.0 - before.0, after.1 - before.1, after.2 - before.2));
+        }
+        assert_eq!(read, [(24, 0, 0), (24, 0, 0), (24, 24, 0), (0, 0, 24)]);
+        tx.rollback().await.unwrap();
+        db.cleanup().await;
+    }
+
+    /// What this transaction has read of the reports, tunnel checks and ping results.
+    async fn rows_read(tx: &mut Transaction<'_, Postgres>) -> (i64, i64, i64) {
+        sqlx::query_as(
+            r#"
+            SELECT sum(rows) FILTER (WHERE relname = 'telemetry_samples')::bigint,
+                   sum(rows) FILTER (WHERE relname = 'network_observations')::bigint,
+                   sum(rows) FILTER (WHERE relname = 'telemetry_ping_facts')::bigint
+            FROM pg_stat_xact_user_tables,
+                 LATERAL (SELECT seq_tup_read + idx_tup_fetch AS rows) counted
+            "#,
+        )
+        .fetch_one(&mut **tx)
+        .await
+        .unwrap()
     }
 }

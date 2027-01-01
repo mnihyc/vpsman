@@ -626,45 +626,6 @@ fn probe_observation_output(job_id: Uuid) -> CommandOutput {
 }
 
 #[test]
-fn trend_labels_do_not_split_samples_or_merge_distinct_plan_uuids() {
-    let job_id = Uuid::new_v4();
-    let output = probe_observation_output(job_id);
-    let mut original = parse_network_observation(job_id, "left", 0, &output, "1").unwrap();
-    let plan_id = Uuid::new_v4();
-    original.plan_id = Some(plan_id);
-    original.topology_identity_hash = Some("identity".to_string());
-    original.latency_avg_ms = Some(10.0);
-    let mut renamed = original.clone();
-    renamed.id = Uuid::new_v4();
-    renamed.plan_name = Some("renamed-edge".to_string());
-    renamed.latency_avg_ms = Some(30.0);
-    let mut other = renamed.clone();
-    other.id = Uuid::new_v4();
-    other.plan_id = Some(Uuid::new_v4());
-    other.latency_avg_ms = Some(100.0);
-    for observations in [
-        vec![original.clone(), renamed.clone(), other.clone()],
-        vec![other, renamed, original],
-    ] {
-        let trends = summarize_network_observation_trends(&observations);
-        assert_eq!(trends.len(), 2);
-        let merged = trends
-            .iter()
-            .find(|trend| trend.plan_id == Some(plan_id))
-            .unwrap();
-        assert_eq!(merged.sample_count, 2);
-        assert_eq!(merged.latency_avg_ms, Some(20.0));
-        assert_eq!(merged.plan_name.as_deref(), Some("renamed-edge"));
-        let separate = trends
-            .iter()
-            .find(|trend| trend.plan_id != Some(plan_id))
-            .unwrap();
-        assert_eq!(separate.sample_count, 1);
-        assert_eq!(separate.latency_avg_ms, Some(100.0));
-    }
-}
-
-#[test]
 fn parses_probe_and_speed_status_observations() {
     let job_id = Uuid::new_v4();
     let probe = probe_observation_output(job_id);

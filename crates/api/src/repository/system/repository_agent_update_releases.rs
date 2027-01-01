@@ -39,7 +39,7 @@ impl Repository {
                         created_at::text AS created_at
                     FROM agent_update_releases
                     WHERE name = $1 AND channel = $2
-                    ORDER BY created_at DESC, id DESC
+                    ORDER BY agent_update_releases.created_at DESC, id DESC
                     LIMIT 1
                     "#,
                 )

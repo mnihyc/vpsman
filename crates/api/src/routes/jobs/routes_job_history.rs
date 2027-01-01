@@ -33,6 +33,7 @@ use crate::{
         JobOutputCursor, JobOutputListFilter, ManagedInventory,
         PROCESS_SUPERVISOR_INVENTORY_SCAN_LIMIT_ERROR,
     },
+    repository_jobs::AuditFilter,
     repository_network_observations::NetworkObservationFilter,
     routes_file_transfers::{map_verified_object_error, streaming_artifact_file_body},
     routes_key_lifecycle::validate_client_id,
@@ -1807,16 +1808,70 @@ pub(crate) async fn list_audit_logs(
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(query): Query<ListQuery>,
+    Query(asked): Query<AuditQuery>,
 ) -> Result<Json<Vec<AuditLogView>>, ApiError> {
     let _operator = state
         .require_operator_scope(&headers, SCOPE_AUDIT_READ)
         .await?;
-    Ok(Json(state.repo.query_audit_logs(&query).await.map_err(
-        ApiError::internal_mapper(
-            "audit_logs_unavailable",
-            "Audit records could not be loaded.",
-        ),
-    )?))
+    let filter = audit_filter(asked)?;
+    Ok(Json(
+        state
+            .repo
+            .query_audit_logs(&query, &filter)
+            .await
+            .map_err(ApiError::internal_mapper(
+                "audit_logs_unavailable",
+                "Audit records could not be loaded.",
+            ))?,
+    ))
+}
+
+/// An event has to match all that is given.
+#[derive(Debug, Deserialize)]
+pub(crate) struct AuditQuery {
+    /// How the action begins, such as `job.` or `schedule.due`. Several are
+    /// separated by commas; an event needs to match one of them.
+    action: Option<String>,
+    /// The account of who did it.
+    actor: Option<Uuid>,
+    /// What it was done to, such as `client:edge-1`, or the beginning of that
+    /// with a colon at its end, such as `terminal:edge-1:`.
+    target: Option<String>,
+}
+
+fn audit_filter(asked: AuditQuery) -> Result<AuditFilter, ApiError> {
+    let target = asked.target;
+    if target
+        .as_deref()
+        .is_some_and(|target| !(1..=1024).contains(&target.len()) || target.contains('\0'))
+    {
+        return Err(ApiError::bad_request("audit_target_invalid"));
+    }
+    Ok(AuditFilter {
+        kinds: audit_kinds(asked.action.as_deref())?,
+        actor: asked.actor,
+        target,
+    })
+}
+
+/// More would be the complete log. An action has no other characters.
+const MAX_AUDIT_KINDS: usize = 64;
+
+fn audit_kinds(action: Option<&str>) -> Result<Vec<String>, ApiError> {
+    let Some(action) = action else {
+        return Ok(Vec::new());
+    };
+    let kinds = action.split(',').map(str::to_owned).collect::<Vec<_>>();
+    let valid = |kind: &String| {
+        (1..=128).contains(&kind.len())
+            && kind
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+    };
+    if kinds.len() > MAX_AUDIT_KINDS || !kinds.iter().all(valid) {
+        return Err(ApiError::bad_request("audit_action_invalid"));
+    }
+    Ok(kinds)
 }
 
 pub(crate) async fn get_audit_log(

@@ -40,8 +40,8 @@ fn migration_link_order_by(sort: Option<&str>, descending: bool) -> &'static str
         ("status", false) => "status ASC, id ASC",
         ("target_client_id" | "target", true) => "target_client_id DESC, id DESC",
         ("target_client_id" | "target", false) => "target_client_id ASC, id ASC",
-        (_, true) => "created_at DESC, id DESC",
-        (_, false) => "created_at ASC, id ASC",
+        (_, true) => "migration_links.created_at DESC, id DESC",
+        (_, false) => "migration_links.created_at ASC, id ASC",
     }
 }
 

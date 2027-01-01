@@ -638,7 +638,7 @@ impl Repository {
                       AND ($3::text IS NULL OR alert_id = $3)
                       AND ($4::text IS NULL OR status = $4)
                       AND ($5::uuid[] IS NULL OR id = ANY($5))
-                    ORDER BY created_at DESC, alert_id ASC, id DESC
+                    ORDER BY fleet_alert_notification_deliveries.created_at DESC, alert_id ASC, id DESC
                     LIMIT $1 OFFSET $6
                     "#,
                 )

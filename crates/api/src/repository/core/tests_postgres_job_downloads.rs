@@ -50,6 +50,49 @@ async fn archive(response: axum::response::Response) -> BTreeMap<String, Vec<u8>
 }
 
 #[tokio::test]
+async fn postgres_json_answers_are_compressed_for_who_asks_and_downloads_never() {
+    let Some(db) = PgReliabilityTestDb::maybe_new().await else {
+        return;
+    };
+    let (_, plain) = postgres_operator_session(&db.repo, "compressed-reader").await;
+    insert_client(&db.pool, "v-21", None).await;
+    let job = seed_job(&db).await;
+    output(&db, job, 0, "stdout", &[b'x'; 4096]).await;
+    let mut browser = plain.clone();
+    browser.insert("accept-encoding", "gzip, deflate, br".parse().unwrap());
+    let state = postgres_app_state(&db);
+    let list = format!("/api/v1/jobs/{job}/outputs?include_data=true");
+    let answer = get(state.clone(), &plain, &list).await;
+    assert!(!answer.headers().contains_key("content-encoding"));
+    let complete = to_bytes(answer.into_body(), usize::MAX).await.unwrap();
+    let answer = get(state.clone(), &browser, &list).await;
+    assert_eq!(answer.status(), StatusCode::OK);
+    assert_eq!(answer.headers()[CONTENT_TYPE], "application/json");
+    assert_eq!(answer.headers()["content-encoding"], "gzip");
+    assert_eq!(answer.headers()["vary"], "accept-encoding");
+    let compressed = to_bytes(answer.into_body(), usize::MAX).await.unwrap();
+    assert!(
+        compressed.len() * 5 < complete.len(),
+        "{}",
+        compressed.len()
+    );
+    let mut read = Vec::new();
+    flate2::read::GzDecoder::new(compressed.as_ref())
+        .read_to_end(&mut read)
+        .unwrap();
+    assert_eq!(read, complete);
+    // A short answer is not worth it. An archive keeps its size, which
+    // `archive` compares.
+    let short = get(state.clone(), &browser, "/api/v1/build-info").await;
+    assert_eq!(short.headers()[CONTENT_TYPE], "application/json");
+    assert!(!short.headers().contains_key("content-encoding"));
+    let files = get(state, &browser, &format!("/api/v1/jobs/{job}/download")).await;
+    assert!(!files.headers().contains_key("content-encoding"));
+    archive(files).await;
+    db.cleanup().await;
+}
+
+#[tokio::test]
 async fn postgres_job_downloads_include_current_names_all_pages_and_separate_file_payloads() {
     let Some(db) = PgReliabilityTestDb::maybe_new().await else {
         return;

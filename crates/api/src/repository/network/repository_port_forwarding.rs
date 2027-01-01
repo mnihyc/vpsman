@@ -222,32 +222,81 @@ impl Repository {
             .map(Option::flatten)
     }
 
+    #[cfg(test)]
     pub(crate) async fn port_forwarding_config_for_client(
         &self,
         client_id: &str,
     ) -> Result<AgentPortForwardingConfig> {
-        let records = self
-            .list_port_forward_rule_records_for_client(client_id)
-            .await?;
-        let mut config = config_from_records(&records)?;
+        self.port_forwarding_configs_for_clients(&[client_id])
+            .await?
+            .remove(client_id)
+            .context("port_forward_client_not_read")
+    }
+
+    /// What each server has to forward and to clean up, read once for all.
+    pub(crate) async fn port_forwarding_configs_for_clients(
+        &self,
+        client_ids: &[&str],
+    ) -> Result<HashMap<String, AgentPortForwardingConfig>> {
         let Self::Postgres(pool) = self;
-        config.native_cleanup_pending = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM port_forward_rules WHERE client_id=$1 AND mode <> 'custom_adapter' AND deleted_at IS NOT NULL AND removal_confirmed_at IS NULL AND forgotten_at IS NULL)",
-        )
-        .bind(client_id)
-        .fetch_one(pool)
-        .await?;
-        config.cleanup_rules = sqlx::query_as::<_, (Uuid,i64)>(
-            "SELECT id,revision FROM port_forward_rules WHERE client_id=$1 AND EXISTS(SELECT 1 FROM port_forward_adapter_owners WHERE rule_id=port_forward_rules.id) AND forgotten_at IS NULL AND removal_confirmed_at IS NULL AND NOT (mode='custom_adapter' AND enabled AND deleted_at IS NULL) ORDER BY id"
-        ).bind(client_id).fetch_all(pool).await?.into_iter().map(|(rule_id,revision)| PortForwardCleanupRule{rule_id,revision}).collect();
-        if !config.cleanup_rules.is_empty() {
-            config.schema_version = config
-                .schema_version
-                .max(vpsman_common::PORT_FORWARDING_MODES_SCHEMA_VERSION);
+        let mut records = HashMap::<String, Vec<PortForwardRuleRecord>>::new();
+        for record in self
+            .list_enabled_port_forward_rule_records(client_ids)
+            .await?
+        {
+            records
+                .entry(record.client_id.clone())
+                .or_default()
+                .push(record);
         }
-        validate_port_forwarding_config(&config)
-            .map_err(|error| anyhow::anyhow!("port_forward_desired_state_invalid:{error}"))?;
-        Ok(config)
+        let mut removals = HashMap::<String, (bool, Vec<PortForwardCleanupRule>)>::new();
+        for (client_id, rule_id, revision, native, owned) in
+            sqlx::query_as::<_, (String, Uuid, i64, bool, bool)>(
+                r#"
+                SELECT * FROM (
+                    SELECT client_id, id, revision,
+                        mode <> 'custom_adapter' AND deleted_at IS NOT NULL AS native,
+                        NOT (mode = 'custom_adapter' AND enabled AND deleted_at IS NULL)
+                            AND EXISTS (
+                                SELECT 1 FROM port_forward_adapter_owners
+                                WHERE rule_id = port_forward_rules.id
+                            ) AS owned
+                    FROM port_forward_rules
+                    WHERE client_id = ANY($1::text[])
+                      AND removal_confirmed_at IS NULL AND forgotten_at IS NULL
+                ) open
+                WHERE native OR owned
+                ORDER BY id
+                "#,
+            )
+            .bind(client_ids)
+            .fetch_all(pool)
+            .await?
+        {
+            let (native_pending, rules) = removals.entry(client_id).or_default();
+            *native_pending |= native;
+            if owned {
+                rules.push(PortForwardCleanupRule { rule_id, revision });
+            }
+        }
+        client_ids
+            .iter()
+            .map(|client_id| {
+                let mut config =
+                    config_from_records(records.get(*client_id).map_or(&[], Vec::as_slice))?;
+                (config.native_cleanup_pending, config.cleanup_rules) =
+                    removals.get(*client_id).cloned().unwrap_or_default();
+                if !config.cleanup_rules.is_empty() {
+                    config.schema_version = config
+                        .schema_version
+                        .max(vpsman_common::PORT_FORWARDING_MODES_SCHEMA_VERSION);
+                }
+                validate_port_forwarding_config(&config).map_err(|error| {
+                    anyhow::anyhow!("port_forward_desired_state_invalid:{error}")
+                })?;
+                Ok((client_id.to_string(), config))
+            })
+            .collect()
     }
 
     pub(crate) async fn create_port_forward_rule(
@@ -978,51 +1027,51 @@ impl Repository {
         Ok(records)
     }
 
-    async fn list_port_forward_rule_records_for_client(
+    async fn list_enabled_port_forward_rule_records(
         &self,
-        client_id: &str,
+        client_ids: &[&str],
     ) -> Result<Vec<PortForwardRuleRecord>> {
-        match self {
-            Self::Postgres(pool) => {
-                let rows = sqlx::query(
-                    r#"
-                    SELECT id, actor_id, client_id, name, protocol,
-                        host(target_ip) AS target_ip, target_hostname, mappings, pool,
-                        mode, address_family, adapter_definition_id,
-                        EXISTS(SELECT 1 FROM port_forward_adapter_owners WHERE rule_id=port_forward_rules.id) AS adapter_cleanup_pending,
-                        (SELECT to_jsonb(adapter) FROM network_adapter_definitions adapter WHERE adapter.id = adapter_definition_id) AS adapter_definition,
-                        masquerade, enabled, revision,
-                        created_at::text AS created_at, updated_at::text AS updated_at,
-                        deleted_at::text AS deleted_at, deleted_by, deleted_reason,
-                        removal_confirmed_at::text AS removal_confirmed_at,
-                        forgotten_at::text AS forgotten_at, forget_reason
-                    FROM port_forward_rules
-                    WHERE client_id = $1
-                      AND deleted_at IS NULL AND enabled
-                    ORDER BY updated_at DESC, id DESC
-                    LIMIT $2
-                    "#,
-                )
-                .bind(client_id)
-                .bind((MAX_PORT_FORWARD_RULES + 1) as i64)
-                .fetch_all(pool)
-                .await?;
+        let Self::Postgres(pool) = self;
+        let rows = sqlx::query(
+            r#"
+            SELECT id, actor_id, client_id, name, protocol,
+                host(target_ip) AS target_ip, target_hostname, mappings, pool,
+                mode, address_family, adapter_definition_id,
+                EXISTS(SELECT 1 FROM port_forward_adapter_owners WHERE rule_id=port_forward_rules.id) AS adapter_cleanup_pending,
+                (SELECT to_jsonb(adapter) FROM network_adapter_definitions adapter WHERE adapter.id = adapter_definition_id) AS adapter_definition,
+                masquerade, enabled, revision,
+                created_at::text AS created_at, updated_at::text AS updated_at,
+                deleted_at::text AS deleted_at, deleted_by, deleted_reason,
+                removal_confirmed_at::text AS removal_confirmed_at,
+                forgotten_at::text AS forgotten_at, forget_reason
+            FROM port_forward_rules
+            WHERE client_id = ANY($1::text[])
+              AND deleted_at IS NULL AND enabled
+            ORDER BY port_forward_rules.updated_at DESC, id DESC
+            "#,
+        )
+        .bind(client_ids)
+        .fetch_all(pool)
+        .await?;
+        let mut counts = HashMap::<String, usize>::new();
+        rows.iter()
+            .map(|row| {
+                let rule_id: Uuid = row.try_get("id")?;
+                let client_id: String = row.try_get("client_id")?;
+                let record = port_forward_record_from_row(row).map_err(|error| {
+                    anyhow::anyhow!(
+                        "port_forward_rule_configuration_corrupt:{rule_id}:{client_id}:{error}"
+                    )
+                })?;
+                let count = counts.entry(client_id).or_default();
+                *count += 1;
                 anyhow::ensure!(
-                    rows.len() <= MAX_PORT_FORWARD_RULES,
+                    *count <= MAX_PORT_FORWARD_RULES,
                     "port_forward_rule_limit_exceeded"
                 );
-                rows.iter()
-                    .map(|row| {
-                        let rule_id: Uuid = row.try_get("id")?;
-                        port_forward_record_from_row(row).map_err(|error| {
-                            anyhow::anyhow!(
-                                "port_forward_rule_configuration_corrupt:{rule_id}:{client_id}:{error}"
-                            )
-                        })
-                    })
-                    .collect()
-            }
-        }
+                Ok(record)
+            })
+            .collect()
     }
 
     async fn list_port_forward_rule_reads(
@@ -1048,7 +1097,7 @@ impl Repository {
                     FROM port_forward_rules
                     WHERE deleted_at IS NULL
                        OR ($1 AND removal_confirmed_at IS NULL AND forgotten_at IS NULL)
-                    ORDER BY updated_at DESC, id DESC
+                    ORDER BY port_forward_rules.updated_at DESC, id DESC
                     LIMIT $2
                     "#,
                 )

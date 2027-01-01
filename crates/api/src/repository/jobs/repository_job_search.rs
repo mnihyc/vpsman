@@ -11,7 +11,7 @@ use crate::{model::JobHistoryView, repository::Repository, repository_jobs::hist
 pub(crate) mod evidence;
 #[path = "job_search_expression.rs"]
 mod expression;
-pub(crate) use expression::{search_fields, SearchField};
+pub(crate) use expression::{push_pieces, search_fields, Piece, SearchField};
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -190,7 +190,7 @@ impl JobSearch {
         })
     }
 
-    fn query(&self) -> QueryBuilder<'static, Postgres> {
+    fn query(&self, filter: &expression::Filter) -> QueryBuilder<'static, Postgres> {
         let mut sql = QueryBuilder::new(
             "SELECT j.id,j.actor_id,j.command_type,j.source_schedule_id,j.causation_id,j.schedule_lineage,j.privileged,j.status,j.target_count,j.payload_hash,j.max_timeout_secs,j.created_at::text AS created_at,j.completed_at::text AS completed_at, jsonb_build_array("
         );
@@ -210,7 +210,7 @@ impl JobSearch {
         // the same bounded preview, ordered by the job_targets primary key.
         // Keep this in the page projection, outside the count and filters.
         sql.push(", ARRAY(SELECT preview.client_id FROM job_targets preview WHERE preview.job_id = j.id ORDER BY preview.client_id LIMIT 2) AS preview_target_client_ids");
-        self.push_source(&mut sql);
+        self.push_source(&mut sql, filter);
         if let Some(cursor) = &self.cursor {
             let uniform_nonnull = self
                 .sort
@@ -286,10 +286,10 @@ impl JobSearch {
         sql
     }
 
-    fn push_source(&self, sql: &mut QueryBuilder<'static, Postgres>) {
+    fn push_source(&self, sql: &mut QueryBuilder<'static, Postgres>, filter: &expression::Filter) {
         sql.push(" FROM jobs j LEFT JOIN operators actor ON actor.id=j.actor_id LEFT JOIN schedules schedule ON schedule.id=j.source_schedule_id LEFT JOIN job_rollouts rollout ON rollout.job_id=j.id WHERE j.created_at <= ")
             .push_bind(self.as_of).push(" AND (");
-        self.filter.push(sql, self.as_of);
+        filter.push(sql, self.as_of);
         sql.push(")");
         if let Some(ids) = &self.target_client_ids {
             sql.push(" AND EXISTS (SELECT 1 FROM job_targets matched WHERE matched.job_id=j.id AND matched.client_id=ANY(")
@@ -300,10 +300,12 @@ impl JobSearch {
     #[cfg(test)]
     pub(crate) async fn explain(&self, pool: &sqlx::PgPool) -> Result<Vec<serde_json::Value>> {
         use sqlx::Execute;
+        let mut filter = self.filter.clone();
+        filter.resolve_servers(&mut *pool.acquire().await?).await?;
         let mut count = QueryBuilder::new("SELECT count(*)");
-        self.push_source(&mut count);
+        self.push_source(&mut count, &filter);
         let mut plans = Vec::new();
-        for mut builder in [count, self.query()] {
+        for mut builder in [count, self.query(&filter)] {
             let mut query = builder.build();
             let statement = format!("EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) {}", query.sql());
             let arguments = query
@@ -341,13 +343,20 @@ impl Repository {
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             .execute(&mut *tx)
             .await?;
-        let mut count = QueryBuilder::new("SELECT count(*)");
-        search.push_source(&mut count);
-        let total: i64 = count.build_query_scalar().fetch_one(&mut *tx).await?;
-        let mut sql = search.query();
-        let mut records = sql.build().fetch_all(&mut *tx).await?;
-        tx.commit().await?;
+        let mut filter = search.filter.clone();
+        filter.resolve_servers(&mut tx).await?;
+        let mut records = search.query(&filter).build().fetch_all(&mut *tx).await?;
         let more = records.len() > search.limit as usize;
+        // A first page that holds every match has counted them. A search that
+        // finds little or nothing reads the history once, not twice.
+        let total = if more || search.cursor.is_some() {
+            let mut count = QueryBuilder::new("SELECT count(*)");
+            search.push_source(&mut count, &filter);
+            count.build_query_scalar().fetch_one(&mut *tx).await?
+        } else {
+            records.len() as i64
+        };
+        tx.commit().await?;
         records.truncate(search.limit as usize);
         let next_cursor = if more {
             let last = records.last().expect("positive page size");
@@ -408,8 +417,12 @@ impl Repository {
         let pattern = expression::like_pattern(&query.prefix, true);
         // Hints are a bounded dropdown, not the search result set. Match across
         // historical IDs, not only the newest job page or currently live VPSs.
+        let servers = format!(
+            "{} SELECT recorded.client_id AS value,COALESCE(c.display_name,recorded.client_id) AS label FROM recorded LEFT JOIN clients c ON c.id=recorded.client_id WHERE recorded.client_id ILIKE $1 ESCAPE '\\' OR c.display_name ILIKE $1 ESCAPE '\\' ORDER BY value LIMIT 20",
+            expression::RECORDED_SERVERS
+        );
         let sql = match query.field.as_str() {
-            "target" | "client_id" => "SELECT DISTINCT t.client_id AS value, COALESCE(c.display_name,t.client_id) AS label FROM job_targets t LEFT JOIN clients c ON c.id=t.client_id WHERE t.client_id ILIKE $1 ESCAPE '\\' OR c.display_name ILIKE $1 ESCAPE '\\' ORDER BY value LIMIT 20",
+            "target" | "client_id" => servers.as_str(),
             "actor" => "SELECT username AS value, username AS label FROM operators WHERE username ILIKE $1 ESCAPE '\\' ORDER BY username LIMIT 20",
             "actor_id" => "SELECT DISTINCT actor_id::text AS value,actor_id::text AS label FROM jobs WHERE actor_id::text ILIKE $1 ESCAPE '\\' ORDER BY value LIMIT 20",
             "schedule" => "SELECT name AS value,name AS label FROM schedules WHERE name ILIKE $1 ESCAPE '\\' ORDER BY name,id LIMIT 20",

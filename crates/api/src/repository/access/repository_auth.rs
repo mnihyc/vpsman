@@ -984,7 +984,7 @@ impl Repository {
                         disabled_at::text AS disabled_at,
                         deleted_at::text AS deleted_at
                     FROM operators
-                    ORDER BY created_at ASC, username ASC
+                    ORDER BY operators.created_at ASC, username ASC
                     "#,
                 )
                 .fetch_all(pool)
@@ -1704,24 +1704,37 @@ impl Repository {
                 let rows = sqlx::query(
                     r#"
                     WITH recent AS (
-                    SELECT id, metadata, created_at
-                    FROM audit_logs
-                    WHERE action IN (
-                        'operator_auth.login_success',
-                        'operator_auth.login_failure',
-                        'operator_auth.login_throttled'
-                    )
-                      AND ($2::text IS NULL OR metadata->>'operator_id' = $2)
-                      AND (
-                          $3::text IS NULL
-                          OR COALESCE(
-                              metadata->>'operator_username',
-                              metadata->>'attempted_username'
-                          ) = $3
-                      )
-                      AND ($4::text IS NULL OR metadata->>'result' = $4)
-                    ORDER BY created_at DESC, id DESC
-                    LIMIT $1
+                        -- Each action on its own, so that an index leads to its
+                        -- newest events, however rare they are in the log. Only
+                        -- as a range is it sure to be read from that index.
+                        SELECT found.*
+                        FROM unnest(ARRAY[
+                            'operator_auth.login_success',
+                            'operator_auth.login_failure',
+                            'operator_auth.login_throttled'
+                        ]) AS wanted(kind)
+                        CROSS JOIN LATERAL (
+                            SELECT id, metadata, created_at
+                            FROM audit_logs
+                            WHERE action BETWEEN wanted.kind AND wanted.kind
+                              AND ($2::text IS NULL OR metadata->>'operator_id' = $2)
+                              AND (
+                                  $3::text IS NULL
+                                  OR COALESCE(
+                                      metadata->>'operator_username',
+                                      metadata->>'attempted_username'
+                                  ) = $3
+                              )
+                              AND ($4::text IS NULL OR metadata->>'result' = $4)
+                            ORDER BY action, created_at DESC, id DESC
+                            LIMIT $1
+                        ) found
+                        -- The result is the end of the action, and only a sign-in
+                        -- that succeeded knows its account.
+                        WHERE ($4::text IS NULL OR wanted.kind = 'operator_auth.login_' || $4)
+                          AND ($2::text IS NULL OR wanted.kind = 'operator_auth.login_success')
+                        ORDER BY found.created_at DESC, found.id DESC
+                        LIMIT $1
                     ), latest AS (
                         SELECT login.* FROM operators o
                         CROSS JOIN LATERAL (
@@ -1778,10 +1791,9 @@ impl Repository {
             SELECT s.id,s.operator_id,o.username AS operator_username,o.role AS operator_role,
                 s.created_at::text AS created_at,s.expires_at::text AS expires_at,
                 s.refresh_expires_at::text AS refresh_expires_at,s.revoked_at::text AS revoked_at,
-                login.metadata->>'remote_ip' AS sign_in_ip,
-                login.metadata->>'user_agent' AS sign_in_user_agent
+                {OPERATOR_SIGN_IN}->>'remote_ip' AS sign_in_ip,
+                {OPERATOR_SIGN_IN}->>'user_agent' AS sign_in_user_agent
             FROM operator_sessions s JOIN operators o ON o.id=s.operator_id
-            {OPERATOR_SIGN_IN}
             WHERE (NOT $2 OR (s.revoked_at IS NULL AND s.refresh_expires_at>now() AND o.status='active'))
               AND ($3::uuid IS NULL OR s.id>$3)
             ORDER BY {order} LIMIT $1"#))
@@ -2264,14 +2276,14 @@ pub(crate) fn postgres_totp_step(row: &sqlx::postgres::PgRow) -> Result<Option<u
         .map_err(Into::into)
 }
 
-pub(crate) const OPERATOR_SIGN_IN: &str = r#"
-    LEFT JOIN LATERAL (
-       SELECT metadata FROM audit_logs
-       WHERE action='operator_auth.login_success'
-         AND metadata->>'operator_session_id'=s.id::text AND actor_id=s.operator_id
-       ORDER BY created_at DESC,id DESC LIMIT 1
-    ) login ON true
-"#;
+/// The recorded login of session `s`. It is a value, not a join, so a list
+/// looks it up for the sessions it returns and not for every one it sorts.
+pub(crate) const OPERATOR_SIGN_IN: &str = r#"(
+       SELECT login.metadata FROM audit_logs login
+       WHERE login.action='operator_auth.login_success'
+         AND login.metadata->>'operator_session_id'=s.id::text AND login.actor_id=s.operator_id
+       ORDER BY login.created_at DESC,login.id DESC LIMIT 1
+    )"#;
 
 pub(crate) fn operator_session_view(
     row: sqlx::postgres::PgRow,

@@ -61,8 +61,8 @@ fn backup_request_order_by(sort: Option<&str>, descending: bool) -> &'static str
         ("command_scope", false) => "command_scope ASC, id ASC",
         ("status", true) => "status DESC, id DESC",
         ("status", false) => "status ASC, id ASC",
-        (_, true) => "created_at DESC, id DESC",
-        (_, false) => "created_at ASC, id ASC",
+        (_, true) => "backup_requests.created_at DESC, id DESC",
+        (_, false) => "backup_requests.created_at ASC, id ASC",
     }
 }
 
@@ -109,7 +109,7 @@ impl Repository {
                     WHERE client_id = ANY($1::text[])
                       AND created_at >= to_timestamp($2::double precision)
                       AND created_at <= to_timestamp($3::double precision)
-                    ORDER BY created_at DESC, id DESC
+                    ORDER BY backup_requests.created_at DESC, id DESC
                     LIMIT $4
                     "#,
                 )
@@ -419,7 +419,7 @@ impl Repository {
                       AND source_schedule_id IS NOT DISTINCT FROM $4
                       AND causation_id IS NOT DISTINCT FROM $5
                       AND schedule_lineage = $6
-                    ORDER BY created_at DESC, id DESC
+                    ORDER BY backup_requests.created_at DESC, id DESC
                     LIMIT 1
                     "#,
                 )
@@ -474,7 +474,7 @@ impl Repository {
                       AND artifact_id IS NULL
                       AND status = 'requested_metadata_only'
                       AND artifact_pruned_at IS NULL
-                    ORDER BY created_at DESC, id DESC
+                    ORDER BY backup_requests.created_at DESC, id DESC
                     LIMIT 1
                     "#,
                 )

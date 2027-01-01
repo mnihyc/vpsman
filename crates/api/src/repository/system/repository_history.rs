@@ -551,7 +551,7 @@ impl Repository {
                     FROM job_outputs
                     WHERE ($1::TEXT IS NULL OR client_id = $1)
                       AND ($2::UUID IS NULL OR job_id = $2)
-                    ORDER BY created_at DESC, job_id DESC, client_id ASC, seq ASC
+                    ORDER BY job_outputs.created_at DESC, job_id DESC, client_id ASC, seq ASC
                     LIMIT $3
                     "#,
                 )
@@ -603,7 +603,7 @@ impl Repository {
                         created_at::text AS created_at
                     FROM client_status_history
                     WHERE ($1::TEXT IS NULL OR client_id = $1)
-                    ORDER BY created_at DESC, id DESC
+                    ORDER BY client_status_history.created_at DESC, id DESC
                     LIMIT $2
                     "#,
                 )
@@ -650,7 +650,7 @@ impl Repository {
                         end_reason
                     FROM gateway_sessions
                     WHERE ($1::TEXT IS NULL OR client_id = $1)
-                    ORDER BY last_seen_at DESC, id DESC
+                    ORDER BY gateway_sessions.last_seen_at DESC, id DESC
                     LIMIT $2
                     "#,
                 )

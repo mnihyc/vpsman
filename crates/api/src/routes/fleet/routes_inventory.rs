@@ -22,7 +22,7 @@ use crate::{
         DeleteRuntimeConfigPatchGeneratorRequest, DeleteTagRequest, FleetSummary,
         GatewaySessionView, RenderRuntimeConfigPatchGeneratorRequest, RuntimeConfigApplyStateView,
         RuntimeConfigPatchGeneratorRenderView, RuntimeConfigPatchGeneratorView, SessionListQuery,
-        SuspendAgentRequest, TagMutationResponse, TagOrderState, TagView,
+        SuspendAgentRequest, TagMutationResponse, TagOrderAnswer, TagOrderQuery, TagView,
         TelemetryNetworkRateQuery, TelemetryNetworkRateView, TelemetryRollupQuery,
         TelemetryRollupView, TelemetrySampleQuery, TelemetrySampleView, TelemetryTunnelQuery,
         TelemetryTunnelView, UnsuspendAgentRequest, UpdateAgentAliasRequest, UpdateTagOrderRequest,
@@ -1437,34 +1437,50 @@ pub(crate) async fn list_tags(
 pub(crate) async fn get_tag_order(
     State(state): State<AppState>,
     headers: HeaderMap,
-) -> Result<Json<TagOrderState>, ApiError> {
+    Query(query): Query<TagOrderQuery>,
+) -> Result<Json<TagOrderAnswer>, ApiError> {
     let _operator = state
         .require_operator_scope(&headers, SCOPE_FLEET_READ)
         .await?;
-    Ok(Json(state.repo.tag_order_state().await.map_err(
-        ApiError::internal_mapper(
-            "tag_order_unavailable",
-            "The tag order could not be loaded.",
-        ),
-    )?))
+    let answer = if query.include_clients.unwrap_or(true) {
+        state
+            .repo
+            .tag_order_state()
+            .await
+            .map(TagOrderAnswer::Servers)
+    } else {
+        state
+            .repo
+            .tag_order_places()
+            .await
+            .map(TagOrderAnswer::Places)
+    };
+    Ok(Json(answer.map_err(ApiError::internal_mapper(
+        "tag_order_unavailable",
+        "The tag order could not be loaded.",
+    ))?))
 }
 
 pub(crate) async fn update_tag_order(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Query(query): Query<TagOrderQuery>,
     Json(request): Json<UpdateTagOrderRequest>,
-) -> Result<Json<TagOrderState>, ApiError> {
+) -> Result<Json<TagOrderAnswer>, ApiError> {
     let operator = state
         .require_operator_role_and_scope(&headers, "operator", "inventory:write")
         .await?;
     validate_tag_order_request(&request)?;
-    Ok(Json(
-        state
-            .repo
-            .update_tag_order(&request, operator.operator.id)
-            .await
-            .map_err(tag_order_error)?,
-    ))
+    let saved = state
+        .repo
+        .update_tag_order(&request, operator.operator.id)
+        .await
+        .map_err(tag_order_error)?;
+    Ok(Json(if query.include_clients.unwrap_or(true) {
+        TagOrderAnswer::Servers(saved)
+    } else {
+        TagOrderAnswer::Places(saved.into())
+    }))
 }
 
 pub(crate) async fn list_runtime_config_patch_generators(

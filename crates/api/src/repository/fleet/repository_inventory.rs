@@ -323,7 +323,16 @@ impl Repository {
     }
 
     pub(crate) async fn tag_order_state(&self) -> Result<TagOrderState> {
-        let (ordered_tags, namespace_natural_sort_enabled) = match self {
+        let order = self.tag_order_places().await?;
+        Ok(TagOrderState {
+            tags: self.tag_views_for_ordered_tags(&order.tags).await?,
+            namespace_natural_sort_enabled: order.namespace_natural_sort_enabled,
+        })
+    }
+
+    /// The order alone. Whoever knows the servers knows their tags already.
+    pub(crate) async fn tag_order_places(&self) -> Result<TagOrderState<TagPlace>> {
+        match self {
             Self::Postgres(pool) => {
                 let mut tx = pool.begin().await?;
                 sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
@@ -340,24 +349,25 @@ impl Repository {
                 )
                 .fetch_all(&mut *tx)
                 .await?;
-                let ordered_tags = rows
+                let tags = rows
                     .into_iter()
-                    .map(|row| Ok((row.try_get("name")?, row.try_get("display_order")?)))
-                    .collect::<Result<Vec<(String, i64)>, sqlx::Error>>()?;
+                    .map(|row| {
+                        Ok(TagPlace {
+                            name: row.try_get("name")?,
+                            display_order: row.try_get("display_order")?,
+                        })
+                    })
+                    .collect::<Result<Vec<_>, sqlx::Error>>()?;
                 tx.commit().await?;
-                (ordered_tags, namespace_natural_sort_enabled)
+                Ok(TagOrderState {
+                    tags,
+                    namespace_natural_sort_enabled,
+                })
             }
-        };
-        Ok(TagOrderState {
-            tags: self.tag_views_for_ordered_tags(&ordered_tags).await?,
-            namespace_natural_sort_enabled,
-        })
+        }
     }
 
-    async fn tag_views_for_ordered_tags(
-        &self,
-        ordered_tags: &[(String, i64)],
-    ) -> Result<Vec<TagView>> {
+    async fn tag_views_for_ordered_tags(&self, ordered_tags: &[TagPlace]) -> Result<Vec<TagView>> {
         let mut current = self
             .list_tags()
             .await?
@@ -366,15 +376,20 @@ impl Repository {
             .collect::<HashMap<_, _>>();
         Ok(ordered_tags
             .iter()
-            .map(|(name, display_order)| {
-                let mut tag = current.remove(name).unwrap_or_else(|| TagView {
-                    name: name.clone(),
-                    display_order: *display_order,
-                    clients: Vec::new(),
-                });
-                tag.display_order = *display_order;
-                tag
-            })
+            .map(
+                |TagPlace {
+                     name,
+                     display_order,
+                 }| {
+                    let mut tag = current.remove(name).unwrap_or_else(|| TagView {
+                        name: name.clone(),
+                        display_order: *display_order,
+                        clients: Vec::new(),
+                    });
+                    tag.display_order = *display_order;
+                    tag
+                },
+            )
             .collect())
     }
 

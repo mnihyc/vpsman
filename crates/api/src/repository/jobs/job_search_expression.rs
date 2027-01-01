@@ -6,6 +6,18 @@ use vpsman_common::{
     JOB_STATUSES, JOB_TARGET_STATUSES,
 };
 
+/// Every server that has an execution, as `recorded`, with a NULL at its end.
+/// There are few servers and many executions: step from one server to the next
+/// instead of reading the executions for their names.
+pub(super) const RECORDED_SERVERS: &str = "WITH RECURSIVE recorded AS (
+    (SELECT client_id FROM job_targets ORDER BY client_id LIMIT 1)
+    UNION ALL
+    SELECT (SELECT t.client_id FROM job_targets t
+            WHERE t.client_id > recorded.client_id
+            ORDER BY t.client_id LIMIT 1)
+    FROM recorded WHERE recorded.client_id IS NOT NULL
+)";
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Scope {
     Job,
@@ -397,15 +409,65 @@ pub(crate) fn search_fields() -> Vec<SearchField> {
     fields
 }
 
+/// One piece of the text a plain word is looked up in. A result shows its
+/// pieces joined by single spaces, so a word without a space always lies
+/// inside one of them, and only the pieces that can hold it are read. Text
+/// that repeats another piece with spaces for underscores is left out: a
+/// single word is found in the original as well.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Piece {
+    /// A UUID column. Nothing but hexadecimal digits and dashes is in it.
+    Id(&'static str),
+    /// The same characters in a text column: a digest, or an ID inside JSON.
+    Hex(&'static str),
+    /// ASCII text the system writes itself. Folding it needs no locale.
+    Code(&'static str),
+    /// Text of people, agents and file systems.
+    Text(&'static str),
+    /// The same for an expression that is too costly to repeat.
+    Built(&'static str),
+    /// A fixed word that belongs to the text while the condition holds.
+    Word(&'static str, &'static str),
+    /// Text of another table. The rows that hold the word are looked up once,
+    /// not once per record: `key` has to be one of them. `rows` selects their
+    /// keys and ends in WHERE or AND.
+    Among {
+        key: &'static str,
+        rows: &'static str,
+        texts: &'static [&'static str],
+        shown: &'static str,
+    },
+}
+
+const JOB_TEXT: &str = "concat_ws(' ',j.id,j.command_type,replace(j.command_type,'_',' '),j.status,j.actor_id,CASE WHEN j.actor_id IS NULL THEN 'worker automation' ELSE 'operator' END,CASE WHEN j.privileged THEN 'privileged' ELSE 'unprivileged' END,j.source_schedule_id,j.causation_id,j.payload_hash)";
+const JOB_PIECES: &[Piece] = &[
+    Piece::Word("worker", "j.actor_id IS NULL"),
+    Piece::Word("automation", "j.actor_id IS NULL"),
+    Piece::Word("operator", "j.actor_id IS NOT NULL"),
+    Piece::Word("privileged", "j.privileged"),
+    Piece::Word("unprivileged", "NOT j.privileged"),
+    Piece::Id("j.id"),
+    Piece::Id("j.actor_id"),
+    Piece::Id("j.source_schedule_id"),
+    Piece::Id("j.causation_id"),
+    Piece::Code("j.status"),
+    Piece::Code("j.command_type"),
+    Piece::Hex("j.payload_hash"),
+];
+
 #[derive(Clone, Debug)]
 pub(super) enum Filter {
     All,
-    Bare(String, Scope),
+    /// A plain word or phrase. A job is also found by its recorded servers:
+    /// `resolve_servers` puts the matching ones in the list.
+    Bare(String, Scope, Vec<String>),
     And(Box<Self>, Box<Self>),
     Or(Box<Self>, Box<Self>),
     Not(Box<Self>),
     Target(Box<Self>),
     Compare(SearchField, ComparisonOperator, Value),
+    /// Equals one of these values, folded already.
+    OneOf(SearchField, Vec<String>),
     Regex(SearchField, String),
 }
 
@@ -440,7 +502,7 @@ pub(super) fn parse_history(
         Scope::Backup | Scope::TerminalHistory | Scope::Transfer
     ) && input.trim().starts_with('/')
     {
-        return Ok(Filter::Bare(input.trim().into(), scope));
+        return Ok(Filter::Bare(input.trim().into(), scope, Vec::new()));
     }
     let mut budget = 256;
     parse_scoped(input, scope, now, &mut budget)
@@ -478,7 +540,7 @@ fn convert(
         ),
         Expression::Not(a) => Filter::Not(Box::new(convert(*a, scope, now, budget)?)),
         Expression::Predicate(Predicate::Bare(value)) if value == "*" => Filter::All,
-        Expression::Predicate(Predicate::Bare(value)) => Filter::Bare(value, scope),
+        Expression::Predicate(Predicate::Bare(value)) => Filter::Bare(value, scope, Vec::new()),
         Expression::Predicate(Predicate::Comparison {
             field,
             operator,
@@ -532,10 +594,13 @@ fn convert(
                     }
                 });
             }
-            let inner = filters
-                .into_iter()
-                .reduce(|a, b| Filter::Or(Box::new(a), Box::new(b)))
-                .ok_or("Lists must contain at least one value.")?;
+            let inner = match plain_values(&field, &filters) {
+                Some(values) => Filter::OneOf(field, values),
+                None => filters
+                    .into_iter()
+                    .reduce(|a, b| Filter::Or(Box::new(a), Box::new(b)))
+                    .ok_or("Lists must contain at least one value.")?,
+            };
             if negated {
                 Filter::Not(Box::new(inner))
             } else {
@@ -546,6 +611,26 @@ fn convert(
             return Err("This selector is not a Job history search field.".into())
         }
     })
+}
+
+/// The values of a list that one lookup can answer: plain ASCII text of a
+/// column. Comparing them one after the other folds the column every time.
+fn plain_values(field: &SearchField, filters: &[Filter]) -> Option<Vec<String>> {
+    (filters.len() > 1 && matches!(field.kind, "text" | "status" | "source" | "rollout"))
+        .then(|| {
+            filters
+                .iter()
+                .map(|filter| match filter {
+                    Filter::Compare(_, ComparisonOperator::Eq, Value::Text(value))
+                        if value.is_ascii() && !value.contains(['*', '?']) =>
+                    {
+                        Some(value.to_ascii_lowercase())
+                    }
+                    _ => None,
+                })
+                .collect()
+        })
+        .flatten()
 }
 
 fn find_field(name: &str, scope: Scope) -> Result<SearchField, String> {
@@ -693,13 +778,82 @@ pub(super) fn like_pattern(value: &str, contains: bool) -> String {
 impl Filter {
     pub(super) fn uses_field(&self, name: &str) -> bool {
         match self {
-            Self::Compare(field, ..) | Self::Regex(field, _) => {
+            Self::Compare(field, ..) | Self::OneOf(field, _) | Self::Regex(field, _) => {
                 field.scope == "job" && field.name == name
             }
             Self::And(a, b) | Self::Or(a, b) => a.uses_field(name) || b.uses_field(name),
             Self::Not(a) | Self::Target(a) => a.uses_field(name),
             _ => false,
         }
+    }
+
+    /// Whether the condition names a field. A plain word names none of them.
+    pub(super) fn reads(&self, name: &str) -> bool {
+        match self {
+            Self::All | Self::Bare(..) => false,
+            Self::Compare(field, ..) | Self::OneOf(field, _) | Self::Regex(field, _) => {
+                field.name == name
+            }
+            Self::And(a, b) | Self::Or(a, b) => a.reads(name) || b.reads(name),
+            Self::Not(a) | Self::Target(a) => a.reads(name),
+        }
+    }
+
+    pub(super) fn words<'a>(&'a self, output: &mut Vec<&'a str>) {
+        match self {
+            Self::Bare(raw, ..) => output.push(raw),
+            Self::And(a, b) | Self::Or(a, b) => {
+                a.words(output);
+                b.words(output);
+            }
+            Self::Not(a) | Self::Target(a) => a.words(output),
+            _ => {}
+        }
+    }
+
+    /// Every plain word that is also looked up among the servers of a job.
+    fn server_words<'a>(&'a mut self, output: &mut Vec<(&'a str, &'a mut Vec<String>)>) {
+        match self {
+            Self::Bare(raw, Scope::Job, servers) => output.push((raw, servers)),
+            Self::And(a, b) | Self::Or(a, b) => {
+                a.server_words(output);
+                b.server_words(output);
+            }
+            Self::Not(a) => a.server_words(output),
+            _ => {}
+        }
+    }
+
+    /// Finds the servers the plain words name. A server that was removed is
+    /// still found by its recorded ID.
+    pub(super) async fn resolve_servers(
+        &mut self,
+        connection: &mut sqlx::PgConnection,
+    ) -> Result<(), sqlx::Error> {
+        let mut words = Vec::new();
+        self.server_words(&mut words);
+        if words.is_empty() {
+            return Ok(());
+        }
+        let patterns: Vec<String> = words.iter().map(|(raw, _)| text_pattern(raw)).collect();
+        let found: Vec<(i64, String)> = sqlx::query_as(&format!(
+            r#"
+            {RECORDED_SERVERS}
+            SELECT word.position, recorded.client_id
+            FROM recorded
+            LEFT JOIN clients c ON c.id=recorded.client_id
+            JOIN unnest($1::text[]) WITH ORDINALITY AS word(pattern,position)
+              ON concat_ws(' ',recorded.client_id,c.display_name) ILIKE word.pattern ESCAPE '\'
+            WHERE recorded.client_id IS NOT NULL
+            "#
+        ))
+        .bind(patterns)
+        .fetch_all(connection)
+        .await?;
+        for (position, client_id) in found {
+            words[position as usize - 1].1.push(client_id);
+        }
+        Ok(())
     }
 
     pub(super) fn regexes(&self, output: &mut Vec<String>) {
@@ -740,27 +894,27 @@ impl Filter {
                 a.push(sql, now);
                 sql.push(")");
             }
-            Self::Bare(raw, scope) => {
+            Self::Bare(raw, scope, servers) => {
                 sql.push("(");
-                sql.push(match scope {
-                    Scope::Job => "concat_ws(' ',j.id,j.command_type,replace(j.command_type,'_',' '),j.status,j.actor_id,CASE WHEN j.actor_id IS NULL THEN 'worker automation' ELSE 'operator' END,CASE WHEN j.privileged THEN 'privileged' ELSE 'unprivileged' END,j.source_schedule_id,j.causation_id,j.payload_hash)"
-                    ,Scope::Target=>"concat_ws(' ',t.client_id,c.display_name,t.status,t.message,t.exit_code,t.capability_degraded_reason)",
-                    Scope::Artifact | Scope::Terminal | Scope::TerminalHistory | Scope::Transfer | Scope::Backup | Scope::Restore | Scope::Gateway | Scope::OperatorSession | Scope::Approval => "r.search_text",
-                });
-                sql.push(" ILIKE ")
-                    .push_bind(like_pattern(raw, !raw.contains(['*', '?'])))
-                    .push(" ESCAPE '\\'");
-                if *scope == Scope::Terminal {
-                    sql.push(" OR EXISTS (SELECT 1 FROM audit_logs linked WHERE linked.metadata->>'job_id'=r.job_id::text AND concat_ws(' ',linked.id,linked.action) ILIKE ")
-                        .push_bind(like_pattern(raw, !raw.contains(['*', '?'])))
-                        .push(" ESCAPE '\\')");
+                match scope {
+                    Scope::Job => push_words(sql, raw, JOB_TEXT, JOB_PIECES),
+                    Scope::Target => push_words(sql, raw, "concat_ws(' ',t.client_id,c.display_name,t.status,t.message,t.exit_code,t.capability_degraded_reason)", &[]),
+                    _ => push_words(sql, raw, "r.search_text", super::evidence::pieces(*scope)),
                 }
-                if *scope == Scope::Job {
-                    sql.push(" OR ");
-                    target_start(sql);
-                    sql.push("concat_ws(' ',t.client_id,c.display_name) ILIKE ")
-                        .push_bind(like_pattern(raw, !raw.contains(['*', '?'])))
-                        .push(" ESCAPE '\\')");
+                if *scope == Scope::Terminal {
+                    sql.push(" OR r.job_id::text IN (SELECT linked.job_id FROM linked WHERE ");
+                    push_words(
+                        sql,
+                        raw,
+                        "concat_ws(' ',linked.id,linked.action)",
+                        &[Piece::Id("linked.id"), Piece::Text("linked.action")],
+                    );
+                    sql.push(")");
+                }
+                if !servers.is_empty() {
+                    sql.push(" OR EXISTS (SELECT 1 FROM job_targets t WHERE t.job_id=j.id AND t.client_id=ANY(")
+                        .push_bind(servers.clone())
+                        .push("::text[]))");
                 }
                 sql.push(")");
             }
@@ -840,6 +994,13 @@ impl Filter {
                     sql.push(")");
                 }
             }
+            Self::OneOf(field, values) => {
+                sql.push("lower(")
+                    .push(field.sql)
+                    .push(") = ANY(")
+                    .push_bind(values.clone())
+                    .push("::text[])");
+            }
             Self::Regex(field, pattern) => {
                 if field.kind == "target" {
                     target_match(sql, pattern, true);
@@ -853,6 +1014,152 @@ impl Filter {
                 }
             }
         }
+    }
+}
+
+/// Words without a wildcard are found anywhere in the text.
+fn text_pattern(raw: &str) -> String {
+    like_pattern(raw, !raw.contains(['*', '?']))
+}
+
+/// The condition that `text` contains what was typed. `pieces` are the parts
+/// of that text. A single word is looked up in them alone. A phrase and a
+/// pattern can reach across pieces: they are compared with the whole text,
+/// but only where a piece holds their most telling word.
+fn push_words(
+    sql: &mut QueryBuilder<'static, Postgres>,
+    raw: &str,
+    text: &'static str,
+    pieces: &[Piece],
+) {
+    let word = raw
+        .split([' ', '*', '?'])
+        .filter(|word| !word.is_empty())
+        .max_by_key(|word| (!id_characters(word), word.len()))
+        .filter(|_| !pieces.is_empty());
+    if let Some(word) = word {
+        sql.push("(");
+        push_pieces(sql, word, pieces);
+        sql.push(") IS TRUE");
+        if word.len() == raw.len() {
+            return;
+        }
+        sql.push(" AND ");
+    }
+    sql.push(text)
+        .push(" ILIKE ")
+        .push_bind(text_pattern(raw))
+        .push(" ESCAPE '\\'");
+}
+
+fn id_characters(word: &str) -> bool {
+    word.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+}
+
+/// The condition that one of the pieces contains these characters. `*` and `?`
+/// stand for themselves.
+pub(crate) fn push_pieces(sql: &mut QueryBuilder<'static, Postgres>, word: &str, pieces: &[Piece]) {
+    let pattern = format!("%{}%", crate::util::escape_like_pattern(word));
+    // The C locale folds ASCII only, and much faster. It gives the same answer
+    // for an ASCII word unless the text itself has letters outside ASCII.
+    let fold = if word.is_ascii() {
+        " COLLATE \"C\""
+    } else {
+        ""
+    };
+    // ILIKE folds the pattern again for every text it is compared with.
+    let mut any = false;
+    for piece in pieces {
+        let start = |sql: &mut QueryBuilder<'static, Postgres>, any: &mut bool| {
+            if std::mem::replace(any, true) {
+                sql.push(" OR ");
+            }
+        };
+        let like = |sql: &mut QueryBuilder<'static, Postgres>, expression: &str, fold: &str| {
+            sql.push("lower(")
+                .push(expression)
+                .push(fold)
+                .push(") LIKE ");
+            if fold.is_empty() {
+                sql.push("lower(").push_bind(pattern.clone()).push(")");
+            } else {
+                sql.push_bind(pattern.to_ascii_lowercase());
+            }
+        };
+        match *piece {
+            Piece::Id(column) => {
+                let complete = (word.len() == 36)
+                    .then(|| uuid::Uuid::try_parse(word).ok())
+                    .flatten();
+                if let Some(id) = complete {
+                    start(sql, &mut any);
+                    sql.push(column).push("=").push_bind(id);
+                } else if id_characters(word) && word.len() < 36 {
+                    start(sql, &mut any);
+                    sql.push(column)
+                        .push("::text LIKE ")
+                        .push_bind(pattern.to_ascii_lowercase());
+                }
+            }
+            Piece::Hex(column) => {
+                if id_characters(word) {
+                    start(sql, &mut any);
+                    like(sql, column, fold);
+                }
+            }
+            Piece::Code(column) => {
+                start(sql, &mut any);
+                like(sql, column, fold);
+            }
+            Piece::Text(column) => {
+                start(sql, &mut any);
+                like(sql, column, fold);
+                if !fold.is_empty() {
+                    sql.push(" OR (octet_length(")
+                        .push(column)
+                        .push(")>char_length(")
+                        .push(column)
+                        .push(") AND ");
+                    like(sql, column, "");
+                    sql.push(")");
+                }
+            }
+            Piece::Built(expression) => {
+                start(sql, &mut any);
+                like(sql, expression, "");
+            }
+            Piece::Word(shown, condition) => {
+                if shown.contains(&crate::util::fold_case(word)) {
+                    start(sql, &mut any);
+                    sql.push(condition);
+                }
+            }
+            Piece::Among {
+                key,
+                rows,
+                texts,
+                shown,
+            } => {
+                start(sql, &mut any);
+                sql.push("(")
+                    .push(shown)
+                    .push(" AND ")
+                    .push(key)
+                    .push(" IN (")
+                    .push(rows)
+                    .push(" (");
+                for (index, text) in texts.iter().enumerate() {
+                    if index > 0 {
+                        sql.push(" OR ");
+                    }
+                    like(sql, text, "");
+                }
+                sql.push(")))");
+            }
+        }
+    }
+    if !any {
+        sql.push("FALSE");
     }
 }
 

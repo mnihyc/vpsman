@@ -5,7 +5,10 @@ use sqlx::{
     postgres::{PgListener, PgRow},
     PgPool, Postgres, Row, Transaction,
 };
-use std::{collections::BTreeSet, time::Duration};
+use std::{
+    collections::{BTreeSet, HashMap},
+    time::Duration,
+};
 use tokio::sync::oneshot;
 use tracing::warn;
 use uuid::Uuid;
@@ -579,6 +582,43 @@ impl Repository {
                     .map_err(Into::into)
             }
         }
+    }
+
+    /// The standard output of many targets in one read, by job and server.
+    pub(crate) async fn list_job_stdout_for_targets(
+        &self,
+        targets: &[(Uuid, String)],
+    ) -> Result<HashMap<(Uuid, String), Vec<JobOutputView>>> {
+        let Self::Postgres(pool) = self;
+        let (jobs, clients): (Vec<Uuid>, Vec<&str>) = targets
+            .iter()
+            .map(|(job, client)| (*job, client.as_str()))
+            .unzip();
+        let rows = sqlx::query(
+            r#"
+            SELECT output.job_id, output.client_id, output.seq, output.stream, output.data,
+                output.storage, output.object_key, output.data_sha256_hex, output.data_size_bytes,
+                output.received_at::text AS received_at, output.exit_code, output.done,
+                output.created_at::text AS created_at
+            FROM unnest($1::uuid[], $2::text[]) AS target(job_id, client_id)
+            JOIN job_outputs output USING (job_id, client_id)
+            WHERE output.stream = 'stdout'
+            ORDER BY output.job_id, output.client_id, output.seq
+            "#,
+        )
+        .bind(jobs)
+        .bind(clients)
+        .fetch_all(pool)
+        .await?;
+        let mut outputs: HashMap<_, Vec<_>> = HashMap::new();
+        for row in rows {
+            let output = job_output_view_from_row(row)?;
+            outputs
+                .entry((output.job_id, output.client_id.clone()))
+                .or_default()
+                .push(output);
+        }
+        Ok(outputs)
     }
 
     pub(crate) async fn terminal_result_status_output_for_target(

@@ -51,7 +51,7 @@ impl Repository {
                         updated_at::text AS updated_at
                     FROM fleet_alert_states
                     WHERE ($2::text IS NULL OR state = $2)
-                    ORDER BY updated_at DESC, alert_id ASC
+                    ORDER BY fleet_alert_states.updated_at DESC, alert_id ASC
                     LIMIT $1
                     "#,
                 )
@@ -87,7 +87,7 @@ impl Repository {
                         updated_at::text AS updated_at
                     FROM fleet_alert_states
                     WHERE alert_id = ANY($1::text[])
-                    ORDER BY updated_at DESC, alert_id ASC
+                    ORDER BY fleet_alert_states.updated_at DESC, alert_id ASC
                     "#,
                 )
                 .bind(alert_ids)

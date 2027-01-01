@@ -14,14 +14,11 @@ use vpsman_common::{
 };
 
 use crate::{
-    model::{
-        AgentView, NetworkObservationTrendView, NetworkObservationView, TelemetryTunnelView,
-        TunnelPlanView,
-    },
+    model::{AgentView, TelemetryTunnelView, TunnelPlanView},
     model_topology::{TopologyGraphEdgeView, TopologyGraphNodeView, TopologyGraphView},
     repository::Repository,
     repository_network_observations::{
-        summarize_network_observation_trends, topology_identity_hash_for_plan,
+        topology_identity_hash_for_plan, TunnelCheck, TunnelCheckEvidence, DRAWN_LATENCIES,
     },
     util::parse_timestamp_utc,
 };
@@ -85,19 +82,10 @@ impl Repository {
             let selected = selected_plan_ids.iter().copied().collect::<HashSet<_>>();
             plans.retain(|plan| selected.contains(&plan.id));
         }
-        let plan_ids = plans.iter().map(|plan| plan.id).collect::<Vec<_>>();
-        let plan_topologies = plans
+        let identities = plans
             .iter()
-            .map(|plan| {
-                (
-                    plan.id,
-                    topology_identity_hash_for_plan(plan),
-                    plan.left_client_id.clone(),
-                    plan.right_client_id.clone(),
-                )
-            })
-            .collect::<Vec<_>>();
-        let plan_id_set = plan_ids.iter().copied().collect::<HashSet<_>>();
+            .map(|plan| (plan.id, topology_identity_hash_for_plan(plan)))
+            .collect::<HashMap<_, _>>();
         let mut endpoint_client_ids = plans
             .iter()
             .flat_map(|plan| [&plan.left_client_id, &plan.right_client_id])
@@ -105,16 +93,15 @@ impl Repository {
             .collect::<Vec<_>>();
         endpoint_client_ids.sort();
         endpoint_client_ids.dedup();
-        let observations = self
-            .list_network_observations_for_topology(
-                &plan_topologies,
+        let checks = self
+            .tunnel_check_evidence(
+                &identities,
                 start_unix,
                 end_unix,
-                sample_limit_per_plan_kind_endpoint.clamp(1, 1_000) as usize,
+                sample_limit_per_plan_kind_endpoint.clamp(1, 1_000),
             )
             .await
             .context(TopologyGraphStageError::Observations)?;
-        let trends = summarize_network_observation_trends(&observations);
         let mut telemetry = self
             .list_declared_telemetry_tunnels_for_clients(&endpoint_client_ids)
             .await
@@ -122,7 +109,7 @@ impl Repository {
         telemetry.retain(|record| {
             record
                 .plan_id
-                .is_some_and(|plan_id| plan_id_set.contains(&plan_id))
+                .is_some_and(|plan_id| identities.contains_key(&plan_id))
         });
         let recommendations = self
             .list_network_ospf_recommendations_for_plans(&plans)
@@ -158,10 +145,10 @@ impl Repository {
                         .unwrap_or_else(|| synthetic_node(&plan.right_client_id))
                 });
 
-            let topology_identity_hash = topology_identity_hash_for_plan(&plan);
-            let summary = summarize_edge_trends(plan.id, &topology_identity_hash, &trends);
-            let evidence =
-                summarize_edge_observations(plan.id, &topology_identity_hash, &observations);
+            let topology_identity_hash = identities[&plan.id].clone();
+            let summary = checks.get(&plan.id);
+            let observations = summary.map_or(&[][..], |evidence| evidence.checks.as_slice());
+            let evidence = summarize_edge_observations(observations);
             let availability = summarize_endpoint_availability(
                 &plan.left_client_id,
                 &plan.right_client_id,
@@ -182,15 +169,13 @@ impl Repository {
             let left_reachability = summarize_endpoint_reachability(
                 &plan,
                 TunnelEndpointSide::Left,
-                &topology_identity_hash,
-                &observations,
+                observations,
                 now_unix,
             );
             let right_reachability = summarize_endpoint_reachability(
                 &plan,
                 TunnelEndpointSide::Right,
-                &topology_identity_hash,
-                &observations,
+                observations,
                 now_unix,
             );
             let runtime_state = aggregate_endpoint_runtime_state(
@@ -214,27 +199,19 @@ impl Repository {
             );
             let reachability_state =
                 aggregate_current_reachability(&left_reachability.state, &right_reachability.state);
-            let latest_latency_avg_ms = latest_measurement_value(
-                plan.id,
-                &topology_identity_hash,
-                "tunnel_reachability",
-                &observations,
-                |observation| observation.latency_avg_ms,
-            );
-            let latest_speed_mbps = latest_measurement_value(
-                plan.id,
-                &topology_identity_hash,
-                "network_speed_test",
-                &observations,
-                |observation| observation.throughput_mbps,
-            );
-            let latest_packet_loss_ratio = latest_measurement_value(
-                plan.id,
-                &topology_identity_hash,
-                "tunnel_reachability",
-                &observations,
-                |observation| observation.packet_loss_ratio,
-            );
+            let latest_latency_avg_ms =
+                latest_measurement_value("tunnel_reachability", observations, |observation| {
+                    observation.latency_avg_ms
+                });
+            let latest_speed_mbps =
+                latest_measurement_value("network_speed_test", observations, |observation| {
+                    observation.throughput_mbps
+                });
+            let latest_packet_loss_ratio =
+                latest_measurement_value("tunnel_reachability", observations, |observation| {
+                    observation.packet_loss_ratio
+                });
+            let total = |value: fn(&TunnelCheckEvidence) -> Option<f64>| summary.and_then(value);
             let edge = TopologyGraphEdgeView {
                 plan_id: plan.id,
                 topology_identity_hash,
@@ -293,18 +270,18 @@ impl Repository {
                     .map(|record| record.right_recommended_ospf_cost)
                     .or(plan.right_recommended_ospf_cost),
                 cost_delta: recommendation.map(|record| record.cost_delta),
-                latency_avg_ms: summary.latency_avg_ms,
+                latency_avg_ms: total(|evidence| evidence.latency_avg_ms),
                 latest_latency_avg_ms,
                 latency_series_ms: evidence.latency_series_ms,
-                packet_loss_avg_ratio: summary.packet_loss_avg_ratio,
+                packet_loss_avg_ratio: total(|evidence| evidence.packet_loss_avg_ratio),
                 latest_packet_loss_ratio,
-                throughput_avg_mbps: summary.throughput_avg_mbps,
+                throughput_avg_mbps: total(|evidence| evidence.throughput_avg_mbps),
                 latest_speed_mbps,
-                throughput_max_mbps: summary.throughput_max_mbps,
-                sample_count: summary.sample_count,
-                degraded_count: summary.degraded_count,
+                throughput_max_mbps: total(|evidence| evidence.throughput_max_mbps),
+                sample_count: summary.map_or(0, |evidence| evidence.sample_count),
+                degraded_count: summary.map_or(0, |evidence| evidence.degraded_count),
                 latest_observed_at: latest_observed_at([
-                    summary.latest_observed_at.as_deref(),
+                    summary.and_then(|evidence| evidence.latest_observed_at.as_deref()),
                     left_runtime.observed_at.as_deref(),
                     right_runtime.observed_at.as_deref(),
                     left_reachability.observed_at.as_deref(),
@@ -378,17 +355,6 @@ fn validate_topology_contract(
         );
     }
     Ok(())
-}
-
-#[derive(Default)]
-struct EdgeTrendSummary {
-    sample_count: i64,
-    degraded_count: i64,
-    latency_avg_ms: Option<f64>,
-    packet_loss_avg_ratio: Option<f64>,
-    throughput_avg_mbps: Option<f64>,
-    throughput_max_mbps: Option<f64>,
-    latest_observed_at: Option<String>,
 }
 
 #[derive(Default)]
@@ -487,69 +453,18 @@ fn update_node_from_edge(
     }
 }
 
-fn summarize_edge_trends(
-    plan_id: Uuid,
-    topology_identity_hash: &str,
-    trends: &[NetworkObservationTrendView],
-) -> EdgeTrendSummary {
-    let matching = trends
-        .iter()
-        .filter(|trend| {
-            trend.plan_id == Some(plan_id)
-                && trend.topology_identity_hash.as_deref() == Some(topology_identity_hash)
-        })
-        .collect::<Vec<_>>();
-    let sample_count = matching.iter().map(|trend| trend.sample_count).sum();
-    let degraded_count = matching.iter().map(|trend| trend.degraded_count).sum();
-    let latest_observed_at = matching
-        .iter()
-        .map(|trend| trend.latest_observed_at.as_str())
-        .max()
-        .map(ToString::to_string);
-    let probes = matching
-        .iter()
-        .filter(|trend| trend.kind == "tunnel_reachability")
-        .copied()
-        .collect::<Vec<_>>();
-    let speeds = matching
-        .iter()
-        .filter(|trend| trend.kind == "network_speed_test")
-        .copied()
-        .collect::<Vec<_>>();
-
-    EdgeTrendSummary {
-        sample_count,
-        degraded_count,
-        latency_avg_ms: weighted_average(&probes, |trend| trend.latency_avg_ms),
-        packet_loss_avg_ratio: weighted_average(&probes, |trend| trend.packet_loss_avg_ratio),
-        throughput_avg_mbps: weighted_average(&speeds, |trend| trend.throughput_avg_mbps),
-        throughput_max_mbps: speeds
-            .iter()
-            .filter_map(|trend| trend.throughput_max_mbps)
-            .reduce(f64::max),
-        latest_observed_at,
-    }
-}
-
-fn summarize_edge_observations(
-    plan_id: Uuid,
-    topology_identity_hash: &str,
-    observations: &[NetworkObservationView],
-) -> EdgeObservationSummary {
+fn summarize_edge_observations(observations: &[TunnelCheck]) -> EdgeObservationSummary {
     let mut latency_rows = observations
         .iter()
         .filter(|observation| {
-            observation.plan_id == Some(plan_id)
-                && observation.topology_identity_hash.as_deref() == Some(topology_identity_hash)
-                && observation.kind == "tunnel_reachability"
-                && observation.latency_avg_ms.is_some()
+            observation.kind == "tunnel_reachability" && observation.latency_avg_ms.is_some()
         })
         .collect::<Vec<_>>();
     latency_rows.sort_by_cached_key(|row| observation_order(row));
     let latency_series_ms = latency_rows
         .into_iter()
         .rev()
-        .take(24)
+        .take(DRAWN_LATENCIES as usize)
         .collect::<Vec<_>>()
         .into_iter()
         .rev()
@@ -566,11 +481,10 @@ fn summarize_edge_observations(
     let mut kernel_namespace_covered = false;
     let mut desired_missing_count = 0_i64;
     let mut stale_present_count = 0_i64;
-    for observation in observations.iter().filter(|observation| {
-        observation.plan_id == Some(plan_id)
-            && observation.topology_identity_hash.as_deref() == Some(topology_identity_hash)
-            && observation.kind == "network_status"
-    }) {
+    for observation in observations
+        .iter()
+        .filter(|observation| observation.kind == "network_status")
+    {
         let summary = observation
             .metadata
             .get("runtime")
@@ -668,24 +582,6 @@ fn aggregate_runtime_state(current: &str, next: &str) -> &'static str {
 
 fn aggregate_probe_state(current: &str, next: &str) -> &'static str {
     aggregate_topology_probe_state(current, next)
-}
-
-fn weighted_average(
-    trends: &[&NetworkObservationTrendView],
-    value: impl Fn(&NetworkObservationTrendView) -> Option<f64>,
-) -> Option<f64> {
-    let (weighted, samples) = trends
-        .iter()
-        .fold((0.0, 0_i64), |(weighted, samples), trend| {
-            let Some(value) = value(trend) else {
-                return (weighted, samples);
-            };
-            (
-                weighted + value * trend.sample_count as f64,
-                samples + trend.sample_count,
-            )
-        });
-    (samples > 0).then_some(weighted / samples as f64)
 }
 
 fn summarize_endpoint_runtime(
@@ -817,15 +713,14 @@ fn summarize_endpoint_runtime(
 
 // Use the same timestamp and ID order as the stored history. A manual
 // probe can finish in the same second as a probe taken by the agent.
-fn observation_order(row: &NetworkObservationView) -> (Option<DateTime<Utc>>, Uuid) {
+fn observation_order(row: &TunnelCheck) -> (Option<DateTime<Utc>>, Uuid) {
     (parse_timestamp_utc(&row.observed_at), row.id)
 }
 
 fn summarize_endpoint_reachability(
     plan: &TunnelPlanView,
     side: TunnelEndpointSide,
-    topology_identity_hash: &str,
-    observations: &[NetworkObservationView],
+    observations: &[TunnelCheck],
     now_unix: i64,
 ) -> EndpointReachabilitySummary {
     if !plan.enabled {
@@ -845,9 +740,7 @@ fn summarize_endpoint_reachability(
     let latest = observations
         .iter()
         .filter(|observation| {
-            observation.plan_id == Some(plan.id)
-                && observation.topology_identity_hash.as_deref() == Some(topology_identity_hash)
-                && observation.kind == "tunnel_reachability"
+            observation.kind == "tunnel_reachability"
                 && observation.client_id == *client_id
                 && observation.endpoint_side.as_deref() == Some(side_name)
         })
@@ -914,20 +807,13 @@ fn aggregate_current_reachability(left: &str, right: &str) -> String {
 }
 
 fn latest_measurement_value(
-    plan_id: Uuid,
-    topology_identity_hash: &str,
     kind: &str,
-    observations: &[NetworkObservationView],
-    value: impl Fn(&NetworkObservationView) -> Option<f64>,
+    observations: &[TunnelCheck],
+    value: impl Fn(&TunnelCheck) -> Option<f64>,
 ) -> Option<f64> {
     observations
         .iter()
-        .filter(|observation| {
-            observation.plan_id == Some(plan_id)
-                && observation.topology_identity_hash.as_deref() == Some(topology_identity_hash)
-                && observation.kind == kind
-                && value(observation).is_some()
-        })
+        .filter(|observation| observation.kind == kind && value(observation).is_some())
         .max_by_key(|observation| observation_order(observation))
         .and_then(value)
 }

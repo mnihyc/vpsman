@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{hash_map::Entry, HashMap, HashSet};
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -33,6 +33,41 @@ const OBSERVATION_COLUMNS: &str = r#"
 
 #[path = "repository_network_observation_reads.rs"]
 mod exact_reads;
+
+pub(crate) use exact_reads::DRAWN_LATENCIES;
+
+/// One check of a tunnel, as far as the network graph shows it.
+#[derive(Clone, Debug)]
+pub(crate) struct TunnelCheck {
+    pub(crate) id: Uuid,
+    pub(crate) kind: String,
+    pub(crate) source: String,
+    pub(crate) client_id: String,
+    pub(crate) endpoint_side: Option<String>,
+    pub(crate) stale_after_secs: Option<i64>,
+    pub(crate) healthy: Option<bool>,
+    pub(crate) reason: Option<String>,
+    pub(crate) latency_avg_ms: Option<f64>,
+    pub(crate) packet_loss_ratio: Option<f64>,
+    pub(crate) throughput_mbps: Option<f64>,
+    /// Only of checks somebody asked for.
+    pub(crate) metadata: serde_json::Value,
+    pub(crate) observed_at: String,
+}
+
+/// The newest checks of a tunnel: what all of them add up to, and the ones
+/// that are shown.
+#[derive(Clone, Debug)]
+pub(crate) struct TunnelCheckEvidence {
+    pub(crate) checks: Vec<TunnelCheck>,
+    pub(crate) sample_count: i64,
+    pub(crate) degraded_count: i64,
+    pub(crate) latency_avg_ms: Option<f64>,
+    pub(crate) packet_loss_avg_ratio: Option<f64>,
+    pub(crate) throughput_avg_mbps: Option<f64>,
+    pub(crate) throughput_max_mbps: Option<f64>,
+    pub(crate) latest_observed_at: Option<String>,
+}
 
 const NETWORK_OBSERVATION_ID_LOCK_HASH_SEED: i64 = 0x4e4f_4253_4944_4c4b;
 
@@ -309,152 +344,58 @@ impl Repository {
         }
     }
 
-    pub(crate) async fn list_network_observations(
+    /// The newest measurements of all tunnels, for the export.
+    pub(crate) async fn export_network_observations(
         &self,
         limit: i64,
-        visible_only: bool,
     ) -> Result<Vec<NetworkObservationView>> {
-        self.list_network_observations_filtered_with_mode(
-            &NetworkObservationFilter {
-                start_unix: 0,
-                end_unix: Utc::now().timestamp(),
-                plan_ids: Vec::new(),
-                client_id: None,
-                source: None,
-                kind: None,
-                health: None,
-                search: None,
-                limit,
-                visible_only,
-            },
-            false,
-        )
-        .await
+        let Self::Postgres(pool) = self;
+        sqlx::query(&exact_reads::newest())
+            .bind(Utc::now().timestamp())
+            .bind(limit.max(1))
+            .fetch_all(pool)
+            .await?
+            .into_iter()
+            .map(|row| network_observation_from_row(row).map_err(Into::into))
+            .collect()
     }
 
     pub(crate) async fn list_network_observations_filtered(
         &self,
         filter: &NetworkObservationFilter,
     ) -> Result<Vec<NetworkObservationView>> {
-        self.list_network_observations_filtered_with_mode(filter, true)
-            .await
-    }
-
-    async fn list_network_observations_filtered_with_mode(
-        &self,
-        filter: &NetworkObservationFilter,
-        fair_per_series: bool,
-    ) -> Result<Vec<NetworkObservationView>> {
         const MAX_FAIR_RESPONSE_ROWS: i64 = 250_000;
-        match self {
-            Self::Postgres(pool) if fair_per_series => {
-                let rows = sqlx::query(&exact_reads::query(false))
-                    .bind(filter.start_unix)
-                    .bind(filter.end_unix)
-                    .bind(&filter.plan_ids)
-                    .bind(filter.client_id.as_deref())
-                    .bind(filter.source.as_deref())
-                    .bind(filter.kind.as_deref())
-                    .bind(filter.health.as_deref())
-                    .bind(filter.search.as_deref())
-                    .bind(filter.visible_only)
-                    .bind(filter.limit.max(1))
-                    .bind(MAX_FAIR_RESPONSE_ROWS)
-                    .fetch_all(pool)
-                    .await?;
-                rows.into_iter()
-                    .map(|row| network_observation_from_row(row).map_err(Into::into))
-                    .collect()
-            }
-            Self::Postgres(pool) => {
-                let rows = sqlx::query(&format!(
-                    r#"
-                    SELECT {OBSERVATION_COLUMNS}
-                    FROM network_observation_exact_evidence observation
-                    WHERE observation.observed_at >= to_timestamp($1)
-                      AND observation.observed_at <= to_timestamp($2)
-                      AND (cardinality($3::uuid[]) = 0 OR observation.plan_id = ANY($3::uuid[]))
-                      AND ($4::text IS NULL OR observation.client_id = $4 OR observation.peer_client_id = $4)
-                      AND ($5::text IS NULL OR observation.source = $5)
-                      AND ($6::text IS NULL OR observation.kind = $6)
-                      AND (
-                        $7::text IS NULL
-                        OR ($7 = 'healthy' AND observation.healthy IS TRUE)
-                        OR ($7 = 'unhealthy' AND observation.healthy IS FALSE)
-                        OR ($7 = 'unknown' AND observation.healthy IS NULL)
-                      )
-                      AND (
-                        $8::text IS NULL
-                        OR concat_ws(' ', observation.client_id, observation.peer_client_id,
-                            observation.plan_name, observation.interface_name, observation.target,
-                            observation.reason, observation.kind, observation.source) ILIKE '%' || $8 || '%'
-                      )
-                      AND (
-                        NOT $9
-                        OR (
-                            EXISTS (SELECT 1 FROM visible_clients WHERE id = observation.client_id AND status <> 'suspended')
-                            AND (observation.peer_client_id IS NULL OR EXISTS (
-                                SELECT 1 FROM visible_clients WHERE id = observation.peer_client_id AND status <> 'suspended'
-                            ))
-                            AND EXISTS (
-                                SELECT 1
-                                FROM tunnel_plans plan
-                                WHERE plan.id = observation.plan_id
-                                  AND plan.deleted_at IS NULL
-                                  AND NOT EXISTS (
-                                      SELECT 1 FROM visible_clients endpoint
-                                      WHERE endpoint.id=plan.left_client_id
-                                        AND endpoint.status = 'suspended'
-                                  )
-                                  AND NOT EXISTS (
-                                      SELECT 1 FROM visible_clients endpoint
-                                      WHERE endpoint.id=plan.right_client_id
-                                        AND endpoint.status = 'suspended'
-                                  )
-                            )
-                        )
-                      )
-                    ORDER BY observation.observed_at DESC, observation.id DESC
-                    LIMIT $10
-                    "#
-                ))
-                .bind(filter.start_unix)
-                .bind(filter.end_unix)
-                .bind(&filter.plan_ids)
-                .bind(filter.client_id.as_deref())
-                .bind(filter.source.as_deref())
-                .bind(filter.kind.as_deref())
-                .bind(filter.health.as_deref())
-                .bind(filter.search.as_deref())
-                .bind(filter.visible_only)
-                .bind(filter.limit.max(1))
-                .fetch_all(pool)
-                .await?;
-                rows.into_iter()
-                    .map(|row| network_observation_from_row(row).map_err(Into::into))
-                    .collect()
-            }
-        }
+        let Self::Postgres(pool) = self;
+        sqlx::query(&exact_reads::query(false))
+            .bind(filter.start_unix)
+            .bind(filter.end_unix)
+            .bind(&filter.plan_ids)
+            .bind(filter.client_id.as_deref())
+            .bind(filter.source.as_deref())
+            .bind(filter.kind.as_deref())
+            .bind(filter.health.as_deref())
+            .bind(filter.search.as_deref())
+            .bind(filter.visible_only)
+            .bind(filter.limit.max(1))
+            .bind(MAX_FAIR_RESPONSE_ROWS)
+            .fetch_all(pool)
+            .await?
+            .into_iter()
+            .map(|row| network_observation_from_row(row).map_err(Into::into))
+            .collect()
     }
 
     pub(crate) async fn list_network_observations_for_topology(
         &self,
-        plan_topologies: &[(Uuid, String, String, String)],
+        identities: &HashMap<Uuid, String>,
         start_unix: i64,
         end_unix: i64,
         sample_limit_per_plan_kind_endpoint: usize,
     ) -> Result<Vec<NetworkObservationView>> {
-        if plan_topologies.is_empty() {
+        if identities.is_empty() {
             return Ok(Vec::new());
         }
-        let identities = plan_topologies
-            .iter()
-            .map(|(plan_id, identity, _, _)| (*plan_id, identity.as_str()))
-            .collect::<HashMap<_, _>>();
-        let plan_ids = plan_topologies
-            .iter()
-            .map(|value| value.0)
-            .collect::<Vec<_>>();
+        let plan_ids = identities.keys().copied().collect::<Vec<_>>();
         let limit = sample_limit_per_plan_kind_endpoint.max(1);
         let mut rows = match self {
             Self::Postgres(pool) => {
@@ -481,16 +422,86 @@ impl Repository {
         rows.retain(|observation| {
             observation
                 .plan_id
-                .and_then(|plan_id| identities.get(&plan_id).copied())
-                == observation.topology_identity_hash.as_deref()
+                .and_then(|plan_id| identities.get(&plan_id))
+                == observation.topology_identity_hash.as_ref()
         });
         Ok(rows)
+    }
+
+    /// The newest checks of each tunnel under its current topology identity.
+    /// `limit` counts per tunnel end and kind of check.
+    pub(crate) async fn tunnel_check_evidence(
+        &self,
+        identities: &HashMap<Uuid, String>,
+        start_unix: i64,
+        end_unix: i64,
+        limit: i64,
+    ) -> Result<HashMap<Uuid, TunnelCheckEvidence>> {
+        let mut evidence = HashMap::<Uuid, TunnelCheckEvidence>::new();
+        if identities.is_empty() {
+            return Ok(evidence);
+        }
+        let (plan_ids, identities): (Vec<Uuid>, Vec<&str>) = identities
+            .iter()
+            .map(|(plan_id, identity)| (*plan_id, identity.as_str()))
+            .unzip();
+        let Self::Postgres(pool) = self;
+        let query = exact_reads::graph();
+        let rows = sqlx::query(&query)
+            .bind(start_unix)
+            .bind(end_unix)
+            .bind(&plan_ids)
+            .bind(None::<&str>) // client
+            .bind(None::<&str>) // source
+            .bind(None::<&str>) // kind
+            .bind(None::<&str>) // health
+            .bind(None::<&str>) // search
+            .bind(true) // retain graph suspension visibility
+            .bind(limit.max(1))
+            .bind(&identities)
+            .bind(exact_reads::DRAWN_LATENCIES)
+            .fetch_all(pool)
+            .await?;
+        for row in rows {
+            let plan_id = row.try_get("plan_id")?;
+            let tunnel = match evidence.entry(plan_id) {
+                Entry::Occupied(tunnel) => tunnel.into_mut(),
+                Entry::Vacant(tunnel) => tunnel.insert(TunnelCheckEvidence {
+                    checks: Vec::new(),
+                    sample_count: row.try_get("sample_count")?,
+                    degraded_count: row.try_get("degraded_count")?,
+                    latency_avg_ms: row.try_get("latency_total_ms")?,
+                    packet_loss_avg_ratio: row.try_get("packet_loss_total")?,
+                    throughput_avg_mbps: row.try_get("throughput_total_mbps")?,
+                    throughput_max_mbps: row.try_get("throughput_max_mbps")?,
+                    latest_observed_at: row.try_get("latest_observed_at")?,
+                }),
+            };
+            tunnel.checks.push(TunnelCheck {
+                id: row.try_get("id")?,
+                kind: row.try_get("kind")?,
+                source: row.try_get("source")?,
+                client_id: row.try_get("client_id")?,
+                endpoint_side: row.try_get("endpoint_side")?,
+                stale_after_secs: row.try_get("stale_after_secs")?,
+                healthy: row.try_get("healthy")?,
+                reason: row.try_get("reason")?,
+                latency_avg_ms: row.try_get("latency_avg_ms")?,
+                packet_loss_ratio: row.try_get("packet_loss_ratio")?,
+                throughput_mbps: row.try_get("throughput_mbps")?,
+                metadata: row
+                    .try_get::<Option<SqlJson<serde_json::Value>>, _>("metadata")?
+                    .map(|metadata| metadata.0)
+                    .unwrap_or_default(),
+                observed_at: row.try_get("observed_at")?,
+            });
+        }
+        Ok(evidence)
     }
 
     pub(crate) async fn list_network_observation_trends(
         &self,
         limit: i64,
-        visible_only: bool,
     ) -> Result<Vec<NetworkObservationTrendView>> {
         self.list_network_observation_trends_filtered(&NetworkObservationFilter {
             start_unix: 0,
@@ -502,7 +513,7 @@ impl Repository {
             health: None,
             search: None,
             limit,
-            visible_only,
+            visible_only: false,
         })
         .await
     }
@@ -2024,178 +2035,6 @@ fn limit_observations_fairly(
         .into_iter()
         .take(total_limit)
         .map(|(_, observation)| observation)
-        .collect()
-}
-
-#[derive(Hash, Eq, PartialEq)]
-struct TrendKey {
-    kind: String,
-    plan_id: Option<Uuid>,
-    topology_identity_hash: Option<String>,
-    interface_name: Option<String>,
-    client_id: String,
-    peer_client_id: Option<String>,
-    bucket_start: String,
-}
-
-struct TrendAccumulator {
-    key: TrendKey,
-    plan_name: Option<String>,
-    sample_count: i64,
-    source_bucket_count: i64,
-    effective_resolution_secs: Option<i64>,
-    automatic_count: i64,
-    manual_count: i64,
-    healthy_count: i64,
-    degraded_count: i64,
-    latency_sum_ms: f64,
-    latency_count: i64,
-    latency_min_ms: Option<f64>,
-    latency_max_ms: Option<f64>,
-    packet_loss_sum_ratio: f64,
-    packet_loss_count: i64,
-    throughput_sum_mbps: f64,
-    throughput_count: i64,
-    throughput_max_mbps: Option<f64>,
-    bytes_total: i64,
-    latest_observed_at: String,
-}
-
-impl TrendAccumulator {
-    fn new(observation: &NetworkObservationView) -> Self {
-        Self {
-            key: TrendKey {
-                kind: observation.kind.clone(),
-                plan_id: observation.plan_id,
-                topology_identity_hash: observation.topology_identity_hash.clone(),
-                interface_name: observation.interface_name.clone(),
-                client_id: observation.client_id.clone(),
-                peer_client_id: observation.peer_client_id.clone(),
-                bucket_start: observation.observed_at.clone(),
-            },
-            plan_name: observation.plan_name.clone(),
-            sample_count: 0,
-            source_bucket_count: 0,
-            effective_resolution_secs: None,
-            automatic_count: 0,
-            manual_count: 0,
-            healthy_count: 0,
-            degraded_count: 0,
-            latency_sum_ms: 0.0,
-            latency_count: 0,
-            latency_min_ms: None,
-            latency_max_ms: None,
-            packet_loss_sum_ratio: 0.0,
-            packet_loss_count: 0,
-            throughput_sum_mbps: 0.0,
-            throughput_count: 0,
-            throughput_max_mbps: None,
-            bytes_total: 0,
-            latest_observed_at: observation.observed_at.clone(),
-        }
-    }
-
-    fn add(&mut self, observation: &NetworkObservationView) {
-        self.sample_count += 1;
-        self.source_bucket_count += 1;
-        if observation.source == "automatic" {
-            self.automatic_count += 1;
-        } else {
-            self.manual_count += 1;
-        }
-        match observation.healthy {
-            Some(true) => self.healthy_count += 1,
-            Some(false) => self.degraded_count += 1,
-            None => {}
-        }
-        if let Some(value) = observation.latency_avg_ms {
-            self.latency_sum_ms += value;
-            self.latency_count += 1;
-            self.latency_min_ms = Some(
-                self.latency_min_ms
-                    .map_or(value, |current| current.min(value)),
-            );
-            self.latency_max_ms = Some(
-                self.latency_max_ms
-                    .map_or(value, |current| current.max(value)),
-            );
-        }
-        if let Some(value) = observation.packet_loss_ratio {
-            self.packet_loss_sum_ratio += value;
-            self.packet_loss_count += 1;
-        }
-        if let Some(value) = observation.throughput_mbps {
-            self.throughput_sum_mbps += value;
-            self.throughput_count += 1;
-            self.throughput_max_mbps = Some(
-                self.throughput_max_mbps
-                    .map_or(value, |current| current.max(value)),
-            );
-        }
-        if let Some(value) = observation.bytes {
-            self.bytes_total = self.bytes_total.saturating_add(value);
-        }
-        let time_order =
-            compare_timestamps_desc(&observation.observed_at, &self.latest_observed_at);
-        if time_order.is_lt() || (time_order.is_eq() && observation.plan_name > self.plan_name) {
-            self.latest_observed_at = observation.observed_at.clone();
-            self.plan_name = observation.plan_name.clone();
-        }
-    }
-
-    fn into_view(self) -> NetworkObservationTrendView {
-        NetworkObservationTrendView {
-            kind: self.key.kind,
-            plan_id: self.key.plan_id,
-            topology_identity_hash: self.key.topology_identity_hash,
-            plan_name: self.plan_name,
-            interface_name: self.key.interface_name,
-            client_id: self.key.client_id,
-            peer_client_id: self.key.peer_client_id,
-            bucket_start: Some(self.key.bucket_start),
-            bucket_secs: None,
-            retained: false,
-            sample_count: self.sample_count,
-            source_bucket_count: self.source_bucket_count,
-            effective_resolution_secs: self.effective_resolution_secs,
-            automatic_count: self.automatic_count,
-            manual_count: self.manual_count,
-            healthy_count: self.healthy_count,
-            degraded_count: self.degraded_count,
-            latency_avg_ms: average(self.latency_sum_ms, self.latency_count),
-            latency_min_ms: self.latency_min_ms,
-            latency_max_ms: self.latency_max_ms,
-            packet_loss_avg_ratio: average(self.packet_loss_sum_ratio, self.packet_loss_count),
-            throughput_avg_mbps: average(self.throughput_sum_mbps, self.throughput_count),
-            throughput_max_mbps: self.throughput_max_mbps,
-            bytes_total: self.bytes_total,
-            latest_observed_at: self.latest_observed_at,
-        }
-    }
-}
-
-pub(crate) fn summarize_network_observation_trends(
-    observations: &[NetworkObservationView],
-) -> Vec<NetworkObservationTrendView> {
-    let mut groups = HashMap::<TrendKey, TrendAccumulator>::new();
-    for observation in observations {
-        let key = TrendKey {
-            kind: observation.kind.clone(),
-            plan_id: observation.plan_id,
-            topology_identity_hash: observation.topology_identity_hash.clone(),
-            interface_name: observation.interface_name.clone(),
-            client_id: observation.client_id.clone(),
-            peer_client_id: observation.peer_client_id.clone(),
-            bucket_start: observation.observed_at.clone(),
-        };
-        groups
-            .entry(key)
-            .or_insert_with(|| TrendAccumulator::new(observation))
-            .add(observation);
-    }
-    groups
-        .into_values()
-        .map(TrendAccumulator::into_view)
         .collect()
 }
 

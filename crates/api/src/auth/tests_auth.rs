@@ -1,9 +1,9 @@
 use super::*;
 use crate::security::{
-    default_operator_scopes, SCOPE_AUDIT_READ, SCOPE_BACKUPS_READ, SCOPE_CONFIG_READ,
-    SCOPE_FLEET_READ, SCOPE_HISTORY_WRITE, SCOPE_INTEGRATIONS_READ, SCOPE_INTEGRATIONS_WRITE,
-    SCOPE_JOBS_READ, SCOPE_NETWORK_READ, SCOPE_SCHEDULES_READ, SCOPE_TEMPLATES_READ,
-    SCOPE_TEMPLATES_WRITE, SCOPE_TERMINAL_READ,
+    default_operator_scopes, validate_operator_credentials, SCOPE_AUDIT_READ, SCOPE_BACKUPS_READ,
+    SCOPE_CONFIG_READ, SCOPE_FLEET_READ, SCOPE_HISTORY_WRITE, SCOPE_INTEGRATIONS_READ,
+    SCOPE_INTEGRATIONS_WRITE, SCOPE_JOBS_READ, SCOPE_NETWORK_READ, SCOPE_SCHEDULES_READ,
+    SCOPE_TEMPLATES_READ, SCOPE_TEMPLATES_WRITE, SCOPE_TERMINAL_READ,
 };
 
 #[test]
@@ -14,6 +14,16 @@ fn operator_password_hash_verifies_without_plaintext_storage() {
     assert!(!hash.contains("correct horse battery staple"));
     assert!(verify_operator_password("correct horse battery staple", &hash).unwrap());
     assert!(!verify_operator_password("wrong horse battery staple", &hash).unwrap());
+}
+
+/// A name is recorded with every failed attempt, so a file pasted into its
+/// field is refused before that.
+#[test]
+fn a_name_longer_than_any_account_has_is_refused() {
+    let signs_in = |name: &str| validate_operator_credentials(name, "a long password").is_ok();
+    assert!(signs_in(&"n".repeat(256)));
+    assert!(!signs_in(&"n".repeat(257)));
+    assert!(!signs_in("  "));
 }
 
 #[test]

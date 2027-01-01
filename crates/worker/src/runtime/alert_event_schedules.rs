@@ -218,31 +218,9 @@ async fn ingest_alert_lifecycle_events_through(
     limit: i64,
     event_seq_through: i64,
 ) -> Result<usize> {
+    // Every event is written together with its pending receipt.
     let mut tx = pool.begin().await?;
     let page_limit = limit.clamp(1, 100);
-    sqlx::query(
-        r#"
-        INSERT INTO alert_lifecycle_consumer_receipts (
-            consumer_kind, event_seq, status
-        )
-        SELECT 'schedule', lifecycle.event_seq, 'pending'
-        FROM alert_lifecycle_events lifecycle
-        WHERE lifecycle.event_seq <= $2
-          AND NOT EXISTS (
-            SELECT 1
-            FROM alert_lifecycle_consumer_receipts receipt
-            WHERE receipt.consumer_kind='schedule'
-              AND receipt.event_seq=lifecycle.event_seq
-        )
-        ORDER BY lifecycle.event_seq
-        LIMIT $1
-        ON CONFLICT (consumer_kind,event_seq) DO NOTHING
-        "#,
-    )
-    .bind(page_limit)
-    .bind(event_seq_through)
-    .execute(&mut *tx)
-    .await?;
     let claim_id = Uuid::new_v4();
     let rows = sqlx::query(
         r#"

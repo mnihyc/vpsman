@@ -619,7 +619,7 @@ impl Repository {
                     FROM terminal_sessions
                     WHERE ($2::text IS NULL OR client_id = $2)
                       AND ($3::uuid IS NULL OR session_id = $3)
-                    ORDER BY observed_at DESC, client_id ASC, session_id ASC
+                    ORDER BY terminal_sessions.observed_at DESC, client_id ASC, session_id ASC
                     LIMIT $1
                     "#,
                 )

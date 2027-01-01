@@ -17,6 +17,9 @@ use crate::{
 #[derive(Debug, Deserialize)]
 pub(crate) struct FleetSnapshotQuery {
     pub(crate) mode: Option<String>,
+    /// Names of sources, separated by commas, that are not needed. They are
+    /// neither read nor part of the answer.
+    pub(crate) omit: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -49,10 +52,14 @@ pub(crate) struct FleetSnapshotResponse {
     pub(crate) generated_at: String,
     pub(crate) summary: FleetSnapshotSource<FleetSummary>,
     pub(crate) agents: FleetSnapshotSource<Vec<AgentView>>,
-    pub(crate) telemetry_rollups: FleetSnapshotSource<Vec<TelemetryRollupView>>,
-    pub(crate) telemetry_network_rates: FleetSnapshotSource<Vec<TelemetryNetworkRateView>>,
-    pub(crate) telemetry_tunnels: FleetSnapshotSource<Vec<TelemetryTunnelView>>,
-    pub(crate) telemetry_uptimes: FleetSnapshotSource<Vec<TelemetryUptimeView>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) telemetry_rollups: Option<FleetSnapshotSource<Vec<TelemetryRollupView>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) telemetry_network_rates: Option<FleetSnapshotSource<Vec<TelemetryNetworkRateView>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) telemetry_tunnels: Option<FleetSnapshotSource<Vec<TelemetryTunnelView>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) telemetry_uptimes: Option<FleetSnapshotSource<Vec<TelemetryUptimeView>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) fleet_alerts: Option<FleetSnapshotSource<Vec<FleetAlertView>>>,
     #[serde(skip_serializing_if = "Option::is_none")]

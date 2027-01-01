@@ -476,5 +476,130 @@ async fn postgres_ping_history_scoped_source_bounds_one_owner_among_120_with_raw
         }
         tx.rollback().await.unwrap();
     }
+    // The export holds the newest points, of all servers or of one, also
+    // those that have only been reported and are not stored yet.
+    sqlx::query(
+        "DELETE FROM telemetry_ping_rollups WHERE bucket_start=to_timestamp($1) AND series_id%2=0",
+    )
+    .bind(base + 900)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let owner = format!("{prefix}002");
+    for (client, limit) in [
+        (None, 1),
+        (None, 121),
+        (None, 1_000),
+        (None, 50_000),
+        (Some(owner.as_str()), 1),
+        (Some(owner.as_str()), 20),
+        (Some(owner.as_str()), 50_000),
+        (Some("absent"), 50_000),
+    ] {
+        let newest: Vec<(String, String, i32, i32, String)> = sqlx::query_as(
+            "SELECT series.client_id,point.bucket_start::text,point.bucket_secs,point.sample_count,point.latest_checked_at::text
+             FROM telemetry_ping_points point JOIN telemetry_ping_series series ON series.id=point.series_id
+             WHERE $1::text IS NULL OR series.client_id=$1
+             ORDER BY point.bucket_start DESC,series.client_id LIMIT $2",
+        )
+        .bind(client)
+        .bind(limit)
+        .fetch_all(&db.pool)
+        .await
+        .unwrap();
+        let exported = db
+            .repo
+            .list_ping_rollups_for_export(client, limit)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|point| {
+                (
+                    point.client_id,
+                    point.bucket_start,
+                    point.bucket_secs,
+                    point.sample_count,
+                    point.latest_checked_at,
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(exported, newest, "{client:?} {limit}");
+    }
+    db.cleanup().await;
+}
+
+/// The chart of one day shows every minute of that day and reads no others,
+/// although the minutes of the day before are still kept.
+#[tokio::test]
+async fn postgres_day_of_ping_results_reads_the_minutes_of_that_day() {
+    let Some(db) = PgReliabilityTestDb::maybe_new().await else {
+        return;
+    };
+    let (_, headers) = postgres_operator_session(&db.repo, "ping-day-reader").await;
+    insert_client(&db.pool, "ping-day", None).await;
+    sqlx::query(
+        r#"
+        WITH target AS (
+            INSERT INTO ping_targets (id, name, host, probe_kind)
+            VALUES (gen_random_uuid(), 'day', '192.0.2.1', 'icmp') RETURNING id
+        ), assigned AS (
+            INSERT INTO ping_target_assignments (target_id, client_id)
+            SELECT id, 'ping-day' FROM target
+        )
+        INSERT INTO telemetry_ping_series (client_id, target_id, generation)
+        SELECT 'ping-day', id, 1 FROM target
+        "#,
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        r#"
+        INSERT INTO telemetry_ping_rollups (
+            series_id, bucket_start, bucket_secs, sample_count, success_count,
+            latency_sum_ms, latency_avg_ms, latency_min_ms, latency_max_ms,
+            loss_ratio_avg, loss_ratio_sum, loss_ratio_max,
+            latest_status, latest_checked_at
+        )
+        SELECT series.id, minute, 60, 1, 1, 12, 12, 12, 12, 0, 0, 0, 'ok',
+               minute + interval '30 seconds'
+        FROM telemetry_ping_series series,
+             generate_series(1, 2870) n,
+             LATERAL (SELECT date_trunc('minute', now()) - n * interval '1 minute' AS minute) at
+        "#,
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let db = db.on_one_connection().await;
+    let before = db.rows_read("telemetry_ping_rollups").await;
+    let response = crate::routes::build_router(postgres_app_state(&db))
+        .oneshot({
+            let uri = "/api/v1/clients/ping-day/monitoring?window=1d&points=241&projection=ping";
+            let mut call = Request::builder().uri(uri);
+            *call.headers_mut().unwrap() = headers;
+            call.body(Body::empty()).unwrap()
+        })
+        .await
+        .unwrap();
+    let status = response.status();
+    let answer: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let shown: i64 = answer["ping"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|point| point["sample_count"].as_i64().unwrap())
+        .sum();
+    let read = db.rows_read("telemetry_ping_rollups").await - before;
+    assert!(
+        (1_439..=1_441).contains(&shown),
+        "{shown} minutes are shown"
+    );
+    assert!(
+        (shown..=shown + 2).contains(&read),
+        "{read} rows for {shown} minutes"
+    );
     db.cleanup().await;
 }

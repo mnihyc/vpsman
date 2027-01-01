@@ -72,13 +72,13 @@ fn ensure_schedule_operation_valid(schedule: &ScheduleView) -> Result<()> {
 
 fn schedule_order_by(sort: Option<&str>, descending: bool) -> &'static str {
     match (sort, descending) {
-        (None, _) => "enabled DESC, next_run_at ASC, name ASC, id ASC",
+        (None, _) => "enabled DESC, schedules.next_run_at ASC, name ASC, id ASC",
         (Some("id"), true) => "id DESC",
         (Some("id"), false) => "id ASC",
-        (Some("created_at"), true) => "created_at DESC, id DESC",
-        (Some("created_at"), false) => "created_at ASC, id ASC",
-        (Some("enabled" | "state"), true) => "enabled DESC, next_run_at ASC, id DESC",
-        (Some("enabled" | "state"), false) => "enabled ASC, next_run_at ASC, id ASC",
+        (Some("created_at"), true) => "schedules.created_at DESC, id DESC",
+        (Some("created_at"), false) => "schedules.created_at ASC, id ASC",
+        (Some("enabled" | "state"), true) => "enabled DESC, schedules.next_run_at ASC, id DESC",
+        (Some("enabled" | "state"), false) => "enabled ASC, schedules.next_run_at ASC, id ASC",
         (Some("cron_expr" | "cron"), true) => "cron_expr DESC, id DESC",
         (Some("cron_expr" | "cron"), false) => "cron_expr ASC, id ASC",
         (Some("name"), true) => "name DESC, id DESC",
@@ -91,8 +91,8 @@ fn schedule_order_by(sort: Option<&str>, descending: bool) -> &'static str {
         }
         (Some("failures" | "failure_count"), true) => "failure_count DESC, id DESC",
         (Some("failures" | "failure_count"), false) => "failure_count ASC, id ASC",
-        (_, true) => "next_run_at DESC, id DESC",
-        (_, false) => "next_run_at ASC, id ASC",
+        (_, true) => "schedules.next_run_at DESC, id DESC",
+        (_, false) => "schedules.next_run_at ASC, id ASC",
     }
 }
 

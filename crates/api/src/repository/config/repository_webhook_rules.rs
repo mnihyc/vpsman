@@ -589,7 +589,7 @@ impl Repository {
                       AND ($7::text IS NULL OR (event_kind IN ('alert.triggered','alert.resolved')
                            AND (payload #>> '{alert,id}'=$7 OR payload #>> '{alert,public_id}'=$7
                              OR event_id=ANY($8::text[]))))
-                    ORDER BY created_at DESC, id DESC
+                    ORDER BY webhook_rule_deliveries.created_at DESC, id DESC
                     LIMIT $1 OFFSET $6
                     "#,
                 )
@@ -702,7 +702,7 @@ impl Repository {
                            payload, occurred_at::text AS occurred_at, actor_id
                     FROM webhook_events
                     WHERE kind = $1 AND event_id = $2
-                    ORDER BY occurred_at DESC
+                    ORDER BY webhook_events.occurred_at DESC
                     LIMIT 1
                     "#,
             )
@@ -1451,7 +1451,7 @@ pub(crate) async fn record_webhook_event_in_tx(
             actor_id
         FROM webhook_events
         WHERE kind = $1 AND event_id = $2
-        ORDER BY occurred_at DESC
+        ORDER BY webhook_events.occurred_at DESC
         LIMIT 1
         "#,
     )

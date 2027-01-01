@@ -1294,14 +1294,9 @@ async fn insert_projected_lifecycle_event(
     .unwrap();
     sqlx::query(
         r#"
-        INSERT INTO alert_lifecycle_consumer_receipts (
-            consumer_kind, event_seq, status, output_id, output_occurred_at
-        ) VALUES (
-            'webhook', $1,
-            CASE WHEN $4 THEN 'completed' ELSE 'pending' END,
-            CASE WHEN $4 THEN $2 ELSE NULL END,
-            CASE WHEN $4 THEN $3 ELSE NULL END
-        )
+        UPDATE alert_lifecycle_consumer_receipts
+        SET status='completed', output_id=$2, output_occurred_at=$3
+        WHERE consumer_kind='webhook' AND event_seq=$1 AND $4
         "#,
     )
     .bind(event_seq)

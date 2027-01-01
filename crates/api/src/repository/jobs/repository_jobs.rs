@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use anyhow::{bail, Context, Result};
 use chrono::Utc;
 use serde_json::{json, Value};
-use sqlx::{postgres::PgRow, Postgres, Row, Transaction};
+use sqlx::{postgres::PgRow, Postgres, QueryBuilder, Row, Transaction};
 use tracing::warn;
 use uuid::Uuid;
 use vpsman_common::{
@@ -58,13 +58,15 @@ use crate::model::*;
 use crate::model_webhook_rules::WebhookEventCandidate;
 use crate::repository::Repository;
 use crate::repository_job_outputs::append_lock_keys;
+use crate::repository_job_search::{push_pieces, Piece};
 use crate::repository_key_lifecycle::{
     lock_postgres_client_lifecycles_in_tx, try_lock_postgres_client_lifecycles_in_tx,
 };
 use crate::repository_runtime_config::queue_runtime_config_apply_postgres_in_tx;
 use crate::runtime_config::redact_runtime_tunnel_credentials;
 use crate::util::{
-    limit_or_default, offset_or_default, output_stream_name, search_pattern, sort_descending,
+    fold_case, limit_or_default, offset_or_default, output_stream_name, search_pattern,
+    sort_descending,
 };
 use crate::{unix_now, TargetDispatchOutcome};
 
@@ -1457,10 +1459,10 @@ fn job_history_order_by(sort: Option<&str>, descending: bool) -> &'static str {
         ("status", false) => "status ASC, id ASC",
         ("target_count" | "targets", true) => "target_count DESC, id DESC",
         ("target_count" | "targets", false) => "target_count ASC, id ASC",
-        ("completed_at", true) => "completed_at DESC NULLS LAST, id DESC",
-        ("completed_at", false) => "completed_at ASC NULLS LAST, id ASC",
-        (_, true) => "created_at DESC, id DESC",
-        (_, false) => "created_at ASC, id ASC",
+        ("completed_at", true) => "jobs.completed_at DESC NULLS LAST, id DESC",
+        ("completed_at", false) => "jobs.completed_at ASC NULLS LAST, id ASC",
+        (_, true) => "jobs.created_at DESC, id DESC",
+        (_, false) => "jobs.created_at ASC, id ASC",
     }
 }
 
@@ -1468,8 +1470,8 @@ fn job_approval_order_by(sort: Option<&str>, descending: bool) -> &'static str {
     match (sort.unwrap_or("requested_at"), descending) {
         ("command_type" | "command", true) => "command_type DESC, id DESC",
         ("command_type" | "command", false) => "command_type ASC, id ASC",
-        ("decided_at", true) => "decided_at DESC NULLS LAST, id DESC",
-        ("decided_at", false) => "decided_at ASC NULLS LAST, id ASC",
+        ("decided_at", true) => "job_approvals.decided_at DESC NULLS LAST, id DESC",
+        ("decided_at", false) => "job_approvals.decided_at ASC NULLS LAST, id ASC",
         ("job_id", true) => "job_id DESC, id DESC",
         ("job_id", false) => "job_id ASC, id ASC",
         ("payload_hash" | "hash", true) => "payload_hash DESC, id DESC",
@@ -1482,9 +1484,34 @@ fn job_approval_order_by(sort: Option<&str>, descending: bool) -> &'static str {
         ("status", false) => "status ASC, id ASC",
         ("target_count" | "targets", true) => "target_count DESC, id DESC",
         ("target_count" | "targets", false) => "target_count ASC, id ASC",
-        (_, true) => "requested_at DESC, id DESC",
-        (_, false) => "requested_at ASC, id ASC",
+        (_, true) => "job_approvals.requested_at DESC, id DESC",
+        (_, false) => "job_approvals.requested_at ASC, id ASC",
     }
+}
+
+/// Every action in the log, found by stepping through the index.
+pub(crate) const AUDIT_ACTIONS: &str = r#"
+    WITH RECURSIVE known AS (
+        (SELECT action FROM audit_logs ORDER BY action LIMIT 1)
+        UNION ALL
+        SELECT (SELECT later.action FROM audit_logs later
+                WHERE later.action > known.action
+                ORDER BY later.action LIMIT 1)
+        FROM known WHERE known.action IS NOT NULL
+    )
+    SELECT action FROM known WHERE action IS NOT NULL
+"#;
+
+/// Which events of the activity log are asked for. An empty one means all.
+#[derive(Debug, Default)]
+pub(crate) struct AuditFilter {
+    /// Beginnings of actions, of which one has to match.
+    pub(crate) kinds: Vec<String>,
+    /// Who did it.
+    pub(crate) actor: Option<Uuid>,
+    /// What it was done to, such as `client:edge-1`. With a colon at its end it
+    /// is the beginning of what it was done to, such as `terminal:edge-1:`.
+    pub(crate) target: Option<String>,
 }
 
 fn audit_log_order_by(sort: Option<&str>, descending: bool) -> &'static str {
@@ -1497,8 +1524,8 @@ fn audit_log_order_by(sort: Option<&str>, descending: bool) -> &'static str {
         ("command_hash" | "hash", false) => "command_hash ASC NULLS LAST, id ASC",
         ("target", true) => "target DESC, id DESC",
         ("target", false) => "target ASC, id ASC",
-        (_, true) => "created_at DESC, id DESC",
-        (_, false) => "created_at ASC, id ASC",
+        (_, true) => "audit_logs.created_at DESC, id DESC",
+        (_, false) => "audit_logs.created_at ASC, id ASC",
     }
 }
 
@@ -2509,7 +2536,7 @@ impl Repository {
                         metadata,
                         created_at::text AS created_at
                     FROM audit_logs
-                    ORDER BY created_at DESC, id DESC
+                    ORDER BY audit_logs.created_at DESC, id DESC
                     LIMIT $1
                     "#,
                 )
@@ -2546,50 +2573,130 @@ impl Repository {
         }
     }
 
-    pub(crate) async fn query_audit_logs(&self, query: &ListQuery) -> Result<Vec<AuditLogView>> {
+    pub(crate) async fn query_audit_logs(
+        &self,
+        query: &ListQuery,
+        filter: &AuditFilter,
+    ) -> Result<Vec<AuditLogView>> {
+        let Self::Postgres(pool) = self;
         let limit = limit_or_default(query.limit);
         let offset = offset_or_default(query.offset);
         let descending = sort_descending(query.dir.as_deref(), true);
-        match self {
-            Self::Postgres(pool) => {
-                let order_by = audit_log_order_by(query.sort.as_deref(), descending);
-                let rows = sqlx::query(&format!(
-                    r#"
-                    SELECT
-                        id,
-                        actor_id,
-                        action,
-                        target,
-                        command_hash,
-                        metadata,
-                        created_at::text AS created_at
-                    FROM audit_logs
-                    WHERE (
-                        $3::text IS NULL
-                        OR id::text ILIKE $3 ESCAPE '\'
-                        OR actor_id::text ILIKE $3 ESCAPE '\'
-                        OR action ILIKE $3 ESCAPE '\'
-                        OR target ILIKE $3 ESCAPE '\'
-                        OR command_hash ILIKE $3 ESCAPE '\'
-                        OR metadata->>'job_id' ILIKE $3 ESCAPE '\'
-                        OR metadata->>'terminal_session_id' ILIKE $3 ESCAPE '\'
-                        OR metadata->>'operator_session_id' ILIKE $3 ESCAPE '\'
-                        OR metadata->>'gateway_session_id' ILIKE $3 ESCAPE '\'
-                    )
-                    ORDER BY {order_by}
-                    LIMIT $1
-                    OFFSET $2
-                    "#,
-                ))
-                .bind(limit)
-                .bind(offset)
-                .bind(search_pattern(&query.q))
+        let order = audit_log_order_by(query.sort.as_deref(), descending);
+        let text = query.q.as_deref().map_or("", str::trim);
+        // There are few actions and many events. Compare the text with each
+        // action once, and tell PostgreSQL which ones are asked for.
+        let actions = if text.is_empty() && filter.kinds.is_empty() {
+            Vec::new()
+        } else {
+            sqlx::query_scalar::<_, String>(AUDIT_ACTIONS)
                 .fetch_all(pool)
-                .await?;
-                rows.into_iter().map(audit_log_from_row).collect()
+                .await?
+        };
+        let having = |wanted: &dyn Fn(&str) -> bool| {
+            actions
+                .iter()
+                .filter(|action| wanted(action))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let push_text = |sql: &mut QueryBuilder<'static, Postgres>| {
+            let folded = fold_case(text);
+            sql.push("(action = ANY(")
+                .push_bind(having(&|action| fold_case(action).contains(&folded)))
+                .push("::text[]) OR ");
+            push_pieces(
+                sql,
+                text,
+                &[
+                    Piece::Id("id"),
+                    Piece::Id("actor_id"),
+                    Piece::Text("target"),
+                    Piece::Hex("command_hash"),
+                    Piece::Hex("metadata->>'job_id'"),
+                    Piece::Hex("metadata->>'terminal_session_id'"),
+                    Piece::Hex("metadata->>'operator_session_id'"),
+                    Piece::Hex("metadata->>'gateway_session_id'"),
+                ],
+            );
+            sql.push(")");
+        };
+        let mut sql = QueryBuilder::new(
+            "SELECT id, actor_id, action, target, command_hash, metadata,
+                created_at::text AS created_at
+            FROM ",
+        );
+        let kinds = having(&|action| {
+            filter
+                .kinds
+                .iter()
+                .any(|kind| action.starts_with(kind.as_str()))
+        });
+        let only_kinds =
+            !filter.kinds.is_empty() && filter.actor.is_none() && filter.target.is_none();
+        if only_kinds && order.starts_with("audit_logs.created_at") {
+            // The newest events of each action, however long ago they were. Asked
+            // for with `=`, PostgreSQL may walk the whole log by time for a rare
+            // action; a range can only be read in the order of its own index.
+            sql.push("unnest(").push_bind(kinds).push(
+                "::text[]) AS wanted(kind) CROSS JOIN LATERAL (
+                    SELECT * FROM audit_logs
+                    WHERE audit_logs.action BETWEEN wanted.kind AND wanted.kind",
+            );
+            if !text.is_empty() {
+                sql.push(" AND ");
+                push_text(&mut sql);
+            }
+            sql.push(if descending {
+                " ORDER BY audit_logs.action, "
+            } else {
+                " ORDER BY audit_logs.action DESC, "
+            })
+            .push(order)
+            .push(" LIMIT ")
+            .push_bind(limit.saturating_add(offset))
+            .push(") audit_logs");
+        } else {
+            sql.push("audit_logs WHERE TRUE");
+            if !filter.kinds.is_empty() {
+                sql.push(" AND action = ANY(")
+                    .push_bind(kinds)
+                    .push("::text[])");
+            }
+            if let Some(actor) = filter.actor {
+                sql.push(" AND actor_id = ").push_bind(actor);
+            }
+            if let Some(target) = &filter.target {
+                // The index on targets leaves out longer ones and is ordered
+                // byte by byte. A semicolon is the character after the colon.
+                sql.push(" AND octet_length(target) <= 1024");
+                if let Some(start) = target.strip_suffix(':') {
+                    sql.push(" AND target ~>=~ ")
+                        .push_bind(target.clone())
+                        .push(" AND target ~<~ ")
+                        .push_bind(format!("{start};"));
+                } else {
+                    sql.push(" AND target = ").push_bind(target.clone());
+                }
+            }
+            if !text.is_empty() {
+                sql.push(" AND ");
+                push_text(&mut sql);
             }
         }
+        let rows = sql
+            .push(" ORDER BY ")
+            .push(order)
+            .push(" LIMIT ")
+            .push_bind(limit)
+            .push(" OFFSET ")
+            .push_bind(offset)
+            .build()
+            .fetch_all(pool)
+            .await?;
+        rows.into_iter().map(audit_log_from_row).collect()
     }
+
     pub(crate) async fn record_rejected_job(
         &self,
         job_id: Uuid,

@@ -172,7 +172,7 @@ impl Repository {
                       AND ($3::uuid IS NULL OR session_id = $3)
                       AND ($4::text IS NULL OR (direction='upload' AND status='completed'
                            AND lower(sha256_hex)=lower($4) AND size_bytes IS NOT NULL AND path LIKE '/%'))
-                    ORDER BY observed_at DESC, client_id ASC, session_id ASC
+                    ORDER BY file_transfer_sessions.observed_at DESC, client_id ASC, session_id ASC
                     LIMIT $1
                     "#,
                 )

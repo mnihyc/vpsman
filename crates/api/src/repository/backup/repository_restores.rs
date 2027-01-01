@@ -33,8 +33,8 @@ fn restore_plan_order_by(sort: Option<&str>, descending: bool) -> &'static str {
         ("status", false) => "status ASC, id ASC",
         ("target_client_id" | "target", true) => "target_client_id DESC, id DESC",
         ("target_client_id" | "target", false) => "target_client_id ASC, id ASC",
-        (_, true) => "created_at DESC, id DESC",
-        (_, false) => "created_at ASC, id ASC",
+        (_, true) => "restore_plans.created_at DESC, id DESC",
+        (_, false) => "restore_plans.created_at ASC, id ASC",
     }
 }
 
@@ -56,7 +56,7 @@ impl Repository {
             JOIN job_targets original ON original.job_id=$1 AND original.client_id=t.client_id
             CROSS JOIN LATERAL jsonb_array_elements(j.operation->'restored_files') item(file)
             WHERE t.client_id=$2
-              AND j.command_type='restore_rollback'
+              AND lower(j.command_type)='restore_rollback'
               AND j.operation->>'source_restore_job_id'=$1::uuid::text
               AND (t.completed_at IS NULL OR t.status='completed')
             GROUP BY item.file->>'destination_path'

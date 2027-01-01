@@ -330,14 +330,9 @@ async fn webhook_event_materialization_pending(pool: &PgPool) -> Result<bool> {
         SELECT
             EXISTS (
                 SELECT 1
-                FROM alert_lifecycle_events lifecycle
-                WHERE NOT EXISTS (
-                    SELECT 1
-                    FROM alert_lifecycle_consumer_receipts receipt
-                    WHERE receipt.consumer_kind='webhook'
-                      AND receipt.event_seq=lifecycle.event_seq
-                      AND receipt.status='completed'
-                )
+                FROM alert_lifecycle_consumer_receipts receipt
+                WHERE receipt.consumer_kind='webhook'
+                  AND receipt.status IN ('pending','in_progress','failed')
             )
             OR EXISTS (
                 SELECT 1 FROM webhook_events WHERE processed_at IS NULL
@@ -542,30 +537,10 @@ async fn drain_telemetry_projection_events(
     }
 }
 
+/// Every event is written together with its pending receipt.
 async fn project_alert_lifecycle_events(pool: &PgPool, limit: i64) -> Result<usize> {
     let mut tx = pool.begin().await?;
     let page_limit = limit.clamp(1, 1000);
-    sqlx::query(
-        r#"
-        INSERT INTO alert_lifecycle_consumer_receipts (
-            consumer_kind, event_seq, status
-        )
-        SELECT 'webhook', lifecycle.event_seq, 'pending'
-        FROM alert_lifecycle_events lifecycle
-        WHERE NOT EXISTS (
-            SELECT 1
-            FROM alert_lifecycle_consumer_receipts receipt
-            WHERE receipt.consumer_kind='webhook'
-              AND receipt.event_seq=lifecycle.event_seq
-        )
-        ORDER BY lifecycle.event_seq
-        LIMIT $1
-        ON CONFLICT (consumer_kind,event_seq) DO NOTHING
-        "#,
-    )
-    .bind(page_limit)
-    .execute(&mut *tx)
-    .await?;
     let claim_id = Uuid::new_v4();
     let rows = sqlx::query(
         r#"

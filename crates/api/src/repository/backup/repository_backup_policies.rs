@@ -511,7 +511,7 @@ async fn list_postgres_backup_policy_prune_candidates(
         FROM ranked
         WHERE retained_rank > $2
           AND created_at < to_timestamp($3)
-        ORDER BY created_at ASC, artifact_id ASC
+        ORDER BY ranked.created_at ASC, artifact_id ASC
         "#,
     )
     .bind(schedule_id)

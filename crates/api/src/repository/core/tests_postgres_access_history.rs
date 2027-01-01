@@ -133,14 +133,19 @@ async fn postgres_access_history_separates_live_sessions_from_recent_sign_ins_an
         now()-interval '1 hour',now()+interval '1 hour',CASE WHEN n>200 THEN now() END
         FROM generate_series(1,405)n")
         .bind(owner).execute(&db.pool).await.unwrap();
-    sqlx::query("INSERT INTO audit_logs(id,actor_id,action,target,metadata)
+    let signed_in = Uuid::new_v4();
+    sqlx::query("INSERT INTO audit_logs(id,actor_id,action,target,metadata,created_at)
         VALUES ($1,$2,'operator_auth.login_success','fixture',jsonb_build_object('result','success','origin_kind','authentication','component','operator-auth','operator_id',$2::uuid,
-            'operator_username','session-reader','remote_ip','192.0.2.1','operator_session_id',$3::uuid))")
-        .bind(Uuid::new_v4()).bind(owner).bind(here).execute(&db.pool).await.unwrap();
-    sqlx::query("INSERT INTO audit_logs(id,action,target,metadata)
-        SELECT md5('login'||n)::uuid,'operator_auth.login_failure','fixture',
-          jsonb_build_object('attempted_username','another-account','result','failure','origin_kind','authentication','component','operator-auth') FROM generate_series(1,205)n")
+            'operator_username','session-reader','remote_ip','192.0.2.1','operator_session_id',$3::uuid),now()-interval '1 hour')")
+        .bind(signed_in).bind(owner).bind(here).execute(&db.pool).await.unwrap();
+    // Refused since then, a second apart and in turns: wrong, then too many.
+    sqlx::query("INSERT INTO audit_logs(id,action,target,metadata,created_at)
+        SELECT lpad(to_hex(n),32,'0')::uuid,'operator_auth.login_'||result,'fixture',
+          jsonb_build_object('attempted_username','another-account','result',result,'origin_kind','authentication','component','operator-auth'),
+          now()-n*interval '1 second'
+        FROM generate_series(1,205)n,LATERAL(SELECT CASE WHEN n%2=0 THEN 'throttled' ELSE 'failure' END AS result)kind")
         .execute(&db.pool).await.unwrap();
+    let refused = |numbers: [u128; 3]| numbers.map(Uuid::from_u128).to_vec();
     let mut query = SessionListQuery {
         active_only: true,
         limit: Some(200),
@@ -174,6 +179,35 @@ async fn postgres_access_history_separates_live_sessions_from_recent_sign_ins_an
         .unwrap();
     assert_eq!(events.len(), 201);
     assert_eq!(events.last().unwrap().session_id, Some(here));
+    // The newest of one name, account or result, however many others there are.
+    for (username, operator_id, result, newest) in [
+        (None, None, None, refused([1, 2, 3])),
+        (Some("another-account"), None, None, refused([1, 2, 3])),
+        (Some("session-reader"), None, None, vec![signed_in]),
+        (None, Some(owner), None, vec![signed_in]),
+        (None, None, Some("success"), vec![signed_in]),
+        (None, None, Some("failure"), refused([1, 3, 5])),
+        (None, None, Some("throttled"), refused([2, 4, 6])),
+        (Some("another-account"), None, Some("success"), vec![]),
+        (Some("nobody"), None, None, vec![]),
+    ] {
+        let events = db
+            .repo
+            .list_operator_auth_events(&OperatorAuthEventQuery {
+                limit: Some(3),
+                include_latest: false,
+                operator_id,
+                username: username.map(Into::into),
+                result: result.map(Into::into),
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            events.iter().map(|event| event.id).collect::<Vec<_>>(),
+            newest,
+            "{username:?} {operator_id:?} {result:?}"
+        );
+    }
     let sessions = |request| {
         search_operator_sessions(
             State(postgres_app_state(&db)),

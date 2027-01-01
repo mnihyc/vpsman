@@ -1,10 +1,11 @@
 use super::{
-    coalesce_ready_telemetry_due_events, database_deadline, process_telemetry_history_retention,
-    promote_network_rate_rollups, promote_network_rate_tier, promote_ping_rollups,
-    promote_ping_tier, promote_ping_tier_in_tx, promote_resource_rollups, promote_resource_tier,
-    promote_system_metric_rollups, prune_domain, prune_domain_has_remaining_work, prune_query,
-    RetentionDeadline, RetentionNextAt, RetentionOwnerState, RetentionOwnerStatus, RetentionPhase,
-    RetentionPolicy, TelemetryHistoryRetentionDrain, TelemetryHistoryRetentionStep, WakeContract,
+    coalesce_ready_telemetry_due_events, database_deadline, ping_fact_prune_next_at,
+    process_telemetry_history_retention, promote_network_rate_rollups, promote_network_rate_tier,
+    promote_ping_rollups, promote_ping_tier, promote_ping_tier_in_tx, promote_resource_rollups,
+    promote_resource_tier, promote_system_metric_rollups, prune_domain,
+    prune_domain_has_remaining_work, prune_domain_next_at, prune_query, RetentionDeadline,
+    RetentionNextAt, RetentionOwnerState, RetentionOwnerStatus, RetentionPhase, RetentionPolicy,
+    TelemetryHistoryRetentionDrain, TelemetryHistoryRetentionStep, WakeContract,
     EXTERNAL_WRITER_FRONTIERS, NETWORK_RATE_ROLLUP_DOMAIN, PING_ROLLUP_DOMAIN,
     RESOURCE_ROLLUP_DOMAIN, RETENTION_PHASES,
 };
@@ -2510,5 +2511,135 @@ async fn configured_rollup_prune_is_bounded_exact_and_cannot_be_disabled() {
             .unwrap(),
         "the exact post-page frontier must report Current after the last row",
     );
+    db.cleanup().await;
+}
+
+/// Every server sends reports all the time, so that one of them expires at any
+/// moment. One wake at the end of the minute clears them for all servers.
+#[tokio::test]
+async fn expired_reports_of_all_servers_are_cleared_once_a_minute() {
+    let Some(db) = PgWorkerTestDb::maybe_new().await else {
+        return;
+    };
+    // One report an hour: two servers over two days, and one that has been
+    // silent since 30 hours. Its newest report stays, the console shows it.
+    for (client_id, reports, newest_hours_ago) in [
+        ("expired-a", 48, 0),
+        ("expired-b", 48, 0),
+        ("silent", 10, 30),
+    ] {
+        insert_test_client(&db.pool, client_id).await;
+        sqlx::query(
+            r#"
+            INSERT INTO telemetry_samples (
+                id, client_id, observed_at, cpu_cores,
+                cpu_load_1, cpu_load_5, cpu_load_15,
+                memory_total_bytes, memory_available_bytes,
+                tcp_sockets, udp_sockets, payload, accepted_seq, accepted_at,
+                source_gateway_id, source_gateway_session_id,
+                source_process_incarnation_id, source_telemetry_seq,
+                reported_observed_unix
+            )
+            SELECT md5($1 || report)::uuid, $1,
+                   now() - ($3 + $2 - report) * interval '1 hour'
+                       - interval '30 minutes 7 seconds',
+                   1, 0, 0, 0, 1, 1, 0, 0, '{}'::jsonb, report, now(),
+                   'retention-test', gen_random_uuid(), gen_random_uuid(),
+                   report, 1
+            FROM generate_series(1, $2) AS report
+            "#,
+        )
+        .bind(client_id)
+        .bind(reports)
+        .bind(newest_hours_ago)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+        for advanced in [
+            "UPDATE telemetry_projection_heads SET accepted_seq = $2, projected_seq = $2, \
+             latest_projected_sample_id = md5($1 || $2)::uuid WHERE client_id = $1",
+            "UPDATE telemetry_webhook_cursors SET last_sample_seq = $2 WHERE client_id = $1",
+            "UPDATE telemetry_minute_materialization_heads \
+             SET materialized_seq = $2, materialized_at = now() WHERE client_id = $1",
+            "UPDATE traffic_counter_minute_heads \
+             SET materialized_seq = $2, materialized_at = now() WHERE client_id = $1",
+        ] {
+            sqlx::query(advanced)
+                .bind(client_id)
+                .bind(reports)
+                .execute(&db.pool)
+                .await
+                .unwrap();
+        }
+    }
+    let policy = |prune_limit| RetentionPolicy {
+        enabled: true,
+        prune_limit,
+        retention_days: 1,
+    };
+    let still_due = || prune_domain_has_remaining_work(&db.pool, "telemetry_samples", policy(1));
+    assert!(still_due().await.unwrap());
+
+    // 24 + 24 + 9 have expired. A page ends at its limit, in the middle of a server.
+    let clear = |limit| prune_domain(&db.pool, "telemetry_samples", policy(limit));
+    assert_eq!(clear(30).await.unwrap(), 30);
+    assert!(still_due().await.unwrap());
+    assert_eq!(clear(30).await.unwrap(), 27);
+    assert!(!still_due().await.unwrap());
+    let kept: Vec<(String, i64, i64)> = sqlx::query_as(
+        "SELECT client_id, min(accepted_seq), count(*) FROM telemetry_samples \
+         GROUP BY client_id ORDER BY client_id",
+    )
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        kept,
+        [
+            ("expired-a".to_string(), 25, 24),
+            ("expired-b".to_string(), 25, 24),
+            ("silent".to_string(), 10, 1),
+        ]
+    );
+
+    let series = insert_test_ping_series(
+        &db.pool,
+        "expired-a",
+        "30000000-0000-4000-8000-000000000001",
+        "minute-deadline",
+    )
+    .await;
+    sqlx::query(
+        r#"
+        INSERT INTO telemetry_ping_facts (
+            series_id, observed_at, evidence_id, source_checked_unix,
+            checked_unix, status, latency_avg_ms, loss_ratio
+        )
+        SELECT $1, observed_at, id, checked_unix, checked_unix, 'ok', 1, 0
+        FROM telemetry_samples,
+             LATERAL (SELECT extract(epoch FROM observed_at)::bigint AS checked_unix) checked
+        WHERE client_id = 'expired-a'
+        "#,
+    )
+    .bind(series)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let expires: DateTime<Utc> = sqlx::query_scalar(
+        "SELECT observed_at + interval '1 day' FROM telemetry_samples \
+         WHERE client_id = 'expired-a' ORDER BY accepted_seq LIMIT 1",
+    )
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    for next_at in [
+        prune_domain_next_at(&db.pool, "telemetry_samples", policy(1)).await,
+        ping_fact_prune_next_at(&db.pool, policy(1)).await,
+    ] {
+        let wakes = next_at.unwrap().unwrap().database_at;
+        assert_eq!(wakes.timestamp_micros() % 60_000_000, 0, "{wakes}");
+        let waits = wakes - expires;
+        assert!(waits > ChronoDuration::zero() && waits <= ChronoDuration::minutes(1));
+    }
     db.cleanup().await;
 }

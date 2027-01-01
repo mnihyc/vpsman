@@ -432,3 +432,61 @@ async fn postgres_resource_history_fleet_suffix_is_scanned_once_per_query() {
     tx.rollback().await.unwrap();
     db.cleanup().await;
 }
+
+/// A day of a server is drawn from the minutes that are kept, as its first
+/// reports have expired. They are cleared once a minute, so one of them can
+/// still be there for a moment. It must not change where the chart comes from.
+#[tokio::test]
+async fn postgres_day_chart_keeps_its_source_while_expired_reports_wait_for_the_clean_up() {
+    let Some(db) = PgReliabilityTestDb::maybe_new().await else {
+        return;
+    };
+    let server = vec!["day-chart".to_string()];
+    insert_client(&db.pool, &server[0], None).await;
+    // Every ten minutes a report; the first has expired twenty seconds ago.
+    sqlx::query(
+        r#"
+        INSERT INTO telemetry_samples (
+            id, client_id, observed_at, cpu_cores,
+            cpu_load_1, cpu_load_5, cpu_load_15,
+            memory_total_bytes, memory_available_bytes,
+            tcp_sockets, udp_sockets, payload, accepted_seq, accepted_at,
+            source_gateway_id, source_gateway_session_id,
+            source_process_incarnation_id, source_telemetry_seq,
+            reported_observed_unix
+        )
+        SELECT gen_random_uuid(), $1,
+               now() - interval '1 day 20 seconds' + n * interval '10 minutes',
+               1, 0, 0, 0, 1, 1, 0, 0, '{}'::JSONB, n + 1, now(), 'day-chart',
+               gen_random_uuid(), gen_random_uuid(), n + 1, 1
+        FROM generate_series(0, 144) n
+        "#,
+    )
+    .bind(&server[0])
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE telemetry_projection_heads SET accepted_seq=145, projected_seq=145")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let kept_since = |days: i32| {
+        sqlx::query(
+            "UPDATE telemetry_dashboard_ping_projection_heads
+             SET ping_first_at = now() - make_interval(days => $1)",
+        )
+        .bind(days)
+        .execute(&db.pool)
+    };
+    assert_eq!(kept_since(3).await.unwrap().rows_affected(), 1);
+    let now = crate::unix_now();
+    for (hours, from_reports) in [(8, true), (23, true), (24, false)] {
+        let covered = db
+            .repo
+            .raw_telemetry_covers_range_start(&server, now - hours * 3_600)
+            .await
+            .unwrap();
+        assert_eq!(covered, from_reports, "{hours} hours");
+    }
+    db.cleanup().await;
+}

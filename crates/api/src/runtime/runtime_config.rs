@@ -1,5 +1,6 @@
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
+    sync::Arc,
     time::Duration,
 };
 
@@ -447,23 +448,6 @@ pub(crate) async fn compose_runtime_config_for_agent(
         .render_configuration_preset_patch_toml(&agent.id)
         .await?;
     let tunnel_plans = state.repo.list_tunnel_plans().await?;
-    compose_runtime_config_for_agent_with_read_model(
-        state,
-        agent,
-        version,
-        &preset_toml,
-        &tunnel_plans,
-    )
-    .await
-}
-
-pub(crate) async fn compose_runtime_config_for_agent_with_read_model(
-    state: &AppState,
-    agent: &AgentView,
-    version: u64,
-    preset_toml: &str,
-    tunnel_plans: &[TunnelPlanView],
-) -> Result<AgentRuntimeConfig, ApiError> {
     let override_toml = state
         .repo
         .list_runtime_config_overrides(Some(&agent.id))
@@ -471,91 +455,77 @@ pub(crate) async fn compose_runtime_config_for_agent_with_read_model(
         .into_iter()
         .next()
         .map(|record| record.toml);
-    compose_runtime_config_for_agent_with_read_model_and_override(
-        state,
-        agent,
-        version,
-        preset_toml,
-        tunnel_plans,
-        override_toml.as_deref(),
-    )
-    .await
-}
-
-/// Composes the authoritative runtime document using an explicit per-VPS
-/// override. `None` intentionally means "inherit everything" and does not
-/// consult the stored override row. The configuration workspace uses this to
-/// preview replacements and to recover from malformed stored override text.
-pub(crate) async fn compose_runtime_config_for_agent_with_read_model_and_override(
-    state: &AppState,
-    agent: &AgentView,
-    version: u64,
-    preset_toml: &str,
-    tunnel_plans: &[TunnelPlanView],
-    override_toml: Option<&str>,
-) -> Result<AgentRuntimeConfig, ApiError> {
-    let managed = load_runtime_config_managed_inputs(state, &agent.id, tunnel_plans).await?;
+    let managed = load_runtime_config_managed_inputs(state, &[&agent.id], &tunnel_plans).await?;
     compose_runtime_config_for_agent_with_managed_inputs(
         agent,
         version,
-        preset_toml,
-        tunnel_plans,
-        override_toml,
-        &managed,
+        &preset_toml,
+        &tunnel_plans,
+        override_toml.as_deref(),
+        &managed[&agent.id],
     )
 }
 
+/// What the control plane adds to the configuration of one server.
+#[derive(Clone)]
 pub(crate) struct RuntimeConfigManagedInputs {
     port_forwarding: AgentPortForwardingConfig,
     ping_targets: Vec<AgentPingTarget>,
-    runtime_adapters: BTreeMap<String, RuntimeTunnelAdapterCommands>,
+    runtime_adapters: Arc<BTreeMap<String, RuntimeTunnelAdapterCommands>>,
 }
 
+/// Reads them once for all of these servers.
 pub(crate) async fn load_runtime_config_managed_inputs(
     state: &AppState,
-    client_id: &str,
+    client_ids: &[&str],
     tunnel_plans: &[TunnelPlanView],
-) -> Result<RuntimeConfigManagedInputs, ApiError> {
+) -> Result<HashMap<String, RuntimeConfigManagedInputs>, ApiError> {
+    let wanted = client_ids.iter().copied().collect::<BTreeSet<_>>();
     let mut definition_ids = BTreeSet::new();
     for plan in tunnel_plans
         .iter()
         .filter(|plan| plan.enabled)
-        .filter(|plan| plan.left_client_id == client_id || plan.right_client_id == client_id)
         .filter(|plan| plan.plan.runtime_control.manager == RuntimeTunnelManager::CustomAdapter)
     {
-        let definition_id = if plan.left_client_id == client_id {
-            plan.plan
-                .runtime_control
-                .left_adapter_definition_id
-                .as_deref()
-        } else {
-            plan.plan
-                .runtime_control
-                .right_adapter_definition_id
-                .as_deref()
+        let control = &plan.plan.runtime_control;
+        for (client_id, definition_id) in [
+            (&plan.left_client_id, &control.left_adapter_definition_id),
+            (&plan.right_client_id, &control.right_adapter_definition_id),
+        ] {
+            if wanted.contains(client_id.as_str()) {
+                definition_ids.insert(definition_id.as_deref().ok_or_else(|| {
+                    ApiError::conflict("runtime_tunnel_adapter_definition_required")
+                })?);
+            }
         }
-        .ok_or_else(|| ApiError::conflict("runtime_tunnel_adapter_definition_required"))?;
-        definition_ids.insert(definition_id.to_string());
     }
     let mut runtime_adapters = BTreeMap::new();
     for definition_id in definition_ids {
         runtime_adapters.insert(
-            definition_id.clone(),
+            definition_id.to_string(),
             state
                 .repo
-                .resolve_runtime_tunnel_adapter(&definition_id)
+                .resolve_runtime_tunnel_adapter(definition_id)
                 .await
                 .map_err(ApiError::from)?,
         );
     }
-    Ok(RuntimeConfigManagedInputs {
-        port_forwarding: state
-            .repo
-            .port_forwarding_config_for_client(client_id)
-            .await?,
-        ping_targets: state.repo.ping_targets_for_client(client_id).await?,
-        runtime_adapters,
-    })
+    let runtime_adapters = Arc::new(runtime_adapters);
+    let mut ping_targets = state.repo.ping_targets_for_clients(client_ids).await?;
+    Ok(state
+        .repo
+        .port_forwarding_configs_for_clients(client_ids)
+        .await?
+        .into_iter()
+        .map(|(client_id, port_forwarding)| {
+            let managed = RuntimeConfigManagedInputs {
+                port_forwarding,
+                ping_targets: ping_targets.remove(&client_id).unwrap_or_default(),
+                runtime_adapters: runtime_adapters.clone(),
+            };
+            (client_id, managed)
+        })
+        .collect())
 }
 
 pub(crate) fn compose_runtime_config_for_agent_with_managed_inputs(

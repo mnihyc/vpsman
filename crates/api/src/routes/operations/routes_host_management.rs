@@ -14,6 +14,7 @@ use vpsman_common::{
 
 use crate::{
     error::ApiError,
+    model::JobOutputView,
     model_host_management::{
         HostJobAttemptView, HostJobEvidence, HostPackageInstallView, HostPackageUpdatePlanView,
         HostProcessInventoryView, HostServiceInventoryView, HostStorageInventoryView,
@@ -237,12 +238,9 @@ pub(crate) async fn get_host_package_update_plan(
             )
         }
     })?;
-    let (mut checks, mut installs) = package_evidence(&state, &[client_id]).await?;
-    let install = latest_install(&state, client_id, installs.remove(client_id)).await;
-    let checked = checks.remove(client_id).unwrap_or_default();
-    Ok(Json(
-        package_update_plan_view(&state, client_id, checked, install).await?,
-    ))
+    let evidence = package_evidence(&state, &[client_id]).await?;
+    let install = evidence.latest_install(&state, client_id).await;
+    Ok(Json(evidence.plan_view(&state, client_id, install).await?))
 }
 
 pub(crate) async fn list_host_package_update_plans(
@@ -269,12 +267,11 @@ pub(crate) async fn list_host_package_update_plans(
         .iter()
         .map(|agent| agent.id.as_str())
         .collect::<Vec<_>>();
-    let (mut checks, mut installs) = package_evidence(&state, &ids).await?;
+    let evidence = package_evidence(&state, &ids).await?;
     let mut views = Vec::with_capacity(agents.len());
     for agent in agents {
-        let install = latest_install(&state, &agent.id, installs.remove(&agent.id)).await;
-        let checked = checks.remove(&agent.id).unwrap_or_default();
-        match package_update_plan_view(&state, &agent.id, checked, install.clone()).await {
+        let install = evidence.latest_install(&state, &agent.id).await;
+        match evidence.plan_view(&state, &agent.id, install.clone()).await {
             Ok(view) => views.push(view),
             Err(error) => views.push(HostPackageUpdatePlanView {
                 install_since_check: install,
@@ -296,17 +293,18 @@ pub(crate) async fn list_host_package_update_plans(
     Ok(Json(views))
 }
 
-/// The stored checks of these servers and the installs that came after them.
+/// The stored checks of these servers, the installs that came after them, and
+/// the reports of both. Every part is one read, however many servers there are.
+struct PackageEvidence {
+    checks: HashMap<String, HostJobEvidence>,
+    installs: HashMap<String, HostJobAttemptView>,
+    reports: HashMap<(Uuid, String), Vec<JobOutputView>>,
+}
+
 async fn package_evidence(
     state: &AppState,
     client_ids: &[&str],
-) -> Result<
-    (
-        HashMap<String, HostJobEvidence>,
-        HashMap<String, HostJobAttemptView>,
-    ),
-    ApiError,
-> {
+) -> Result<PackageEvidence, ApiError> {
     let unavailable = || {
         ApiError::internal_mapper(
             "host_package_plan_evidence_unavailable",
@@ -323,75 +321,107 @@ async fn package_evidence(
         .package_installs_since_check(client_ids)
         .await
         .map_err(unavailable())?;
-    Ok((checks, installs))
-}
-
-async fn latest_install(
-    state: &AppState,
-    client_id: &str,
-    attempt: Option<HostJobAttemptView>,
-) -> Option<HostPackageInstallView> {
-    let attempt = attempt?;
-    // The restart indication belongs to the result, not the pre-install
-    // snapshot. An expired or missing report leaves it unknown.
-    let reboot_required_after = if attempt.completed_at.is_some() {
-        materialize_job_stdout_payload(state, attempt.job_id, client_id)
-            .await
-            .ok()
-            .and_then(|(bytes, _)| {
-                serde_json::from_slice::<HostPackageUpdateApplyResult>(&bytes).ok()
-            })
-            .and_then(|result| result.reboot_required_after)
-    } else {
-        None
-    };
-    Some(HostPackageInstallView {
-        attempt,
-        reboot_required_after,
+    let checked = checks
+        .iter()
+        .filter_map(|(client_id, check)| Some((check.latest_success_job_id?, client_id.clone())));
+    let installed = installs
+        .iter()
+        .filter(|(_, attempt)| attempt.completed_at.is_some())
+        .map(|(client_id, attempt)| (attempt.job_id, client_id.clone()));
+    let reports = state
+        .repo
+        .list_job_stdout_for_targets(&checked.chain(installed).collect::<Vec<_>>())
+        .await
+        .map_err(ApiError::internal_mapper(
+            "host_inventory_outputs_unavailable",
+            "Host inventory output could not be loaded.",
+        ))?;
+    Ok(PackageEvidence {
+        checks,
+        installs,
+        reports,
     })
 }
 
-async fn package_update_plan_view(
-    state: &AppState,
-    client_id: &str,
-    evidence: HostJobEvidence,
-    install_since_check: Option<HostPackageInstallView>,
-) -> Result<HostPackageUpdatePlanView, ApiError> {
-    let Some(job_id) = evidence.latest_success_job_id else {
-        return Ok(HostPackageUpdatePlanView {
+impl PackageEvidence {
+    async fn report(
+        &self,
+        state: &AppState,
+        job_id: Uuid,
+        client_id: &str,
+    ) -> Result<(Vec<u8>, Option<String>), ApiError> {
+        let outputs = self.reports.get(&(job_id, client_id.to_string()));
+        join_outputs(state, outputs.map_or(&[], Vec::as_slice)).await
+    }
+
+    async fn latest_install(
+        &self,
+        state: &AppState,
+        client_id: &str,
+    ) -> Option<HostPackageInstallView> {
+        let attempt = self.installs.get(client_id)?.clone();
+        // The restart indication belongs to the result, not the pre-install
+        // snapshot. An expired or missing report leaves it unknown.
+        let reboot_required_after = if attempt.completed_at.is_some() {
+            self.report(state, attempt.job_id, client_id)
+                .await
+                .ok()
+                .and_then(|(bytes, _)| {
+                    serde_json::from_slice::<HostPackageUpdateApplyResult>(&bytes).ok()
+                })
+                .and_then(|result| result.reboot_required_after)
+        } else {
+            None
+        };
+        Some(HostPackageInstallView {
+            attempt,
+            reboot_required_after,
+        })
+    }
+
+    async fn plan_view(
+        &self,
+        state: &AppState,
+        client_id: &str,
+        install_since_check: Option<HostPackageInstallView>,
+    ) -> Result<HostPackageUpdatePlanView, ApiError> {
+        let checked = self.checks.get(client_id).cloned().unwrap_or_default();
+        let Some(job_id) = checked.latest_success_job_id else {
+            return Ok(HostPackageUpdatePlanView {
+                install_since_check,
+                client_id: client_id.to_string(),
+                source_job_id: None,
+                observed_at: None,
+                capability: None,
+                metadata_refresh_requested: false,
+                metadata_refreshed: false,
+                plan_hash: None,
+                truncated: false,
+                packages: Vec::new(),
+                reboot_required_before: None,
+                last_attempt: checked.latest_attempt,
+                evidence_error: None,
+            });
+        };
+        let (payload, observed_at) = self.report(state, job_id, client_id).await?;
+        let snapshot = serde_json::from_slice::<HostPackageUpdatePlanSnapshot>(&payload)
+            .map_err(|_| ApiError::conflict("host_package_plan_snapshot_invalid"))?;
+        Ok(HostPackageUpdatePlanView {
             install_since_check,
             client_id: client_id.to_string(),
-            source_job_id: None,
-            observed_at: None,
-            capability: None,
-            metadata_refresh_requested: false,
-            metadata_refreshed: false,
-            plan_hash: None,
-            truncated: false,
-            packages: Vec::new(),
-            reboot_required_before: None,
-            last_attempt: evidence.latest_attempt,
+            source_job_id: Some(job_id),
+            observed_at,
+            capability: Some(snapshot.capability),
+            metadata_refresh_requested: snapshot.metadata_refresh_requested,
+            metadata_refreshed: snapshot.metadata_refreshed,
+            plan_hash: snapshot.plan_hash,
+            truncated: snapshot.truncated,
+            packages: snapshot.packages,
+            reboot_required_before: snapshot.reboot_required_before,
+            last_attempt: checked.latest_attempt,
             evidence_error: None,
-        });
-    };
-    let (payload, observed_at) = materialize_job_stdout_payload(state, job_id, client_id).await?;
-    let snapshot = serde_json::from_slice::<HostPackageUpdatePlanSnapshot>(&payload)
-        .map_err(|_| ApiError::conflict("host_package_plan_snapshot_invalid"))?;
-    Ok(HostPackageUpdatePlanView {
-        install_since_check,
-        client_id: client_id.to_string(),
-        source_job_id: Some(job_id),
-        observed_at,
-        capability: Some(snapshot.capability),
-        metadata_refresh_requested: snapshot.metadata_refresh_requested,
-        metadata_refreshed: snapshot.metadata_refreshed,
-        plan_hash: snapshot.plan_hash,
-        truncated: snapshot.truncated,
-        packages: snapshot.packages,
-        reboot_required_before: snapshot.reboot_required_before,
-        last_attempt: evidence.latest_attempt,
-        evidence_error: None,
-    })
+        })
+    }
 }
 
 pub(crate) async fn materialize_job_stdout_payload(
@@ -399,7 +429,7 @@ pub(crate) async fn materialize_job_stdout_payload(
     job_id: Uuid,
     client_id: &str,
 ) -> Result<(Vec<u8>, Option<String>), ApiError> {
-    let mut outputs = state
+    let outputs = state
         .repo
         .list_job_outputs_for_target(job_id, client_id)
         .await
@@ -410,10 +440,17 @@ pub(crate) async fn materialize_job_stdout_payload(
         .into_iter()
         .filter(|output| output.stream == "stdout")
         .collect::<Vec<_>>();
-    outputs.sort_by_key(|output| output.seq);
+    join_outputs(state, &outputs).await
+}
+
+/// The parts of one report in their order, and when the last one was stored.
+async fn join_outputs(
+    state: &AppState,
+    outputs: &[JobOutputView],
+) -> Result<(Vec<u8>, Option<String>), ApiError> {
     let observed_at = outputs.last().map(|output| output.created_at.clone());
     let mut payload = Vec::new();
-    for output in &outputs {
+    for output in outputs {
         payload.extend(materialize_output_bytes(state, output).await?);
     }
     Ok((payload, observed_at))

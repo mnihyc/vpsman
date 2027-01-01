@@ -86,7 +86,14 @@ pub(crate) fn search_pattern(q: &Option<String>) -> Option<String> {
         .map(|value| format!("%{}%", escape_like_pattern(value)))
 }
 
-fn escape_like_pattern(value: &str) -> String {
+/// Lower case as PostgreSQL makes it: every letter stays one letter.
+pub(crate) fn fold_case(text: &str) -> String {
+    text.chars()
+        .filter_map(|letter| letter.to_lowercase().next())
+        .collect()
+}
+
+pub(crate) fn escape_like_pattern(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
     for character in value.chars() {
         if matches!(character, '\\' | '%' | '_') {

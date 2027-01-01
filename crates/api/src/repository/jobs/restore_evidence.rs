@@ -106,7 +106,7 @@ impl Repository {
             FROM jobs j JOIN job_targets t ON t.job_id=j.id
             LEFT JOIN clients c ON c.id=t.client_id
             WHERE lower(j.command_type) IN ('restore','restore_rollback','scheduled_restore','scheduled_restore_rollback')
-        ), records AS (
+        ), records AS NOT MATERIALIZED (
             SELECT operations.*,concat_ws(' ',id,name,client_id,kind,state,
                 replace(state,'_',' '),message,backup_id,source_restore_job_id) AS search_text
             FROM operations

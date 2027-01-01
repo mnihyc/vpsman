@@ -12,11 +12,14 @@ use crate::{
     model::ListQuery,
     model_fleet_snapshot::FleetSnapshotSource,
     model_home_snapshot::HomeSnapshotResponse,
+    repository_jobs::AuditFilter,
     routes_dashboard::{
         dashboard_overview_prepared_singleflight_key, load_prepared_dashboard_overview,
         prepare_dashboard_overview, DashboardOverviewQuery, PreparedDashboardOverview,
     },
-    routes_fleet_snapshot::{load_home_agents, load_home_fleet_sources, FLEET_DETAIL_LIMIT},
+    routes_fleet_snapshot::{
+        load_home_agents, load_home_fleet_sources, Omitted, FLEET_DETAIL_LIMIT,
+    },
     routes_monitoring::monitoring_cards_for_agents_projection,
     routes_system::{load_system_dashboard, SystemDashboardQuery},
     security::{
@@ -29,9 +32,21 @@ use crate::{
 
 const HISTORY_DETAIL_LIMIT: i64 = 1_000;
 
+/// Sources a Home page can do without. The other ones are always there.
+const OPTIONAL_SOURCES: [&str; 5] = [
+    "file_transfers",
+    "terminal_sessions",
+    "backup_artifacts",
+    "audit",
+    "dashboard_overview",
+];
+
 #[derive(Debug, Deserialize)]
 pub(crate) struct HomeSnapshotQuery {
     include_system_history: Option<bool>,
+    /// Names of sources that are neither read nor part of the answer,
+    /// separated by commas.
+    omit: Option<String>,
 }
 
 pub(crate) async fn home_snapshot(
@@ -42,6 +57,11 @@ pub(crate) async fn home_snapshot(
 ) -> Result<Json<HomeSnapshotResponse>, ApiError> {
     let include_system_history = home_query.include_system_history.unwrap_or(true);
     let auth = state.require_operator(&headers).await?;
+    let omitted = Omitted::parse(
+        home_query.omit.as_deref(),
+        &OPTIONAL_SOURCES,
+        "home_snapshot_omit_invalid",
+    )?;
     let fleet_read = operator_has_scope(&auth.operator.scopes, SCOPE_FLEET_READ);
     let prepared_dashboard = if fleet_read {
         Some(prepare_dashboard_overview(&dashboard_query, unix_now())?)
@@ -53,6 +73,7 @@ pub(crate) async fn home_snapshot(
         &dashboard_query,
         prepared_dashboard.as_ref(),
         include_system_history,
+        &omitted,
     );
     let events = state.events.clone();
     let response = events
@@ -67,6 +88,7 @@ pub(crate) async fn home_snapshot(
                 auth.operator,
                 prepared_dashboard,
                 include_system_history,
+                &omitted,
             )
             .await
         })
@@ -79,6 +101,7 @@ fn home_snapshot_singleflight_key(
     dashboard_query: &DashboardOverviewQuery,
     prepared_dashboard: Option<&PreparedDashboardOverview>,
     include_system_history: bool,
+    omitted: &Omitted,
 ) -> String {
     let dashboard = prepared_dashboard.map_or_else(
         || serde_json::json!({ "permitted": false }),
@@ -93,6 +116,7 @@ fn home_snapshot_singleflight_key(
         "operator": operator,
         "dashboard": dashboard,
         "include_system_history": include_system_history,
+        "omit": omitted.names(),
     })
     .to_string()
 }
@@ -102,6 +126,7 @@ async fn build_home_snapshot(
     operator: crate::model::OperatorView,
     prepared_dashboard: Option<PreparedDashboardOverview>,
     include_system_history: bool,
+    omitted: &Omitted,
 ) -> Result<HomeSnapshotResponse, ApiError> {
     let scopes = &operator.scopes;
     let fleet_read = operator_has_scope(scopes, SCOPE_FLEET_READ);
@@ -120,6 +145,7 @@ async fn build_home_snapshot(
     let backups_query = history_query();
     let backup_artifacts_query = history_query();
     let audit_query = history_query();
+    let everything = AuditFilter::default();
     let schedules_query = schedule_query();
 
     let (
@@ -142,30 +168,42 @@ async fn build_home_snapshot(
             fleet_read,
             state.repo.query_jobs(&jobs_query, jobs_read)
         ),
-        load_source(
+        omitted.unless(
             "file_transfers",
-            jobs_read,
-            load_file_transfer_sessions(state),
+            load_source(
+                "file_transfers",
+                jobs_read,
+                load_file_transfer_sessions(state),
+            ),
         ),
-        load_source(
+        omitted.unless(
             "terminal_sessions",
-            terminal_read,
-            load_terminal_sessions(state),
+            load_source(
+                "terminal_sessions",
+                terminal_read,
+                load_terminal_sessions(state),
+            ),
         ),
         load_source(
             "backups",
             backups_read,
             state.repo.query_backup_requests(&backups_query),
         ),
-        load_source(
+        omitted.unless(
             "backup_artifacts",
-            backups_read,
-            state.repo.query_backup_artifacts(&backup_artifacts_query),
+            load_source(
+                "backup_artifacts",
+                backups_read,
+                state.repo.query_backup_artifacts(&backup_artifacts_query),
+            ),
         ),
-        load_source(
+        omitted.unless(
             "audit",
-            audit_read,
-            state.repo.query_audit_logs(&audit_query),
+            load_source(
+                "audit",
+                audit_read,
+                state.repo.query_audit_logs(&audit_query, &everything),
+            ),
         ),
         load_source(
             "schedules",
@@ -177,7 +215,15 @@ async fn build_home_snapshot(
             fleet_read,
             load_system_dashboard(state, &system_query, include_system_history),
         ),
-        load_home_dashboard_overview(state, fleet_read, prepared_dashboard, &operator.preferences,),
+        omitted.unless(
+            "dashboard_overview",
+            load_home_dashboard_overview(
+                state,
+                fleet_read,
+                prepared_dashboard,
+                &operator.preferences,
+            ),
+        ),
     );
 
     Ok(HomeSnapshotResponse {
