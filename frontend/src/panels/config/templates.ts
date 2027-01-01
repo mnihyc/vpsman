@@ -1,20 +1,18 @@
+import { isObject } from "../../jsonObject";
 import type {
   JsonValue,
   RuntimeConfigPatchGeneratorRecord,
   UpsertRuntimeConfigPatchGeneratorRequest,
 } from "../../types";
 import { agentSetting, type AgentSetting } from "./agentSettings";
-import { asObject, isObject, type JsonObject } from "./jsonPaths";
+import { asObject, type JsonObject } from "./jsonPaths";
 import type { SettingKind, SettingSpec } from "./settingValues";
 
 /**
  * A template is a saved change with blanks, such as `{{interval}}`. Filling in
  * the blanks gives a change text that can be applied to servers once.
  */
-export type TemplateBlank = SettingSpec & {
-  /** What the API's schema says, kept as it is when the template is edited. */
-  schema: JsonObject;
-};
+export type TemplateBlank = SettingSpec;
 
 const BLANK = /\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}/g;
 
@@ -104,7 +102,6 @@ function blankSpec(
       typeof field.title === "string"
         ? field.title
         : (known?.name ?? readableName(name)),
-    schema: field,
     unit: known?.unit,
   };
 }
@@ -177,6 +174,8 @@ const KIND_TYPES: Record<SettingKind, BlankType> = {
 };
 
 export type TemplateDraft = {
+  /** What a blank had as another kind, by blank. It comes back with the kind. */
+  aside: Record<string, BlankAside>;
   body: string;
   category: string;
   description: string;
@@ -188,8 +187,15 @@ export type TemplateDraft = {
   name: string;
 };
 
+type BlankAside = {
+  /** What stands in for a value the present kind cannot hold. Nobody chose it. */
+  filler?: JsonValue;
+  kinds: Partial<Record<BlankType, JsonObject>>;
+};
+
 export function newTemplateDraft(body = ""): TemplateDraft {
   return {
+    aside: {},
     body,
     category: "",
     description: "",
@@ -206,6 +212,7 @@ export function templateDraft(
   { copy = false }: { copy?: boolean } = {},
 ): TemplateDraft {
   return {
+    aside: {},
     body: template.raw_generator_body,
     category: template.category,
     description: template.description,
@@ -217,15 +224,52 @@ export function templateDraft(
   };
 }
 
-/** Changes what a blank accepts. Other facts about it stay untouched. */
+/**
+ * Changes what a blank accepts. Its starting value goes along when the new kind
+ * can hold it; otherwise the blank gets back what it had as that kind.
+ */
 export function withBlankType(
   draft: TemplateDraft,
   name: string,
   type: BlankType,
 ): TemplateDraft {
-  const { default: _default, enum: _choices, ...rest } =
-    draft.fields[name] ?? {};
-  return withBlank(draft, name, { ...rest, type });
+  const field = draftField(draft, name);
+  const { default: start, enum: choices, ...rest } = field;
+  const aside = draft.aside[name];
+  const kept = aside?.kinds[type];
+  const same = aside?.filler === start ? undefined : startAs(start, type);
+  const own: JsonObject =
+    same === undefined || same === kept?.default
+      ? (kept ?? { default: TYPE_DEFAULTS[type] })
+      : { default: same };
+  return {
+    ...withBlank(draft, name, { ...rest, type, ...own }),
+    aside: {
+      ...draft.aside,
+      [name]: {
+        filler: same === undefined && !kept ? own.default : undefined,
+        kinds: {
+          ...aside?.kinds,
+          [blankTypeOf(field)]: {
+            default: start,
+            ...(choices === undefined ? {} : { enum: choices }),
+          },
+        },
+      },
+    },
+  };
+}
+
+/** A starting value as another kind would hold it, if it can. */
+function startAs(start: JsonValue, type: BlankType): JsonValue | undefined {
+  const [value, ...more] = Array.isArray(start) ? start : [start];
+  if (more.length > 0 || value === "") return undefined;
+  if (typeof value !== "string" && typeof value !== "number") return undefined;
+  if (type === "string") return String(value);
+  if (type === "array") return [String(value)];
+  return type === "integer" && Number.isInteger(Number(value))
+    ? Number(value)
+    : undefined;
 }
 
 export function withBlankDefault(
@@ -273,7 +317,7 @@ const TYPE_DEFAULTS: Record<BlankType, JsonValue> = {
   string: "",
 };
 
-function blankTypeOf(field: JsonObject): BlankType {
+export function blankTypeOf(field: JsonObject): BlankType {
   const { type } = field;
   if (type === "boolean" || type === "array") return type;
   return type === "integer" || type === "number" ? "integer" : "string";

@@ -133,7 +133,7 @@ const MAX_COMMAND_PARTS = 32;
 const MAX_COMMAND_PART_BYTES = 4096;
 
 /** A program and its arguments, started directly and not through a shell. */
-export function commandProblem(value: JsonValue | undefined): string | null {
+function commandProblem(value: JsonValue | undefined): string | null {
   if (!Array.isArray(value) || value.some((part) => typeof part !== "string")) {
     return "Enter the program first, then one argument per line.";
   }

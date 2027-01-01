@@ -30,7 +30,6 @@ async function reads(page: Page) {
     backups: await count("/api/v1/backups"),
     history: await requestCount(page, "POST", /\/backups\/search$/),
     coverage: await requestCount(page, "POST", /\/backups\/coverage$/),
-    files: await count("/api/v1/backup-artifacts"),
     links: await count("/api/v1/migration-links"),
     plans: await count("/api/v1/backup-policies"),
     prepared: await count("/api/v1/restore-plans"),
@@ -44,7 +43,6 @@ const NOTHING = {
   backups: 0,
   history: 0,
   coverage: 0,
-  files: 0,
   links: 0,
   plans: 0,
   prepared: 0,
@@ -74,7 +72,7 @@ test("a cleanup invalidates history and the next visit reads one joined page", a
   await goTo(page, "#/backups/history");
   await expect
     .poll(() => reads(page))
-    .toMatchObject({ backups: 0, files: 0, history: 1 });
+    .toMatchObject({ backups: 0, history: 1 });
 });
 
 test("a recovered file refreshes the request and its archive together", async ({
@@ -87,8 +85,7 @@ test("a recovered file refreshes the request and its archive together", async ({
     jobsOverride: [],
   });
   const sheet = page.getByRole("dialog", { name: /Backup of/ });
-  await sheet.getByRole("button", { name: "More" }).click();
-  await page.getByRole("menuitem", { name: "Recover the file" }).click();
+  await sheet.getByRole("button", { name: "Recover the file" }).click();
   await forgetRequests(page);
   await page
     .getByRole("dialog", { name: "Recover the file?" })

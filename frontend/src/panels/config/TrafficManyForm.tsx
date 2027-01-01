@@ -4,6 +4,7 @@ import { serverCount } from "../../runTargets";
 import { HelpTip, Select } from "../../ui/controls";
 import { CopyValue, Facts, Notice, toast } from "../../ui/display";
 import { Disclosure } from "../../ui/page";
+import { useLastOf } from "../../useLastOf";
 import {
   tryNormalizeVpsRuleValue,
   vpsRuleDefinition,
@@ -135,6 +136,7 @@ function ManyRow({
   const id = useId();
   const help = vpsRuleDefinition(name)?.help;
   const label = factLabel(name);
+  const lastOf = useLastOf(edit, edit?.kind ?? "keep");
   return (
     <div className="cfgRow" data-changed={edit ? "true" : undefined}>
       <div className="cfgRowName">
@@ -151,7 +153,10 @@ function ManyRow({
                   ? undefined
                   : event.target.value === "clear"
                     ? { kind: "clear" }
-                    : { kind: "set", text: firstFactText(name) },
+                    : (lastOf("set") ?? {
+                        kind: "set",
+                        text: firstFactText(name),
+                      }),
               )
             }
             options={[

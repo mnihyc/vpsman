@@ -1,6 +1,5 @@
 import type { ConsoleNavigation } from "../../console/navigation";
 
-/** Other areas write this key before they open the change flow, too. */
 const CHANGE_SERVERS_KEY = "vpsman.config.bulk.selectorExpression";
 
 export type ChangeKind = "preset" | "settings" | "template" | "text" | "traffic";
@@ -9,12 +8,9 @@ export type ChangeKind = "preset" | "settings" | "template" | "text" | "traffic"
 export function openChangeFlow(
   navigation: Pick<ConsoleNavigation, "go">,
   expression: string,
-  kind: ChangeKind = "settings",
 ): void {
   rememberChangeServers(expression);
-  navigation.go("Config", "bulk_patch", {
-    tab: kind === "settings" ? null : kind,
-  });
+  navigation.go("Config", "bulk_patch", { tab: null });
 }
 
 export function rememberedChangeServers(): string {

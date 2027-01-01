@@ -1,4 +1,5 @@
-import { useMemo } from "react";
+import { Pencil, RotateCw } from "lucide-react";
+import { useEffect, useMemo } from "react";
 import {
   ConsoleDataGrid,
   type ConsoleDataGridColumn,
@@ -6,6 +7,7 @@ import {
 import { useConsole } from "../../console/ConsoleContext";
 import { NoServers } from "../../console/NoServers";
 import { useNavigation, useServers } from "../../console/navigation";
+import { useListMemory, useTableMemory } from "../../listMemory";
 import { exactServerExpression } from "../../serverChoice";
 import { serverCount } from "../../runTargets";
 import type { ConfigurationSourceView, RuntimeRetryTarget } from "../../types";
@@ -62,6 +64,13 @@ export function ConfigServers() {
     navigation.route.tab && navigation.route.tab in FILTERS
       ? (navigation.route.tab as Filter)
       : "all";
+  // Both lists of this area show servers: one search and one selection.
+  const memory = useTableMemory("config:servers");
+  const [, rememberView] = useListMemory<string | null>("config:view", null);
+  useEffect(
+    () => rememberView(filter === "all" ? null : filter),
+    [filter, rememberView],
+  );
 
   const listed = dashboard.fleetCoreEvidenceAvailable || agents.length > 0;
   const compared = listed && Boolean(dashboard.configurationSourcesLoadedAt);
@@ -115,6 +124,7 @@ export function ConfigServers() {
     chosen.flatMap((row) => (row.retry ? [row.retry] : []));
   const retry = {
     label: "Retry failed",
+    quick: RotateCw,
     hidden: (chosen: ServerRow[]) =>
       !recovery.canChange || !chosen.some((row) => row.retry),
     description: (chosen: ServerRow[]) =>
@@ -167,6 +177,7 @@ export function ConfigServers() {
         </div>
       )}
       <ConsoleDataGrid
+        {...memory}
         actions={
           mayChange
             ? [
@@ -190,7 +201,7 @@ export function ConfigServers() {
               filter === "all"
                 ? null
                 : {
-                    onShowAll: () => navigation.setTab(null, { replace: true }),
+                    onShowAll: () => navigation.setTab(null, { fresh: true }),
                     title: unsure
                       ? "The servers could not be compared"
                       : NOTHING[filter],
@@ -214,6 +225,7 @@ export function ConfigServers() {
             label: "Open settings",
             onSelect: ([row]) =>
               navigation.go("Config", "per_vps", { item: row.id }),
+            quick: Pencil,
           },
           retry,
           {
@@ -310,7 +322,7 @@ const COLUMNS: ConsoleDataGridColumn<ServerRow>[] = [
     cell: (row) => row.look.detail ?? <span className="muted">–</span>,
     header: "Details",
     id: "detail",
-    minSize: 220,
+    minSize: 160,
     searchValue: (row) => row.look.detail,
     size: 420,
     width: "grow",
@@ -337,7 +349,7 @@ const COLUMNS: ConsoleDataGridColumn<ServerRow>[] = [
   },
 ];
 
-/** "OSPF cost, Process list" for every server that has presets of its own. */
+/** "OSPF cost: birdc, Process list: ps" for servers with presets of their own. */
 function ownPresets(
   sources: readonly ConfigurationSourceView[],
 ): ReadonlyMap<string, string> {
@@ -345,7 +357,9 @@ function ownPresets(
   for (const source of sources) {
     if (source.selection_origin !== "explicit_override") continue;
     const labels = own.get(source.client_id) ?? [];
-    labels.push(behaviorLabel(source.behavior));
+    labels.push(
+      `${behaviorLabel(source.behavior)}: ${source.effective_preset_name}`,
+    );
     own.set(source.client_id, labels);
   }
   return new Map([...own].map(([id, labels]) => [id, labels.join(", ")]));

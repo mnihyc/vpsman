@@ -8,6 +8,7 @@ import {
   Select,
   TextInput,
 } from "../../ui/controls";
+import { useLastOf } from "../../useLastOf";
 import { FieldGroup } from "./FactFields";
 import { asObject, type JsonObject } from "./jsonPaths";
 import {
@@ -40,6 +41,7 @@ export function PresetFields({
   onChange: (draft: PresetDefinitionDraft) => void;
 }) {
   const { definition, text } = draft;
+  const lastOf = useLastOf(draft, `${behavior} ${textOf(definition.source)}`);
   const set = (key: string, value: JsonValue) =>
     onChange({ ...draft, definition: { ...definition, [key]: value } });
   const type = (key: string, value: string) =>
@@ -152,7 +154,12 @@ export function PresetFields({
         label="Source"
         onChange={(next) => {
           const fresh = definitionForSource(behavior, next);
-          onChange({ definition: fresh, text: definitionText(fresh) });
+          onChange(
+            lastOf(`${behavior} ${next}`) ?? {
+              definition: fresh,
+              text: definitionText(fresh),
+            },
+          );
         }}
         options={sourceOptions(behavior).map((option) => ({
           description: option.detail,

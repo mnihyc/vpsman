@@ -5,9 +5,8 @@ import type { JobTargetStatus } from "../types";
 export function restoreAddress(jobId: string, clientId: string) {
   return {
     view: "Backups" as const,
-    subpage: "restore",
-    item: "recent",
-    tab: `${jobId}:${clientId}`,
+    subpage: "restore_history",
+    item: `${jobId}:${clientId}`,
   };
 }
 

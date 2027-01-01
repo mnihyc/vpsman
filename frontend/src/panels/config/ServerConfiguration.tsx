@@ -1,4 +1,4 @@
-import { Ellipsis, FileText, RefreshCw, RotateCcw } from "lucide-react";
+import { FileText, RefreshCw, RotateCcw } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import { NumberedTextarea } from "../../components/NumberedTextarea";
 import {
@@ -6,11 +6,11 @@ import {
   useServers,
   useUnsavedGuard,
 } from "../../console/navigation";
+import { useListMemory } from "../../listMemory";
 import {
   Button,
   Checkbox,
   IconButton,
-  Menu,
   SearchInput,
   Segmented,
 } from "../../ui/controls";
@@ -60,9 +60,13 @@ function ServerConfigurationView({ clientId }: { clientId: string }) {
   // What was just saved is on its way, and the state of the server says so.
   const settings = useServerSettings(clientId, reload);
   const comparison = useComparison(clientId);
-  const [query, setQuery] = useState("");
-  const [onlyOwn, setOnlyOwn] = useState(false);
-  const [mode, setMode] = useState<"form" | "text">("form");
+  // Whoever looks up one setting on several servers asks once.
+  const [query, setQuery] = useListMemory("config:server:search", "");
+  const [onlyOwn, setOnlyOwn] = useListMemory("config:server:own", false);
+  const [mode, setMode] = useListMemory<"form" | "text">(
+    "config:server:mode",
+    "form",
+  );
   const [showAll, setShowAll] = useState(false);
   const { draft, workspace } = settings;
   const server = name(clientId);
@@ -145,33 +149,26 @@ function ServerConfigurationView({ clientId }: { clientId: string }) {
           value={textMode ? "text" : "form"}
         />
         <CompareWithServer flow={comparison} wanted={workspace.desired} />
-        <Menu
-          items={[
-            {
-              icon: FileText,
-              label: "Show the full configuration",
-              onSelect: () => setShowAll(true),
-            },
-            {
-              disabledReason: !mayChange
-                ? NO_CHANGE
-                : workspace.saved_override.exists
-                  ? null
-                  : "Nothing is set for this server",
-              icon: RotateCcw,
-              label: "Remove all changes",
-              onSelect: settings.removeAll,
-              separatorBefore: true,
-              tone: "danger",
-            },
-            {
-              icon: RefreshCw,
-              label: "Load again",
-              onSelect: () => void settings.refresh(),
-            },
-          ]}
-          label="More"
-          trigger={<IconButton icon={Ellipsis} label="More" variant="default" />}
+        <Button icon={FileText} onClick={() => setShowAll(true)}>
+          Full configuration
+        </Button>
+        <IconButton
+          disabledReason={
+            !mayChange
+              ? NO_CHANGE
+              : !workspace.saved_override.exists &&
+                "Nothing is set for this server"
+          }
+          icon={RotateCcw}
+          label="Remove all changes"
+          onClick={settings.removeAll}
+          variant="default"
+        />
+        <IconButton
+          icon={RefreshCw}
+          label="Load again"
+          onClick={() => void settings.refresh()}
+          variant="default"
         />
       </div>
       {textMode ? (

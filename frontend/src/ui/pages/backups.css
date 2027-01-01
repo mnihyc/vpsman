@@ -15,7 +15,18 @@
 }
 
 .bakPresets {
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  align-items: start;
+}
+
+.bakContents {
+  display: grid;
+  gap: var(--s2);
   justify-items: start;
+}
+
+.bakContents code {
+  overflow-wrap: anywhere;
 }
 
 .bakPaths {
@@ -88,7 +99,7 @@
 
 .bakSteps {
   display: grid;
-  border-block: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
 }
 
 .bakSteps > li {
@@ -97,6 +108,10 @@
   gap: var(--s2);
   align-items: baseline;
   padding-block: var(--s3);
+}
+
+.bakSteps > li:first-child {
+  padding-top: 0;
 }
 
 .bakSteps > li + li {

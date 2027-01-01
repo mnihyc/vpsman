@@ -1,18 +1,21 @@
-import type { ReactNode } from "react";
+import { useEffect, useMemo } from "react";
 import { contentsText } from "../../../backups/backupRows";
 import {
   ConsoleDataGrid,
   type ConsoleDataGridColumn,
 } from "../../../components/ConsoleDataGrid";
+import { LoadProblem } from "../../../components/LoadProblem";
 import { useConsole } from "../../../console/ConsoleContext";
 import {
   RouteButton,
   useNavigation,
   useServers,
 } from "../../../console/navigation";
+import { useTableMemory } from "../../../listMemory";
 import type { MigrationLinkRecord, RestorePlanRecord } from "../../../types";
-import { Empty, Time } from "../../../ui/display";
+import { Empty, Notice, Time } from "../../../ui/display";
 import { timestampMillis } from "../../../utils";
+import { RestoreSheet } from "./RestoreSheet";
 
 type Row = { link: MigrationLinkRecord | null; plan: RestorePlanRecord };
 
@@ -20,55 +23,95 @@ type Row = { link: MigrationLinkRecord | null; plan: RestorePlanRecord };
  * Restores somebody has written down, and servers that were replaced. Opening
  * one continues the selected plan, including its destination and scope.
  */
-export function PreparedRestores({
-  plans,
-  toolbar,
-}: {
-  plans: RestorePlanRecord[];
-  toolbar: ReactNode;
-}) {
-  const { migrationLinks, migrationLinksKnown, restorePlansKnown } =
-    useConsole().dashboard;
-  const { go, href } = useNavigation();
+export function PreparedRestoresPage() {
+  const { dashboard, scope } = useConsole();
+  const {
+    documentVisible,
+    loadMigrationLinks,
+    loadRestorePlans,
+    migrationLinks,
+    migrationLinksKnown,
+    restorePlans,
+    restorePlansKnown,
+  } = dashboard;
+  const { go, href, leave, route } = useNavigation();
   const { name } = useServers();
-  const links = new Map(
-    migrationLinks.map((link) => [link.restore_plan_id, link]),
-  );
-  const rows = plans.map((plan) => ({
-    link: links.get(plan.id) ?? null,
-    plan,
-  }));
+  const { onSearchChange, search } = useTableMemory("restores:prepared");
+  useEffect(() => {
+    if (!documentVisible) return;
+    void loadRestorePlans();
+    void loadMigrationLinks();
+  }, [documentVisible, loadMigrationLinks, loadRestorePlans]);
+  const rows = useMemo(() => {
+    const links = new Map(
+      migrationLinks.map((link) => [link.restore_plan_id, link]),
+    );
+    const ids = new Set(scope.agents.map((agent) => agent.id));
+    return restorePlans
+      .filter(
+        (plan) =>
+          !scope.active ||
+          ids.has(plan.source_client_id) ||
+          ids.has(plan.target_client_id),
+      )
+      .map((plan) => ({ link: links.get(plan.id) ?? null, plan }));
+  }, [migrationLinks, restorePlans, scope.active, scope.agents]);
   // Multiple drafts can share a backup and destination. Each plan has
   // its own paths, note and optional migration link.
-  const address = ({ plan }: Row) => ({ item: "prepared", tab: plan.id });
+  const address = ({ plan }: Row) => ({ item: plan.id });
+  const opened = restorePlans.find((plan) => plan.id === route.item);
   return (
-    <ConsoleDataGrid
-      columns={columns(name, migrationLinksKnown)}
-      loading={!restorePlansKnown}
-      empty={
-        <Empty
-          title="No prepared restores here"
-          actions={
-            <RouteButton subpage="restore" view="Backups">
-              Choose a backup
-            </RouteButton>
+    <>
+      <LoadProblem
+        available={restorePlansKnown}
+        error={dashboard.backupSourcesError(["restorePlans", "migrationLinks"])}
+        onRetry={() => Promise.all([loadRestorePlans(), loadMigrationLinks()])}
+        what="prepared restores"
+      >
+        {route.item && !opened && restorePlansKnown && (
+          <Notice tone="warn">
+            This restore plan is not in the current list. Choose another plan.
+          </Notice>
+        )}
+        <ConsoleDataGrid
+          columns={columns(name, migrationLinksKnown)}
+          loading={!restorePlansKnown}
+          empty={
+            <Empty
+              title="No prepared restores here"
+              actions={
+                <RouteButton subpage="restore" view="Backups">
+                  Choose a backup
+                </RouteButton>
+              }
+            >
+              Choose a backup and save the destination and paths as a draft.
+            </Empty>
           }
-        >
-          Choose a backup and save the destination and paths as a draft.
-        </Empty>
-      }
-      defaultSorting={[{ desc: true, id: "created" }]}
-      fill
-      getRowId={({ plan }) => plan.id}
-      itemLabel="prepared restores"
-      onOpenRow={(row) => go("Backups", "restore", address(row))}
-      rowHref={(row) => href("Backups", "restore", address(row))}
-      rows={rows}
-      searchPlaceholder="Filter by server or note"
-      storageKey="vpsman.grid.backups.preparedRestores"
-      title="Prepared restores"
-      toolbarActions={toolbar}
-    />
+          defaultSorting={[{ desc: true, id: "created" }]}
+          fill
+          getRowId={({ plan }) => plan.id}
+          itemLabel="prepared restores"
+          onOpenRow={(row) => go("Backups", "restore_drafts", address(row))}
+          onSearchChange={onSearchChange}
+          rowHref={(row) => href("Backups", "restore_drafts", address(row))}
+          rows={rows}
+          search={search}
+          searchPlaceholder="Filter by server or note"
+          storageKey="vpsman.grid.backups.preparedRestores"
+          title="Prepared restores"
+        />
+      </LoadProblem>
+      {opened && (
+        <RestoreSheet
+          key={opened.id}
+          backupId={opened.source_backup_request_id}
+          onClose={() => leave("Backups", "restore_drafts")}
+          prepared={opened}
+          serverId={opened.target_client_id}
+        />
+      )}
+    </>
   );
 }
 

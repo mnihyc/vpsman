@@ -1,4 +1,3 @@
-import { contentsText } from "../../../backups/backupRows";
 import { copyPath } from "../../../backups/restore";
 import {
   useLocalTransfers,
@@ -13,6 +12,7 @@ import { CopyValue, Facts, Notice } from "../../../ui/display";
 import { Disclosure } from "../../../ui/page";
 import { useBackupDownload } from "../BackupSheet";
 
+/** What comes back, and into which folder. */
 export function RestoreContents({
   backup,
   original,
@@ -39,43 +39,13 @@ export function RestoreContents({
   const { paths, include_config: includeConfig } = backup;
   const customDestination = folderText !== defaultFolder;
   return (
-    <Disclosure
-      label="Contents and destination"
-      needed={scopeError}
-      summary={contentsText(backup)}
-    >
-      <div className="autoForm">
-        <Field
-          label="Destination folder"
-          error={folderError}
-          hint="The original paths are recreated inside this folder."
-        >
-          <TextInput
-            code
-            disabled={disabled}
-            value={folderText}
-            onChange={(event) => onFolderChange(event.target.value)}
-          />
-        </Field>
-        {customDestination && !folderError && (
-          <Notice
-            tone="warn"
-            action={
-              <Button
-                disabled={disabled}
-                onClick={() => onFolderChange(defaultFolder)}
-              >
-                Use separate folder
-              </Button>
-            }
-          >
-            Existing files at the destination can be replaced.
-          </Notice>
-        )}
+    <>
+      <div className="bakContents" role="group" aria-label="What to restore">
+        <span className="fieldLabel">What to restore</span>
         {original.paths.map((path) => (
           <Checkbox
             key={path}
-            label={path}
+            label={<code>{path}</code>}
             checked={paths.includes(path)}
             disabled={disabled}
             onChange={(checked) => {
@@ -95,9 +65,36 @@ export function RestoreContents({
             onChange={onConfigChange}
           />
         )}
-        {scopeError && !folderError && <Notice tone="bad">{scopeError}</Notice>}
       </div>
-    </Disclosure>
+      <Field
+        label="Destination folder"
+        error={folderError}
+        hint="The original paths are recreated inside this folder."
+      >
+        <TextInput
+          code
+          disabled={disabled}
+          value={folderText}
+          onChange={(event) => onFolderChange(event.target.value)}
+        />
+      </Field>
+      {customDestination && !folderError && (
+        <Notice
+          tone="warn"
+          action={
+            <Button
+              disabled={disabled}
+              onClick={() => onFolderChange(defaultFolder)}
+            >
+              Use separate folder
+            </Button>
+          }
+        >
+          Existing files at the destination can be replaced.
+        </Notice>
+      )}
+      {scopeError && !folderError && <Notice tone="bad">{scopeError}</Notice>}
+    </>
   );
 }
 

@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { ApiResponseError } from "../../api";
 import { ConfirmationPrompt } from "../../components/ConfirmationPrompt";
 import { useConsole } from "../../console/ConsoleContext";
-import { useUnsavedGuard } from "../../console/navigation";
+import { useDiscard } from "../../hooks/useDiscard";
 import {
   buildPrivilegeAssertion,
   canonicalDbPrivilegeIntent,
@@ -24,6 +24,7 @@ import {
 } from "../../ui/display";
 import { Sheet } from "../../ui/overlays";
 import { Disclosure } from "../../ui/page";
+import { useLastOf } from "../../useLastOf";
 import { ChangeList } from "./ChangeList";
 import { configErrorText } from "./configErrors";
 import { asObject, jsonEqual } from "./jsonPaths";
@@ -77,6 +78,8 @@ export function PresetEditor({
   );
   const [start, setStart] = useState(() => startingDraft(mode));
   const [draft, setDraft] = useState(start);
+  // What was entered for one purpose waits while another one is looked at.
+  const lastOf = useLastOf({ draft, start }, behavior);
   const startName =
     mode.kind === "create"
       ? ""
@@ -96,9 +99,15 @@ export function PresetEditor({
   const [saveError, setSaveError] = useState<string | null>(null);
   const generation = useRef(0);
   const dirty =
-    name !== startName || description !== startDescription || draft !== start;
-  // The editor has an address of its own, so closing it asks as well.
-  useUnsavedGuard(dirty, "The preset has not been saved.");
+    name !== startName ||
+    description !== startDescription ||
+    JSON.stringify(draft) !== JSON.stringify(start);
+  const discard = useDiscard({
+    detail: mode.kind === "edit" ? "The saved preset stays as it is." : undefined,
+    dirty,
+    title: mode.kind === "edit" ? "Discard your changes?" : "Discard this preset?",
+    unsaved: "The preset has not been saved.",
+  });
 
   const built = useMemo(
     () => buildDefinition(behavior, draft.definition, draft.text),
@@ -120,10 +129,11 @@ export function PresetEditor({
 
   function changeBehavior(next: ConfigurationBehavior) {
     const fresh = startingDraft({ behavior: next, kind: "create" });
+    const before = lastOf(next) ?? { draft: fresh, start: fresh };
     edited();
     setBehavior(next);
-    setStart(fresh);
-    setDraft(fresh);
+    setStart(before.start);
+    setDraft(before.draft);
   }
 
   /** What would be sent, or null after the first problem has been named. */
@@ -154,7 +164,7 @@ export function PresetEditor({
         );
         if (current !== generation.current) return;
         if (preview.changed_keys.length === 0) {
-          throw new Error("Nothing has changed yet.");
+          throw new Error("Nothing has changed.");
         }
         setSaveError(null);
         setReview({ definition, description: text, preview });
@@ -253,24 +263,31 @@ export function PresetEditor({
       description={behaviorDetail(behavior)}
       footer={
         <>
-          <Button disabled={busy} onClick={onClose}>
+          <Button disabled={busy} onClick={() => void discard(onClose)}>
             Cancel
           </Button>
-          <Button busy={busy} onClick={() => void submit()} variant="primary">
-            {mode.kind === "edit" ? "Review change" : "Create preset"}
+          <Button
+            busy={busy}
+            disabledReason={
+              mode.kind === "edit" && !dirty && "Nothing has changed"
+            }
+            onClick={() => void submit()}
+            variant="primary"
+          >
+            {mode.kind === "edit" ? "Review changes" : "Create preset"}
           </Button>
         </>
       }
       keepOnOutsideClick
-      onClose={onClose}
+      onClose={() => void discard(onClose)}
       open
       size="lg"
       title={
         mode.kind === "create"
           ? "New preset"
           : mode.kind === "copy"
-            ? `Copy of "${mode.preset.name}"`
-            : `Edit "${mode.preset.name}"`
+            ? `Copy of ${mode.preset.name}`
+            : `Edit ${mode.preset.name}`
       }
     >
       <div className="cfgForm">
@@ -391,7 +408,7 @@ function PresetReview({
       open={review !== null}
       pending={pending}
       size="lg"
-      title={`Save the changes to "${name}"?`}
+      title={`Save the changes to ${name}?`}
     >
       {preview && (
         <>

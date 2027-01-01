@@ -68,7 +68,7 @@ export function useSyncLooks(): (clientId: string) => SyncLook {
 }
 
 /** Every behavior of a server carries the same sync state. */
-export function syncByServer(
+function syncByServer(
   sources: readonly ConfigurationSourceView[],
 ): ReadonlyMap<string, ConfigurationSourceView["runtime_sync"]> {
   return new Map(

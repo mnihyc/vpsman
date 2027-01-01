@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import {
   changeAnswer,
   confirmAndUnlock,
-  goTo,
+  setAddress,
   holdRequests,
   onlyPhoneTestsOnPhones,
   openConsoleAt,
@@ -106,8 +106,7 @@ test.describe("the settings of one server", () => {
 
   test("can be removed all at once", async ({ page }) => {
     await openConsoleAt(page, SFO);
-    await page.getByRole("button", { name: "More", exact: true }).click();
-    await page.getByRole("menuitem", { name: "Remove all changes" }).click();
+    await page.getByRole("button", { name: "Remove all changes" }).click();
     await expect(bar(page)).toContainText(
       "Everything set for this server will be removed",
     );
@@ -305,7 +304,7 @@ test.describe("saving", () => {
       "Change 1 setting",
     );
     await held.waiting();
-    await goTo(page, FRA);
+    await setAddress(page, FRA);
     await page.getByRole("button", { name: "Leave without saving" }).click();
     await expect(
       page.getByRole("heading", { level: 1, name: /core-fra-02/ }),
@@ -354,7 +353,7 @@ test("the presets of one server are changed and reset for it alone", async ({
   await sheet.getByRole("button", { name: "Review change" }).click();
   await confirmAndUnlock(
     page,
-    page.getByRole("dialog", { name: /^Use "Host-mounted Linux metrics" on/ }),
+    page.getByRole("dialog", { name: /^Use Host-mounted Linux metrics on/ }),
     "Change preset",
   );
   await expect(page.getByText("Preset changed")).toBeVisible();
@@ -525,10 +524,31 @@ test("a tunnel that failed is named when the settings themselves arrived", async
     "Tunnel sfo-fra (tunab) Could not run ip. The program is missing on this server.",
   );
   await expect(state).not.toContainText("tunnel_plan_updated");
-  await state.getByRole("button", { name: "Open job" }).or(
-    state.getByRole("link", { name: "Open job" }),
-  ).click();
+  await state.getByRole("link", { name: "Open job" }).click();
   await expect(page).toHaveURL(new RegExp(JOB));
+});
+
+test("a search for a setting and the choice of the text go along to the next server", async ({
+  page,
+}) => {
+  await openConsoleAt(page, SFO);
+  const search = page.getByRole("searchbox", { name: "Find a setting" });
+  await search.fill("latency");
+  await expect(setting(page, "Send metrics every")).toHaveCount(0);
+  await setAddress(page, FRA);
+  await expect(
+    page.getByRole("heading", { level: 1, name: /core-fra-02/ }),
+  ).toBeVisible();
+  await expect(search).toHaveValue("latency");
+  await expect(setting(page, "Check latency every")).toBeVisible();
+  await openText(page);
+  await setAddress(page, SFO);
+  await expect(
+    page.getByRole("heading", { level: 1, name: /edge-sfo-01/ }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("textbox", { name: "Settings as text" }),
+  ).toBeVisible();
 });
 
 test("an account that may only look sees every value and cannot change one", async ({
@@ -559,18 +579,18 @@ test("an account that may only look sees every value and cannot change one", asy
   await expect(await openText(page)).not.toBeEditable();
 
   // Neither the lists nor a link from somebody else leads into a dead end.
-  await goTo(page, "#/config");
+  await setAddress(page, "#/config");
   await expect(
     page.getByRole("button", { name: "Change settings" }),
   ).toBeDisabled();
   await expect(page.getByRole("checkbox")).toHaveCount(0);
-  await goTo(page, "#/config/change");
+  await setAddress(page, "#/config/change");
   await expect(
     page.getByText("Your account may not change the configuration"),
   ).toBeVisible();
-  await goTo(page, "#/config/presets/new");
+  await setAddress(page, "#/config/presets/new");
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await goTo(page, "#/config/traffic/agent-sfo-01");
+  await setAddress(page, "#/config/traffic/agent-sfo-01");
   const quota = page.getByLabel("Traffic quota", { exact: true });
   await expect(quota).toHaveValue("3");
   await expect(quota).toBeDisabled();

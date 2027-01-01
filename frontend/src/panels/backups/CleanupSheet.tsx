@@ -20,7 +20,6 @@ import {
 } from "../../ui/display";
 import { LazyDetails } from "../../components/RequestDetails";
 import { Sheet } from "../../ui/overlays";
-import { Disclosure } from "../../ui/page";
 import "../../ui/pages/backups.css";
 
 const ALL = "";
@@ -37,8 +36,8 @@ export function CleanupSheet({
   /** Null starts with every plan. */
   planId: string | null;
 }) {
-  const { backupPolicies: plans, pruneBackupPolicies } =
-    useConsole().dashboard;
+  const { dashboard, scope } = useConsole();
+  const { backupPolicies: plans, pruneBackupPolicies } = dashboard;
   const confirm = useConfirm();
   const [choice, setChoice] = useState<CleanupChoice>({
     recordsOnly: false,
@@ -146,7 +145,14 @@ export function CleanupSheet({
       title="Clean up old backups"
     >
       <div className="autoSheet">
-        <Field label="Plan">
+        <Field
+          hint={
+            scope.active &&
+            choice.scheduleId === null &&
+            "Also for servers outside of the filter"
+          }
+          label="Plan"
+        >
           <Select
             onChange={(event) =>
               change({ scheduleId: event.target.value || null })
@@ -161,6 +167,12 @@ export function CleanupSheet({
             value={choice.scheduleId ?? ALL}
           />
         </Field>
+        <Checkbox
+          checked={choice.recordsOnly}
+          hint="Only for files that something else takes care of"
+          label="Keep the files, remove only the records"
+          onChange={(recordsOnly) => change({ recordsOnly })}
+        />
         {removed && <Removed summary={removed} />}
         {error ? (
           <Notice
@@ -179,17 +191,6 @@ export function CleanupSheet({
         ) : (
           <LoadingRows label="Looking for old backups" rows={3} />
         )}
-        <Disclosure
-          label="Files"
-          summary={choice.recordsOnly ? "Stay in storage" : "Deleted as well"}
-        >
-          <Checkbox
-            checked={choice.recordsOnly}
-            hint="Only for files that something else takes care of"
-            label="Keep the files, remove only the records"
-            onChange={(recordsOnly) => change({ recordsOnly })}
-          />
-        </Disclosure>
         {preview && (
           <LazyDetails>
             {() => (

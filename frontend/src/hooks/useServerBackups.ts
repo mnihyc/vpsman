@@ -135,7 +135,7 @@ export function useServerProtection(clientId: string): {
   const records = useBackupCoverage([clientId]);
   useEffect(() => {
     if (!backupPoliciesEvidenceAvailable) void loadBackupPolicies();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once on arrival; the plans refresh with their own page
+    // Once on arrival; the plans refresh with their own page.
   }, []);
   const plansKnown = backupPoliciesEvidenceAvailable;
   const plansError = plansKnown ? null : backupSourcesError(["policies"]);

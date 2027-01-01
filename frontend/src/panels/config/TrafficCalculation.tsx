@@ -16,7 +16,7 @@ import type {
   TrafficAccountingRecord,
   TrafficAccountingSelectorBreakdown,
 } from "../../types";
-import { Facts, Meter, Status } from "../../ui/display";
+import { Facts, Meter, quotaTone, Status } from "../../ui/display";
 import { Disclosure } from "../../ui/page";
 import { formatFullTime } from "../../utils";
 import { resetDayText, trafficLook } from "./trafficLook";
@@ -221,7 +221,7 @@ export function TrafficCalculation({
                 {percent !== null && (
                   <Meter
                     label="Share of the quota"
-                    tone={traffic.over ? "bad" : undefined}
+                    tone={quotaTone(percent)}
                     value={percent}
                   />
                 )}
@@ -236,7 +236,7 @@ export function TrafficCalculation({
         ]}
       />
       {record && traffic.state !== "not_set_up" && (
-        <Disclosure label="How traffic is counted">
+        <Disclosure daily="config.traffic" label="How traffic is counted">
           {ended && (
             <p>These are the last readings from the previous period.</p>
           )}

@@ -6,13 +6,13 @@ import type { RuntimeConfigPatchGeneratorRecord } from "../../types";
 import { Button, Field, Select, TextInput } from "../../ui/controls";
 import { Notice, toast } from "../../ui/display";
 import { Sheet } from "../../ui/overlays";
-import { Disclosure } from "../../ui/page";
 import { configErrorText } from "./configErrors";
 import { SettingControl } from "./SettingControl";
 import { settingProblem } from "./settingValues";
 import {
   BLANK_TYPES,
   blankNames,
+  blankTypeOf,
   draftField,
   templateBlanks,
   templateMissing,
@@ -44,8 +44,10 @@ export function TemplateEditor({
     setError(null);
     setMissing({});
   }, [initial]);
+  const dirty =
+    initial !== null && JSON.stringify(draft) !== JSON.stringify(initial);
   const discard = useDiscard({
-    dirty: initial !== null && draft !== initial,
+    dirty,
     title: initial?.id ? "Discard your changes?" : "Discard this template?",
     unsaved: "The template has not been saved.",
   });
@@ -102,7 +104,12 @@ export function TemplateEditor({
           <Button disabled={saving} onClick={() => void discard(onClose)}>
             Cancel
           </Button>
-          <Button busy={saving} onClick={() => void save()} variant="primary">
+          <Button
+            busy={saving}
+            disabledReason={draft.id && !dirty ? "Nothing has changed" : null}
+            onClick={() => void save()}
+            variant="primary"
+          >
             Save template
           </Button>
         </>
@@ -111,7 +118,7 @@ export function TemplateEditor({
       onClose={() => void discard(onClose)}
       open={initial !== null}
       size="lg"
-      title={draft.id ? `Edit "${initial?.name}"` : "New template"}
+      title={draft.id ? `Edit ${initial?.name}` : "New template"}
     >
       <div className="cfgForm">
         {error && <Notice tone="bad">{error}</Notice>}
@@ -165,7 +172,7 @@ export function TemplateEditor({
                       )
                     }
                     options={BLANK_TYPES}
-                    value={String(draftField(draft, blank.key).type)}
+                    value={blankTypeOf(draftField(draft, blank.key))}
                   />
                   <SettingControl
                     id={`blank-${blank.key}`}
@@ -179,25 +186,20 @@ export function TemplateEditor({
               ))}
             </div>
           )}
-          <Disclosure
-            label="Sorting"
-            summary={[draft.category, draft.domain].filter(Boolean).join(", ")}
-          >
-            <div className="cfgForm">
-              <Field label="Category" optional>
-                <TextInput
-                  onChange={(event) => set({ category: event.target.value })}
-                  value={draft.category}
-                />
-              </Field>
-              <Field label="Area" optional>
-                <TextInput
-                  onChange={(event) => set({ domain: event.target.value })}
-                  value={draft.domain}
-                />
-              </Field>
-            </div>
-          </Disclosure>
+          <div className="cfgPair">
+            <Field label="Category" optional>
+              <TextInput
+                onChange={(event) => set({ category: event.target.value })}
+                value={draft.category}
+              />
+            </Field>
+            <Field label="Area" optional>
+              <TextInput
+                onChange={(event) => set({ domain: event.target.value })}
+                value={draft.domain}
+              />
+            </Field>
+          </div>
         </fieldset>
       </div>
     </Sheet>

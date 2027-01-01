@@ -187,6 +187,11 @@
   padding: var(--s3) var(--gutter) 0;
 }
 
+/* A toolbar brings its own distance, the head of a list does not. */
+.cfgMessages + .dataTable:not(:has(.toolbar)) {
+  margin-top: var(--s3);
+}
+
 .cfgServerTools {
   border-bottom: 1px solid var(--line);
 }
@@ -341,16 +346,35 @@
   min-width: 0;
 }
 
-.cfgStart {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s2) var(--s3);
+/* Every setting in sight: a line for each area, a button for each setting. */
+.cfgChooser {
+  display: grid;
+  gap: var(--s3);
+  min-width: 0;
+}
+
+.cfgRows + .cfgChooser {
+  padding-top: var(--s4);
+  border-top: 1px solid var(--line);
+}
+
+.cfgChooser > [data-page-search] {
+  max-width: 360px;
+}
+
+.cfgChooser > div {
+  display: grid;
+  gap: 6px;
+}
+
+.cfgChooser > div > strong {
   font-size: var(--fs-sm);
 }
 
-.cfgAfterRows {
-  padding-top: var(--s3);
+.cfgChooser > div > span {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .cfgBar,
@@ -372,56 +396,6 @@
   background: var(--surface);
 }
 
-.cfgFlowFoot {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s2);
-}
-
-.popover.cfgAdd {
-  display: grid;
-  gap: var(--s2);
-  width: min(360px, 92vw);
-  padding: var(--s3);
-}
-
-.cfgAddList {
-  display: grid;
-  gap: var(--s2);
-  max-height: min(380px, 50vh);
-  overflow-y: auto;
-}
-
-.cfgAddGroup {
-  display: block;
-  padding: 4px 8px;
-  color: var(--ink-3);
-  font-size: var(--fs-xs);
-}
-
-.cfgAddList button {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  min-height: 32px;
-  padding: 4px 8px;
-  border: 0;
-  border-radius: var(--r-sm);
-  background: none;
-  font-size: var(--fs-sm);
-  text-align: left;
-}
-
-.cfgAddList button:hover,
-.cfgAddList button:focus-visible {
-  background: var(--press);
-}
-
-.cfgAddList > p {
-  padding: var(--s2);
-  font-size: var(--fs-sm);
-}
-
 .cfgBarMessage {
   display: grid;
   gap: var(--s3);
@@ -430,18 +404,18 @@
 /* Templates. */
 .cfgTemplatePick {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: var(--s2);
-  max-width: 640px;
 }
 
 .cfgTemplatePick > .field {
-  flex: 1;
-  min-width: 0;
+  flex: 1 1 280px;
+  max-width: 480px;
 }
 
 /* Level with the select, which has its label above it. */
-.cfgTemplatePick > .btn {
+.cfgTemplatePick > .btnRow {
   margin-top: 24px;
 }
 
@@ -549,6 +523,32 @@
   }
 }
 
+/* A whole page of settings stands in two columns where there is room. */
+@media (min-width: 1400px) {
+  .cfgWhole > .section > .cfgRows {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 56px;
+  }
+
+  .cfgWhole > .section > .cfgRows > .cfgRow {
+    grid-template-columns: minmax(0, 1fr) minmax(var(--cfg-value, 0), 1.15fr);
+  }
+
+  .cfgWhole > .section > .cfgRows > .cfgRow:nth-child(2) {
+    border-top: 0;
+  }
+
+  .cfgWhole > .section > .cfgRows .cfgRowSide {
+    grid-column: 2;
+    min-height: 0;
+  }
+
+  .cfgWhole > .section > .cfgRows .cfgRowSide:empty {
+    display: none;
+  }
+}
+
 /* Keep the action beside its label in a narrow form. Only the value
    being edited and its error need a line of their own. */
 @container (max-width: 640px) {
@@ -569,14 +569,6 @@
   .cfgChoice > :not(:first-child),
   .cfgFacts .fieldError {
     grid-column: 1 / -1;
-  }
-}
-
-/* A message never lies on the button of the change flow. On a phone it is at
-   the top anyway. */
-@media (min-width: 861px) {
-  body:has(.cfgFlow .cfgBar) .toaster {
-    bottom: calc(57px + var(--s4));
   }
 }
 

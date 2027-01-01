@@ -1,4 +1,5 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { ListChecks } from "lucide-react";
+import { useMemo, useState } from "react";
 import { automaticJobTimeout } from "../../../jobMaxTimeout";
 import { DEFAULT_RESTORE_SECS } from "../../../backups/restore";
 import {
@@ -25,6 +26,7 @@ import {
 } from "../../../console/navigation";
 import { useEvidenceSearch } from "../../../hooks/useEvidenceSearch";
 import { useServerOutput } from "../../../hooks/useServerOutput";
+import { useTableMemory } from "../../../listMemory";
 import {
   targetIsFinal,
   targetReason,
@@ -49,13 +51,13 @@ import { useUndo, type StepRun } from "./useRestore";
 const HISTORY = "/api/v1/backups/restores/search";
 const LABEL = { restore: "Restore", test: "Test", undo: "Undo" };
 const address = (row: Row) => restoreAddress(row.job_id, row.client_id);
-const rowId = (row: Row) => address(row).tab;
+const rowId = (row: Row) => address(row).item;
 // Match the cadence of the other live job lists while the tab is visible.
 const refreshEvery = (rows: Row[]) =>
   rows.some((row) => !targetIsFinal(row.status)) ? 5_000 : 30_000;
 
 /** Load counts for this page. Only the selected target needs its full report. */
-export function RecentRestores({ toolbar }: { toolbar: ReactNode }) {
+export function RecentRestoresPage() {
   const { go, href, route } = useNavigation();
   const { name } = useServers();
   const { rows, available, remote, refresh } = useEvidenceSearch<Row>(
@@ -64,11 +66,11 @@ export function RecentRestores({ toolbar }: { toolbar: ReactNode }) {
     null,
     { refreshEvery },
   );
+  const { onSearchChange, search } = useTableMemory("restores");
   const error = remote.queryError ? null : remote.error;
-  const opened = rows.find((row) => rowId(row) === route.tab);
+  const opened = rows.find((row) => rowId(row) === route.item);
   return (
     <>
-      {error && !available && <div className="pageNotice">{toolbar}</div>}
       <LoadProblem
         available={available}
         error={error}
@@ -95,28 +97,29 @@ export function RecentRestores({ toolbar }: { toolbar: ReactNode }) {
           getRowId={rowId}
           itemLabel="restores"
           loading={!available}
-          onOpenRow={(row) => go("Backups", "restore", address(row))}
+          onOpenRow={(row) => go("Backups", "restore_history", address(row))}
+          onSearchChange={onSearchChange}
           rowActions={[
             {
-              hidden: (chosen) => chosen.length !== 1,
               label: "Open job",
               onSelect: ([row]) =>
                 go("Jobs", "history", { item: row.job_id, tab: row.client_id }),
+              quick: ListChecks,
             },
           ]}
-          rowHref={(row) => href("Backups", "restore", address(row))}
+          rowHref={(row) => href("Backups", "restore_history", address(row))}
           rows={rows}
           remote={remote}
+          search={search}
           searchPlaceholder="Server, result or backup ID"
           storageKey="vpsman.grid.backups.recentRestores"
           title="Recent restores"
-          toolbarActions={toolbar}
         />
       </LoadProblem>
-      {route.tab && (
+      {route.item && (
         <ReportSheet
-          key={route.tab}
-          target={route.tab}
+          key={route.item}
+          target={route.item}
           listed={opened}
           onChange={refresh}
         />
@@ -136,7 +139,7 @@ function ReportSheet({
   listed?: Row;
   onChange: () => void;
 }) {
-  const { setTab } = useNavigation();
+  const { leave } = useNavigation();
   const separator = target.indexOf(":");
   const jobId = target.slice(0, separator);
   const clientId = target.slice(separator + 1);
@@ -156,7 +159,7 @@ function ReportSheet({
   return (
     <Sheet
       open
-      onClose={() => setTab(null)}
+      onClose={() => leave("Backups", "restore_history")}
       title={row ? LABEL[row.kind] : "Restore report"}
     >
       {row ? (

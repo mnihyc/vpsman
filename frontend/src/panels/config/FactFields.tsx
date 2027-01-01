@@ -32,6 +32,7 @@ export function FactGroups({
         </FieldGroup>
       ))}
       <Disclosure
+        daily="config.moreFacts"
         label={rare.title}
         needed={wrong}
         summary={

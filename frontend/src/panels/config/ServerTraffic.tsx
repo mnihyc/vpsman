@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import { useConsole } from "../../console/ConsoleContext";
 import {
   RouteLink,
@@ -8,6 +7,8 @@ import {
 import { TrafficCalculation } from "./TrafficCalculation";
 import { Button } from "../../ui/controls";
 import { Empty, LoadingRows, Notice } from "../../ui/display";
+import { FormNotice } from "../../ui/FormNotice";
+import { SaveBar, Section } from "../../ui/page";
 import { ServerFactFields } from "./FactFields";
 import { NO_CHANGE, useMayChange } from "./mayChange";
 import { alertRulesUsing } from "./trafficFacts";
@@ -19,48 +20,50 @@ export function ServerTraffic({ clientId }: { clientId: string }) {
   return <ServerTrafficView clientId={clientId} key={clientId} />;
 }
 
+/** What a person who is about to leave the page reads. */
+export const unsavedTraffic = (server: string) =>
+  `Traffic & billing of ${server} has not been saved.`;
+
 function ServerTrafficView({ clientId }: { clientId: string }) {
-  const mayChange = useMayChange();
+  const { name } = useServers();
   const form = useServerFacts(clientId);
+  useUnsavedGuard(form.changed, unsavedTraffic(name(clientId)));
   return (
-    <ServerTrafficForm clientId={clientId} form={form}>
-      <div className="cfgFlowFoot">
+    <>
+      <Section reading>
+        <ServerTrafficForm clientId={clientId} form={form} />
+      </Section>
+      <SaveBar
+        message={
+          form.edited.length === 1 ? "1 change" : `${form.edited.length} changes`
+        }
+        open={form.changed}
+      >
+        <Button disabled={form.saving} onClick={form.discard}>
+          Discard
+        </Button>
         <Button
           busy={form.saving}
-          disabledReason={
-            !mayChange ? NO_CHANGE : form.changed ? null : "Nothing has changed"
-          }
           onClick={() => void form.save()}
           variant="primary"
         >
           Save changes
         </Button>
-        {form.changed && (
-          <Button disabled={form.saving} onClick={form.discard}>
-            Discard
-          </Button>
-        )}
-      </div>
-    </ServerTrafficForm>
+      </SaveBar>
+    </>
   );
 }
 
 /** The same form for a page and for the sheet over the traffic table. */
 export function ServerTrafficForm({
-  children,
   clientId,
   form,
 }: {
-  children?: ReactNode;
   clientId: string;
   form: ServerFactsForm;
 }) {
   const { name } = useServers();
   const mayChange = useMayChange();
-  useUnsavedGuard(
-    form.changed,
-    `Traffic & billing of ${name(clientId)} has not been saved.`,
-  );
   if (form.loading) return <LoadingRows label="Loading values" rows={6} />;
   if (!form.known) {
     return (
@@ -77,36 +80,40 @@ export function ServerTrafficForm({
     );
   }
   return (
-    <div className="cfgForm">
+    <div className="columns" ref={form.place}>
+      <div className="cfgForm">
+        {!mayChange && (
+          <Notice tone="info">{NO_CHANGE}. You can look at everything.</Notice>
+        )}
+        {form.loadError && (
+          <Notice
+            action={
+              <Button onClick={form.reload} size="sm">
+                Try again
+              </Button>
+            }
+            title="Could not refresh. You see the last known values."
+            tone="warn"
+          >
+            {form.loadError}
+          </Notice>
+        )}
+        <fieldset className="cfgLock" disabled={form.saving || !mayChange}>
+          <ServerFactFields clientId={clientId} form={form} />
+        </fieldset>
+        <AlertRuleUse keys={form.edited} />
+        {form.error && (
+          <FormNotice title="Not saved" tone="bad">
+            {form.error}
+          </FormNotice>
+        )}
+      </div>
       <TrafficCalculation
         clientId={clientId}
         changed={form.edited.some(
           (key) => key.startsWith("traffic.") || key === "network.interfaces",
         )}
       />
-      {form.loadError && (
-        <Notice
-          action={
-            <Button onClick={form.reload} size="sm">
-              Try again
-            </Button>
-          }
-          title="Could not refresh. You see the last known values."
-          tone="warn"
-        >
-          {form.loadError}
-        </Notice>
-      )}
-      <fieldset className="cfgLock" disabled={form.saving || !mayChange}>
-        <ServerFactFields clientId={clientId} form={form} />
-      </fieldset>
-      <AlertRuleUse keys={form.edited} />
-      {form.error && (
-        <Notice title="Not saved" tone="bad">
-          {form.error}
-        </Notice>
-      )}
-      {children}
     </div>
   );
 }

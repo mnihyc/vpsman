@@ -7,7 +7,6 @@ import {
 } from "../src/backups/backupRows";
 import {
   BACKUP_PRESETS,
-  backupOperation,
   NEW_BACKUP_SCOPE,
   parsePaths,
   presetIncluded,
@@ -582,10 +581,10 @@ test.describe("state of one backup", () => {
     expect(backupRow({backup:backup({...open}),artifact:null,target_status:"canceled"}).state.code).toBe("stopped");
   });
 
-  test("says what is inside in a few words", () => {
+  test("says everything that is inside", () => {
     const paths = ["/etc/nginx", "/etc/ssh"];
     expect(contentsText({ include_config: true, paths })).toBe(
-      "/etc/nginx and 2 more",
+      "/etc/nginx, /etc/ssh, agent settings",
     );
     expect(contentsText({ include_config: false, paths: ["/etc"] })).toBe(
       "/etc",
@@ -678,8 +677,7 @@ test.describe("cleaning up", () => {
     const summary = summarizeCleanup(preview);
     expect(summary).toMatchObject({ errors: [], matched: 12, removed: 0 });
     expect(summary.plans[0]).toMatchObject({
-      keeps: "30 days, always the newest 7",
-      label: "12 to remove",
+      keeps: "30 days, at least 7",
       name: "nightly config",
     });
   });

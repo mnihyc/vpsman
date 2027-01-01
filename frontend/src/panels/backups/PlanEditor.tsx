@@ -36,6 +36,7 @@ export function PlanEditor({
   copyOf,
   initial,
   onClose,
+  onSaved = onClose,
   servers = "",
 }: {
   /** The plan being changed. */
@@ -45,6 +46,8 @@ export function PlanEditor({
   /** A backup command can seed a plan without inventing a retention policy for the command. */
   initial?: Pick<PlanDraft, "name" | "scope">;
   onClose: () => void;
+  /** Where a saved one leads, when that is not where closing does. */
+  onSaved?: () => void;
   /** A selector expression a new plan starts with. */
   servers?: string;
 }) {
@@ -67,7 +70,7 @@ export function PlanEditor({
 
   const review = useSaveReview({
     freeze: () => freezePlan(draft, opened.base, dashboard.resolveJobTargets),
-    onSaved: onClose,
+    onSaved,
     save: async (snapshot, privilegeMaterial) => {
       const assertion = await signPlanSave(snapshot, privilegeMaterial);
       await (snapshot.scheduleId
@@ -84,12 +87,11 @@ export function PlanEditor({
     unlockReason: "to save this backup plan",
   });
 
+  const changed = JSON.stringify(draft) !== JSON.stringify(opened.draft);
   const discard = useDiscard({
     detail: opened.base ? "The saved plan stays as it is." : undefined,
     // On its way it is not unsaved any more; if it fails, a message says so.
-    dirty:
-      review.step !== "saving" &&
-      JSON.stringify(draft) !== JSON.stringify(opened.draft),
+    dirty: changed && review.step !== "saving",
     title: opened.base ? "Discard your changes?" : "Discard this plan?",
     unsaved: "This backup plan has not been saved.",
   });
@@ -119,9 +121,8 @@ export function PlanEditor({
     key: "keepDays" | "keepNewest",
     label: string,
     unit: string,
-    hint?: string,
   ) => (
-    <Field error={shown[key]} hint={hint} label={label}>
+    <Field error={shown[key]} label={label}>
       <TextInput
         inputMode="numeric"
         onChange={(event) =>
@@ -154,6 +155,9 @@ export function PlanEditor({
             <Button onClick={() => void close()}>Cancel</Button>
             <Button
               busy={review.step === "preparing"}
+              disabledReason={
+                opened.base && !changed ? "Nothing has changed" : null
+              }
               form="plan-form"
               type="submit"
               variant="primary"
@@ -165,7 +169,7 @@ export function PlanEditor({
         keepOnOutsideClick
         onClose={() => void close()}
         open
-        size="lg"
+        size="xl"
         title={opened.base ? `Edit ${opened.base.name}` : "New backup plan"}
       >
         <form
@@ -182,66 +186,74 @@ export function PlanEditor({
               together. Offline servers can pick it up when they reconnect.
             </p>
           )}
-          <Field error={shown.name} label="Name">
-            <TextInput
-              autoComplete="off"
-              maxLength={120}
-              onChange={(event) => change({ name: event.target.value })}
-              value={draft.name}
-            />
-          </Field>
-          <FormPart title="What to back up">
-            <ScopeField
-              error={shown.scope}
-              onChange={(scope) => change({ scope })}
-              scope={draft.scope}
-            />
-          </FormPart>
-          <FormPart title="Where">
-            <ServerPicker
-              error={shown.servers}
-              onChange={(next) => change({ servers: next })}
-              value={draft.servers}
-            />
-            <SavedServersNote
-              base={opened.base}
-              draft={draft}
-              onRefreshChange={(refreshServers) => change({ refreshServers })}
-              resolution={resolution}
-            />
-          </FormPart>
-          <FormPart title="When">
-            <CadenceField
-              error={shown.when}
-              onChange={(cron) => change({ cron })}
-              value={draft.cron}
-            />
-          </FormPart>
-          <FormPart title="How long to keep them">
-            <div className="formGrid">
-              {number("keepDays", "Keep for", "days")}
-              {number("keepNewest", "Always keep the newest", "backups")}
+          <div className="columns">
+            <div className="autoForm">
+              <Field error={shown.name} label="Name">
+                <TextInput
+                  autoComplete="off"
+                  maxLength={120}
+                  onChange={(event) => change({ name: event.target.value })}
+                  value={draft.name}
+                />
+              </Field>
+              <FormPart title="What to back up">
+                <ScopeField
+                  error={shown.scope}
+                  onChange={(scope) => change({ scope })}
+                  scope={draft.scope}
+                />
+              </FormPart>
             </div>
-          </FormPart>
-          <RunOptionsField
-            onChange={change}
-            options={draft}
-            problems={shown}
-            trigger="cron"
-          >
-            <Field
-              error={shown.label}
-              hint="A note stored with the plan; it changes nothing"
-              label="Label"
-              optional
-            >
-              <TextInput
-                autoComplete="off"
-                onChange={(event) => change({ label: event.target.value })}
-                value={draft.label}
-              />
-            </Field>
-          </RunOptionsField>
+            <div className="autoForm">
+              <div className="autoPart">
+                <ServerPicker
+                  error={shown.servers}
+                  onChange={(next) => change({ servers: next })}
+                  value={draft.servers}
+                />
+                <SavedServersNote
+                  base={opened.base}
+                  draft={draft}
+                  onRefreshChange={(refreshServers) =>
+                    change({ refreshServers })
+                  }
+                  resolution={resolution}
+                />
+              </div>
+              <FormPart title="When">
+                <CadenceField
+                  error={shown.when}
+                  onChange={(cron) => change({ cron })}
+                  value={draft.cron}
+                />
+              </FormPart>
+              <FormPart title="How long to keep them">
+                <div className="formGrid">
+                  {number("keepDays", "Keep for", "days")}
+                  {number("keepNewest", "Always keep the newest", "backups")}
+                </div>
+              </FormPart>
+              <RunOptionsField
+                onChange={change}
+                options={draft}
+                problems={shown}
+                trigger="cron"
+              >
+                <Field
+                  error={shown.label}
+                  hint="A note stored with the plan; it changes nothing"
+                  label="Label"
+                  optional
+                >
+                  <TextInput
+                    autoComplete="off"
+                    onChange={(event) => change({ label: event.target.value })}
+                    value={draft.label}
+                  />
+                </Field>
+              </RunOptionsField>
+            </div>
+          </div>
           {review.error && (
             <Notice
               title={

@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { backupTime } from "../../../backups/protection";
-import { contentsText } from "../../../backups/backupRows";
 import {
   afterCommandProblem,
   copyPath,
@@ -16,6 +15,7 @@ import { useConfirm } from "../../../console/confirm";
 import { useConsole } from "../../../console/ConsoleContext";
 import {
   JobLink,
+  RouteButton,
   useNavigation,
   useServers,
 } from "../../../console/navigation";
@@ -24,6 +24,7 @@ import { normalizePath, pathProblem } from "../../remote/files/paths";
 import { automaticJobTimeout, jobTimeoutProblem } from "../../../jobMaxTimeout";
 import { durationText } from "../../../jobLabels";
 import { useBackupRow } from "../../../hooks/useBackupRow";
+import { useDiscard } from "../../../hooks/useDiscard";
 import { wasUnanswered } from "../../../runRequest";
 import { agentMay, reachText } from "../../../runTargets";
 import { formatByteCount } from "../../../telemetryMetrics";
@@ -52,6 +53,7 @@ import {
 import { Sheet } from "../../../ui/overlays";
 import { Disclosure } from "../../../ui/page";
 import "../../../ui/pages/backups.css";
+import { useLastOf } from "../../../useLastOf";
 import {
   CopyByHand,
   RestoreContents,
@@ -72,8 +74,12 @@ import {
 const STILL_LOCKED =
   "Nothing was started, because the console is still locked.";
 
+/** Whether a server takes the place of the old one, said for each by itself. */
+type ReplacementDraft = { note: string; replaces: boolean };
+const NO_REPLACEMENT: ReplacementDraft = { note: "", replaces: false };
+
 /** These choices describe the work. Switching the destination keeps them,
- * while each server gets a fresh test, replacement choice and root check. */
+ * while each server gets a fresh test, its own replacement and root check. */
 function useRestoreChoices() {
   const [afterCommand, setAfterCommand] = useState("");
   const [timeLimitSecs, setTimeLimitSecs] = useState<number | null>(
@@ -83,7 +89,12 @@ function useRestoreChoices() {
   const [chosenPaths, setPaths] = useState<string[] | null>(null);
   const [configChoice, setIncludeConfig] = useState<boolean | null>(null);
   const [chosenFolder, setChosenFolder] = useState<string | null>(null);
+  const [replacements, setReplacements] = useState<
+    Record<string, ReplacementDraft>
+  >({});
   return {
+    replacements,
+    setReplacements,
     afterCommand,
     setAfterCommand,
     timeLimitSecs,
@@ -114,6 +125,7 @@ export function RestoreSheet({
 }) {
   const { error, loading, row, retry } = useBackupRow(backupId);
   const choices = useRestoreChoices();
+  const lastServer = useLastOf(serverId, serverId === null ? "same" : "other");
   const { byId, name } = useServers();
   if (row?.backup && row.file && row.state.code === "ready") {
     const target = serverId ?? row.clientId;
@@ -133,6 +145,7 @@ export function RestoreSheet({
         file={row.file}
         key={prepared?.id ?? `${backupId}:${target}`}
         onClose={onClose}
+        otherServer={lastServer("other") ?? null}
         server={byId.get(target) ?? null}
         serverId={target}
       />
@@ -151,8 +164,10 @@ export function RestoreSheet({
         <Empty
           actions={
             <>
-              {error && <Button onClick={retry}>Retry</Button>}
-              <Button onClick={onClose}>Choose another backup</Button>
+              {error && <Button onClick={retry}>Try again</Button>}
+              <RouteButton subpage="restore" view="Backups">
+                Choose another backup
+              </RouteButton>
             </>
           }
           title={
@@ -176,6 +191,7 @@ function RestoreFlow({
   backup: original,
   file,
   onClose,
+  otherServer,
   prepared,
   server,
   serverId,
@@ -184,6 +200,7 @@ function RestoreFlow({
   backup: BackupRequestRecord;
   file: BackupArtifactRecord;
   onClose: () => void;
+  otherServer: string | null;
   prepared?: RestorePlanRecord;
   server: AgentView | null;
   serverId: string;
@@ -208,8 +225,12 @@ function RestoreFlow({
   } = choices;
   const [withoutRoot, setWithoutRoot] = useState(false);
   const [undoing, setUndoing] = useState(false);
-  const [replaces, setReplaces] = useState(false);
-  const [note, setNote] = useState("");
+  const { note, replaces } = choices.replacements[serverId] ?? NO_REPLACEMENT;
+  const setReplacement = (next: Partial<ReplacementDraft>) =>
+    choices.setReplacements((all) => ({
+      ...all,
+      [serverId]: { note, replaces, ...next },
+    }));
   // Restore plan notes are limited in UTF-8 bytes by the API.
   const draftTooLong = new TextEncoder().encode(draftNote.trim()).length > 1024;
   const [savingDraft, setSavingDraft] = useState(false);
@@ -305,6 +326,20 @@ function RestoreFlow({
   const tested =
     restore.test?.outcome?.kind === "tested" ? restore.test.outcome : null;
   const done = restore.restored?.outcome?.kind === "restored";
+  const entered =
+    chosenPaths !== null ||
+    configChoice !== null ||
+    chosenFolder !== null ||
+    timeLimitSecs !== automaticJobTimeout(DEFAULT_RESTORE_SECS) ||
+    Boolean(afterCommand.trim() || draftNote.trim()) ||
+    replaces;
+  const discard = useDiscard({
+    dirty: entered && !restore.restored,
+    // Another server to restore to keeps all of this.
+    stays: (next) => next.item === original.id,
+    title: "Discard this restore?",
+    unsaved: "This restore has not been started.",
+  });
 
   async function askToRestore() {
     if (restoreBlock || busy) return;
@@ -421,12 +456,12 @@ function RestoreFlow({
       if (!material) return;
       await restore.saveDraft(folder, draftNote.trim() || null, material);
       toast({ title: "Restore draft saved" });
-      go("Backups", "restore", { item: "prepared", replace: true });
+      go("Backups", "restore_drafts", { force: true, replace: true });
     } catch (error) {
       // The control plane names a draft, so saving twice makes two of them.
       setDraftError(
         wasUnanswered(error)
-          ? "No answer from the control plane, so the draft may have been saved. Look under Prepared before you save it again."
+          ? "No answer from the control plane, so the draft may have been saved. Look under Prepared restores before you save it again."
           : errorText(error),
       );
     } finally {
@@ -483,10 +518,10 @@ function RestoreFlow({
           </>
         )
       }
-      onClose={onClose}
+      onClose={() => void discard(onClose)}
       closeDisabled={savingDraft}
       open
-      size="lg"
+      size="xl"
       title={`Restore ${name(backup.client_id)}`}
     >
       <div className="autoSheet">
@@ -498,159 +533,114 @@ function RestoreFlow({
               The date shown is the time of that backup.
             </Notice>
           )}
-        {prepared ? (
-          <>
-            <Facts
-              items={[
-                { label: "Restore to", value: name(serverId) },
-                { label: "Destination", value: <code>{destination}</code> },
-                !!prepared.note && {
-                  label: "Draft note",
-                  value: prepared.note,
-                },
-              ]}
-            />
-            {customDestination && (
-              <Notice tone="warn">
-                This plan can replace files at the destination. Check the paths
-                under Contents.
-              </Notice>
+        <div className="columns">
+          <div className="autoForm">
+            {prepared ? (
+              <>
+                <Facts
+                  items={[
+                    { label: "Restore to", value: name(serverId) },
+                    { label: "Destination", value: <code>{destination}</code> },
+                    {
+                      label: "Contents",
+                      value: <PlanContents plan={backup} />,
+                    },
+                    !!prepared.note && {
+                      label: "Draft note",
+                      value: prepared.note,
+                    },
+                  ]}
+                />
+                {customDestination && (
+                  <Notice tone="warn">
+                    This plan can replace files at the destination.
+                  </Notice>
+                )}
+              </>
+            ) : (
+              <>
+                <RestoreTarget
+                  other={other}
+                  otherServer={otherServer}
+                  onOtherChange={setOther}
+                  disabled={busy || done}
+                  onChange={(target) =>
+                    go("Backups", "restore", {
+                      item: backup.id,
+                      replace: true,
+                      tab: target === backup.client_id ? null : target,
+                    })
+                  }
+                  serverId={serverId}
+                  sourceId={backup.client_id}
+                />
+                <RestoreContents
+                  original={original}
+                  backup={backup}
+                  disabled={busy || done}
+                  folderText={folderText}
+                  defaultFolder={defaultFolder}
+                  folderError={folderError}
+                  scopeError={awaitingTarget ? null : scopeError}
+                  onFolderChange={(value) => {
+                    setFolderText(value);
+                    restore.clearTest();
+                  }}
+                  onPathsChange={(value) => {
+                    setPaths(value);
+                    restore.clearTest();
+                  }}
+                  onConfigChange={(value) => {
+                    setIncludeConfig(value);
+                    restore.clearTest();
+                  }}
+                />
+              </>
             )}
-          </>
-        ) : (
-          <RestoreTarget
-            other={other}
-            onOtherChange={setOther}
-            disabled={busy || done}
-            onChange={(target) =>
-              go("Backups", "restore", {
-                item: backup.id,
-                replace: true,
-                tab: target === backup.client_id ? null : target,
-              })
-            }
-            serverId={serverId}
-            sourceId={backup.client_id}
-          />
-        )}
-        {!prepared && (
-          <RestoreContents
-            original={original}
-            backup={backup}
-            disabled={busy || done}
-            folderText={folderText}
-            defaultFolder={defaultFolder}
-            folderError={folderError}
-            scopeError={awaitingTarget ? null : scopeError}
-            onFolderChange={(value) => {
-              setFolderText(value);
-              restore.clearTest();
-            }}
-            onPathsChange={(value) => {
-              setPaths(value);
-              restore.clearTest();
-            }}
-            onConfigChange={(value) => {
-              setIncludeConfig(value);
-              restore.clearTest();
-            }}
-          />
-        )}
-        {elsewhere && !done && (
-          <div className="bakTarget">
-            {replacementError && (
-              <Notice
-                title="Could not check server replacements"
-                tone="warn"
-                action={
-                  <Button
-                    size="sm"
-                    onClick={() =>
-                      void Promise.all([
-                        dashboard.loadRestorePlans(),
-                        dashboard.loadMigrationLinks(),
-                      ])
+            {elsewhere && !done && (
+              <div className="bakTarget">
+                {replacementError && (
+                  <Notice
+                    title="Could not check server replacements"
+                    tone="warn"
+                    action={
+                      <Button
+                        size="sm"
+                        onClick={() =>
+                          void Promise.all([
+                            dashboard.loadRestorePlans(),
+                            dashboard.loadMigrationLinks(),
+                          ])
+                        }
+                      >
+                        Try again
+                      </Button>
                     }
                   >
-                    Try again
-                  </Button>
-                }
-              >
-                {replacementError} You can still restore files without recording
-                a replacement.
-              </Notice>
+                    {replacementError} You can still restore files without
+                    recording a replacement.
+                  </Notice>
+                )}
+                <ReplacementField
+                  link={known.link}
+                  note={note}
+                  onChange={(next) => setReplacement({ replaces: next })}
+                  onNoteChange={(next) => setReplacement({ note: next })}
+                  onRecordOnly={
+                    canRecord && !scopeError && !busy
+                      ? () => void askToRecord()
+                      : null
+                  }
+                  replaces={replaces}
+                  serverId={serverId}
+                  sourceId={backup.client_id}
+                />
+              </div>
             )}
-            <ReplacementField
-              link={known.link}
-              note={note}
-              onChange={setReplaces}
-              onNoteChange={setNote}
-              onRecordOnly={
-                canRecord && !scopeError && !busy
-                  ? () => void askToRecord()
-                  : null
-              }
-              replaces={replaces}
-              serverId={serverId}
-              sourceId={backup.client_id}
-            />
-          </div>
-        )}
-        {away && (
-          <Notice tone="warn">
-            {name(serverId)} is {away.toLowerCase()}. It has to be online to
-            receive the file.
-          </Notice>
-        )}
-        {server && !away && !asRoot && (
-          <Notice
-            action={
-              <Checkbox
-                checked={withoutRoot}
-                label="Try anyway"
-                onChange={setWithoutRoot}
-              />
-            }
-            tone="warn"
-          >
-            The agent on {name(serverId)} does not run as root, so it may not
-            write some of the files.
-          </Notice>
-        )}
-        <RestoreSteps
-          onCopyAgain={
-            busy || done || blocked ? null : () => void restore.copyAgain()
-          }
-          onUndo={() => setUndoing(true)}
-          restore={restore}
-          serverId={serverId}
-        />
-        {undoing && restore.restored && (
-          <UndoReview
-            undo={restore.undo}
-            sourceId={restore.restored.jobId}
-            serverId={serverId}
-            seconds={options.timeLimitSecs}
-            withoutRoot={withoutRoot}
-            onClose={() => setUndoing(false)}
-          />
-        )}
-        {!customDestination && (
-          <p className="muted">
-            Compare the files in the separate restore folder and move what you
-            need.
-          </p>
-        )}
-        <Disclosure
-          needed={wrongCommand || limitError}
-          label="Command afterwards"
-          summary={afterCommand.trim() || "None"}
-        >
-          <div className="autoForm">
             <Field
               error={wrongCommand}
               hint="Starts on the server once the files are in place, without a shell"
-              label="Command"
+              label="Command afterwards"
               optional
             >
               <TextArea
@@ -673,76 +663,119 @@ function RestoreFlow({
               />
             </Field>
           </div>
-        </Disclosure>
-        {!prepared && permissions.manageBackups && server && !done && (
-          <Disclosure label="Save draft" summary="Plan a restore for later">
-            <div className="autoForm">
-              <p>
-                Save the backup, destination and paths under Prepared. This
-                leaves files and server relationships unchanged.
-              </p>
-              <Field
-                label="Draft note"
-                optional
-                error={
-                  draftTooLong ? "Use up to 1024 bytes for the note." : null
+          <div className="autoForm">
+            {away && (
+              <Notice tone="warn">
+                {name(serverId)} is {away.toLowerCase()}. It has to be online to
+                receive the file.
+              </Notice>
+            )}
+            {server && !away && !asRoot && (
+              <Notice
+                action={
+                  <Checkbox
+                    checked={withoutRoot}
+                    label="Try anyway"
+                    onChange={setWithoutRoot}
+                  />
                 }
+                tone="warn"
               >
-                <TextArea
-                  rows={2}
-                  disabled={savingDraft}
-                  value={draftNote}
-                  onChange={(event) => setDraftNote(event.target.value)}
-                />
-              </Field>
-              {draftError && <Notice tone="bad">{draftError}</Notice>}
-              <Button
-                busy={savingDraft}
-                disabled={busy || draftTooLong}
-                disabledReason={scopeError}
-                onClick={() => void saveDraft()}
-              >
-                Save restore draft
-              </Button>
-            </div>
-          </Disclosure>
-        )}
-        {prepared && (
-          <Disclosure
-            label="Contents"
-            needed={customDestination}
-            summary={contentsText(backup)}
-          >
-            <PlanContents plan={backup} />
-          </Disclosure>
-        )}
-        {!restore.copy && (
-          <CopyByHand backup={backup} file={file} serverId={serverId} />
-        )}
-        <LazyDetails>
-          {() => (
-            <Facts
-              items={[
-                {
-                  label: "Folder",
-                  value: folder ? (
-                    <CopyValue label="folder" value={folder} />
-                  ) : (
-                    destination
-                  ),
-                },
-                {
-                  label: "Backup ID",
-                  value: <CopyValue label="backup ID" value={backup.id} />,
-                },
-                {
-                  label: "File, SHA-256",
-                  value: <CopyValue label="SHA-256" value={file.sha256_hex} />,
-                },
-              ]}
+                The agent on {name(serverId)} does not run as root, so it may
+                not write some of the files.
+              </Notice>
+            )}
+            <RestoreSteps
+              onCopyAgain={
+                busy || done || blocked ? null : () => void restore.copyAgain()
+              }
+              onUndo={() => setUndoing(true)}
+              restore={restore}
+              serverId={serverId}
             />
-          )}
-        </LazyDetails>
+            {undoing && restore.restored && (
+              <UndoReview
+                undo={restore.undo}
+                sourceId={restore.restored.jobId}
+                serverId={serverId}
+                seconds={options.timeLimitSecs}
+                withoutRoot={withoutRoot}
+                onClose={() => setUndoing(false)}
+              />
+            )}
+            {!customDestination && (
+              <p className="muted">
+                Compare the files in the separate restore folder and move what
+                you need.
+              </p>
+            )}
+            {!prepared && permissions.manageBackups && server && !done && (
+              <Disclosure
+                daily="restore.draft"
+                label="Restore later"
+                summary={draftNote.trim() || "Save this as a draft"}
+              >
+                <div className="autoForm">
+                  <Field
+                    error={
+                      draftTooLong ? "Use up to 1024 bytes for the note." : null
+                    }
+                    hint="Keeps the backup, destination and paths under Prepared restores"
+                    label="Draft note"
+                    optional
+                  >
+                    <TextArea
+                      rows={2}
+                      disabled={savingDraft}
+                      value={draftNote}
+                      onChange={(event) => setDraftNote(event.target.value)}
+                    />
+                  </Field>
+                  {draftError && <Notice tone="bad">{draftError}</Notice>}
+                  <span>
+                    <Button
+                      busy={savingDraft}
+                      disabled={busy || draftTooLong}
+                      disabledReason={scopeError}
+                      onClick={() => void saveDraft()}
+                    >
+                      Save restore draft
+                    </Button>
+                  </span>
+                </div>
+              </Disclosure>
+            )}
+            {!restore.copy && (
+              <CopyByHand backup={backup} file={file} serverId={serverId} />
+            )}
+            <LazyDetails>
+              {() => (
+                <Facts
+                  items={[
+                    {
+                      label: "Folder",
+                      value: folder ? (
+                        <CopyValue label="folder" value={folder} />
+                      ) : (
+                        destination
+                      ),
+                    },
+                    {
+                      label: "Backup ID",
+                      value: <CopyValue label="backup ID" value={backup.id} />,
+                    },
+                    {
+                      label: "File, SHA-256",
+                      value: (
+                        <CopyValue label="SHA-256" value={file.sha256_hex} />
+                      ),
+                    },
+                  ]}
+                />
+              )}
+            </LazyDetails>
+          </div>
+        </div>
       </div>
     </Sheet>
   );

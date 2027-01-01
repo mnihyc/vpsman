@@ -82,9 +82,9 @@ test("a change of a preset in use reaches exactly its servers", async ({
 }) => {
   await openConsoleAt(page, `#/config/preset/${PROCESSES}/edit`);
   await editor(page).getByLabel("proc folder").fill("/mnt/host/proc");
-  await editor(page).getByRole("button", { name: "Review change" }).click();
+  await editor(page).getByRole("button", { name: "Review changes" }).click();
   const review = page.getByRole("dialog", {
-    name: 'Save the changes to "Host-mounted processes"?',
+    name: "Save the changes to Host-mounted processes?",
   });
   await expect(review).toContainText(
     /edge-sfo-01.* uses this preset and gets the change/,
@@ -113,7 +113,7 @@ test("a new description alone needs no unlock and sends nothing", async ({
 }) => {
   await openConsoleAt(page, `#/config/preset/${PROCESSES}/edit`);
   await editor(page).getByLabel("Description").fill("For the big hosts.");
-  await editor(page).getByRole("button", { name: "Review change" }).click();
+  await editor(page).getByRole("button", { name: "Review changes" }).click();
   const review = page.getByRole("dialog", { name: /^Save the changes/ });
   await expect(review).toContainText("nothing is sent to servers");
   await review.getByRole("button", { name: "Save preset" }).click();
@@ -127,11 +127,16 @@ test("a new description alone needs no unlock and sends nothing", async ({
   });
 });
 
-test("nothing is saved when nothing has changed", async ({ page }) => {
+test("nothing can be saved while nothing has changed", async ({ page }) => {
   await openConsoleAt(page, `#/config/preset/${PROCESSES}/edit`);
-  await editor(page).getByRole("button", { name: "Review change" }).click();
-  await expect(editor(page)).toContainText("Nothing has changed yet.");
-  expect(await mutations(page)).toEqual([]);
+  const review = editor(page).getByRole("button", { name: "Review changes" });
+  const description = editor(page).getByLabel("Description");
+  const saved = await description.inputValue();
+  await expect(review).toBeDisabled();
+  await description.fill("Another text");
+  await expect(review).toBeEnabled();
+  await description.fill(saved);
+  await expect(review).toBeDisabled();
 });
 
 test("a changed OSPF cost needs both programs", async ({ page }) => {
@@ -139,7 +144,7 @@ test("a changed OSPF cost needs both programs", async ({ page }) => {
   const programs = editor(page).getByLabel("Program and arguments, one per line");
   await expect(programs).toHaveCount(2);
   await programs.nth(1).fill("");
-  await editor(page).getByRole("button", { name: "Review change" }).click();
+  await editor(page).getByRole("button", { name: "Review changes" }).click();
   await expect(editor(page).getByRole("alert")).toContainText(
     "Change the cost: enter the full path of the program.",
   );
@@ -149,16 +154,16 @@ test("a changed OSPF cost needs both programs", async ({ page }) => {
 test("built-in presets are copied, not changed", async ({ page }) => {
   await openConsoleAt(page, `#/config/preset/${HOST_METRICS}`);
   const sheet = page.getByRole("dialog", { name: "Host-mounted Linux metrics" });
-  await sheet.getByRole("button", { name: "Preset actions" }).click();
-  await expect(page.getByRole("menuitem", { name: "Edit" })).toHaveCount(0);
-  await expect(page.getByRole("menuitem", { name: "Delete" })).toHaveCount(0);
-  await page.getByRole("menuitem", { name: "Duplicate" }).click();
+  await expect(sheet.getByRole("button", { name: "Edit" })).toHaveCount(0);
+  await expect(sheet.getByRole("button", { name: "Delete" })).toHaveCount(0);
+  await sheet.getByRole("button", { name: "Duplicate" }).click();
   const copy = page.getByRole("dialog", {
-    name: 'Copy of "Host-mounted Linux metrics"',
+    name: "Copy of Host-mounted Linux metrics",
   });
   await copy.getByLabel("Name", { exact: true }).fill("Rescue system");
   await copy.getByRole("button", { name: "Create preset" }).click();
-  await expect(page.getByRole("dialog", { name: "Rescue system" })).toBeVisible();
+  const made = page.getByRole("dialog", { name: "Rescue system" });
+  await expect(made).toBeVisible();
   expect(await mutations(page)).toEqual([
     {
       action: "clone",
@@ -169,14 +174,26 @@ test("built-in presets are copied, not changed", async ({ page }) => {
       preset_id: HOST_METRICS,
     },
   ]);
+
+  // Once it is deleted, the preset it was copied from is there again.
+  await made.getByRole("button", { name: "Delete" }).click();
+  await page
+    .getByRole("dialog", { name: "Delete Rescue system?" })
+    .getByRole("button", { name: "Delete preset" })
+    .click();
+  await expect(made).toHaveCount(0);
+  await expect(sheet).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`#/config/preset/${HOST_METRICS}$`));
 });
 
 test("a preset in use says why it cannot be deleted", async ({ page }) => {
   await openConsoleAt(page, `#/config/preset/${PROCESSES}`);
-  await page.getByRole("button", { name: "Preset actions" }).click();
-  const remove = page.getByRole("menuitem", { name: /^Delete/ });
-  await expect(remove).toBeDisabled();
-  await expect(remove).toContainText("Servers still use it");
+  const remove = page
+    .getByRole("dialog", { name: "Host-mounted processes" })
+    .getByRole("button", { name: "Delete" });
+  await expect(remove).toHaveAttribute("aria-disabled", "true");
+  await remove.focus();
+  await expect(page.locator(".tooltip")).toContainText("Servers still use it");
 });
 
 test("the default leads its group and cannot be set on servers", async ({

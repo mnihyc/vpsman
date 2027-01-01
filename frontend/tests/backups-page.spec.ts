@@ -296,9 +296,25 @@ test("lists every backup with what became of it and its file", async ({
   ]);
   expect(await offered(backupId(3))).toEqual(["Back up again"]);
 
+  if (!isMobile) {
+    // What people do with a backup day after day stands in its row.
+    for (const action of ["Restore", "Download"]) {
+      const daily = new RegExp(`^${action}: `);
+      await expect(
+        row(backupId(2)).getByRole("button", { name: daily }),
+      ).toBeVisible();
+      await expect(
+        row(backupId(3)).getByRole("button", { name: daily }),
+      ).toHaveCount(0);
+    }
+  }
+
   await page.getByRole("button", { name: /^No file/ }).click();
   await expect(list.locator("[data-row-id]")).toHaveCount(2);
-  await page.getByRole("button", { exact: true, name: "Ready" }).click();
+  const ready = page.getByRole("button", { name: /^Ready/ });
+  await ready.click();
+  await expect(list.locator("[data-row-id]")).toHaveCount(1);
+  await expect(ready).toHaveText(/^Ready\s*1$/);
   await list.getByRole("link", { name: /edge-sfo-01/ }).click();
   await expect(page).toHaveURL(new RegExp(`#/backups/run/${backupId(2)}$`));
   const sheet = page.getByRole("dialog", { name: /Backup of edge-sfo-01/ });
@@ -320,8 +336,7 @@ test("lists every backup with what became of it and its file", async ({
   );
 
   // The same again starts from what this one contained.
-  await sheet.getByRole("button", { name: "More" }).click();
-  await page.getByRole("menuitem", { name: "Back up again" }).click();
+  await sheet.getByRole("button", { name: "Back up again" }).click();
   const form = page.getByRole("dialog", { name: "Back up now" });
   await expect(form.getByLabel("Files and folders")).toHaveValue(
     "/etc/hostname\n/etc/ssh",
@@ -343,9 +358,8 @@ test("an explicit recovery job stays distinct from the original backup order", a
   await expect(sheet).toContainText("No file is stored for this backup.");
   await choose(page, "Recover the file");
   const recover = page.getByRole("dialog", { name: "Recover the file?" });
-  await recover.getByText("Job to read from").click();
   await recover
-    .getByLabel(/^Job ID/)
+    .getByLabel(/^Job to read from/)
     .fill(" 99999999-2222-4333-8444-555555555555 ");
   await recover.getByRole("button", { name: "Recover file" }).dblclick();
   await expect(recover).toBeHidden();
@@ -404,9 +418,8 @@ test("a missing archive can be supplied from a copy", async ({ page }) => {
 async function choose(page: Page, action: string) {
   await page
     .getByRole("dialog", { name: /Backup of/ })
-    .getByRole("button", { name: "More" })
+    .getByRole("button", { name: action })
     .click();
-  await page.getByRole("menuitem", { name: action }).click();
 }
 
 test("recovery after a cleanup uses the original job, while an older unconfirmed request stays a missing file", async ({
@@ -432,7 +445,9 @@ test("recovery after a cleanup uses the original job, while an older unconfirmed
   await row.getByRole("link", { name: /edge-sfo/ }).click();
   await choose(page, "Upload the file");
   const upload = page.getByRole("dialog", { name: "Upload the file" });
-  await expect(upload).toContainText("-replacement-");
+  await expect(upload.getByLabel("Path in storage")).toHaveValue(
+    /-replacement-/,
+  );
   await upload.getByRole("button", { name: "Cancel" }).click();
   await choose(page, "Recover the file");
   const recover = page.getByRole("dialog", { name: "Recover the file?" });

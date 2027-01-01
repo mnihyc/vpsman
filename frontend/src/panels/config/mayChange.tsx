@@ -15,7 +15,7 @@ export function ChangeLink(link: ComponentProps<typeof RouteButton>) {
   return useMayChange() ? (
     <RouteButton {...link} />
   ) : (
-    <Button disabledReason={NO_CHANGE} variant={link.variant}>
+    <Button disabledReason={NO_CHANGE} icon={link.icon} variant={link.variant}>
       {link.children}
     </Button>
   );

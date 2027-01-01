@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import {
   confirmAndUnlock,
-  goTo,
+  setAddress,
   holdRequests,
   onlyPhoneTestsOnPhones,
   openChangeFor,
@@ -17,10 +17,7 @@ const SIGNED = { assertion_hex: expect.stringMatching(/^[0-9a-f]{64}$/) };
 
 async function addSetting(page: Page, name: string) {
   await page
-    .getByRole("button", { name: /^(Choose a|Add another) setting$/ })
-    .click();
-  await page
-    .getByRole("group")
+    .getByRole("group", { name: "Settings to change" })
     .getByRole("button", { exact: true, name })
     .click();
 }
@@ -85,11 +82,7 @@ test.describe("agent settings of many servers", () => {
     await page.getByLabel("Send metrics every", { exact: true }).fill("30");
     await reviewButton(page).click();
     await confirmAndUnlock(page, page.getByRole("dialog"), "Change 2 servers");
-    const result = page.getByRole("region", { name: "Settings saved" }).or(
-      page.locator("section", {
-        has: page.getByRole("heading", { name: "Settings saved" }),
-      }),
-    );
+    const result = page.getByRole("region", { name: "Settings saved" });
     await expect(result).toContainText("2 servers are being changed");
     await expect(result).toContainText("2 servers run the new settings", {
       timeout: 15_000,
@@ -97,9 +90,12 @@ test.describe("agent settings of many servers", () => {
     // An answer that names no job must not read as a failure.
     await expect(result).not.toContainText("attention");
     await page.getByRole("button", { name: "Change something else" }).click();
+    // The form starts empty, and so does the same change as text.
     await expect(
-      page.getByRole("button", { name: "Choose a setting" }),
-    ).toBeVisible();
+      page.getByLabel("Send metrics every", { exact: true }),
+    ).toHaveCount(0);
+    await page.getByRole("button", { exact: true, name: "Text" }).click();
+    await expect(page.getByLabel("Changes as text")).toHaveValue("");
   });
 
   test("go back to the default with the default in view", async ({ page }) => {
@@ -241,18 +237,79 @@ test.describe("drafts", () => {
     await page.getByRole("button", { exact: true, name: "Text" }).click();
     await expect(page).toHaveURL(/#\/config\/change\/text$/);
     await expect(folder).toBeHidden();
+    // The text says the same, and what is written there is in the form again.
+    const text = page.getByLabel("Changes as text");
+    await expect(text).toHaveValue(/^network\.\w+ = "\/srv"$/);
+    await text.fill(`${await text.inputValue()}\ntelemetry_interval_secs = 30`);
     await page.getByRole("button", { exact: true, name: "Agent settings" }).click();
     await expect(folder).toHaveValue("/srv");
+    await expect(
+      page.getByLabel("Send metrics every", { exact: true }),
+    ).toHaveValue("30");
 
     const question = page.getByRole("dialog", { name: "Leave without saving?" });
-    await goTo(page, "#/config");
+    await setAddress(page, "#/config");
     await expect(question).toContainText("A change has not been applied yet.");
     await question.getByRole("button", { name: /stay|keep|cancel/i }).click();
     await expect(folder).toHaveValue("/srv");
-    await goTo(page, "#/config");
+    await setAddress(page, "#/config");
     await question.getByRole("button", { name: /leave/i }).click();
     await expect(page).toHaveURL(/#\/config$/);
   });
+});
+
+test("every setting is in sight, and what is taken off the list keeps its value", async ({
+  page,
+}) => {
+  await openChangeFor(page, "id:agent-sfo-01");
+  const chooser = page.getByRole("group", { name: "Settings to change" });
+  const metrics = chooser.getByRole("button", {
+    exact: true,
+    name: "Send metrics every",
+  });
+  const interval = page.getByLabel("Send metrics every", { exact: true });
+  await expect(
+    chooser.getByRole("button", { exact: true, name: "Largest backup file" }),
+  ).toBeVisible();
+  await metrics.click();
+  await interval.fill("30");
+  await page
+    .getByRole("button", { name: "Use default: Send metrics every" })
+    .click();
+  await page
+    .getByRole("button", { name: "Set a value: Send metrics every" })
+    .click();
+  await expect(interval).toHaveValue("30");
+  await metrics.click();
+  await expect(interval).toHaveCount(0);
+  await metrics.click();
+  await expect(interval).toHaveValue("30");
+});
+
+test("a preset stays chosen for each behavior, and a traffic value for each choice", async ({
+  page,
+}) => {
+  await openChangeFor(page, "id:agent-sfo-01", "/preset");
+  const behavior = page.getByLabel("How servers handle");
+  const presets = page.getByRole("radiogroup", { name: "Preset" });
+  await behavior.selectOption("process_inventory");
+  const own = presets.getByRole("radio", { name: /Host-mounted processes/ });
+  await own.check({ force: true });
+  await behavior.selectOption("host_metrics");
+  await behavior.selectOption("process_inventory");
+  await expect(own).toBeChecked();
+
+  await page
+    .getByRole("button", { exact: true, name: "Traffic & billing" })
+    .click();
+  const product = page.getByLabel("Product", { exact: true });
+  await product.selectOption("set");
+  const value = page.getByLabel("Product, new value");
+  await value.fill("LN.V2");
+  await product.selectOption("clear");
+  await expect(value).toHaveCount(0);
+  await product.selectOption("set");
+  await expect(value).toHaveValue("LN.V2");
 });
 
 test.describe("templates", () => {
@@ -286,8 +343,7 @@ test("a new template is ready to use and knows what its blanks are for", async (
   page,
 }) => {
   await openChangeFor(page, "id:agent-sfo-01", "/template");
-  await page.getByRole("button", { name: "Manage templates" }).click();
-  await page.getByRole("menuitem", { name: "New template" }).click();
+  await page.getByRole("button", { name: "New template" }).click();
   const sheet = page.getByRole("dialog", { name: "New template" });
   const save = sheet.getByRole("button", { name: "Save template" });
   await save.click();
@@ -365,7 +421,7 @@ test.describe("a preset for many servers", () => {
     ).toBeChecked();
     await reviewButton(page).click();
     const review = page.getByRole("dialog", {
-      name: /^Use "FRR OSPF updater" on backup-nyc-03/,
+      name: /^Use FRR OSPF updater on backup-nyc-03/,
     });
     await expect(review).toContainText(/edge-sfo-01.* already uses it/);
     await confirmAndUnlock(page, review, "Change preset");
@@ -428,7 +484,7 @@ test.describe("a preset for many servers", () => {
       configurationSourceApplyFailure: true,
     });
     await reviewButton(page).click();
-    const review = page.getByRole("dialog", { name: /^Use "FRR OSPF updater"/ });
+    const review = page.getByRole("dialog", { name: /^Use FRR OSPF updater/ });
     await confirmAndUnlock(page, review, "Change preset");
     await expect(review).toContainText(
       "Something changed since you reviewed this. Review it again.",

@@ -13,12 +13,10 @@ export function SettingRow({
   locked,
   note,
   onChange,
-  onRemove,
   onUndo,
   onUseDefault,
   origin,
   readOnly = false,
-  removeLabel,
   spec,
   value,
   was,
@@ -29,8 +27,6 @@ export function SettingRow({
   /** Something to know about this setting, such as a needed restart. */
   note?: ReactNode;
   onChange: (value: JsonValue | null) => void;
-  /** Takes the row out of a list of chosen settings. */
-  onRemove?: () => void;
   /** Present while the row holds an unsaved edit. */
   onUndo?: () => void;
   /** Present while the value differs from what applies by itself. */
@@ -38,7 +34,6 @@ export function SettingRow({
   origin?: ReactNode;
   /** The account may only look. */
   readOnly?: boolean;
-  removeLabel?: string;
   spec: SettingSpec;
   value: JsonValue | null | undefined;
   /** The saved value in words, shown while there is an unsaved edit. */
@@ -107,16 +102,6 @@ export function SettingRow({
             variant="link"
           >
             {reset}
-          </Button>
-        )}
-        {onRemove && (
-          <Button
-            aria-label={removeLabel}
-            onClick={onRemove}
-            size="sm"
-            variant="link"
-          >
-            Remove
           </Button>
         )}
       </div>

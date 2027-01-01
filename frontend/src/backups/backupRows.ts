@@ -68,13 +68,14 @@ export function writtenNote({
   return note && !note.startsWith(LINKED_BY_ITSELF) ? note : null;
 }
 
-/** "/etc/nginx and 3 more", "Agent settings". */
+/** "/etc/nginx, /etc/ssh, agent settings": everything, as far as there is room. */
 export function contentsText(scope: {
   include_config: boolean;
   paths: readonly string[];
 }): string {
-  const [first, ...rest] = scope.paths;
-  if (!first) return "Agent settings";
-  const more = rest.length + (scope.include_config ? 1 : 0);
-  return more > 0 ? `${first} and ${more} more` : first;
+  if (scope.paths.length === 0) return "Agent settings";
+  return [
+    ...scope.paths,
+    ...(scope.include_config ? ["agent settings"] : []),
+  ].join(", ");
 }

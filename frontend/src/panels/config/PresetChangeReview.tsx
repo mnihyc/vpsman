@@ -42,7 +42,7 @@ export function PresetChangeReview({ flow }: { flow: PresetChangeFlow }) {
         review?.again
           ? `Send the settings to ${where} again?`
           : preset
-            ? `Use "${preset}" on ${where}?`
+            ? `Use ${preset} on ${where}?`
             : `Go back to the default on ${where}?`
       }
     >

@@ -4,6 +4,7 @@ import { useServers } from "../../console/navigation";
 import { exactServerExpression } from "../../serverChoice";
 import type { VpsRuleValueRecord } from "../../types";
 import { toast } from "../../ui/display";
+import { focusFirstMistake } from "../../ui/firstMistake";
 import {
   tryNormalizeVpsRuleValue,
   VPS_RULE_KEYS,
@@ -66,6 +67,8 @@ export function useServerFacts(clientId: string) {
   const [typed, setTyped] = useState<Fields>({});
   const [errors, setErrors] = useState<Partial<Record<VpsRuleKey, string>>>({});
   const [error, setError] = useState<string | null>(null);
+  /** Where the fields stand, to go to the one that is wrong. */
+  const place = useRef<HTMLDivElement>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -129,12 +132,15 @@ export function useServerFacts(clientId: string) {
     setError(null);
   }
 
+  function refuse(problems: Partial<Record<VpsRuleKey, string>>): false {
+    setErrors(problems);
+    focusFirstMistake(place.current);
+    return false;
+  }
+
   async function save(): Promise<boolean> {
     const result = factChange(edits);
-    if (result.problems) {
-      setErrors(result.problems);
-      return false;
-    }
+    if (result.problems) return refuse(result.problems);
     if (factChangeIsEmpty(result.change)) return true;
     const current = ++generation.current;
     setSaving(true);
@@ -149,12 +155,11 @@ export function useServerFacts(clientId: string) {
       if (current !== generation.current) return false;
       const refused = reviewProblems(review);
       if (refused.length > 0) {
-        setErrors(
+        return refuse(
           Object.fromEntries(
             refused.map((row) => [row.key, row.problems.join(" ")]),
           ),
         );
-        return false;
       }
       const moved = reviewChanges(review).some(
         (row) =>
@@ -194,6 +199,7 @@ export function useServerFacts(clientId: string) {
     /** False until somebody can tell a missing value from an unknown one. */
     known,
     loading: loading && !known,
+    place,
     reload: () => setVersion((value) => value + 1),
     save,
     saved,

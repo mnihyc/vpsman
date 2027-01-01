@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
   fillUnlockDialog,
+  openListedPage,
   waitForConsoleShell,
   waitForPageReady,
 } from "./support/consoleNavigation";
@@ -12,9 +13,12 @@ import {
   answerWith,
   type SubmittedJob,
 } from "./support/runHelpers";
+import { readsOf } from "./support/serverHelpers";
 import {
   BACKUP_ID,
+  endedRestore,
   installRestoreMock,
+  preparedRestore,
   savedBackup,
   savedFile,
 } from "./support/restoreMock";
@@ -149,21 +153,13 @@ test("opening a prepared restore keeps the exact draft when two share a target",
 }) => {
   const mock = await installRestoreMock(page);
   for (const note of ["First rehearsal", "Second rehearsal"]) {
-    mock.plans.push({
-      actor_id: null,
-      command_scope: "client:" + OTHER,
-      created_at: new Date().toISOString(),
-      destination_root: "/srv/rehearsal",
-      id: crypto.randomUUID(),
-      include_config: false,
-      note,
-      paths: [savedBackup.paths[mock.plans.length]],
-      payload_hash: "0".repeat(64),
-      source_backup_request_id: BACKUP_ID,
-      source_client_id: SOURCE,
-      status: "planned_metadata_only",
-      target_client_id: OTHER,
-    });
+    mock.plans.push(
+      preparedRestore({
+        note,
+        paths: [savedBackup.paths[mock.plans.length]],
+        target_client_id: OTHER,
+      }),
+    );
   }
   await open(page, "#/backups/restore/prepared");
   await page.getByText("Second rehearsal").click();
@@ -188,21 +184,15 @@ test("opening a prepared restore keeps the exact draft when two share a target",
 test("a prepared restore keeps its destination, paths and replacement beyond the first thousand", async ({
   page,
 }) => {
-  const plans = Array.from({ length: 1001 }, (_, i) => ({
-    actor_id: null,
-    command_scope: "client:" + OTHER,
-    created_at: new Date().toISOString(),
-    destination_root: "/srv/copy/" + i,
-    id: "d0000000-1111-4222-8333-" + String(i).padStart(12, "0"),
-    include_config: false,
-    note: "Rehearsal " + i,
-    paths: [savedBackup.paths[1]],
-    payload_hash: "0".repeat(64),
-    source_backup_request_id: BACKUP_ID,
-    source_client_id: SOURCE,
-    status: "planned_metadata_only" as const,
-    target_client_id: i === 1000 ? OTHER : "other-target",
-  }));
+  const plans = Array.from({ length: 1001 }, (_, i) =>
+    preparedRestore({
+      destination_root: "/srv/copy/" + i,
+      id: "d0000000-1111-4222-8333-" + String(i).padStart(12, "0"),
+      note: "Rehearsal " + i,
+      paths: [savedBackup.paths[1]],
+      target_client_id: i === 1000 ? OTHER : "other-target",
+    }),
+  );
   const links = plans.map(({ id, ...plan }, i) => ({
     ...plan,
     id: "e" + id.slice(1),
@@ -261,9 +251,15 @@ test("moves a backup to a new server and records what it replaces", async ({
   await sheet
     .getByRole("checkbox", { name: /core-fra-02 .*replaces edge-sfo-01/ })
     .check();
-  await sheet
-    .getByLabel("Note (optional)", { exact: true })
-    .fill("moved to Frankfurt");
+  const note = sheet.getByLabel("Note (optional)", { exact: true });
+  await note.fill("moved to Frankfurt");
+  // A look at the old server keeps the new one and what was said about it.
+  await sheet.getByRole("button", { name: /Back to edge-sfo/ }).click();
+  await expect(steps).toContainText("Copy the file to edge-sfo-01");
+  await expect(note).toHaveCount(0);
+  await sheet.getByRole("button", { name: "Another server" }).click();
+  await expect(page).toHaveURL(new RegExp(`/${BACKUP_ID}/${OTHER}$`));
+  await expect(note).toHaveValue("moved to Frankfurt");
   await sheet.getByRole("button", { name: "Restore", exact: true }).click();
   await fillUnlockDialog(page);
   const question = page.getByRole("dialog", {
@@ -318,8 +314,7 @@ test("keeps the files and offers the undo when the command afterwards fails", as
   const mock = await installRestoreMock(page);
   mock.commandFails = true;
   const sheet = await openRestore(page);
-  await sheet.getByText("Command afterwards").click();
-  const command = sheet.getByRole("textbox", { name: /^Command/ });
+  const command = sheet.getByRole("textbox", { name: /^Command afterwards/ });
   await command.fill("systemctl restart nginx");
   await expect(sheet).toContainText("Start with the full path of the program");
   const start = sheet.getByRole("button", { name: "Restore", exact: true });
@@ -361,10 +356,9 @@ test("keeps the files and offers the undo when the command afterwards fails", as
   expect(mock.servers.server(SOURCE).text(untouched)).toBe("edge-sfo-01\n");
   await sheet.getByRole("button", { name: "Undo restore" }).click();
   const subset = page.getByRole("dialog", { name: /Undo the restore/ });
-  await subset.locator("summary").filter({ hasText: "Choose files" }).click();
   await subset
     .getByRole("checkbox", {
-      name: "Select Restored files row " + hosts,
+      name: "Select " + hosts,
       exact: true,
     })
     .uncheck();
@@ -555,7 +549,7 @@ test("a restore goes on after its page was left, and is listed with its result",
   finish();
   expect(mock.jobs).toHaveLength(1);
 
-  await page.getByRole("button", { name: "Recent restores" }).click();
+  await openListedPage(page, "Recent restores");
   const recent = page.getByRole("group", { name: "Recent restores data grid" });
   await expect(recent).toContainText("2 files restored");
   await recent.locator("[data-row-id]").click();
@@ -582,22 +576,20 @@ test("older restores keep a direct job link, load one report and can undo after 
   // 25 unrelated entries fill a page, including a failed rehearsal that
   // stopped before the agent could produce any file report.
   for (let i = 0; i < 25; i++) {
-    mock.newer.push({
-      job_id: crypto.randomUUID(),
-      client_id: OTHER,
-      name: "core-fra-02",
-      created_at: new Date().toISOString(),
-      kind: "test",
-      status: "failed",
-      exit_code: 1,
-      message: "copy missing",
-      backup_id: crypto.randomUUID(),
-      source_restore_job_id: null,
-      report: null,
-    });
+    mock.newer.push(
+      endedRestore({
+        backup_id: crypto.randomUUID(),
+        client_id: OTHER,
+        exit_code: 1,
+        kind: "test",
+        message: "copy missing",
+        name: "core-fra-02",
+        status: "failed",
+      }),
+    );
   }
   mock.outputReads.length = 0;
-  await page.getByRole("button", { name: "Recent restores" }).click();
+  await openListedPage(page, "Recent restores");
   const grid = page.getByRole("group", { name: "Recent restores data grid" });
   await expect(grid.locator("[data-row-id]")).toHaveCount(25);
   await expect(grid.locator("[data-row-id]").first()).toContainText("Test");
@@ -655,19 +647,7 @@ test("a restore history search sends the selected servers and does not request h
     SOURCE,
   );
   for (const client_id of [SOURCE, OTHER])
-    mock.newer.push({
-      client_id,
-      job_id: crypto.randomUUID(),
-      name: client_id,
-      created_at: new Date().toISOString(),
-      kind: "restore",
-      status: "completed",
-      message: null,
-      exit_code: 0,
-      backup_id: BACKUP_ID,
-      source_restore_job_id: null,
-      report: null,
-    });
+    mock.newer.push(endedRestore({ client_id, name: client_id }));
   await open(page, "#/backups/restore/recent");
   const grid = page.getByRole("group", { name: "Recent restores data grid" });
   await expect(grid.locator("[data-row-id]")).toHaveCount(1);
@@ -681,6 +661,50 @@ test("a restore history search sends the selected servers and does not request h
     "Reading file reports requires job details access.",
   );
   expect(mock.outputReads).toHaveLength(0);
+});
+
+test("closing a restore leads back to where it was opened", async ({
+  page,
+}) => {
+  await installRestoreMock(page);
+  await open(page, "#/backups/history");
+  await page
+    .getByRole("button", { name: /^Restore: edge-sfo-01/ })
+    .first()
+    .click();
+  const sheet = page.getByRole("dialog", { name: /Restore edge-sfo-01/ });
+  await expect(sheet).toBeVisible();
+  await sheet.getByRole("button", { name: "Close" }).click();
+  await expect(sheet).toBeHidden();
+  await expect(page).toHaveURL(/#\/backups\/history$/);
+
+  // Opened from the list of backups to restore, or after a reload, it closes
+  // to that list.
+  await openRestore(page);
+  await page.reload();
+  await sheet.getByRole("button", { name: "Close" }).click();
+  await expect(page).toHaveURL(/#\/backups\/restore$/);
+});
+
+test("the lists of restores ask for no plans or schedules", async ({
+  isMobile,
+  page,
+}) => {
+  test.skip(isMobile, "the requests do not depend on the width");
+  await installRestoreMock(page);
+  for (const [address, title] of [
+    ["recent", "Recent restores"],
+    ["prepared", "Prepared restores"],
+  ]) {
+    await open(page, `#/backups/restore/${address}`);
+    await expect(
+      page.getByRole("group", { name: `${title} data grid` }),
+    ).toBeVisible();
+    for (const list of ["backup-policies", "schedules"]) {
+      expect(await readsOf(page, `/api/v1/${list}`), title).toEqual([]);
+    }
+    await page.goto("about:blank");
+  }
 });
 
 test("a backup without a file cannot be restored or downloaded", async ({
@@ -749,10 +773,6 @@ test("canceling a direct restore copies nothing, and a partial restore keeps its
   expect(mock.servers.requests).toHaveLength(0);
   expect(mock.jobs).toHaveLength(0);
 
-  await sheet
-    .locator("summary")
-    .filter({ hasText: "Contents and destination" })
-    .click();
   await sheet.getByLabel("Destination folder").fill("/srv/verify");
   await sheet
     .getByRole("checkbox", { name: "/etc/hosts", exact: true })
@@ -787,7 +807,6 @@ test("reopening a partial undo skips destinations already put back", async ({
   await page.getByRole("button", { name: /^Restore on/ }).click();
   await sheet.getByRole("button", { name: "Undo restore" }).click();
   const undo = page.getByRole("dialog", { name: /Undo the restore/ });
-  await undo.locator("summary").filter({ hasText: "Choose files" }).click();
   await undo.getByPlaceholder("Find a destination or action").fill("hostname");
   await undo.getByRole("button", { name: /Only matches/ }).click();
   await undo.getByRole("button", { name: "Undo 1 file" }).click();

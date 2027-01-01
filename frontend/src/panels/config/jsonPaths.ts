@@ -1,10 +1,7 @@
+import { isObject } from "../../jsonObject";
 import type { JsonValue } from "../../types";
 
 export type JsonObject = Record<string, JsonValue>;
-
-export function isObject(value: unknown): value is JsonObject {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
 
 export function asObject(value: JsonValue | null | undefined): JsonObject {
   return isObject(value) ? value : {};

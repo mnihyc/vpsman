@@ -1,4 +1,4 @@
-import { Copy, Ellipsis, Pencil, Trash2 } from "lucide-react";
+import { Copy, Pencil, Plus, Server, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import {
   ConsoleDataGrid,
@@ -15,7 +15,8 @@ import type {
   ConfigurationPresetRecord,
   ConfigurationSourceView,
 } from "../../types";
-import { Button, IconButton, Menu, type MenuItem } from "../../ui/controls";
+import { useTableMemory } from "../../listMemory";
+import { Button, IconButton } from "../../ui/controls";
 import { Empty, LoadingRows, Notice, Time, toast } from "../../ui/display";
 import { Sheet } from "../../ui/overlays";
 import { PageActions, PageSummary } from "../../ui/page";
@@ -32,14 +33,16 @@ import { PresetFacts } from "./PresetPicker";
 /** Shared answers to "how does the agent do this?", grouped by what they do. */
 export function PresetsPage() {
   const { dashboard } = useConsole();
-  const { go, href, route } = useNavigation();
+  const { go, href, leave, route } = useNavigation();
   const presets = dashboard.configurationPresets;
   const actions = usePresetActions();
+  const { onSearchChange, search } = useTableMemory("config:presets");
   const mayChange = useMayChange();
   const selected = presets.find((preset) => preset.id === route.item) ?? null;
   const mode = mayChange
     ? editorMode(route.item ? selected : null, route.tab)
     : null;
+  const closeEditor = () => leave("Config", "sources", { item: route.item });
   const loaded = dashboard.configurationPresetsLoadedAt !== null;
   const error = dashboard.configurationPresetsError;
   const own = presets.filter((preset) => preset.kind === "custom").length;
@@ -56,7 +59,13 @@ export function PresetsPage() {
         <ChangeLink subpage="bulk_patch" tab="preset" view="Config">
           Use a preset on servers
         </ChangeLink>
-        <ChangeLink subpage="sources" tab="new" variant="primary" view="Config">
+        <ChangeLink
+          icon={Plus}
+          subpage="sources"
+          tab="new"
+          variant="primary"
+          view="Config"
+        >
           New preset
         </ChangeLink>
       </PageActions>
@@ -98,6 +107,7 @@ export function PresetsPage() {
           itemLabel="presets"
           loading={!loaded}
           onOpenRow={(preset) => go("Config", "sources", { item: preset.id })}
+          onSearchChange={onSearchChange}
           rowActions={
             mayChange
               ? [
@@ -105,15 +115,18 @@ export function PresetsPage() {
                     hidden: ([preset]) => preset.is_default,
                     label: "Use on servers",
                     onSelect: ([preset]) => actions.use(preset),
+                    quick: Server,
                   },
                   {
                     label: "Duplicate",
                     onSelect: ([preset]) => actions.copy(preset),
+                    quick: Copy,
                   },
                   {
                     hidden: ([preset]) => preset.kind !== "custom",
                     label: "Edit",
                     onSelect: ([preset]) => actions.edit(preset),
+                    quick: Pencil,
                   },
                   {
                     description: ([preset]) => deleteBlocked(preset) ?? "",
@@ -129,6 +142,7 @@ export function PresetsPage() {
           }
           rowHref={(preset) => href("Config", "sources", { item: preset.id })}
           rows={presets}
+          search={search}
           storageKey="vpsman.grid.config.presets"
           title="Presets"
         />
@@ -136,7 +150,7 @@ export function PresetsPage() {
       {(loaded || !error) && route.item && !mode && (
         <PresetSheet
           loading={!loaded}
-          onClose={() => go("Config", "sources")}
+          onClose={() => leave("Config", "sources")}
           preset={selected}
         />
       )}
@@ -144,10 +158,12 @@ export function PresetsPage() {
         <PresetEditor
           key={`${mode.kind}:${mode.kind === "create" ? "" : mode.preset.id}`}
           mode={mode}
-          onClose={() =>
-            go("Config", "sources", { item: route.item ?? undefined })
+          onClose={closeEditor}
+          onSaved={(item) =>
+            mode.kind === "edit"
+              ? closeEditor()
+              : go("Config", "sources", { force: true, item, replace: true })
           }
-          onSaved={(item) => go("Config", "sources", { force: true, item })}
         />
       )}
     </>
@@ -179,7 +195,7 @@ function deleteBlocked(preset: ConfigurationPresetRecord): string | null {
     : null;
 }
 
-function usePresetActions() {
+function usePresetActions(onRemoved?: () => void) {
   const { dashboard } = useConsole();
   const { go } = useNavigation();
   const confirm = useConfirm();
@@ -193,12 +209,12 @@ function usePresetActions() {
         confirmLabel: "Delete preset",
         detail: "No server uses it, so nothing changes on any server.",
         run: () => dashboard.deleteConfigurationPreset(preset.id),
-        title: `Delete the preset "${preset.name}"?`,
+        title: `Delete ${preset.name}?`,
         tone: "danger",
       });
       if (!removed) return;
       toast({ title: "Preset deleted" });
-      go("Config", "sources");
+      onRemoved?.();
     },
     use: (preset: ConfigurationPresetRecord) =>
       go("Config", "bulk_patch", { tab: `preset-${preset.id}` }),
@@ -216,7 +232,7 @@ function PresetSheet({
 }) {
   const { dashboard } = useConsole();
   const { name } = useServers();
-  const actions = usePresetActions();
+  const actions = usePresetActions(onClose);
   const mayChange = useMayChange();
   const users = useMemo(
     () =>
@@ -240,45 +256,39 @@ function PresetSheet({
       </Sheet>
     );
   }
-  const blocked = deleteBlocked(preset);
-  const items: Array<MenuItem | false> = [
-    { icon: Copy, label: "Duplicate", onSelect: () => actions.copy(preset) },
-    preset.kind === "custom" && {
-      icon: Pencil,
-      label: "Edit",
-      onSelect: () => actions.edit(preset),
-    },
-    preset.kind === "custom" && {
-      disabledReason: blocked,
-      icon: Trash2,
-      label: "Delete",
-      onSelect: () => void actions.remove(preset),
-      separatorBefore: true,
-      tone: "danger" as const,
-    },
-  ];
+  const own = preset.kind === "custom";
   return (
     <Sheet
       actions={
-        mayChange && (
-          <Menu
-            items={items}
-            label="Preset actions"
-            trigger={<IconButton icon={Ellipsis} label="Preset actions" />}
+        mayChange &&
+        own && (
+          <IconButton
+            disabledReason={deleteBlocked(preset)}
+            icon={Trash2}
+            label="Delete"
+            onClick={() => void actions.remove(preset)}
           />
         )
       }
       description={preset.description ?? undefined}
       footer={
-        !preset.is_default && (
-          <Button
-            disabledReason={mayChange ? null : NO_CHANGE}
-            onClick={() => actions.use(preset)}
-            variant="primary"
-          >
-            Use on servers
-          </Button>
-        )
+        <>
+          {mayChange && (
+            <Button onClick={() => actions.copy(preset)}>Duplicate</Button>
+          )}
+          {mayChange && own && (
+            <Button onClick={() => actions.edit(preset)}>Edit</Button>
+          )}
+          {!preset.is_default && (
+            <Button
+              disabledReason={mayChange ? null : NO_CHANGE}
+              onClick={() => actions.use(preset)}
+              variant="primary"
+            >
+              Use on servers
+            </Button>
+          )}
+        </>
       }
       onClose={onClose}
       open
@@ -286,7 +296,8 @@ function PresetSheet({
     >
       <div className="cfgForm">
         <p className="muted">
-          {behaviorLabel(preset.behavior)}. {kindText(preset)}
+          {behaviorLabel(preset.behavior)}. {kindText(preset)} Changed{" "}
+          <Time value={preset.updated_at} />.
         </p>
         <PresetFacts preset={preset} />
         <PresetUsers sources={users} total={preset.effective_vps_count} />
@@ -346,6 +357,7 @@ const COLUMNS: ConsoleDataGridColumn<ConfigurationPresetRecord>[] = [
     cell: (preset) => preset.name,
     header: "Preset",
     id: "name",
+    rowName: (preset) => preset.name,
     searchValue: (preset) => `${preset.name} ${behaviorLabel(preset.behavior)}`,
     // The default leads its group, then alphabetically.
     sortValue: (preset) => `${preset.is_default ? 0 : 1} ${preset.name}`,

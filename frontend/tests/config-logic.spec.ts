@@ -8,6 +8,14 @@ import {
 import { bulkReview, samePreview } from "../src/panels/config/bulkReview";
 import { patchFromEdits } from "../src/panels/config/patchText";
 import {
+  editsFromText,
+  NO_SETTINGS_CHANGE,
+  withEditsOfText,
+  withoutSide,
+  withTextOfEdits,
+  type BulkEdit,
+} from "../src/panels/config/settingsChange";
+import {
   buildDefinition,
   defaultDefinition,
   definitionFacts,
@@ -54,6 +62,7 @@ import {
   templateRequest,
   withBlankDefault,
   withBlankType,
+  type TemplateDraft,
 } from "../src/panels/config/templates";
 import { tomlLiteral } from "../src/panels/config/tomlLiteral";
 import {
@@ -464,6 +473,80 @@ test.describe("one change for many servers", () => {
   });
 });
 
+test.describe("one change as values and as text", () => {
+  const edits: BulkEdit[] = [
+    { action: "set", key: "telemetry_interval_secs", value: 30 },
+    { action: "default", key: "network.root_dir", value: "/srv" },
+  ];
+  const patch = "telemetry_interval_secs = 30\n-network.root_dir";
+
+  test("reads a text whose every line has a field", () => {
+    expect(editsFromText(patch)).toEqual([
+      { action: "default", key: "network.root_dir" },
+      { action: "set", key: "telemetry_interval_secs", value: 30 },
+    ]);
+    expect(
+      editsFromText("[update] # by itself\nunmanaged_enabled = true\n"),
+    ).toEqual([{ action: "set", key: "update.unmanaged_enabled", value: true }]);
+  });
+
+  test("leaves a text alone that says more than the form can", () => {
+    for (const text of [
+      "",
+      "something_else = 1",
+      "telemetry_interval_secs = 1",
+      'telemetry_interval_secs = "30"',
+      "-[network]",
+      "-telemetry_interval_secs\ntelemetry_interval_secs = 30",
+      "telemetry_interval_secs =",
+    ]) {
+      expect(editsFromText(text), text).toBeNull();
+      const written = { ...NO_SETTINGS_CHANGE, text };
+      expect(withEditsOfText(written).edits, text).toEqual([]);
+    }
+  });
+
+  test("follows a switch in both directions", () => {
+    const text = withTextOfEdits({ ...NO_SETTINGS_CHANGE, edits });
+    expect(text.text).toBe(patch);
+    // Nothing was written, so the values are still the ones that were chosen.
+    expect(withEditsOfText(text).edits).toBe(edits);
+    const written = withEditsOfText({
+      ...text,
+      text: "# slower\ntelemetry_interval_secs = 60",
+    });
+    expect(written.edits).toEqual([
+      { action: "set", key: "telemetry_interval_secs", value: 60 },
+    ]);
+    // The comment stays as long as the form says the same.
+    expect(withTextOfEdits(written).text).toContain("# slower");
+    expect(
+      withTextOfEdits({
+        ...written,
+        edits: [{ action: "set", key: "telemetry_interval_secs", value: 45 }],
+      }).text,
+    ).toBe("telemetry_interval_secs = 45");
+    // What was emptied on one side is empty on the other.
+    expect(withTextOfEdits({ ...written, edits: [] }).text).toBe("");
+    expect(withEditsOfText({ ...written, text: " " }).edits).toEqual([]);
+  });
+
+  test("never writes over a change that was made on its own", () => {
+    const both = {
+      ...NO_SETTINGS_CHANGE,
+      edits,
+      text: "update.unmanaged_enabled = true",
+    };
+    expect(withTextOfEdits(both)).toBe(both);
+    expect(withEditsOfText(both)).toBe(both);
+    expect(withoutSide(both, "edits")).toEqual({ ...both, edits: [] });
+    expect(withoutSide(both, "text")).toEqual({ ...both, text: "" });
+    // The same change on both sides is done as soon as one of them is.
+    const same = withTextOfEdits({ ...NO_SETTINGS_CHANGE, edits });
+    expect(withoutSide(same, "text")).toEqual(NO_SETTINGS_CHANGE);
+  });
+});
+
 test.describe("preset definitions", () => {
   test("every starting definition passes its own checks", () => {
     for (const behavior of [
@@ -768,7 +851,39 @@ test.describe("templates", () => {
     expect(on).toMatchObject({ kind: "switch" });
     // Whoever says something else is believed.
     expect(draftField(withBlankType(draft, "every", "string"), "every")).toEqual({
-      default: "",
+      default: "15",
+      type: "string",
+    });
+  });
+
+  test("keep a starting value when a blank changes its kind", () => {
+    const start = (draft: TemplateDraft) => draftField(draft, "x").default;
+    const typed = withBlankDefault(newTemplateDraft("a = {{x}}"), "x", "30");
+    const number = withBlankType(typed, "x", "integer");
+    expect(start(number)).toBe(30);
+    expect(start(withBlankType(number, "x", "string"))).toBe("30");
+    expect(start(withBlankType(number, "x", "array"))).toEqual(["30"]);
+    // What was entered since is what counts.
+    const other = withBlankDefault(number, "x", 45);
+    expect(start(withBlankType(other, "x", "string"))).toBe("45");
+    // A kind that cannot hold it does not lose it either.
+    const name = withBlankDefault(typed, "x", "eth0");
+    const flag = withBlankType(name, "x", "boolean");
+    expect(start(flag)).toBe(true);
+    expect(start(withBlankType(flag, "x", "string"))).toBe("eth0");
+    const lost = withBlankType(name, "x", "integer");
+    expect(start(lost)).toBe(1);
+    expect(start(withBlankType(lost, "x", "array"))).toEqual([]);
+    expect(start(withBlankType(lost, "x", "string"))).toBe("eth0");
+    // So do the choices of a text.
+    const choice = withBlankType(
+      withBlankType(templateDraft(template), "mode", "array"),
+      "mode",
+      "string",
+    );
+    expect(draftField(choice, "mode")).toEqual({
+      default: "a",
+      enum: ["a", "b"],
       type: "string",
     });
   });

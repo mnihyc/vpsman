@@ -1,4 +1,5 @@
 import { parse, stringify, type TomlTable } from "smol-toml";
+import { isObject } from "../../jsonObject";
 import type {
   JobOutputRecord,
   JsonValue,
@@ -13,7 +14,6 @@ import {
   deleteAtPath,
   getAtPath,
   hasAtPath,
-  isObject,
   jsonEqual,
   leafPaths,
   setAtPath,
@@ -182,7 +182,7 @@ export function changedPaths(
 
 /* Text ----------------------------------------------------------------------- */
 
-function parseTomlDocument(
+export function parseTomlDocument(
   toml: string,
 ): { ok: true; value: JsonObject } | { ok: false; error: string } {
   try {

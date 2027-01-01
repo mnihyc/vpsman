@@ -18,6 +18,7 @@ import { Time } from "../../../ui/display";
 export function RestoreTarget({
   disabled,
   other,
+  otherServer,
   onOtherChange,
   onChange,
   serverId,
@@ -25,6 +26,8 @@ export function RestoreTarget({
 }: {
   disabled: boolean;
   other: boolean;
+  /** The other server that was chosen last. */
+  otherServer: string | null;
   onOtherChange: (other: boolean) => void;
   onChange: (serverId: string) => void;
   /** The chosen server, which is the source until another one is chosen. */
@@ -39,7 +42,8 @@ export function RestoreTarget({
         label="Restore to"
         onChange={(choice) => {
           onOtherChange(choice === "other");
-          if (choice === "same" && elsewhere) onChange(sourceId);
+          const next = choice === "other" ? otherServer : sourceId;
+          if (next && next !== serverId) onChange(next);
         }}
         options={[
           { disabled, label: `Back to ${name(sourceId)}`, value: "same" },

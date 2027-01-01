@@ -1,5 +1,5 @@
-import { ChevronDown, Plus } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { Eraser, Pencil, Plus } from "lucide-react";
+import { useMemo, useState } from "react";
 import { contentsText } from "../../backups/backupRows";
 import { keepsText } from "../../backups/cleanup";
 import { scheduleFromPlan } from "../../backups/planSchedule";
@@ -17,17 +17,12 @@ import {
 import { useConsole } from "../../console/ConsoleContext";
 import { useNavigation } from "../../console/navigation";
 import { useSteadyRefresh } from "../../hooks/useSteadyRefresh";
+import { useAskedChoice, useTableMemory } from "../../listMemory";
 import { serverCount } from "../../runTargets";
 import { cronInList } from "../../schedules/cadence";
 import { needsAttention, nextRunAt } from "../../schedules/scheduleState";
 import type { BackupPolicyRecord, ScheduleRecord } from "../../types";
-import {
-  Button,
-  ButtonGroup,
-  IconButton,
-  Menu,
-  Segmented,
-} from "../../ui/controls";
+import { Button, Segmented } from "../../ui/controls";
 import { Empty, Notice, Status, Time, useCopy } from "../../ui/display";
 import { PageActions, PageSummary } from "../../ui/page";
 import "../../ui/pages/automation.css";
@@ -59,11 +54,12 @@ export type PlanRow = {
 };
 
 export function PlansPage() {
-  const { agents, dashboard, permissions } = useConsole();
-  const { go, href, route, setTab } = useNavigation();
+  const { agents, dashboard, permissions, scope } = useConsole();
+  const { go, href, leave, route, setTab } = useNavigation();
   const rules = useVpsRuleSearchContext();
   const actions = useScheduleActions("plan");
   const [, copy] = useCopy();
+  const memory = useTableMemory("backups:plans");
   const phone = useMediaQuery("(max-width: 720px)");
   const { backupPolicies: allPlans, schedules } = dashboard;
   const initialServers = useInitialServers();
@@ -115,47 +111,48 @@ export function PlansPage() {
       dashboard.schedulesError !== null);
 
   // An open plan takes the filter's place in the address.
-  const lastFilter = useRef<string | null>(null);
-  if (route.item === null && route.tab !== "new") {
-    lastFilter.current = route.tab;
-  }
-  const filter = FILTERS.find((value) => value === lastFilter.current) ?? "all";
-  const attention = rows.filter((row) => inFilter(row, "attention")).length;
+  const filter = useAskedChoice<Filter>(
+    "backups:plans:view",
+    route.item === null && route.tab !== "new"
+      ? (FILTERS.find((value) => value === route.tab) ?? "all")
+      : undefined,
+    "all",
+  );
+  const listTab = filter === "all" ? null : filter;
+  const inView = (view: Filter) =>
+    rows.filter((row) => inFilter(row, view)).length;
+  const attention = inView("attention");
   const outdated = rows.filter((row) => row.facts.outdated);
 
   const creating = route.item === null && route.tab === "new";
   const opened = allRows.find((row) => row.plan.schedule_id === route.item);
   const editing = route.tab === "edit" || route.tab === "copy";
-  // Closing an editor returns to where it was opened from.
-  const cameFromSheet = useRef(true);
 
-  function openEditor(planId: string, tab: "copy" | "edit") {
-    cameFromSheet.current = route.item !== null;
+  const openEditor = (planId: string, tab: "copy" | "edit") =>
     go("Backups", "policies", { item: planId, tab });
-  }
+  /** A new one is not in every part of the list. */
+  const showNew = () =>
+    go("Backups", "policies", { force: true, fresh: true, replace: true });
   const closeEditor = () =>
-    go("Backups", "policies", {
-      force: true,
-      item: cameFromSheet.current ? route.item : null,
-      replace: true,
+    leave("Backups", "policies", {
+      item: route.item,
+      tab: route.item ? null : listTab,
     });
-  const closeSheet = () =>
-    go("Backups", "policies", { tab: lastFilter.current });
+  const closeSheet = () => leave("Backups", "policies", { tab: listTab });
 
   const rowActions: ConsoleDataGridAction<PlanRow>[] = [
     ...actions.rowActions().map(onSchedules),
     {
       description: () => (permissions.manageBackupPlans ? "" : NO_CHANGE),
       disabled: () => !permissions.manageBackupPlans,
-      hidden: (chosen) => chosen.length !== 1,
       label: "Edit",
       onSelect: ([row]) => openEditor(row.plan.schedule_id, "edit"),
+      quick: Pencil,
       separatorBefore: true,
     },
     {
       description: () => (permissions.manageBackupPlans ? "" : NO_CHANGE),
       disabled: () => !permissions.manageBackupPlans,
-      hidden: (chosen) => chosen.length !== 1,
       label: "Duplicate",
       onSelect: ([row]) => openEditor(row.plan.schedule_id, "copy"),
     },
@@ -163,7 +160,6 @@ export function PlansPage() {
       description: () =>
         permissions.manageBackups ? "" : "Your account may not remove backups",
       disabled: () => !permissions.manageBackups,
-      hidden: (chosen) => chosen.length !== 1,
       label: "Clean up old backups",
       onSelect: ([row]) => setCleaning({ planId: row.plan.schedule_id }),
     },
@@ -190,10 +186,11 @@ export function PlansPage() {
     },
   ];
 
-  const newPlan = (
+  const newPlan = (inHeader: boolean) => (
     <Button
       disabledReason={!permissions.manageBackupPlans && NO_CHANGE}
       icon={Plus}
+      iconOnPhone={inHeader}
       onClick={() => go("Backups", "policies", { tab: "new" })}
       variant="primary"
     >
@@ -219,33 +216,19 @@ export function PlansPage() {
         )}
       </PageSummary>
       <PageActions>
-        <ButtonGroup label="New plan">
-          {newPlan}
-          <Menu
-            items={[
-              {
-                description: "Removes what the plans no longer keep",
-                disabledReason: permissions.manageBackups
-                  ? allPlans.length > 0
-                    ? null
-                    : "There are no plans yet"
-                  : "Your account may not remove backups",
-                label: initialServers
-                  ? "Clean up old backups across all plans"
-                  : "Clean up old backups",
-                onSelect: () => setCleaning({ planId: null }),
-              },
-            ]}
-            label="More for plans"
-            trigger={
-              <IconButton
-                icon={ChevronDown}
-                label="More for plans"
-                variant="primary"
-              />
-            }
-          />
-        </ButtonGroup>
+        <Button
+          disabledReason={
+            permissions.manageBackups
+              ? allPlans.length === 0 && "There are no plans yet"
+              : "Your account may not remove backups"
+          }
+          icon={Eraser}
+          iconOnPhone
+          onClick={() => setCleaning({ planId: null })}
+        >
+          {scope.active ? "Clean up all plans" : "Clean up"}
+        </Button>
+        {newPlan(true)}
       </PageActions>
       <LoadProblem
         available={known}
@@ -299,6 +282,7 @@ export function PlansPage() {
           </div>
         )}
         <ConsoleDataGrid
+          {...memory}
           actions={bulkActions}
           columns={columns(phone)}
           defaultSorting={[{ desc: false, id: "next" }]}
@@ -306,13 +290,15 @@ export function PlansPage() {
             outsideScope ? (
               <ScopeEmpty title="No backup plans saved for these servers" />
             ) : filter === "all" ? (
-              <Empty actions={newPlan} title="No backup plans yet">
+              <Empty actions={newPlan(false)} title="No backup plans yet">
                 A plan backs up the configuration of your servers at set times.
               </Empty>
             ) : (
               <Empty
                 actions={
-                  <Button onClick={() => setTab(null)}>Show all plans</Button>
+                  <Button onClick={() => setTab(null, { fresh: true })}>
+                    Show all plans
+                  </Button>
                 }
                 title={
                   filter === "attention"
@@ -343,9 +329,13 @@ export function PlansPage() {
               label="Show"
               onChange={(value) => setTab(value === "all" ? null : value)}
               options={[
-                { label: "All", value: "all" },
-                { label: "On", value: "on" },
-                { label: "Paused", value: "paused" },
+                { count: rows.length || undefined, label: "All", value: "all" },
+                { count: inView("on") || undefined, label: "On", value: "on" },
+                {
+                  count: inView("paused") || undefined,
+                  label: "Paused",
+                  value: "paused",
+                },
                 {
                   count: attention || undefined,
                   label: "Needs attention",
@@ -369,9 +359,8 @@ export function PlansPage() {
       {creating && (
         <PlanEditor
           servers={initialServers}
-          onClose={() =>
-            go("Backups", "policies", { force: true, replace: true })
-          }
+          onClose={closeEditor}
+          onSaved={showNew}
         />
       )}
       {editing && opened && (
@@ -380,6 +369,7 @@ export function PlansPage() {
           copyOf={opened.plan}
           key={`${opened.plan.schedule_id}:${route.tab}`}
           onClose={closeEditor}
+          onSaved={route.tab === "copy" ? showNew : closeEditor}
         />
       )}
       {cleaning && (
@@ -458,7 +448,9 @@ const columns = (phone: boolean): ConsoleDataGridColumn<PlanRow>[] => [
   {
     cell: ({ plan }) => contentsText(plan),
     header: "Backs up",
+    hideBelow: 640,
     id: "contents",
+    mobileValue: true,
     minSize: 110,
     searchValue: ({ plan }) =>
       `${plan.paths.join(" ")}${plan.include_config ? " agent settings" : ""}`,
@@ -498,8 +490,8 @@ const columns = (phone: boolean): ConsoleDataGridColumn<PlanRow>[] => [
     align: "end",
     cell: ({ facts, plan }) => (
       <>
-        {facts.outdated && <span className="muted">outdated </span>}
-        {plan.target_client_ids.length}
+        {facts.outdated && <Status tone="warn">Outdated</Status>}{" "}
+        <strong>{plan.target_client_ids.length}</strong>
       </>
     ),
     header: "Servers",

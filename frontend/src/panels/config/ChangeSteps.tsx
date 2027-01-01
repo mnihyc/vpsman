@@ -7,19 +7,20 @@ import type {
 } from "../../types";
 import { Button, Field, Select } from "../../ui/controls";
 import { LoadingRows, Notice } from "../../ui/display";
+import { useLastOf } from "../../useLastOf";
 import { BulkChangeProblem, BulkChangeReview } from "./BulkChangeReview";
-import {
-  BulkSettingsForm,
-  bulkEditProblems,
-  bulkPatch,
-  type BulkEdit,
-} from "./BulkSettingsForm";
+import { BulkSettingsForm } from "./BulkSettingsForm";
 import { configErrorText } from "./configErrors";
 import { withoutServers } from "./findBlockers";
 import { PresetChangeReview } from "./PresetChangeReview";
 import { behaviorDetail, behaviorLabel, BEHAVIORS } from "./presetDefinitions";
 import { PresetPicker } from "./PresetPicker";
 import { ReviewFoot } from "./ReviewFoot";
+import {
+  bulkEditProblems,
+  bulkPatch,
+  type BulkEdit,
+} from "./settingsChange";
 import {
   TemplateForm,
   templateChoice,
@@ -51,14 +52,15 @@ export function useResetWith(expression: string, reset: () => void): void {
   useEffect(() => latest.current(), [expression]);
 }
 
-function useBulkStep({
-  expression,
-  onSaved,
-}: Pick<ChangeStepProps, "expression" | "onSaved">): BulkChangeFlow {
+/** The review of one patch for one choice of servers. */
+function useBulkStep(
+  { expression, onSaved }: Pick<ChangeStepProps, "expression" | "onSaved">,
+  patch = "",
+): BulkChangeFlow {
   const flow = useBulkChange((response, summary) =>
     onSaved("Settings saved", summary.changing, response.sync),
   );
-  useResetWith(expression, flow.reset);
+  useResetWith(JSON.stringify([expression, patch]), flow.reset);
   return flow;
 }
 
@@ -83,17 +85,18 @@ function BulkOutcome({
   );
 }
 
-export function SettingsStep(props: ChangeStepProps) {
-  const { clientIds, expression, onDraft, serversReady } = props;
-  const flow = useBulkStep(props);
-  const [edits, setEdits] = useState<BulkEdit[]>([]);
+export function SettingsStep({
+  edits,
+  onEdits,
+  ...props
+}: Omit<ChangeStepProps, "onDraft"> & {
+  edits: readonly BulkEdit[];
+  onEdits: (edits: BulkEdit[]) => void;
+}) {
+  const { clientIds, expression, serversReady } = props;
+  const patch = bulkPatch(edits);
+  const flow = useBulkStep(props, patch);
   const [tried, setTried] = useState(false);
-
-  function change(next: BulkEdit[]) {
-    flow.reset();
-    setEdits(next);
-    onDraft(next.length > 0);
-  }
 
   function review() {
     const ready = serversReady();
@@ -105,12 +108,12 @@ export function SettingsStep(props: ChangeStepProps) {
     ) {
       return;
     }
-    void flow.open({ expression, patch: bulkPatch(edits), reason: null });
+    void flow.open({ expression, patch, reason: null });
   }
 
   return (
     <>
-      <BulkSettingsForm edits={edits} onChange={change} showProblems={tried} />
+      <BulkSettingsForm edits={edits} onChange={onEdits} showProblems={tried} />
       <BulkOutcome {...props} flow={flow} />
       <ReviewFoot
         busy={flow.reviewing}
@@ -156,6 +159,7 @@ export function PresetStep({
     ),
   );
   useResetWith(expression, flow.reset);
+  const lastOf = useLastOf(presetId, behavior);
 
   function choose(next: ConfigurationBehavior, id: string | null) {
     flow.reset();
@@ -196,7 +200,10 @@ export function PresetStep({
       <Field hint={behaviorDetail(behavior)} label="How servers handle">
         <Select
           onChange={(event) =>
-            choose(event.target.value as ConfigurationBehavior, null)
+            choose(
+              event.target.value as ConfigurationBehavior,
+              lastOf(event.target.value) ?? null,
+            )
           }
           options={BEHAVIORS.map((value) => ({
             label: behaviorLabel(value),
@@ -306,12 +313,18 @@ export function TemplateStep(props: ChangeStepProps) {
   );
 }
 
-export function TextStep(props: ChangeStepProps) {
-  const { clientIds, expression, onDraft, serversReady } = props;
-  const flow = useBulkStep(props);
-  const [text, setText] = useState("");
+export function TextStep({
+  onText,
+  text,
+  ...props
+}: Omit<ChangeStepProps, "onDraft"> & {
+  onText: (text: string) => void;
+  text: string;
+}) {
+  const { clientIds, expression, serversReady } = props;
   const [tried, setTried] = useState(false);
   const patch = text.trim();
+  const flow = useBulkStep(props, patch);
   return (
     <>
       <Field
@@ -327,11 +340,7 @@ export function TextStep(props: ChangeStepProps) {
         label="Changes as text"
       >
         <NumberedTextarea
-          onChange={(event) => {
-            flow.reset();
-            setText(event.target.value);
-            onDraft(Boolean(event.target.value.trim()));
-          }}
+          onChange={(event) => onText(event.target.value)}
           rows={Math.min(24, Math.max(8, text.split("\n").length + 1))}
           spellCheck={false}
           value={text}

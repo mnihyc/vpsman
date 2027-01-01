@@ -7,7 +7,6 @@ import type { BackupRequestRecord } from "../../types";
 import { Button, Field, TextInput } from "../../ui/controls";
 import { Notice, toast } from "../../ui/display";
 import { Dialog } from "../../ui/overlays";
-import { Disclosure } from "../../ui/page";
 import { focusFirstMistake } from "../../ui/firstMistake";
 
 export type StoreFileMode = "recover" | "upload";
@@ -129,31 +128,23 @@ export function StoreFileDialog({
               The control plane rebuilds the file from what the backup job sent
               it. That works as long as the output of the job is kept.
             </p>
-            <Disclosure
-              label="Job to read from"
-              summary={
-                jobId.trim() ||
-                backup.source_job_id ||
-                "Newest matching job on this server"
+            <Field
+              hint={
+                backup.source_job_id
+                  ? "Leave empty to use the original job"
+                  : "Leave empty for the most recent matching backup with output"
               }
+              label="Job to read from"
+              optional
             >
-              <Field
-                label="Job ID"
-                optional
-                hint={
-                  backup.source_job_id
-                    ? "Leave empty to use the original job"
-                    : "Leave empty for the most recent matching backup with output"
-                }
-              >
-                <TextInput
-                  autoComplete="off"
-                  code
-                  onChange={(event) => setJobId(event.target.value)}
-                  value={jobId}
-                />
-              </Field>
-            </Disclosure>
+              <TextInput
+                autoComplete="off"
+                code
+                onChange={(event) => setJobId(event.target.value)}
+                placeholder={backup.source_job_id ?? undefined}
+                value={jobId}
+              />
+            </Field>
             {(!backup.source_job_id ||
               (jobId.trim() && jobId.trim() !== backup.source_job_id)) && (
               <Notice tone="warn">
@@ -176,23 +167,17 @@ export function StoreFileDialog({
                 type="file"
               />
             </Field>
-            <Disclosure
-              needed={attempted && !objectKey.trim()}
+            <Field
+              error={attempted && !objectKey.trim() ? "Needed" : null}
               label="Path in storage"
-              summary={objectKey}
             >
-              <Field
-                error={attempted && !objectKey.trim() ? "Needed" : null}
-                label="Path"
-              >
-                <TextInput
-                  autoComplete="off"
-                  code
-                  onChange={(event) => setObjectKey(event.target.value)}
-                  value={objectKey}
-                />
-              </Field>
-            </Disclosure>
+              <TextInput
+                autoComplete="off"
+                code
+                onChange={(event) => setObjectKey(event.target.value)}
+                value={objectKey}
+              />
+            </Field>
           </>
         )}
         {error && (

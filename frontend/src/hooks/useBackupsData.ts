@@ -42,7 +42,6 @@ import type {
 } from "../types";
 
 type BackupLists = {
-  artifacts: BackupArtifactRecord[];
   migrationLinks: MigrationLinkRecord[];
   policies: BackupPolicyRecord[];
   requests: BackupRequestRecord[];
@@ -52,7 +51,6 @@ type BackupLists = {
 export type BackupProjection = keyof BackupLists;
 
 const EMPTY_LISTS: BackupLists = {
-  artifacts: [],
   migrationLinks: [],
   policies: [],
   requests: [],
@@ -87,12 +85,6 @@ const SOURCES: Record<BackupProjection, Source> = {
     label: "Backup plans",
     path: "/api/v1/backup-policies",
   },
-  artifacts: {
-    key: "id",
-    label: "Backup files",
-    limit: HISTORY_DETAIL_LIMIT,
-    path: buildListPath("/api/v1/backup-artifacts", NEWEST_FIRST),
-  },
   restorePlans: {
     key: "id",
     label: "Prepared restores",
@@ -113,9 +105,9 @@ function forEachSource<T>(value: () => T): Record<BackupProjection, T> {
 }
 
 /**
- * Backups, their files, plans, prepared restores and server replacements. Each
- * list is read, fails and is replaced on its own: an answer that was requested
- * before a newer read or a change never overwrites it.
+ * Backups, plans, prepared restores and server replacements. Each list is
+ * read, fails and is replaced on its own: an answer that was requested before
+ * a newer read or a change never overwrites it.
  */
 export function useBackupsData(
   apiToken: AuthSession | null,
@@ -149,7 +141,6 @@ export function useBackupsData(
     forEachSource(() => new LatestReadConsumer<unknown>()),
   );
   const homeHydration = useRef<{
-    artifacts: number;
     operation: number;
     requests: number;
   } | null>(null);
@@ -200,76 +191,47 @@ export function useBackupsData(
 
   /* Reading ----------------------------------------------------------------- */
 
-  /** Reads lists that belong together and shows all of them at once. */
   const load = useCallback(
-    async (...sources: BackupProjection[]): Promise<void> => {
+    async (source: BackupProjection): Promise<void> => {
       if (apiTokenRef.current !== apiToken) return;
       const ownEpoch = epoch.current;
-      const own = sources.map((source) => ++generations.current[source]);
+      const own = ++generations.current[source];
+      const current = () =>
+        epoch.current === ownEpoch && generations.current[source] === own;
       setSignedOut(false);
-      const results = await Promise.allSettled(
-        sources.map((source, index) =>
-          consumers.current[source].enqueue(async () => {
-            const current = () =>
-              epoch.current === ownEpoch &&
-              generations.current[source] === own[index];
-            if (source === "policies")
-              return readBackupPlans(apiToken, current);
-            const { path } = SOURCES[source];
-            if (source === "restorePlans" || source === "migrationLinks") {
-              const definitions = await readDefinitions<
-                RestorePlanRecord | MigrationLinkRecord
-              >(apiToken, path, (record) => record.id, current);
-              // A direct restore reuses the most recent matching draft.
-              return definitions.sort(
-                (a, b) =>
-                  timestampMillis(b.created_at) -
-                    timestampMillis(a.created_at) || b.id.localeCompare(a.id),
-              );
-            }
-            return apiGet<BackupLists[typeof source]>(path, apiToken);
-          }),
-        ),
-      );
-      if (epoch.current !== ownEpoch || apiTokenRef.current !== apiToken) {
-        return;
-      }
-      const answers = sources.flatMap((source, index) =>
-        generations.current[source] === own[index]
-          ? [{ result: results[index], source }]
-          : [],
-      );
-      if (
-        answers.some(
-          ({ result }) =>
-            result.status === "rejected" && isApiUnauthorized(result.reason),
-        )
-      ) {
-        endSession();
-        return;
-      }
-      for (const { result, source } of answers) {
-        if (result.status === "fulfilled") {
-          replaceList(source, result.value as BackupLists[typeof source]);
-          setFailure(source, null);
-        } else {
-          setFailure(source, errorText(result.reason));
-        }
+      try {
+        const records = await consumers.current[source].enqueue(async () => {
+          if (source === "policies") return readBackupPlans(apiToken, current);
+          const { path } = SOURCES[source];
+          if (source === "restorePlans" || source === "migrationLinks") {
+            const definitions = await readDefinitions<
+              RestorePlanRecord | MigrationLinkRecord
+            >(apiToken, path, (record) => record.id, current);
+            // A direct restore reuses the most recent matching draft.
+            return definitions.sort(
+              (a, b) =>
+                timestampMillis(b.created_at) - timestampMillis(a.created_at) ||
+                b.id.localeCompare(a.id),
+            );
+          }
+          return apiGet<BackupLists[typeof source]>(path, apiToken);
+        });
+        if (!current() || apiTokenRef.current !== apiToken) return;
+        replaceList(source, records as BackupLists[typeof source]);
+        setFailure(source, null);
+      } catch (error) {
+        if (!current() || apiTokenRef.current !== apiToken) return;
+        if (isApiUnauthorized(error)) endSession();
+        else setFailure(source, errorText(error));
       }
     },
     [apiToken, endSession, replaceList, setFailure],
   );
 
   const loadBackupRequests = useCallback(() => load("requests"), [load]);
-  const loadBackupArtifacts = useCallback(() => load("artifacts"), [load]);
   const loadBackupPolicies = useCallback(() => load("policies"), [load]);
   const loadRestorePlans = useCallback(() => load("restorePlans"), [load]);
   const loadMigrationLinks = useCallback(() => load("migrationLinks"), [load]);
-  /** A backup without its file looks failed, so both appear together. */
-  const loadBackupRequestArtifactProjections = useCallback(
-    () => load("requests", "artifacts"),
-    [load],
-  );
 
   const backupSourcesError = useCallback(
     (sources: readonly BackupProjection[]) => {
@@ -281,11 +243,10 @@ export function useBackupsData(
     [failures, signedOut],
   );
 
-  /* Home reads the same lists with one request of its own --------------------- */
+  /* Home reads the backups with one request of its own ------------------------ */
 
   const beginHomeBackupsHydration = useCallback(() => {
     homeHydration.current = {
-      artifacts: ++generations.current.artifacts,
       operation: ++homeReads.current,
       requests: ++generations.current.requests,
     };
@@ -293,11 +254,7 @@ export function useBackupsData(
   }, []);
 
   const hydrateHomeBackups = useCallback(
-    (
-      generation: number,
-      requests: SnapshotSource<BackupRequestRecord[]>,
-      artifacts: SnapshotSource<BackupArtifactRecord[]>,
-    ) => {
+    (generation: number, requests: SnapshotSource<BackupRequestRecord[]>) => {
       const hydration = homeHydration.current;
       if (
         apiTokenRef.current !== apiToken ||
@@ -312,15 +269,6 @@ export function useBackupsData(
         setFailure(
           "requests",
           snapshotSourceError(SOURCES.requests.label, requests),
-        );
-      }
-      if (generations.current.artifacts === hydration.artifacts) {
-        if (snapshotSourceAvailable(artifacts)) {
-          replaceList("artifacts", artifacts.data);
-        }
-        setFailure(
-          "artifacts",
-          snapshotSourceError(SOURCES.artifacts.label, artifacts),
         );
       }
     },
@@ -538,9 +486,7 @@ export function useBackupsData(
     downloadBackupArtifact,
     handoffBackupArtifact,
     hydrateHomeBackups,
-    loadBackupArtifacts,
     loadBackupPolicies,
-    loadBackupRequestArtifactProjections,
     loadBackupRequests,
     loadMigrationLinks,
     loadRestorePlans,

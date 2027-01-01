@@ -56,7 +56,7 @@ test("creates a plan with the servers, files and times that were reviewed", asyn
     "Backs up 2 servers every Monday at 03:00 UTC. It is saved paused",
   );
   await expect(dialog).toContainText("/etc/nginx");
-  await expect(dialog).toContainText("90 days, always the newest 4");
+  await expect(dialog).toContainText("90 days, at least 4");
   await expect(dialog).toContainText("backup-nyc-03");
   expect(await sent(page, "backupPolicies")).toHaveLength(0);
   await dialog.getByRole("button", { name: "Create, paused" }).dblclick();
@@ -193,10 +193,10 @@ test("a plan is paused, run and deleted like any schedule", async ({ page }) => 
     .click();
   await fillUnlockDialog(page);
   await expect(toast(page)).toContainText("nightly config started on 1 server");
-  await chooseMore(page, "Pause");
+  await sheet.getByRole("button", { exact: true, name: "Pause" }).click();
   await expect(sheet).toContainText("Paused");
   await expect(page.getByText(/^1 plan, paused/).first()).toBeAttached();
-  await chooseMore(page, "Delete");
+  await sheet.getByRole("button", { exact: true, name: "Delete" }).click();
   const question = page.getByRole("dialog", { name: "Delete nightly config?" });
   await expect(question).toContainText("Backups it already made stay");
   await question.getByRole("button", { name: "Delete plan" }).click();
@@ -334,6 +334,11 @@ test("a copy of a plan starts switched off", async ({ page }) => {
     page.getByRole("dialog", { name: "Create nightly config copy?" }),
     form,
   );
+  // It is in the list that opens, whatever that was narrowed to before.
+  await expect(page).toHaveURL(/#\/backups\/plans$/);
+  await expect(
+    page.locator("[data-row-id]").filter({ hasText: "nightly config copy" }),
+  ).toBeVisible();
   expect(await sent(page, "backupPolicies")).toMatchObject([
     { enabled: false, name: "nightly config copy", retention_days: 30 },
   ]);
@@ -347,12 +352,11 @@ test("deletes exactly the old backups that were counted last", async ({
     backupPoliciesOverride: [plan(), other],
     schedulesOverride: [scheduleOf(plan()), scheduleOf(other)],
   });
-  await page.getByRole("button", { name: "More for plans" }).click();
-  await page.getByRole("menuitem", { name: /Clean up old backups/ }).click();
+  await page.getByRole("button", { exact: true, name: "Clean up" }).click();
   const sheet = page.getByRole("dialog", { name: "Clean up old backups" });
   await expect(sheet).toContainText("3 backups are older than the plan keeps");
   await sheet.getByLabel("Plan").selectOption(PLAN_ID);
-  await expect(sheet).toContainText("30 days, always the newest 7");
+  await expect(sheet).toContainText("30 days, at least 7");
 
   // The list may have grown meanwhile, so the question counts once more.
   await answerWith(
@@ -388,6 +392,28 @@ test("deletes exactly the old backups that were counted last", async ({
     preview_hash: null,
     schedule_id: null,
   });
+});
+
+test("a clean-up says that it reaches beyond the servers in view", async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    window.localStorage.setItem(
+      "vpsman.fleetViews",
+      JSON.stringify({ query: "id:agent-sfo-01" }),
+    ),
+  );
+  await openAt(page, "#/backups/plans", {
+    backupPoliciesOverride: [plan()],
+    schedulesOverride: [scheduleOf(plan())],
+  });
+  await page
+    .getByRole("button", { exact: true, name: "Clean up all plans" })
+    .click();
+  const sheet = page.getByRole("dialog", { name: "Clean up old backups" });
+  await expect(sheet).toContainText("Also for servers outside of the filter");
+  await sheet.getByLabel("Plan").selectOption(PLAN_ID);
+  await expect(sheet).not.toContainText("outside of the filter");
 });
 
 /** What the control plane finds when more has become old in the meantime. */

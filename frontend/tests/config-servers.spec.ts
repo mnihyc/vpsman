@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import {
   changeAnswer,
-  goTo,
+  setAddress,
   holdRequests,
   onlyPhoneTestsOnPhones,
   openConsoleAt,
@@ -71,12 +71,12 @@ test("counts nothing before the list of servers has arrived", async ({ page }) =
   const show = page.getByRole("group", { name: "Show" });
   await expect(show).toContainText("Being applied");
   await expect(show).not.toContainText("0");
-  await goTo(page, "#/config/traffic");
+  await setAddress(page, "#/config/traffic");
   await expect(show).toContainText("Needs fixing");
   await expect(show).not.toContainText("0");
   await release();
   await expect(show).toContainText("All3");
-  await goTo(page, LIST);
+  await setAddress(page, LIST);
   await expect(show).toContainText("Not connected1");
 });
 
@@ -85,7 +85,7 @@ test("a list that could not be loaded is not called empty", async ({ page }) => 
     changeAnswer(page, FLEET, { status: 503 }),
   );
   for (const address of [LIST, "#/config/traffic"]) {
-    await goTo(page, address);
+    await setAddress(page, address);
     await expect(
       page.getByText("Your servers could not be loaded"),
     ).toBeVisible();

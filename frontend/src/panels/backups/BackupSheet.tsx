@@ -1,4 +1,3 @@
-import { ChevronDown } from "lucide-react";
 import { useState } from "react";
 import { writtenNote, type BackupRow } from "../../backups/backupRows";
 import { downloadName, fileStateLabel } from "../../backups/runState";
@@ -15,7 +14,7 @@ import { errorText } from "../../errorText";
 import { saveBlob } from "../../saveBlob";
 import { formatByteCount } from "../../telemetryMetrics";
 import type { BackupRequestRecord } from "../../types";
-import { Button, Menu } from "../../ui/controls";
+import { Button } from "../../ui/controls";
 import {
   CopyValue,
   Empty,
@@ -66,10 +65,20 @@ export function BackupSheet({
     : "Your account may not change backups";
   return (
     <Sheet
-      actions={
+      footer={
         row &&
         backup && (
           <>
+            <span data-align="start">
+              <Button
+                disabledReason={
+                  !permissions.runJobs && "Your account may not run jobs"
+                }
+                onClick={() => onRunAgain(backup)}
+              >
+                Back up again
+              </Button>
+            </span>
             {ready && (
               <>
                 <Button
@@ -86,32 +95,24 @@ export function BackupSheet({
                 </Button>
               </>
             )}
-            <Menu
-              items={[
-                {
-                  disabledReason: permissions.runJobs
-                    ? null
-                    : "Your account may not run jobs",
-                  label: "Back up again",
-                  onSelect: () => onRunAgain(backup),
-                },
-                withoutFile && {
-                  description: "Rebuilds the file from what the job sent",
-                  disabledReason: noStore,
-                  label: "Recover the file",
-                  onSelect: () => setStoring("recover"),
-                  separatorBefore: true,
-                },
-                withoutFile && {
-                  description: "Stores a copy you downloaded before",
-                  disabledReason: noStore,
-                  label: "Upload the file",
-                  onSelect: () => setStoring("upload"),
-                },
-              ]}
-              label="More for this backup"
-              trigger={<Button iconRight={ChevronDown}>More</Button>}
-            />
+            {withoutFile && (
+              <>
+                <Button
+                  disabledReason={noStore}
+                  onClick={() => setStoring("recover")}
+                  tooltip="Rebuilds the file from what the job sent"
+                >
+                  Recover the file
+                </Button>
+                <Button
+                  disabledReason={noStore}
+                  onClick={() => setStoring("upload")}
+                  tooltip="Stores a copy you downloaded before"
+                >
+                  Upload the file
+                </Button>
+              </>
+            )}
           </>
         )
       }
@@ -123,7 +124,7 @@ export function BackupSheet({
       {lookupError ? (
         <Notice
           tone="bad"
-          action={onRetry && <Button onClick={onRetry}>Retry</Button>}
+          action={onRetry && <Button onClick={onRetry}>Try again</Button>}
         >
           {lookupError}
         </Notice>

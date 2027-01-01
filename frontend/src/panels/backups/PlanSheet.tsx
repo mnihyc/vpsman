@@ -18,6 +18,7 @@ import { Sheet } from "../../ui/overlays";
 import { RecentRuns } from "../automation/RecentRuns";
 import { runOptionsText } from "../automation/RunOptions";
 import {
+  DeleteSchedule,
   ScheduleButtons,
   ScheduleStatus,
   ServerListValue,
@@ -50,6 +51,15 @@ export function PlanSheet({
     <Sheet
       actions={
         row && (
+          <DeleteSchedule
+            actions={actions}
+            onDeleted={onClose}
+            schedule={row.schedule}
+          />
+        )
+      }
+      footer={
+        row && (
           <ScheduleButtons
             actions={actions}
             extra={[
@@ -61,7 +71,6 @@ export function PlanSheet({
                 onSelect: () => onCleanUp(row.plan.schedule_id),
               },
             ]}
-            onDeleted={onClose}
             onEdit={onEdit}
             outdated={row.facts.outdated}
             schedule={row.schedule}

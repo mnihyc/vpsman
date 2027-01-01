@@ -45,10 +45,8 @@ export function cleanupRequest(
 type CleanupPlanRow = {
   id: string;
   keeps: string;
-  label: string;
   matched: number;
   name: string;
-  removed: number;
   tone: Tone;
 };
 
@@ -72,38 +70,30 @@ export function summarizeCleanup(
       keeps: keepsText(plan),
       matched: plan.matched_rows,
       name: plan.name,
-      removed: plan.pruned_rows,
-      ...planLook(plan),
+      tone: planTone(plan),
     })),
     removed: sum((plan) => plan.pruned_rows),
   };
 }
 
-function planLook(plan: BackupPolicyPrunePolicyRecord): {
-  label: string;
-  tone: Tone;
-} {
+function planTone(plan: BackupPolicyPrunePolicyRecord): Tone {
   switch (plan.status) {
     case "dry_run":
-      return plan.matched_rows > 0
-        ? { label: `${plan.matched_rows} to remove`, tone: "info" }
-        : { label: "Nothing to remove", tone: "off" };
-    case "no_matches":
-      return { label: "Nothing to remove", tone: "off" };
+      return plan.matched_rows > 0 ? "info" : "off";
     case "partial_error":
-      return { label: "Some files could not be deleted", tone: "bad" };
+      return "bad";
     case "pruned":
-      return { label: `${plan.pruned_rows} removed`, tone: "ok" };
+      return "ok";
     default:
-      return { label: plan.status.replace(/_/g, " "), tone: "off" };
+      return "off";
   }
 }
 
-/** "30 days, always the newest 7". */
+/** "30 days, at least 7": the newest stay however old they are. */
 export function keepsText(plan: {
   keep_last: number;
   retention_days: number;
 }): string {
   const days = `${plan.retention_days} ${plan.retention_days === 1 ? "day" : "days"}`;
-  return `${days}, always the newest ${plan.keep_last === 1 ? "one" : plan.keep_last}`;
+  return `${days}, at least ${plan.keep_last === 1 ? "one" : plan.keep_last}`;
 }

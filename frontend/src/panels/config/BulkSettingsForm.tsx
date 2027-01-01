@@ -1,46 +1,10 @@
-import { useId } from "react";
-import type { JsonValue } from "../../types";
+import { useId, useRef } from "react";
 import { Button, HelpTip } from "../../ui/controls";
-import { AddSetting } from "./AddSetting";
-import {
-  agentSetting,
-  combinedProblems,
-  type AgentSetting,
-} from "./agentSettings";
-import { patchFromEdits, type SettingEdit } from "./patchText";
+import { agentSetting, type AgentSetting } from "./agentSettings";
+import { bulkEditProblems, type BulkEdit } from "./settingsChange";
+import { SettingChooser } from "./SettingChooser";
 import { SettingControl } from "./SettingControl";
-import { formatSettingValue, settingProblem } from "./settingValues";
-
-/** A setting in the list; `null` means its field is still empty. */
-export type BulkEdit =
-  | { action: "default"; key: string }
-  | { action: "set"; key: string; value: JsonValue | null };
-
-export function bulkEditProblems(
-  edits: readonly BulkEdit[],
-): Record<string, string> {
-  const values = new Map(
-    edits.flatMap((edit) =>
-      edit.action === "set" ? [[edit.key, edit.value] as const] : [],
-    ),
-  );
-  const problems = combinedProblems((key) => values.get(key) ?? undefined);
-  for (const [key, value] of values) {
-    const spec = agentSetting(key);
-    const problem = spec && settingProblem(spec, value);
-    if (problem) problems[key] = problem;
-  }
-  return problems;
-}
-
-export function bulkPatch(edits: readonly BulkEdit[]): string {
-  return patchFromEdits(
-    edits.filter(
-      (edit): edit is SettingEdit =>
-        edit.action === "default" || edit.value !== null,
-    ),
-  );
-}
+import { formatSettingValue } from "./settingValues";
 
 /** Any number of settings, each with a new value or back to its default. */
 export function BulkSettingsForm({
@@ -53,70 +17,62 @@ export function BulkSettingsForm({
   showProblems: boolean;
 }) {
   const problems = showProblems ? bulkEditProblems(edits) : {};
-  function addSetting(spec: AgentSetting) {
-    onChange([
-      ...edits,
-      { action: "set", key: spec.key, value: spec.defaultValue ?? null },
-    ]);
-  }
-  const add = (
-    <AddSetting
-      chosen={new Set(edits.map((edit) => edit.key))}
-      onAdd={addSetting}
-    />
-  );
-  if (edits.length === 0) {
-    return (
-      <div className="cfgStart">
-        {add}
-        {[
-          ["telemetry_interval_secs", "Metrics interval"],
-          ["network.latency_monitoring_enabled", "Tunnel monitoring"],
-          ["update.unmanaged_enabled", "Automatic updates"],
-          ["backup.max_archive_bytes", "Backup size limit"],
-        ].map(([key, title]) => {
-          const spec = agentSetting(key);
-          return (
-            spec && (
-              <Button
-                key={key}
-                size="sm"
-                variant="quiet"
-                onClick={() => addSetting(spec)}
-              >
-                {title}
-              </Button>
-            )
-          );
-        })}
-      </div>
+  // A setting that is taken off the list and put back has its value again.
+  const removed = useRef(new Map<string, BulkEdit>());
+
+  function remove(key: string) {
+    onChange(
+      edits.filter((edit) => {
+        if (edit.key === key) removed.current.set(key, edit);
+        return edit.key !== key;
+      }),
     );
   }
+  function toggle(spec: AgentSetting) {
+    if (edits.some((edit) => edit.key === spec.key)) {
+      remove(spec.key);
+      return;
+    }
+    onChange([
+      ...edits,
+      removed.current.get(spec.key) ?? {
+        action: "set",
+        key: spec.key,
+        value: spec.defaultValue ?? null,
+      },
+    ]);
+  }
+
   return (
-    <div>
-      <div className="cfgRows">
-        {edits.map((edit) => {
-          const spec = agentSetting(edit.key);
-          return spec ? (
-            <BulkRow
-              edit={edit}
-              error={problems[edit.key]}
-              key={edit.key}
-              onChange={(next) =>
-                onChange(
-                  edits.map((entry) => (entry.key === edit.key ? next : entry)),
-                )
-              }
-              onRemove={() =>
-                onChange(edits.filter((entry) => entry.key !== edit.key))
-              }
-              spec={spec}
-            />
-          ) : null;
-        })}
-      </div>
-      <div className="cfgAfterRows">{add}</div>
-    </div>
+    <>
+      {edits.length > 0 && (
+        <div className="cfgRows">
+          {edits.map((edit) => {
+            const spec = agentSetting(edit.key);
+            return spec ? (
+              <BulkRow
+                edit={edit}
+                error={problems[edit.key]}
+                key={edit.key}
+                onChange={(next) =>
+                  onChange(
+                    edits.map((entry) =>
+                      entry.key === edit.key ? next : entry,
+                    ),
+                  )
+                }
+                onRemove={() => remove(edit.key)}
+                spec={spec}
+              />
+            ) : null;
+          })}
+        </div>
+      )}
+      <SettingChooser
+        chosen={new Set(edits.map((edit) => edit.key))}
+        onToggle={toggle}
+      />
+    </>
   );
 }
 
@@ -176,11 +132,11 @@ function BulkRow({
           onClick={() =>
             onChange(
               sets
-                ? { action: "default", key: spec.key }
+                ? { ...edit, action: "default" }
                 : {
                     action: "set",
                     key: spec.key,
-                    value: spec.defaultValue ?? null,
+                    value: edit.value ?? spec.defaultValue ?? null,
                   },
             )
           }

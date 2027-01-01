@@ -31,7 +31,6 @@ test("the closest limit governs both the table and the counted period", async ({
     /105[.,]56%/,
   );
   await expect(form).toContainText("2028-01-31 05:00 – 2028-02-29 05:00 UTC");
-  await form.getByText("How traffic is counted").click();
   await expect(form).toContainText("2.4 of 3.0 TB · 80.3%");
   const rows = form.getByRole("list", { name: "Counted by interface" });
   await expect(rows.getByRole("listitem").first()).toContainText("1.9 TB");
@@ -75,7 +74,6 @@ test("a missing sample cannot look like zero traffic or zero share", async ({
   const form = page.getByRole("dialog");
   await expect(form).toContainText("No reset · all retained samples");
   await expect(form).toContainText("eth0 has not reported traffic yet");
-  await form.getByText("How traffic is counted").click();
   await expect(form).toContainText("No sample");
   await expect(form.getByRole("meter")).toHaveCount(0);
   await expect(form).not.toContainText("0 B");
@@ -97,7 +95,6 @@ test("an open form keeps the previous bill without calling it a current overage"
   });
   const form = page.getByRole("dialog");
   await expect(form).toContainText("Over quota");
-  await form.getByText("How traffic is counted").click();
   await page.clock.fastForward(11000);
   await expect(form).toContainText("Waiting for the new period");
   await expect(form.getByRole("meter")).toHaveCount(0);
@@ -152,5 +149,5 @@ test("a plan without resets counts retained samples in the server network tab", 
   const main = page.getByRole("main");
   await expect(main).toContainText("All retained samples count");
   await expect(main).toContainText("1.9 TB");
-  await expect(main).not.toContainText("No traffic is counted");
+  await expect(main).not.toContainText("Not counted");
 });

@@ -7,7 +7,6 @@ import {
   type BackupScopeDraft,
 } from "../../backups/backupScope";
 import { Checkbox, Field, TextArea } from "../../ui/controls";
-import { Disclosure } from "../../ui/page";
 import "../../ui/pages/backups.css";
 
 /** What to back up: usual choices first, then any file or folder. */
@@ -59,27 +58,20 @@ export function ScopeField({
           value={scope.paths}
         />
       </Field>
-      <Disclosure
-        label="Missing paths and links"
-        summary={`${scope.skipMissing ? "Skipped when missing" : "Fails when a path is missing"}, links ${scope.followSymlinks ? "followed" : "not followed"}`}
-      >
-        <div className="bakPresets">
-          <Checkbox
-            checked={scope.skipMissing}
-            hint="Otherwise a server where one of them is missing makes no backup"
-            label="Skip paths a server does not have"
-            onChange={(skipMissing) => onChange({ ...scope, skipMissing })}
-          />
-          <Checkbox
-            checked={scope.followSymlinks}
-            hint="Backs up what a link points to"
-            label="Follow symbolic links"
-            onChange={(followSymlinks) =>
-              onChange({ ...scope, followSymlinks })
-            }
-          />
-        </div>
-      </Disclosure>
+      <div className="bakPresets">
+        <Checkbox
+          checked={scope.skipMissing}
+          hint="Otherwise a server where one of them is missing makes no backup"
+          label="Skip paths a server does not have"
+          onChange={(skipMissing) => onChange({ ...scope, skipMissing })}
+        />
+        <Checkbox
+          checked={scope.followSymlinks}
+          hint="Backs up what a link points to"
+          label="Follow symbolic links"
+          onChange={(followSymlinks) => onChange({ ...scope, followSymlinks })}
+        />
+      </div>
     </div>
   );
 }

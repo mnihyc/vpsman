@@ -12,7 +12,6 @@ import {
 import { useConsole } from "../../../console/ConsoleContext";
 import { RouteButton, useServers } from "../../../console/navigation";
 import { errorText } from "../../../errorText";
-import { durationText } from "../../../jobLabels";
 import { jobTimeoutProblem } from "../../../jobMaxTimeout";
 import type { JobOutputRecord, RestoreRollbackFile } from "../../../types";
 import { Button, DurationInput, Field } from "../../../ui/controls";
@@ -201,9 +200,10 @@ export function UndoReview({
                 job stops before writing.
               </p>
               <Disclosure
+                daily="restore.undoFiles"
                 label="Choose files"
-                summary={`${chosen.length} of ${review.files.length} selected`}
                 needed={issue}
+                summary={`${chosen.length} of ${review.files.length} selected`}
               >
                 <fieldset className="bakUndoList" disabled={busy}>
                   <ConsoleDataGrid
@@ -246,19 +246,13 @@ export function UndoReview({
                 </fieldset>
                 {issue && <Notice tone="warn">{issue}</Notice>}
               </Disclosure>
-              <Disclosure
-                label="Options"
-                summary={durationText(duration ?? seconds)}
-                needed={limitIssue}
-              >
-                <Field label="Time limit" error={limitIssue}>
-                  <DurationInput
-                    disabled={busy}
-                    onChange={setDuration}
-                    value={duration}
-                  />
-                </Field>
-              </Disclosure>
+              <Field label="Time limit" error={limitIssue}>
+                <DurationInput
+                  disabled={busy}
+                  onChange={setDuration}
+                  value={duration}
+                />
+              </Field>
             </>
           )}
         </>

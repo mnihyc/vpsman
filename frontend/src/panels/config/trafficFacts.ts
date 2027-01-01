@@ -176,7 +176,6 @@ export type FactReviewRow = {
   before: string | null;
   clientId: string;
   key: string;
-  name: string;
   /** Why the control plane refuses this value. Empty when it is fine. */
   problems: string[];
 };
@@ -262,7 +261,6 @@ function reviewRow(
     clientId: row.client_id,
     // A clash is told where it can be ended, not where it was caused.
     key: RENEWAL_CLASHES[codes[0]]?.at ?? row.key,
-    name: row.display_name || row.client_id,
     problems: codes.map(factProblem),
   };
 }
@@ -421,7 +419,6 @@ function factProblem(code: string): string {
 /* Where facts are used -------------------------------------------------------------------- */
 
 export type AlertRuleUse = {
-  enabled: boolean;
   policyId: string;
   ruleId: string;
   ruleName: string;
@@ -441,7 +438,6 @@ export function alertRulesUsing(
             .some((expression) => keys.some((key) => expression.includes(key))),
         )
         .map((rule) => ({
-          enabled: policy.enabled && rule.enabled,
           policyId: policy.id,
           ruleId: rule.id,
           ruleName: rule.name || policy.name,

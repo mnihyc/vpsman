@@ -1,4 +1,4 @@
-import { Copy, Ellipsis, Pencil, Plus, Trash2 } from "lucide-react";
+import { Copy, Pencil, Plus, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useConsole } from "../../console/ConsoleContext";
 import { useConfirm } from "../../console/confirm";
@@ -6,14 +6,9 @@ import type {
   JsonValue,
   RuntimeConfigPatchGeneratorRecord,
 } from "../../types";
-import {
-  Button,
-  Field,
-  IconButton,
-  Menu,
-  Select,
-} from "../../ui/controls";
+import { Button, Field, IconButton, Select } from "../../ui/controls";
 import { Empty, LoadingRows, Notice, toast } from "../../ui/display";
+import { useLastOf } from "../../useLastOf";
 import type { JsonObject } from "./jsonPaths";
 import { SettingRow } from "./SettingRow";
 import { settingProblem } from "./settingValues";
@@ -72,8 +67,21 @@ export function TemplateForm({
   );
   const problems =
     template && showProblems ? templateProblems(template, choice.values) : {};
-  const choose = (id: string) =>
-    onChange(templateChoice(templates.find((entry) => entry.id === id)));
+  const lastOf = useLastOf(choice, choice.id ?? "");
+  /** What was filled in for a template before fills its blanks again. */
+  function choose(id: string) {
+    const next = templateChoice(templates.find((entry) => entry.id === id));
+    const before = lastOf(id)?.values ?? {};
+    onChange({
+      ...next,
+      values: Object.fromEntries(
+        Object.entries(next.values).map(([key, value]) => [
+          key,
+          before[key] ?? value,
+        ]),
+      ),
+    });
+  }
 
   async function remove(target: RuntimeConfigPatchGeneratorRecord) {
     const removed = await confirm({
@@ -84,7 +92,7 @@ export function TemplateForm({
           confirmed: true,
           reviewed_name: target.name,
         }),
-      title: `Delete the template "${target.name}"?`,
+      title: `Delete ${target.name}?`,
       tone: "danger",
     });
     if (!removed) return;
@@ -155,48 +163,42 @@ export function TemplateForm({
             />
           </Select>
         </Field>
-        <Menu
-          items={[
-            {
-              icon: Plus,
-              label: "New template",
-              onSelect: () => setEditing(newTemplateDraft()),
-            },
-            template && {
-              icon: Copy,
-              label: "Duplicate",
-              onSelect: () =>
-                setEditing(templateDraft(template, { copy: true })),
-              separatorBefore: true,
-            },
-            template && {
-              disabledReason: template.built_in
-                ? "Built-in templates cannot be changed. Duplicate it instead."
-                : null,
-              icon: Pencil,
-              label: "Edit",
-              onSelect: () => setEditing(templateDraft(template)),
-            },
-            template && {
-              disabledReason: template.built_in
-                ? "Built-in templates cannot be deleted"
-                : null,
-              icon: Trash2,
-              label: "Delete",
-              onSelect: () => void remove(template),
-              separatorBefore: true,
-              tone: "danger",
-            },
-          ]}
-          label="Manage templates"
-          trigger={
-            <IconButton
-              icon={Ellipsis}
-              label="Manage templates"
-              variant="default"
-            />
-          }
-        />
+        <div aria-label="Manage templates" className="btnRow" role="group">
+          {template && (
+            <>
+              <IconButton
+                icon={Copy}
+                label="Duplicate"
+                onClick={() =>
+                  setEditing(templateDraft(template, { copy: true }))
+                }
+                variant="default"
+              />
+              <IconButton
+                disabledReason={
+                  template.built_in &&
+                  "Built-in templates cannot be changed. Duplicate it instead."
+                }
+                icon={Pencil}
+                label="Edit"
+                onClick={() => setEditing(templateDraft(template))}
+                variant="default"
+              />
+              <IconButton
+                disabledReason={
+                  template.built_in && "Built-in templates cannot be deleted"
+                }
+                icon={Trash2}
+                label="Delete"
+                onClick={() => void remove(template)}
+                variant="default"
+              />
+            </>
+          )}
+          <Button icon={Plus} onClick={() => setEditing(newTemplateDraft())}>
+            New template
+          </Button>
+        </div>
       </div>
       {blanks.length > 0 && (
         <div className="cfgRows">

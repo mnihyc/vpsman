@@ -1,3 +1,4 @@
+import { Archive, Plus } from "lucide-react";
 import { useMemo, useState } from "react";
 import { contentsText, type BackupRow } from "../../backups/backupRows";
 import { isBackupPlan } from "../../backups/planSchedule";
@@ -13,10 +14,11 @@ import { RouteLink, useNavigation, useServers } from "../../console/navigation";
 import { useBackupRow } from "../../hooks/useBackupRow";
 import { useBackupRows } from "../../hooks/useBackupRows";
 import { useServerProtection } from "../../hooks/useServerBackups";
+import { useTableMemory } from "../../listMemory";
 import { describeCron } from "../../schedules/cadence";
 import { exactServerExpression } from "../../serverChoice";
 import { formatByteCount } from "../../telemetryMetrics";
-import type { ScheduleRecord } from "../../types";
+import type { BackupRequestRecord, ScheduleRecord } from "../../types";
 import { Button } from "../../ui/controls";
 import { Empty, Status, Time } from "../../ui/display";
 import "../../ui/pages/automation.css";
@@ -25,6 +27,7 @@ import { timestampMillis } from "../../utils";
 import { LoadProblem } from "../../components/LoadProblem";
 import { BackupSheet, StartedBy } from "./BackupSheet";
 import { PlanEditor } from "./PlanEditor";
+import { useBackupActions } from "./useBackupActions";
 import { useBackUpNow } from "./useBackUpNow";
 
 /**
@@ -37,6 +40,7 @@ export function ServerBackups({ clientId }: { clientId: string }) {
   const { byId } = useServers();
   const { plansError, protection, records } = useServerProtection(clientId);
   const { rows, remote, available, refresh } = useBackupRows(null, clientId);
+  const memory = useTableMemory("server-backups");
   const [openId, setOpenId] = useState<string | null>(null);
   // Newer backups can move an open one off this page of the list.
   const listed = rows.find((row) => row.id === openId);
@@ -44,6 +48,9 @@ export function ServerBackups({ clientId }: { clientId: string }) {
   const [planning, setPlanning] = useState(false);
   const backUp = useBackUpNow();
   const itself = useMemo(() => exactServerExpression([clientId]), [clientId]);
+  const backUpAgain = (backup: BackupRequestRecord) =>
+    backUp.open({ scope: scopeFromRecord(backup), servers: itself });
+  const { problem, rowActions } = useBackupActions({ onRunAgain: backUpAgain });
   const newest = protection?.lastGood ?? null;
   const running = rows.some((row) => row.state.code === "running");
   const gone = !byId.has(clientId) && "This server no longer exists";
@@ -78,6 +85,7 @@ export function ServerBackups({ clientId }: { clientId: string }) {
                   ? gone
                   : "Your account may not change backup plans"
               }
+              icon={Plus}
               onClick={() => setPlanning(true)}
             >
               New plan
@@ -87,6 +95,7 @@ export function ServerBackups({ clientId }: { clientId: string }) {
             disabledReason={
               permissions.runJobs ? gone : "Your account may not run jobs"
             }
+            icon={Archive}
             onClick={() => backUp.open({ servers: itself })}
             variant="primary"
           >
@@ -113,7 +122,9 @@ export function ServerBackups({ clientId }: { clientId: string }) {
         }}
         what="backups of this server"
       >
+        {problem}
         <ConsoleDataGrid
+          {...memory}
           columns={COLUMNS}
           defaultPageSize={25}
           defaultSorting={[{ desc: true, id: "made" }]}
@@ -128,6 +139,7 @@ export function ServerBackups({ clientId }: { clientId: string }) {
           itemLabel="backups"
           loading={!available}
           onOpenRow={(row) => setOpenId(row.id)}
+          rowActions={rowActions}
           rows={rows}
           remote={remote}
           searchPlaceholder="Search backups"
@@ -138,9 +150,7 @@ export function ServerBackups({ clientId }: { clientId: string }) {
       <BackupSheet
         loading={!listed && lookup.loading}
         onClose={() => setOpenId(null)}
-        onRunAgain={(backup) =>
-          backUp.open({ scope: scopeFromRecord(backup), servers: itself })
-        }
+        onRunAgain={backUpAgain}
         open={openId !== null}
         row={listed ?? lookup.row}
       />

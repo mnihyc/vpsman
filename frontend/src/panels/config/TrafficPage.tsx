@@ -1,3 +1,4 @@
+import { Pencil } from "lucide-react";
 import { useMemo, useState } from "react";
 import {
   ConsoleDataGrid,
@@ -10,16 +11,23 @@ import { useConsole } from "../../console/ConsoleContext";
 import { NoServers } from "../../console/NoServers";
 import { useNavigation, useServers } from "../../console/navigation";
 import { useDiscard } from "../../hooks/useDiscard";
+import { useAskedChoice, useTableMemory } from "../../listMemory";
 import { useByteCountFormatter } from "../../panelDisplay";
 import { serverCount } from "../../runTargets";
 import { exactServerExpression } from "../../serverChoice";
 import { serverTraffic, type ServerTraffic } from "../../servers/serverTraffic";
 import { Button, Segmented } from "../../ui/controls";
-import { MeterCell, Notice, Status, Time } from "../../ui/display";
+import {
+  MeterCell,
+  Notice,
+  quotaTone,
+  Status,
+  Time,
+} from "../../ui/display";
 import { Sheet } from "../../ui/overlays";
 import { PageActions, PageSummary } from "../../ui/page";
 import { ChangeLink, NO_CHANGE, useMayChange } from "./mayChange";
-import { ServerTrafficForm } from "./ServerTraffic";
+import { ServerTrafficForm, unsavedTraffic } from "./ServerTraffic";
 import { FootProvider } from "./ReviewFoot";
 import { renewalDate } from "./factParts";
 import { factsByServer, type ServerFacts } from "./trafficFacts";
@@ -63,17 +71,20 @@ function readAddress(
 /** Plans, quotas and use of every server, one line each. */
 export function TrafficPage() {
   const { agents, dashboard, scope } = useConsole();
-  const { go, href, openServer, route } = useNavigation();
+  const { go, href, leave, openServer, route } = useNavigation();
   const { byId, name } = useServers();
   const bytes = useByteCountFormatter();
   const mayChange = useMayChange();
   const [several, setSeveral] = useState<string[] | null>(null);
+  // Whoever looked for a server under Servers finds it here as well.
+  const memory = useTableMemory("config:servers");
   const address = readAddress(route.item, (id) => byId.has(id));
-  const [filter, setFilter] = useState(address.filter);
   // An open server takes the place of the filter in the address, not on screen.
-  if (!address.serverId && address.filter !== filter) {
-    setFilter(address.filter);
-  }
+  const filter = useAskedChoice<Filter>(
+    "traffic:view",
+    address.serverId ? undefined : address.filter,
+    "all",
+  );
 
   const now = useTrafficTime({ records: dashboard.trafficAccounting });
   const rows = useMemo(() => {
@@ -161,6 +172,7 @@ export function TrafficPage() {
           </div>
         )}
       <ConsoleDataGrid
+        {...memory}
         actions={
           mayChange
             ? [
@@ -175,15 +187,7 @@ export function TrafficPage() {
             : []
         }
         columns={columns}
-        defaultColumnVisibility={{
-          counted: false,
-          interfaces: false,
-          rate: false,
-          rx: false,
-          speed: false,
-          tx: false,
-          updated: false,
-        }}
+        defaultColumnVisibility={{ interfaces: false, rate: false }}
         defaultSorting={[{ desc: false, id: "state" }]}
         empty={
           <NoServers
@@ -191,8 +195,7 @@ export function TrafficPage() {
               filter === "all"
                 ? null
                 : {
-                    onShowAll: () =>
-                      go("Config", "rules", { item: null, replace: true }),
+                    onShowAll: () => go("Config", "rules", { fresh: true }),
                     title: counted
                       ? NOTHING[filter]
                       : "Some traffic readings are unavailable",
@@ -211,13 +214,14 @@ export function TrafficPage() {
           {
             label: mayChange ? "Change values" : "Show values",
             onSelect: ([row]) => go("Config", "rules", { item: row.id }),
+            quick: mayChange ? Pencil : undefined,
           },
           { label: "Open server", onSelect: ([row]) => openServer(row.id) },
         ]}
         rowHref={(row) => href("Config", "rules", { item: row.id })}
         rows={filter === "all" ? rows : rows.filter(FILTERS[filter])}
         storageKey="vpsman.grid.config.traffic"
-        title="Traffic and billing"
+        title="Traffic & billing"
         toolbarActions={
           <Segmented
             label="Show"
@@ -248,11 +252,8 @@ export function TrafficPage() {
         <ServerTrafficSheet
           clientId={address.serverId}
           key={address.serverId}
-          onClose={(saved) =>
-            go("Config", "rules", {
-              force: saved,
-              item: filter === "all" ? null : filter,
-            })
+          onClose={() =>
+            leave("Config", "rules", { item: filter === "all" ? null : filter })
           }
         />
       )}
@@ -293,6 +294,7 @@ function SeveralServersSheet({
       keepOnOutsideClick
       onClose={close}
       open
+      size="lg"
       title={`Traffic & billing of ${serverCount(clientIds.length)}`}
     >
       <FootProvider value={foot}>
@@ -315,21 +317,34 @@ function ServerTrafficSheet({
   onClose,
 }: {
   clientId: string;
-  /** Edits that were not saved are asked about on the way out. */
-  onClose: (saved: boolean) => void;
+  onClose: () => void;
 }) {
   const { dashboard } = useConsole();
   const { byId, name } = useServers();
   const mayChange = useMayChange();
   const form = useServerFacts(clientId);
   const gone = dashboard.fleetCoreEvidenceAvailable && !byId.has(clientId);
+  const changed = lastChanged(form.saved);
+  const discard = useDiscard({
+    dirty: form.changed,
+    title: "Discard these values?",
+    unsaved: unsavedTraffic(name(clientId)),
+  });
+  const close = () => void discard(onClose);
   return (
     <Sheet
       closeDisabled={form.saving}
+      description={
+        changed && (
+          <>
+            Changed <Time value={changed} />
+          </>
+        )
+      }
       footer={
         <>
-          <Button disabled={form.saving} onClick={() => onClose(false)}>
-            {form.changed ? "Cancel" : "Close"}
+          <Button disabled={form.saving} onClick={close}>
+            {mayChange ? "Cancel" : "Close"}
           </Button>
           <Button
             busy={form.saving}
@@ -341,7 +356,7 @@ function ServerTrafficSheet({
                   : "Nothing has changed"
             }
             onClick={() => {
-              void form.save().then((saved) => saved && onClose(true));
+              void form.save().then((saved) => saved && onClose());
             }}
             variant="primary"
           >
@@ -350,8 +365,9 @@ function ServerTrafficSheet({
         </>
       }
       keepOnOutsideClick
-      onClose={() => onClose(false)}
+      onClose={close}
       open
+      size="xl"
       title={gone ? "This server is gone" : name(clientId)}
     >
       <ServerTrafficForm clientId={clientId} form={form} />
@@ -412,6 +428,8 @@ function trafficColumns(
     },
     fact("quota", "Quota", "traffic.quota.total", {
       align: "end",
+      hideBelow: 668,
+      mobileValue: true,
       cell: (row) => quotaText(row, bytes) ?? <span className="muted">–</span>,
       searchValue: (row) =>
         [quotaText(row, bytes), row.facts["traffic.quota.total"]?.value_raw]
@@ -434,16 +452,28 @@ function trafficColumns(
           .filter(Boolean)
           .join(" "),
     }),
-    fact("speed", "Port speed", "network.port_speed", { align: "end" }),
-    fact("counted", "Counted interfaces", "traffic.selectors"),
+    fact("speed", "Port speed", "network.port_speed", {
+      align: "end",
+      hideBelow: 1120,
+    }),
+    fact("counted", "Counted interfaces", "traffic.selectors", {
+      hideBelow: 1300,
+    }),
     fact("interfaces", "Interfaces to use", "network.interfaces"),
     fact("rate", "Interfaces for live speed", "network.rate.interfaces"),
-    fact("rx", "Receive quota", "traffic.quota.rx", { align: "end" }),
-    fact("tx", "Send quota", "traffic.quota.tx", { align: "end" }),
+    fact("rx", "Receive quota", "traffic.quota.rx", {
+      align: "end",
+      hideBelow: 1500,
+    }),
+    fact("tx", "Send quota", "traffic.quota.tx", {
+      align: "end",
+      hideBelow: 1500,
+    }),
     {
       align: "end",
       cell: (row) => <Time empty="–" value={lastChanged(row.facts)} />,
       header: "Changed",
+      hideBelow: 1400,
       id: "updated",
       sortValue: (row) => lastChanged(row.facts),
       width: "fit",
@@ -464,7 +494,7 @@ function UsedCell({
     <MeterCell
       label="Share of the quota"
       text={bytes(traffic.usedBytes)}
-      tone={traffic.over ? "bad" : undefined}
+      tone={quotaTone(traffic.percent)}
       value={traffic.percent}
     />
   );

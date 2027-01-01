@@ -33,6 +33,12 @@ import {
 } from "./ChangeSteps";
 import { NO_CHANGE, useMayChange } from "./mayChange";
 import { FootProvider } from "./ReviewFoot";
+import {
+  NO_SETTINGS_CHANGE,
+  withEditsOfText,
+  withoutSide,
+  withTextOfEdits,
+} from "./settingsChange";
 import { serverCount } from "../../runTargets";
 import { exactServerExpression } from "../../serverChoice";
 import { TrafficManyForm } from "./TrafficManyForm";
@@ -104,6 +110,14 @@ function ChangeFlow() {
   );
   const [foot, setFoot] = useState<HTMLElement | null>(null);
   const [drafts, setDrafts] = useState<readonly ChangeKind[]>([]);
+  // Values and text are two ways to write one change, so it follows the switch.
+  const [change, setChange] = useState(NO_SETTINGS_CHANGE);
+  const [shownKind, setShownKind] = useState(kind);
+  if (kind !== shownKind) {
+    setShownKind(kind);
+    if (kind === "text") setChange(withTextOfEdits);
+    if (kind === "settings") setChange(withEditsOfText);
+  }
   // A kind that has been opened keeps its draft while another one is in view.
   const [opened, setOpened] = useState<readonly ChangeKind[]>([kind]);
   if (!result && !opened.includes(kind)) setOpened([...opened, kind]);
@@ -112,7 +126,7 @@ function ChangeFlow() {
   const matching = useMatchingServers(expression);
 
   useUnsavedGuard(
-    drafts.length > 0,
+    drafts.length > 0 || change.edits.length > 0 || change.text.trim() !== "",
     "A change has not been applied yet.",
     // Every kind keeps its draft while another one is in view.
     (next) => next.subpage === "bulk_patch",
@@ -126,6 +140,11 @@ function ChangeFlow() {
 
   function finish(done: ChangeKind) {
     setDrafts((current) => current.filter((entry) => entry !== done));
+    if (done === "settings" || done === "text") {
+      setChange((current) =>
+        withoutSide(current, done === "text" ? "text" : "edits"),
+      );
+    }
     // Its form starts empty the next time it is opened.
     setOpened((current) => current.filter((entry) => entry !== done));
   }
@@ -185,9 +204,21 @@ function ChangeFlow() {
       case "template":
         return <TemplateStep {...props} />;
       case "text":
-        return <TextStep {...props} />;
+        return (
+          <TextStep
+            {...props}
+            onText={(text) => setChange((current) => ({ ...current, text }))}
+            text={change.text}
+          />
+        );
       default:
-        return <SettingsStep {...props} />;
+        return (
+          <SettingsStep
+            {...props}
+            edits={change.edits}
+            onEdits={(edits) => setChange((current) => ({ ...current, edits }))}
+          />
+        );
     }
   }
 

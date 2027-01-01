@@ -174,6 +174,9 @@ test.describe("the values of one server", () => {
       "true",
     );
     await expect(
+      sheet(page).locator("[aria-invalid=true]").first(),
+    ).toBeFocused();
+    await expect(
       sheet(page).getByText("Enter a day from 1 to 31."),
     ).toBeVisible();
     await expect(
@@ -187,9 +190,34 @@ test.describe("the values of one server", () => {
     expect(await sent(page, "vpsRules")).toEqual([]);
   });
 
+  test("say in sight that they were not saved, in the sheet and on the server", async ({
+    page,
+  }) => {
+    for (const address of [
+      FRA,
+      "?view=traffic#/server/agent-fra-02/config",
+    ]) {
+      await openConsoleAt(page, address, {}, () =>
+        changeAnswer(page, "/vps-rules/bulk-upsert", {
+          change: { message: "The database does not answer" },
+          status: 503,
+        }),
+      );
+      await page
+        .getByLabel("Product", { exact: true })
+        .fill("Rented until May");
+      await page.getByRole("button", { name: "Save changes" }).click();
+      const answer = page.getByText("Not saved", { exact: true });
+      await expect(answer, address).toBeInViewport();
+      await expect(page.getByLabel("Product", { exact: true })).toHaveValue(
+        "Rented until May",
+      );
+      await page.goto("about:blank");
+    }
+  });
+
   test("tell every interface apart from none chosen", async ({ page }) => {
     await openConsoleAt(page, FRA);
-    await sheet(page).getByText("Rarely needed").click();
     await field(page, "Interfaces to use").selectOption({
       label: "All, tunnels included",
     });
@@ -240,7 +268,7 @@ test.describe("the values of one server", () => {
     await field(page, "Traffic quota").fill("5");
     await page.keyboard.press("Escape");
     const question = page.getByRole("dialog").last();
-    await expect(question).toContainText("has not been saved");
+    await expect(question).toContainText("Discard these values?");
     await question.getByRole("button", { name: /stay|keep/i }).click();
     await expect(field(page, "Traffic quota")).toHaveValue("5");
   });

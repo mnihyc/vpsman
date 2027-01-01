@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { Archive } from "lucide-react";
 import { contentsText, type BackupRow } from "../../backups/backupRows";
 import { scopeFromRecord } from "../../backups/backupScope";
 import {
@@ -10,16 +10,18 @@ import { useConsole } from "../../console/ConsoleContext";
 import { useNavigation, useServers } from "../../console/navigation";
 import { useBackupRow } from "../../hooks/useBackupRow";
 import { useBackupRows } from "../../hooks/useBackupRows";
+import { useAskedChoice, useTableMemory } from "../../listMemory";
 import { exactServerExpression } from "../../serverChoice";
 import { formatByteCount } from "../../telemetryMetrics";
 import type { BackupRequestRecord } from "../../types";
 import { Button, Segmented } from "../../ui/controls";
-import { Empty, Notice, Status, Time, useCopy } from "../../ui/display";
+import { Empty, Status, Time, useCopy } from "../../ui/display";
 import { PageActions, PageSummary } from "../../ui/page";
 import "../../ui/pages/backups.css";
 import { timestampMillis } from "../../utils";
 import { LoadProblem } from "../../components/LoadProblem";
-import { BackupSheet, StartedBy, useBackupDownload } from "./BackupSheet";
+import { BackupSheet, StartedBy } from "./BackupSheet";
+import { useBackupActions } from "./useBackupActions";
 import { useBackUpNow } from "./useBackUpNow";
 
 type Filter = "all" | "failed" | "stopped" | "no_file" | "ready";
@@ -34,17 +36,21 @@ const FILTERS: ReadonlyArray<{ label: string; value: Filter }> = [
 /** Every backup that was made, with its stored file. */
 export function BackupHistoryPage() {
   const { permissions } = useConsole();
-  const { go, href, route, setTab } = useNavigation();
+  const { go, href, leave, route, setTab } = useNavigation();
   const { name } = useServers();
   const backUp = useBackUpNow();
   const [, copy] = useCopy();
-  const download = useBackupDownload();
+  // The same list as under Restore, so what is searched for there counts here.
+  const memory = useTableMemory("backups");
 
   // An open backup takes the filter's place in the address.
-  const lastFilter = useRef<string | null>(null);
-  if (route.item === null) lastFilter.current = route.tab;
-  const filter =
-    FILTERS.find(({ value }) => value === lastFilter.current)?.value ?? "all";
+  const filter = useAskedChoice<Filter>(
+    "backups:history:view",
+    route.item === null
+      ? (FILTERS.find(({ value }) => value === route.tab)?.value ?? "all")
+      : undefined,
+    "all",
+  );
   const condition =
     filter === "all"
       ? null
@@ -57,13 +63,13 @@ export function BackupHistoryPage() {
   const lookup = useBackupRow(listed ? null : route.item);
   const opened = listed ?? lookup.row;
   const count = (value: Filter) => {
+    if (value === "all") return summary?.total;
+    if (value === "ready") return summary?.ready;
     if (value === "failed") return summary?.failed;
     if (value === "stopped") return summary?.stopped;
     if (value === "no_file") return summary?.missing;
   };
 
-  const open = (id: string | null) =>
-    go("Backups", "requests", id ? { item: id } : { tab: lastFilter.current });
   const backUpAgain = (backup: BackupRequestRecord) =>
     backUp.open({
       scope: scopeFromRecord(backup),
@@ -72,6 +78,7 @@ export function BackupHistoryPage() {
   const backUpNow = (
     <Button
       disabledReason={!permissions.runJobs && "Your account may not run jobs"}
+      icon={Archive}
       onClick={() => backUp.open()}
       variant="primary"
     >
@@ -79,24 +86,7 @@ export function BackupHistoryPage() {
     </Button>
   );
 
-  const rowActions: ConsoleDataGridAction<BackupRow>[] = [
-    {
-      hidden: (chosen) => chosen.length !== 1 || !isReady(chosen[0]),
-      label: "Restore",
-      onSelect: ([row]) => go("Backups", "restore", { item: row.id }),
-    },
-    {
-      hidden: (chosen) => chosen.length !== 1 || !isReady(chosen[0]),
-      label: "Download",
-      onSelect: ([row]) => void download.start(row),
-    },
-    {
-      disabled: () => !permissions.runJobs,
-      hidden: (chosen) => chosen.length !== 1 || !chosen[0].backup,
-      label: "Back up again",
-      onSelect: ([row]) => row.backup && backUpAgain(row.backup),
-    },
-  ];
+  const { problem, rowActions } = useBackupActions({ onRunAgain: backUpAgain });
   const bulkActions: ConsoleDataGridAction<BackupRow>[] = [
     {
       label: "Copy backup IDs",
@@ -133,18 +123,9 @@ export function BackupHistoryPage() {
         onRetry={refresh}
         what="backups"
       >
-        {download.problem && (
-          <div className="pageNotice">
-            <Notice
-              onDismiss={download.dismiss}
-              title="The file could not be downloaded"
-              tone="bad"
-            >
-              {download.problem}
-            </Notice>
-          </div>
-        )}
+        {problem && <div className="pageNotice">{problem}</div>}
         <ConsoleDataGrid
+          {...memory}
           actions={bulkActions}
           columns={historyColumns(name)}
           defaultSorting={[{ desc: true, id: "made" }]}
@@ -157,7 +138,9 @@ export function BackupHistoryPage() {
             ) : (
               <Empty
                 actions={
-                  <Button onClick={() => setTab(null)}>Show all backups</Button>
+                  <Button onClick={() => setTab(null, { fresh: true })}>
+                    Show all backups
+                  </Button>
                 }
                 title={EMPTY_FILTER[filter]}
               />
@@ -167,7 +150,7 @@ export function BackupHistoryPage() {
           getRowId={(row) => row.id}
           itemLabel="backups"
           loading={!available}
-          onOpenRow={(row) => open(row.id)}
+          onOpenRow={(row) => go("Backups", "requests", { item: row.id })}
           pageResetKey={filter}
           rowActions={rowActions}
           rowHref={(row) => href("Backups", "requests", { item: row.id })}
@@ -198,7 +181,11 @@ export function BackupHistoryPage() {
         lookupError={lookup.error}
         onRetry={lookup.retry}
         loading={lookup.loading}
-        onClose={() => open(null)}
+        onClose={() =>
+          leave("Backups", "requests", {
+            tab: filter === "all" ? null : filter,
+          })
+        }
         onRunAgain={backUpAgain}
         open={route.item !== null}
         row={opened}
@@ -214,10 +201,6 @@ const EMPTY_FILTER: Record<Exclude<Filter, "all">, string> = {
   no_file: "No missing files to review",
   ready: "No backup can be restored",
 };
-
-function isReady(row: BackupRow): boolean {
-  return row.state.code === "ready";
-}
 
 /** Also lists the backups to choose from when restoring. */
 export function historyColumns(
@@ -272,7 +255,9 @@ export function historyColumns(
           <span className="muted">–</span>
         ),
       header: "Started by",
+      hideBelow: 620,
       id: "origin",
+      mobileValue: true,
       searchValue: ({ backup }) =>
         backup?.source_schedule_id
           ? `plan ${backup.source_schedule_id}`
@@ -288,7 +273,9 @@ export function historyColumns(
           <span className="muted">Not known</span>
         ),
       header: "Contents",
+      hideBelow: 640,
       id: "contents",
+      mobileValue: true,
       minSize: 120,
       searchValue: ({ backup }) =>
         `${backup?.paths.join(" ") ?? ""}${backup?.include_config ? " agent settings" : ""}`,

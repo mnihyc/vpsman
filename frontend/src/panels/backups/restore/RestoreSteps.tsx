@@ -89,7 +89,6 @@ function CopyStep({
         <span className="bakProgress">
           <Meter
             label="Copied"
-            tone="accent"
             value={sizeBytes ? (doneBytes / sizeBytes) * 100 : 0}
           />
           <span>{look(copying).detail ?? "Starting"}</span>

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import {
   confirmAndUnlock,
-  goTo,
+  setAddress,
   openChangeFor,
   sent,
 } from "./support/configActions";
@@ -22,7 +22,7 @@ async function save(
     failNextApplication: { [FRA]: scope },
   });
   await page
-    .getByRole("button", { name: "Metrics interval", exact: true })
+    .getByRole("button", { name: "Send metrics every", exact: true })
     .click();
   await page.getByLabel("Send metrics every", { exact: true }).fill("30");
   await page
@@ -115,7 +115,7 @@ test("the server can recover directly even with no explicit preset", async ({
   page,
 }) => {
   await save(page, "settings");
-  await goTo(page, "#/config/server/" + FRA);
+  await setAddress(page, "#/config/server/" + FRA);
   await page.getByRole("button", { name: "Retry failed", exact: true }).click();
   const review = page.getByRole("dialog", { name: /Retry failed settings/ });
   await expect(review).toContainText("Apply saved settings");
@@ -151,7 +151,7 @@ test("overview selection skips the confirmed host", async ({
     "the desktop selection uses the same retry action as the cards",
   );
   await save(page, "settings");
-  await goTo(page, "#/config");
+  await setAddress(page, "#/config");
   for (const name of ["edge-sfo-01", "core-fra-02"]) {
     await page
       .getByRole("row", { name: new RegExp(name) })

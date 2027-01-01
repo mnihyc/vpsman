@@ -17,7 +17,7 @@ const TEXTS: Record<string, string> = {
     "The control plane did not accept these values. Check the fields again.",
   configuration_preset_name_invalid:
     "Enter a name of at most 256 characters.",
-  configuration_preset_no_changes: "Nothing has changed yet.",
+  configuration_preset_no_changes: "Nothing has changed.",
   configuration_preset_not_found: "This preset no longer exists.",
   configuration_preset_system_immutable:
     "Built-in presets cannot be changed. Duplicate it and change the copy.",
