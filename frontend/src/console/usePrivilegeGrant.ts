@@ -6,11 +6,11 @@ import {
   type AuthSession,
 } from "../authSession";
 import { ApiAuthRecoveredError, ApiResponseError, apiPost } from "../api";
+import { normalizeHex } from "../bytes";
 import {
   buildPrivilegeAssertion,
   canonicalDbPrivilegeIntent,
   derivePrivilegeMaterial,
-  normalizeHex,
   type DerivedPrivilegeMaterial,
   type PrivilegeMaterial,
 } from "../privilege";

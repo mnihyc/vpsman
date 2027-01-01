@@ -1,3 +1,5 @@
+import { bytesToHex } from "./bytes";
+
 /**
  * In-browser X25519 keypair generation for direct gateway agent identity.
  * Uses Web Crypto only; private keys are exported as JWK because raw private
@@ -50,10 +52,4 @@ function base64UrlToBytes(value: string): Uint8Array {
     bytes[index] = binary.charCodeAt(index);
   }
   return bytes;
-}
-
-function bytesToHex(bytes: Uint8Array): string {
-  return Array.from(bytes)
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
 }

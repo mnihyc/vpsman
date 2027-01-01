@@ -1,4 +1,5 @@
 import { jobTypeLabel, sentence } from "./jobLabels";
+import { isObject } from "./jsonObject";
 import type { JobOperation, JsonValue } from "./types";
 
 /**
@@ -100,7 +101,7 @@ export type ExactRequest = {
 export function exactRequest(
   operation: JobOperation | JsonValue,
 ): ExactRequest {
-  if (isRecord(operation)) {
+  if (isObject(operation)) {
     if (operation.type === "shell" && Array.isArray(operation.argv)) {
       return {
         copyLabel: "Copy arguments",
@@ -140,10 +141,6 @@ export function exactRequest(
 /** Whole files travel inside these; size and SHA-256 stand beside them. */
 const FILE_CONTENT_KEYS = new Set(["content_base64", "data_base64"]);
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 /**
  * Reads a stored request back. Null when the API kept none, or when it is of
  * a kind this console does not know.
@@ -151,7 +148,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export function storedOperation(
   operation: JsonValue | null | undefined,
 ): JobOperation | null {
-  return isRecord(operation) && typeof operation.type === "string"
+  return isObject(operation) && typeof operation.type === "string"
     ? (operation as unknown as JobOperation)
     : null;
 }

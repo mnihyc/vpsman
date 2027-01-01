@@ -1,7 +1,12 @@
 import {
+  bufferSource,
+  bytesToHex,
+  cryptoProvider,
+  hexToBytes,
   normalizeHex,
-  type EnteredPrivilegeMaterial,
-} from "./privilege";
+  randomBytes,
+} from "./bytes";
+import type { EnteredPrivilegeMaterial } from "./privilege";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -152,32 +157,4 @@ function parseVaultRecord(raw: string): StoredEncryptedVault {
     iv_hex: normalizeHex(record.iv_hex),
     ciphertext_hex: normalizeHex(record.ciphertext_hex),
   };
-}
-
-function randomBytes(length: number): Uint8Array {
-  return cryptoProvider().getRandomValues(new Uint8Array(length));
-}
-
-function hexToBytes(value: string): Uint8Array {
-  const normalized = normalizeHex(value);
-  const bytes = new Uint8Array(normalized.length / 2);
-  for (let index = 0; index < normalized.length; index += 2) {
-    bytes[index / 2] = Number.parseInt(normalized.slice(index, index + 2), 16);
-  }
-  return bytes;
-}
-
-function bytesToHex(bytes: Uint8Array): string {
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-function bufferSource(bytes: Uint8Array): ArrayBuffer {
-  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-}
-
-function cryptoProvider(): Crypto {
-  if (!globalThis.crypto?.subtle) {
-    throw new Error("WebCrypto is unavailable");
-  }
-  return globalThis.crypto;
 }

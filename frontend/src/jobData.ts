@@ -1,4 +1,5 @@
 import { sentence } from "./jobLabels";
+import { isObject } from "./jsonObject";
 
 /**
  * Structured results of a job, such as a list of processes, turned into facts
@@ -285,10 +286,6 @@ function words(code: string): string {
 }
 
 /* Shapes ------------------------------------------------------------------------ */
-
-export function isObject(value: unknown): value is JsonObject {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function isObjectList(value: unknown): value is JsonObject[] {
   return Array.isArray(value) && value.length > 0 && value.every(isObject);

@@ -66,7 +66,6 @@ const ACCESS_PROJECTIONS: readonly AccessProjection[] = [
 ];
 
 type HomeOperatorHydrationFence = {
-  operationGeneration: number;
   profileGeneration: number;
 };
 
@@ -114,14 +113,12 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
     GatewaySessionRecord[]
   >([]);
   const [accessError, setAccessError] = useState<string | null>(null);
-  const [accessLoading, setAccessLoading] = useState(false);
   const [accessSourceLoadingVersion, setAccessSourceLoadingVersion] =
     useState(0);
   const [preferencesSaving, setPreferencesSaving] = useState(false);
-  // Loading is presentation-global, but reads and mutations are projection-local.
+  // Reads and mutations belong to one projection each.
   // A newer session read must not cancel an operator-list read, and an older
   // aggregate response must not restore a row changed by an exact mutation.
-  const accessLoadOperationGeneration = useRef(0);
   const accessProjectionGenerations = useRef<AccessProjectionGenerations>(
     emptyAccessProjectionGenerations(),
   );
@@ -262,7 +259,6 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
   );
 
   function resetAccessRecords() {
-    accessLoadOperationGeneration.current += 1;
     for (const projection of ACCESS_PROJECTIONS) {
       accessProjectionGenerations.current[projection] += 1;
     }
@@ -285,7 +281,6 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
     setKeyLifecycleReport(null);
     setGatewaySessions([]);
     setAccessError(null);
-    setAccessLoading(false);
     setAccessSourceLoadingVersion((version) => version + 1);
     setPreferencesSaving(false);
   }
@@ -379,11 +374,9 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
     if (currentApiToken.current !== apiToken) {
       return;
     }
-    const operationGeneration = ++accessLoadOperationGeneration.current;
     const generation =
       ++accessProjectionGenerations.current.operatorSessions;
     accessProjectionFailures.current.operatorSessions = null;
-    setAccessLoading(true);
     publishAccessSourceErrors();
     try {
       const records = await accessReadConsumers.current.operatorSessions.enqueue(
@@ -418,13 +411,6 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
         error,
       );
       publishAccessSourceErrors();
-    } finally {
-      if (
-        accessLoadOperationGeneration.current === operationGeneration &&
-        currentApiToken.current === apiToken
-      ) {
-        setAccessLoading(false);
-      }
     }
   }, [apiToken, onUnauthorized, publishAccessSourceErrors, readRoster]);
 
@@ -433,7 +419,6 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
       if (currentApiToken.current !== apiToken) {
         return;
       }
-      const operationGeneration = ++accessLoadOperationGeneration.current;
       const reportGeneration =
         ++accessProjectionGenerations.current.keyLifecycleReport;
       const gatewayGeneration = includeRotatedKeySources
@@ -447,100 +432,90 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
         accessProjectionFailures.current.gatewaySessions = null;
         accessProjectionFailures.current.clientKeyRevocations = null;
       }
-      setAccessLoading(true);
       publishAccessSourceErrors();
-      try {
-        const [reportResult, gatewayResult, revocationsResult] =
-          await Promise.allSettled([
-            accessReadConsumers.current.keyLifecycleReport.enqueue(() =>
-              apiGet<KeyLifecycleReportView>(
-                "/api/v1/key-lifecycle/report",
-                apiToken,
-              ),
+      const [reportResult, gatewayResult, revocationsResult] =
+        await Promise.allSettled([
+          accessReadConsumers.current.keyLifecycleReport.enqueue(() =>
+            apiGet<KeyLifecycleReportView>(
+              "/api/v1/key-lifecycle/report",
+              apiToken,
             ),
-            includeRotatedKeySources
-              ? accessReadConsumers.current.gatewaySessions.enqueue(() =>
-                  readRoster<GatewaySessionRecord>("/api/v1/gateway-sessions", "gatewaySessions", gatewayGeneration),
-                )
-              : Promise.resolve<GatewaySessionRecord[] | null>(null),
-            includeRotatedKeySources
-              ? accessReadConsumers.current.clientKeyRevocations.enqueue(() =>
-                  readRoster<ClientKeyRevocationView>("/api/v1/client-key-revocations", "clientKeyRevocations", revocationGeneration),
-                )
-              : Promise.resolve<ClientKeyRevocationView[] | null>(null),
-          ]);
-        if (currentApiToken.current !== apiToken) {
-          return;
-        }
-        const reportIsCurrent =
-          accessProjectionGenerations.current.keyLifecycleReport ===
-          reportGeneration;
-        const gatewayIsCurrent =
-          gatewayGeneration !== null &&
-          accessProjectionGenerations.current.gatewaySessions ===
-            gatewayGeneration;
-        const revocationsAreCurrent =
-          revocationGeneration !== null &&
-          accessProjectionGenerations.current.clientKeyRevocations ===
-            revocationGeneration;
-        if (
-          (reportIsCurrent &&
-            reportResult.status === "rejected" &&
-            isApiUnauthorized(reportResult.reason)) ||
-          (gatewayIsCurrent &&
-            gatewayResult.status === "rejected" &&
-            isApiUnauthorized(gatewayResult.reason)) ||
-          (revocationsAreCurrent &&
-            revocationsResult.status === "rejected" &&
-            isApiUnauthorized(revocationsResult.reason))
-        ) {
-          onUnauthorized();
-          resetAccessRecords();
-          setAccessError("Sign in again.");
-          return;
-        }
-        if (reportIsCurrent) {
-          if (reportResult.status === "fulfilled") {
-            setKeyLifecycleReport(reportResult.value);
-            accessProjectionFailures.current.keyLifecycleReport = null;
-          } else {
-            accessProjectionFailures.current.keyLifecycleReport =
-              accessSourceFailure("Server keys", reportResult.reason);
-          }
-        }
-        if (gatewayIsCurrent) {
-          if (gatewayResult.status === "fulfilled" && gatewayResult.value) {
-            setGatewaySessions(gatewayResult.value);
-            accessProjectionFailures.current.gatewaySessions = null;
-          } else if (gatewayResult.status === "rejected") {
-            accessProjectionFailures.current.gatewaySessions =
-              accessSourceFailure("Connections", gatewayResult.reason);
-          }
-        }
-        if (revocationsAreCurrent) {
-          if (
-            revocationsResult.status === "fulfilled" &&
-            revocationsResult.value
-          ) {
-            setClientKeyRevocations(revocationsResult.value);
-            accessProjectionFailures.current.clientKeyRevocations = null;
-          } else if (revocationsResult.status === "rejected") {
-            accessProjectionFailures.current.clientKeyRevocations =
-              accessSourceFailure(
-                "Retired keys",
-                revocationsResult.reason,
-              );
-          }
-        }
-        publishAccessSourceErrors();
-      } finally {
-        if (
-          accessLoadOperationGeneration.current === operationGeneration &&
-          currentApiToken.current === apiToken
-        ) {
-          setAccessLoading(false);
+          ),
+          includeRotatedKeySources
+            ? accessReadConsumers.current.gatewaySessions.enqueue(() =>
+                readRoster<GatewaySessionRecord>("/api/v1/gateway-sessions", "gatewaySessions", gatewayGeneration),
+              )
+            : Promise.resolve<GatewaySessionRecord[] | null>(null),
+          includeRotatedKeySources
+            ? accessReadConsumers.current.clientKeyRevocations.enqueue(() =>
+                readRoster<ClientKeyRevocationView>("/api/v1/client-key-revocations", "clientKeyRevocations", revocationGeneration),
+              )
+            : Promise.resolve<ClientKeyRevocationView[] | null>(null),
+        ]);
+      if (currentApiToken.current !== apiToken) {
+        return;
+      }
+      const reportIsCurrent =
+        accessProjectionGenerations.current.keyLifecycleReport ===
+        reportGeneration;
+      const gatewayIsCurrent =
+        gatewayGeneration !== null &&
+        accessProjectionGenerations.current.gatewaySessions ===
+          gatewayGeneration;
+      const revocationsAreCurrent =
+        revocationGeneration !== null &&
+        accessProjectionGenerations.current.clientKeyRevocations ===
+          revocationGeneration;
+      if (
+        (reportIsCurrent &&
+          reportResult.status === "rejected" &&
+          isApiUnauthorized(reportResult.reason)) ||
+        (gatewayIsCurrent &&
+          gatewayResult.status === "rejected" &&
+          isApiUnauthorized(gatewayResult.reason)) ||
+        (revocationsAreCurrent &&
+          revocationsResult.status === "rejected" &&
+          isApiUnauthorized(revocationsResult.reason))
+      ) {
+        onUnauthorized();
+        resetAccessRecords();
+        setAccessError("Sign in again.");
+        return;
+      }
+      if (reportIsCurrent) {
+        if (reportResult.status === "fulfilled") {
+          setKeyLifecycleReport(reportResult.value);
+          accessProjectionFailures.current.keyLifecycleReport = null;
+        } else {
+          accessProjectionFailures.current.keyLifecycleReport =
+            accessSourceFailure("Server keys", reportResult.reason);
         }
       }
+      if (gatewayIsCurrent) {
+        if (gatewayResult.status === "fulfilled" && gatewayResult.value) {
+          setGatewaySessions(gatewayResult.value);
+          accessProjectionFailures.current.gatewaySessions = null;
+        } else if (gatewayResult.status === "rejected") {
+          accessProjectionFailures.current.gatewaySessions =
+            accessSourceFailure("Connections", gatewayResult.reason);
+        }
+      }
+      if (revocationsAreCurrent) {
+        if (
+          revocationsResult.status === "fulfilled" &&
+          revocationsResult.value
+        ) {
+          setClientKeyRevocations(revocationsResult.value);
+          accessProjectionFailures.current.clientKeyRevocations = null;
+        } else if (revocationsResult.status === "rejected") {
+          accessProjectionFailures.current.clientKeyRevocations =
+            accessSourceFailure(
+              "Retired keys",
+              revocationsResult.reason,
+            );
+        }
+      }
+      publishAccessSourceErrors();
     },
     [apiToken, onUnauthorized, publishAccessSourceErrors, readRoster],
   );
@@ -549,10 +524,8 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
     if (currentApiToken.current !== apiToken) {
       return;
     }
-    const operationGeneration = ++accessLoadOperationGeneration.current;
     const generation = ++accessProjectionGenerations.current.profile;
     accessProjectionFailures.current.profile = null;
-    setAccessLoading(true);
     publishAccessSourceErrors();
     try {
       const nextOperator = await accessReadConsumers.current.profile.enqueue(
@@ -595,13 +568,6 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
         error,
       );
       publishAccessSourceErrors();
-    } finally {
-      if (
-        accessLoadOperationGeneration.current === operationGeneration &&
-        currentApiToken.current === apiToken
-      ) {
-        setAccessLoading(false);
-      }
     }
   }, [apiToken, onUnauthorized, publishAccessSourceErrors, rememberValidatedOperator]);
 
@@ -615,11 +581,9 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
   );
 
   const beginHomeOperatorHydration = useCallback((): HomeOperatorHydrationFence => {
-    setAccessLoading(true);
     accessProjectionFailures.current.profile = null;
     publishAccessSourceErrors();
     return {
-      operationGeneration: ++accessLoadOperationGeneration.current,
       profileGeneration: ++accessProjectionGenerations.current.profile,
     };
   }, [publishAccessSourceErrors]);
@@ -656,11 +620,6 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
         ? { label: "Your account", reason: error }
         : null;
       publishAccessSourceErrors();
-      if (
-        accessLoadOperationGeneration.current === fence.operationGeneration
-      ) {
-        setAccessLoading(false);
-      }
     },
     [apiToken, publishAccessSourceErrors, rememberValidatedOperator],
   );
@@ -672,11 +631,9 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
           return;
         }
         const requested = new Set(requestedSources);
-        const operationGeneration = ++accessLoadOperationGeneration.current;
         const profileGeneration =
           ++accessProjectionGenerations.current.profile;
         accessProjectionFailures.current.profile = null;
-        setAccessLoading(true);
         publishAccessSourceErrors();
         try {
       const nextOperator = await accessReadConsumers.current.profile.enqueue(
@@ -940,14 +897,7 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
         error,
       );
       publishAccessSourceErrors();
-    } finally {
-      if (
-        accessLoadOperationGeneration.current === operationGeneration &&
-        currentApiToken.current === apiToken
-      ) {
-        setAccessLoading(false);
-      }
-        }
+    }
       }),
     [
       apiToken,
@@ -1491,8 +1441,6 @@ export function useAccessData(apiToken: AuthSession | null, onUnauthorized: () =
   }, []);
 
   return {
-    accessError,
-    accessLoading,
     accessSourcesError,
     accessSourcesLoading,
     beginHomeOperatorHydration,

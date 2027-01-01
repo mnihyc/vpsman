@@ -1,5 +1,6 @@
 import { JOB_COMMAND_TYPE_BY_OPERATION_TYPE } from "./generated/protocolContracts";
 import { jobTypeLabel } from "./jobLabels";
+import { isObject } from "./jsonObject";
 import { historyKind } from "./panels/activity/historyKinds";
 import type { AuditLogRecord } from "./types";
 import {
@@ -11,7 +12,6 @@ import {
   auditValue,
   readableCode,
 } from "./auditMetadata";
-import { isJsonObject } from "./utils";
 
 /** Turns the ids in the log into names people know. Null: nothing knows it. */
 export type AuditNames = {
@@ -389,7 +389,7 @@ export function recordedName(audit: AuditLogRecord): string | null {
   // Some keep the whole object, or what it was before and after.
   for (const key of ["policy", "after"]) {
     const part = auditValue(audit, key) ?? null;
-    if (isJsonObject(part) && typeof part.name === "string") {
+    if (isObject(part) && typeof part.name === "string") {
       return part.name.trim() || null;
     }
   }

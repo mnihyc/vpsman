@@ -1,5 +1,5 @@
+import { isObject } from "./jsonObject";
 import type { AuditLogRecord, JsonValue } from "./types";
-import { isJsonObject } from "./utils";
 
 /**
  * Reads single facts of an activity log entry. Only the entry's own fields
@@ -12,12 +12,12 @@ export function auditValue(
   key: string,
 ): JsonValue | undefined {
   const { metadata } = audit;
-  if (!isJsonObject(metadata)) return undefined;
+  if (!isObject(metadata)) return undefined;
   if (key in metadata) return metadata[key];
   // Older monitoring entries keep their facts one level down.
   if (
     metadata.component === "monitoring-controller" &&
-    isJsonObject(metadata.details) &&
+    isObject(metadata.details) &&
     key in metadata.details
   ) {
     return metadata.details[key];

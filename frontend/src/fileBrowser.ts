@@ -1,5 +1,6 @@
 import type { FileExistingPolicy, JobOutputRecord, JsonValue } from "./types";
-import { decodeOutputPreview, isJsonObject } from "./utils";
+import { isObject } from "./jsonObject";
+import { decodeOutputPreview } from "./utils";
 
 export const FILE_BROWSER_TEXT_LIMIT_BYTES = 1024 * 1024;
 export const FILE_BROWSER_ARCHIVE_LIMIT_BYTES = 16 * 1024 * 1024;
@@ -102,7 +103,7 @@ function parseLatestStatus(outputs: JobOutputRecord[], type?: string): JsonValue
     }
     try {
       const parsed = JSON.parse(decodeOutputPreview(output.data_base64)) as JsonValue;
-      if (!isJsonObject(parsed)) {
+      if (!isObject(parsed)) {
         continue;
       }
       if (type && parsed.type !== type) {

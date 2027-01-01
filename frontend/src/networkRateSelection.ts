@@ -1,3 +1,4 @@
+import { jsonObject } from "./jsonObject";
 import type {
   TelemetryNetworkRateRecord,
   VpsRuleValueRecord,
@@ -256,10 +257,4 @@ function selectorInterfaces(
     interfaces.add(interfaceName);
   }
   return interfaces;
-}
-
-function jsonObject(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 }

@@ -125,35 +125,12 @@ print(json.dumps({
 PY
 }
 
-smoke_agent_config_client_id() {
-  local config_path="$1"
-  sed -n 's/^client_id = "\(.*\)"$/\1/p' "$config_path" | head -n 1
-}
-
 smoke_toml_quote() {
   local value="$1"
   value="${value//\\/\\\\}"
   value="${value//\"/\\\"}"
   value="${value//$'\n'/\\n}"
   printf '"%s"' "$value"
-}
-
-smoke_csv_to_toml_string_array() {
-  local csv="${1:-}"
-  local first=1
-  local item
-  local -a items=()
-  IFS=',' read -r -a items <<<"$csv"
-  for item in "${items[@]}"; do
-    item="${item#"${item%%[![:space:]]*}"}"
-    item="${item%"${item##*[![:space:]]}"}"
-    [[ -n "$item" ]] || continue
-    if [[ "$first" -eq 0 ]]; then
-      printf ', '
-    fi
-    smoke_toml_quote "$item"
-    first=0
-  done
 }
 
 smoke_write_enrolled_agent_config() {

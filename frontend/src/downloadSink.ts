@@ -1,4 +1,5 @@
-import { bytesToHex, createSha256Accumulator } from "./fileTransfer";
+import { bytesToHex } from "./bytes";
+import { createSha256Accumulator } from "./fileTransfer";
 import { saveBlob } from "./saveBlob";
 
 /**
