@@ -31,6 +31,7 @@ chrono-tz = "0.10.4"
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 clap = { version = "4.5.38", features = ["derive", "env"] }
 croner = "3.0.1"
+flate2 = "1.1.10"
 futures-util = "0.3.31"
 hex = "0.4.3"
 hmac = "0.12.1"
@@ -59,6 +60,7 @@ toml = "0.8.22"
 tracing = "0.1.41"
 tracing-subscriber = { version = "0.3.19", features = ["env-filter"] }
 tower = { version = "0.5.2", features = ["util"] }
+tower-http = { version = "0.6.11", default-features = false, features = ["compression-gzip"] }
 url = "2.5.8"
 uuid = { version = "1.17.0", features = ["serde", "v4"] }
 webpki-roots = "1.0.7"

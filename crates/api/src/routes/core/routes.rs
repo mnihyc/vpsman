@@ -1,7 +1,15 @@
 use axum::{
     extract::DefaultBodyLimit,
+    http::{header::CONTENT_TYPE, Extensions, HeaderMap, StatusCode, Version},
     routing::{delete, get, patch, post, put},
     Json, Router,
+};
+use tower_http::{
+    compression::{
+        predicate::{Predicate, SizeAbove},
+        CompressionLayer,
+    },
+    CompressionLevel,
 };
 
 use crate::{
@@ -179,6 +187,20 @@ pub(crate) const MAX_RUNTIME_CONFIG_PATCH_BODY_BYTES: usize =
 
 const fn base64_json_body_limit(raw_payload_bytes: usize, json_overhead_bytes: usize) -> usize {
     (raw_payload_bytes.div_ceil(3) * 4) + json_overhead_bytes
+}
+
+/// Lists repeat their field names for every server and job and shrink to about
+/// a tenth, most of it at the lowest level. Files and archives are sent as they
+/// are, and so is what fits into one packet anyway.
+fn compressed_json() -> CompressionLayer<impl Predicate> {
+    let json = |_: StatusCode, _: Version, headers: &HeaderMap, _: &Extensions| {
+        headers
+            .get(CONTENT_TYPE)
+            .is_some_and(|kind| kind.as_bytes().starts_with(b"application/json"))
+    };
+    CompressionLayer::new()
+        .quality(CompressionLevel::Fastest)
+        .compress_when(SizeAbove::new(1024).and(json))
 }
 
 pub(crate) fn build_router(state: AppState) -> Router {
@@ -1007,6 +1029,7 @@ pub(crate) fn build_router(state: AppState) -> Router {
         )
         .route("/ws", get(ws_handler))
         .with_state(state)
+        .layer(compressed_json())
 }
 
 async fn health() -> &'static str {

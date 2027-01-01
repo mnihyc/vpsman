@@ -32,6 +32,7 @@ tar.workspace = true
 time.workspace = true
 tokio.workspace = true
 toml.workspace = true
+tower-http.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
@@ -42,5 +43,6 @@ vpsman-server-core = { path = "../server-core" }
 vpsman-server-build-info = { path = "../server-build-info" }
 
 [dev-dependencies]
+flate2.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tower.workspace = true
