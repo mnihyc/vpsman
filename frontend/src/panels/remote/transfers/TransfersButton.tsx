@@ -47,18 +47,16 @@ export function TransfersButton({ clientId }: { clientId: string }) {
         open={open}
         title="Transfers"
       >
-        <TransferRows showServer={false} transfers={transfers} />
+        <TransferRows transfers={transfers} />
       </Sheet>
     </>
   );
 }
 
 /** Transfers of this browser, each with its progress and what can be done. */
-export function TransferRows({
-  showServer,
+function TransferRows({
   transfers,
 }: {
-  showServer: boolean;
   transfers: readonly LocalTransfer[];
 }) {
   if (transfers.length === 0) {
@@ -67,11 +65,7 @@ export function TransferRows({
   return (
     <ul className="remTransfers">
       {transfers.map((transfer) => (
-        <TransferRow
-          key={transfer.id}
-          showServer={showServer}
-          transfer={transfer}
-        />
+        <TransferRow key={transfer.id} transfer={transfer} />
       ))}
     </ul>
   );
@@ -90,13 +84,7 @@ export function TransferServers({
   );
 }
 
-function TransferRow({
-  showServer,
-  transfer,
-}: {
-  showServer: boolean;
-  transfer: LocalTransfer;
-}) {
+function TransferRow({ transfer }: { transfer: LocalTransfer }) {
   const look = useTransferLook()(transfer);
   const actions = useTransferActions();
   const { doneBytes, fileName, jobId, parted, sizeBytes, state } = transfer;
@@ -109,14 +97,7 @@ function TransferRow({
       <Icon aria-hidden />
       <div>
         <strong>{fileName}</strong>
-        <span className="muted">
-          {showServer && (
-            <>
-              <TransferServers clientIds={transfer.clientIds} />{" "}
-            </>
-          )}
-          {transfer.path}
-        </span>
+        <span className="muted">{transfer.path}</span>
         <span className="remTransferState">
           <Status pulse={look.active} tone={look.tone}>
             {look.label}
@@ -127,7 +108,7 @@ function TransferRow({
           )}
         </span>
         {share !== null && !["done", "skipped"].includes(state) && (
-          <Meter label={`${share}% of ${fileName}`} tone="accent" value={share} />
+          <Meter label={`${share}% of ${fileName}`} value={share} />
         )}
       </div>
       <div className="btnRow">

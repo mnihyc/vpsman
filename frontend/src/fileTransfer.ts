@@ -1,9 +1,10 @@
 import { sha256 } from "@noble/hashes/sha2.js";
+import { bufferSource, bytesToHex } from "./bytes";
 
 export const MAX_INLINE_FILE_PUSH_BYTES = 1024 * 1024;
 export const FILE_TRANSFER_CHUNK_BYTES = 64 * 1024;
 export const MAX_CHUNKED_FILE_PUSH_BYTES = 8 * 1024 * 1024;
-export const BROWSER_FILE_HASH_CHUNK_BYTES = 4 * 1024 * 1024;
+const BROWSER_FILE_HASH_CHUNK_BYTES = 4 * 1024 * 1024;
 
 export type Sha256Accumulator = {
   update: (bytes: Uint8Array) => Sha256Accumulator;
@@ -63,13 +64,10 @@ export async function sha256Hex(bytes: Uint8Array): Promise<string> {
   return bytesToHex(hash);
 }
 
-export async function sha256FileHex(file: File, chunkSizeBytes = BROWSER_FILE_HASH_CHUNK_BYTES): Promise<string> {
-  if (chunkSizeBytes <= 0) {
-    throw new Error("File hash chunk size must be positive");
-  }
+export async function sha256FileHex(file: File): Promise<string> {
   const hasher = sha256.create();
-  for (let offset = 0; offset < file.size; offset += chunkSizeBytes) {
-    const chunk = await readFileSlice(file, offset, Math.min(offset + chunkSizeBytes, file.size));
+  for (let offset = 0; offset < file.size; offset += BROWSER_FILE_HASH_CHUNK_BYTES) {
+    const chunk = await readFileSlice(file, offset, Math.min(offset + BROWSER_FILE_HASH_CHUNK_BYTES, file.size));
     hasher.update(chunk);
   }
   return bytesToHex(hasher.digest());
@@ -119,12 +117,4 @@ export function base64ToBytes(value: string): Uint8Array {
     bytes[index] = binary.charCodeAt(index);
   }
   return bytes;
-}
-
-export function bytesToHex(bytes: Uint8Array): string {
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-function bufferSource(bytes: Uint8Array): ArrayBuffer {
-  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 }

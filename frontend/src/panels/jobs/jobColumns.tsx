@@ -11,9 +11,6 @@ export type JobState = StateLook & {
   note?: string | null;
 };
 
-/** On a phone only what tells jobs apart; the job's page has the rest. */
-const PHONE = 620;
-
 /**
  * The columns of every job list. Their ids are the names the control plane
  * sorts by, so only the words may change.
@@ -54,6 +51,8 @@ export function jobColumns({
       header: "Job",
       id: "operation",
       minSize: 180,
+      rowName: (job) =>
+        `${jobTypeLabel(job.command_type)} ${reference(job.id)}`,
       size: 252,
       // Commands may hold secrets, so they never turn into a tooltip.
       tooltip: () => null,
@@ -92,7 +91,8 @@ export function jobColumns({
     {
       cell: (job) => <StartedBy job={job} />,
       header: "Source",
-      hideBelow: PHONE,
+      // Without these two the rest fits a tablet. The page of the job has them.
+      hideBelow: 890,
       id: "startedBy",
       minSize: 120,
       size: 160,
@@ -106,7 +106,9 @@ export function jobColumns({
         </span>
       ),
       header: "Created",
+      hideBelow: 768,
       id: "age",
+      mobileValue: true,
       width: "fit",
     },
     {
@@ -115,7 +117,7 @@ export function jobColumns({
       header: "Took",
       headerTitle:
         "Elapsed time from creation to completion, including time spent waiting.",
-      hideBelow: PHONE,
+      hideBelow: 960,
       id: "duration",
       width: "fit",
     },

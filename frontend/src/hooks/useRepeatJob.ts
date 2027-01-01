@@ -111,7 +111,7 @@ export function useRepeatJob(): RepeatJob {
     (job, known, clientIds) =>
       void withRequest(job, async (operation, rollout) => {
         if (dashboard.registeredUpdatesRequired && operation.type === "agent_update_rollback" && !operation.rollback_sha256_hex) {
-          throw new Error("Choose Change it first and enter a registered rollback hash.");
+          throw new Error("Choose Change and run and enter a registered roll-back hash.");
         }
         const from = known ?? (await loadJobTargets(job.id));
         if (!current.current) return;

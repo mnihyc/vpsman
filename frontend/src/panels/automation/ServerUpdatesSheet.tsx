@@ -1,4 +1,3 @@
-import { ChevronDown } from "lucide-react";
 import type { ReactNode } from "react";
 import {
   ConsoleDataGrid,
@@ -18,13 +17,7 @@ import {
   type UpdatesState,
 } from "../../osUpdates/packagePlans";
 import type { HostPackageUpdateRecord } from "../../types";
-import {
-  Button,
-  ButtonGroup,
-  HelpTip,
-  IconButton,
-  Menu,
-} from "../../ui/controls";
+import { Button, HelpTip } from "../../ui/controls";
 import {
   CopyValue,
   Empty,
@@ -49,8 +42,8 @@ export function ServerUpdatesSheet({
   loading,
   next,
   onClose,
-  onOpen,
   onInstall,
+  onNext,
   problem,
   row,
   updates,
@@ -61,8 +54,8 @@ export function ServerUpdatesSheet({
   /** Where to go on, or null when no other server can be updated. */
   next: ServerUpdates | null;
   onClose: () => void;
-  onOpen: (clientId: string) => void;
   onInstall: (row: ServerUpdates) => void;
+  onNext: (clientId: string) => void;
   problem: ReactNode;
   row: Row | null;
   updates: PackageUpdates;
@@ -90,7 +83,7 @@ export function ServerUpdatesSheet({
             )}
             {next && (
               <Button
-                onClick={() => onOpen(next.server.id)}
+                onClick={() => onNext(next.server.id)}
                 variant={canInstall ? "default" : "primary"}
               >
                 Next server
@@ -159,7 +152,7 @@ function ListAge({ row: { plan } }: { row: Row }) {
       {system ? "checked" : "Checked"} <Time value={plan.observed_at} />
       {plan.metadata_refreshed
         ? " with new package lists"
-        : " with the package lists it had"}
+        : " with the existing package lists"}
     </>
   );
 }
@@ -184,27 +177,16 @@ function CheckButtons({ row, updates }: { row: Row; updates: PackageUpdates }) {
   );
   if (!canFetchLists(row)) return check;
   return (
-    <ButtonGroup label="Check again">
+    <>
+      <Button
+        disabledReason={reason}
+        onClick={() => void updates.check([row], false)}
+        tooltip="Uses the existing package lists. Faster, and needs no unlock"
+      >
+        Check without new lists
+      </Button>
       {check}
-      <Menu
-        items={[
-          {
-            description: "Faster, and needs no unlock",
-            disabledReason: reason,
-            label: "Check without new package lists",
-            onSelect: () => void updates.check([row], false),
-          },
-        ]}
-        label="More ways to check"
-        trigger={
-          <IconButton
-            icon={ChevronDown}
-            label="More ways to check"
-            variant="default"
-          />
-        }
-      />
-    </ButtonGroup>
+    </>
   );
 }
 
@@ -288,7 +270,7 @@ function CurrentState({ row }: { row: Row }) {
       )}
       {caveat && (
         <p>
-          Checks here use the package lists the server already has.
+          Checks here use the existing package lists.
           <HelpTip label="Why no new package lists">{caveat}</HelpTip>
         </p>
       )}

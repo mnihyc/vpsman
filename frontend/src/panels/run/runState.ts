@@ -6,10 +6,11 @@ import {
 } from "../../jobMaxTimeout";
 import { DEFAULT_STAGES, stagesProblem, type Stages } from "../../runRequest";
 import type { RunNeed, RunPlan } from "../../runTargets";
-import { ALL_SERVERS } from "../../serverChoice";
+import { ALL_SERVERS, exactServerExpression } from "../../serverChoice";
 import type { AgentView, CommandTemplateRecord } from "../../types";
 import {
   emptyRunForm,
+  formOfKind,
   formWithOperation,
   usualTimeLimit,
   type RunForm,
@@ -21,6 +22,8 @@ import { savedForExpression, savedSettings } from "./savedCommand";
 export type RunState = {
   force: boolean;
   form: RunForm;
+  /** What waits for somebody to come back to a kind that is not open now. */
+  parked: Partial<Record<RunKind, Pick<RunState, "force" | "saved">>>;
   /** The saved command it was loaded from, if any. */
   saved: CommandTemplateRecord | null;
   /** Selector expression; empty means nothing has been chosen. */
@@ -41,6 +44,7 @@ export function newRun(
   return {
     force: false,
     form: { ...emptyRunForm(), kind },
+    parked: {},
     saved: null,
     servers,
     staged: false,
@@ -50,19 +54,60 @@ export function newRun(
   };
 }
 
-/** A new action starts with its usual time limit and no rollout. */
+/** The chosen servers as an expression, also where they are a fixed list. */
+export function serversOf({
+  fixedClientIds,
+  servers,
+}: Pick<RunState, "fixedClientIds" | "servers">): string {
+  return fixedClientIds ? exactServerExpression(fixedClientIds) : servers;
+}
+
+/** The same draft for the servers that were chosen on another page of Run. */
+export function forServers(state: RunState, servers: string | null): RunState {
+  return servers === null || servers === serversOf(state)
+    ? state
+    : { ...state, fixedClientIds: undefined, servers };
+}
+
+/**
+ * Another kind of job for the same draft. Servers, order and a time limit that
+ * was edited are about any job, so they stay. A suggested limit follows the
+ * kind. What belongs to one kind is there again when that kind is.
+ */
 export function withKind(state: RunState, kind: RunKind): RunState {
-  if (state.form.kind === kind) return state;
+  const { form, parked } = state;
+  if (form.kind === kind) return state;
+  const { force, saved } = parked[kind] ?? { force: false, saved: null };
   return {
     ...state,
-    force: false,
-    form: { ...state.form, kind },
-    saved: null,
-    staged: false,
-    stages: DEFAULT_STAGES,
-    timeLimitSecs: usualTimeLimit(kind),
-    suggestedLimit: true,
+    force,
+    form: formOfKind(form, kind),
+    parked: {
+      ...parked,
+      [form.kind]: { force: state.force, saved: state.saved },
+    },
+    saved,
+    ...(limitIsEdited(state) ? {} : startLimit(kind, saved)),
   };
+}
+
+type Limit = Pick<RunState, "suggestedLimit" | "timeLimitSecs">;
+
+/** The limit of a saved command, or the usual one of its kind. */
+function startLimit(kind: RunKind, saved: CommandTemplateRecord | null): Limit {
+  const own = saved && savedSettings(saved).maxTimeoutSecs;
+  return {
+    suggestedLimit: own === null,
+    timeLimitSecs: own ?? usualTimeLimit(kind),
+  };
+}
+
+function limitIsEdited(state: RunState): boolean {
+  const start = startLimit(state.form.kind, state.saved);
+  return (
+    !state.suggestedLimit &&
+    !(state.saved && state.timeLimitSecs === start.timeLimitSecs)
+  );
 }
 
 /** Null when it is a kind of job that is not run from this page. */
@@ -72,21 +117,19 @@ export function withSavedCommand(
 ): RunState | null {
   const form = formWithOperation(state.form, saved.operation);
   if (!form) return null;
-  const settings = savedSettings(saved);
+  const { force, saved: former } = state;
   return {
     ...state,
-    force: settings.forceUnprivileged,
+    force: savedSettings(saved).forceUnprivileged,
     form,
+    parked: { ...state.parked, [state.form.kind]: { force, saved: former } },
     saved,
-    staged: false,
-    stages: DEFAULT_STAGES,
     // A command for any server leaves the servers to the person.
     servers: savedForExpression(saved) || state.servers,
     fixedClientIds: savedForExpression(saved)
       ? undefined
       : state.fixedClientIds,
-    timeLimitSecs: settings.maxTimeoutSecs ?? usualTimeLimit(form.kind),
-    suggestedLimit: settings.maxTimeoutSecs === null,
+    ...startLimit(form.kind, saved),
   };
 }
 

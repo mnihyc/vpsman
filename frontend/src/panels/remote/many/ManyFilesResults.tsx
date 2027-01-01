@@ -54,7 +54,7 @@ export function ManyFilesResults({ jobId }: { jobId: string }) {
               Start something new
             </Button>
             <Button onClick={retry} size="sm">
-              Retry
+              Try again
             </Button>
           </span>
         }
@@ -144,7 +144,6 @@ function Results({ job }: { job: JobHistoryRecord }) {
         {!finished && (
           <Meter
             label={`${done} of ${serverCount(job.target_count)} have answered`}
-            tone="accent"
             value={(done / Math.max(1, job.target_count)) * 100}
           />
         )}

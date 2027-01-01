@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from "react";
-import { useConfirm } from "../../../console/confirm";
 import { useConsole } from "../../../console/ConsoleContext";
-import { JobLink, useUnsavedGuard } from "../../../console/navigation";
+import { JobLink } from "../../../console/navigation";
 import { errorText } from "../../../errorText";
+import { useDiscard } from "../../../hooks/useDiscard";
 import {
   Button,
   Checkbox,
@@ -14,15 +14,13 @@ import {
 } from "../../../ui/controls";
 import { Notice, toast } from "../../../ui/display";
 import { Sheet } from "../../../ui/overlays";
-import { Disclosure } from "../../../ui/page";
+import { FormColumns, FormPart } from "../../automation/FormPart";
 import type { ServerAccess } from "../access";
 import { runServerJob, ServerJobError } from "../serverJob";
 import { asSentence } from "../text";
 import {
   EMPTY_START_FORM,
   hasLimits,
-  limitsSummary,
-  restartSummary,
   startFormProblems,
   startOperation,
   type StartProcessField,
@@ -30,18 +28,6 @@ import {
 } from "./startProcess";
 
 const FORM_ID = "start-process";
-const RESTART_FIELDS: readonly StartProcessField[] = [
-  "restartRetries",
-  "restartDelaySecs",
-  "stopTimeoutSecs",
-];
-const LIMIT_FIELDS: readonly StartProcessField[] = [
-  "memoryMaxMib",
-  "processesMax",
-  "openFilesMax",
-  "cpuShares",
-];
-
 /** Starts a program that vpsman keeps running and watches. */
 export function StartProcessSheet({
   access,
@@ -60,7 +46,6 @@ export function StartProcessSheet({
   runningNames: readonly string[];
 }) {
   const { dashboard, privilege } = useConsole();
-  const confirm = useConfirm();
   const [form, setForm] = useState<StartProcessForm>(EMPTY_START_FORM);
   const [touched, setTouched] = useState<ReadonlySet<StartProcessField>>(
     new Set(),
@@ -73,7 +58,12 @@ export function StartProcessSheet({
     text: string;
   } | null>(null);
   const edited = JSON.stringify(form) !== JSON.stringify(EMPTY_START_FORM);
-  useUnsavedGuard(open && edited, "The process has not been started.");
+  const discard = useDiscard({
+    detail: "Nothing has been started on the server.",
+    dirty: open && edited,
+    title: "Discard this process?",
+    unsaved: "The process has not been started.",
+  });
 
   const problems = startFormProblems(form, runningNames);
   const limitsRefused =
@@ -99,20 +89,7 @@ export function StartProcessSheet({
     onClose();
   }
 
-  async function close() {
-    if (!edited) {
-      leave();
-      return;
-    }
-    await confirm({
-      cancelLabel: "Keep editing",
-      confirmLabel: "Discard",
-      detail: "Nothing has been started on the server.",
-      run: leave,
-      title: "Discard this process?",
-      tone: "danger",
-    });
-  }
+  const close = () => void discard(leave);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -174,15 +151,13 @@ export function StartProcessSheet({
     },
     value: form[field] === null ? "" : String(form[field]),
   });
-  const opens = (fields: readonly StartProcessField[]) =>
-    fields.some((field) => shown(field) !== undefined);
 
   return (
     <Sheet
       closeDisabled={busy}
       footer={
         <>
-          <Button disabled={busy} onClick={() => void close()}>
+          <Button disabled={busy} onClick={close}>
             Cancel
           </Button>
           <Button
@@ -198,8 +173,9 @@ export function StartProcessSheet({
         </>
       }
       keepOnOutsideClick
-      onClose={() => void close()}
+      onClose={close}
       open={open}
+      size="xl"
       title={`Start a process on ${access.name}`}
     >
       <form className="remForm" id={FORM_ID} noValidate onSubmit={submit}>
@@ -214,122 +190,135 @@ export function StartProcessSheet({
             )}
           </Notice>
         )}
-        <Field error={shown("name")} label="Name">
-          <TextInput autoComplete="off" placeholder="report-worker" {...text("name")} />
-        </Field>
-        <Field
-          error={shown("command")}
-          hint="Quotation marks group words. Variables and * are not expanded."
-          label="Command"
-        >
-          <TextArea
-            code
-            placeholder="/usr/bin/python3 /srv/worker.py --verbose"
-            rows={3}
-            {...text("command")}
-          />
-        </Field>
-        <Field
-          error={shown("directory")}
-          label="Folder to start in"
-          optional
-        >
-          <TextInput autoComplete="off" code placeholder="/srv" {...text("directory")} />
-        </Field>
-        <Field
-          error={shown("environment")}
-          hint="One NAME=value per line."
-          label="Environment"
-          optional
-        >
-          <TextArea code rows={3} {...text("environment")} />
-        </Field>
-        <Disclosure
-          label="When it ends"
-          needed={opens(RESTART_FIELDS)}
-          summary={restartSummary(form)}
-        >
-          <div className="remForm">
-            <Field label="Start it again">
-              <Select
-                onChange={(event) =>
-                  change(
-                    "restart",
-                    event.target.value as StartProcessForm["restart"],
-                  )
-                }
-                options={[
-                  { label: "Never", value: "never" },
-                  { label: "After a crash", value: "on_failure" },
-                  { label: "Whenever it ends", value: "always" },
-                ]}
-                value={form.restart}
+        <FormColumns>
+          <div>
+            <Field error={shown("name")} label="Name">
+              <TextInput
+                autoComplete="off"
+                placeholder="report-worker"
+                {...text("name")}
               />
             </Field>
-            {form.restart !== "never" && (
-              <>
-                <Field
-                  error={shown("restartRetries")}
-                  label="At most this many times"
-                >
-                  <TextInput {...number("restartRetries")} />
-                </Field>
-                <Field
-                  error={shown("restartDelaySecs")}
-                  label="Wait before each restart"
-                >
-                  <DurationInput
-                    maxUnit="hours"
-                    onChange={(seconds) => change("restartDelaySecs", seconds)}
-                    value={form.restartDelaySecs}
-                  />
-                </Field>
-              </>
-            )}
             <Field
-              error={shown("stopTimeoutSecs")}
-              hint="After this time a stop ends it by force."
-              label="Time to shut down"
+              error={shown("command")}
+              hint="Quotation marks group words. Variables and * are not expanded."
+              label="Command"
             >
-              <DurationInput
-                maxUnit="minutes"
-                onChange={(seconds) => change("stopTimeoutSecs", seconds)}
-                value={form.stopTimeoutSecs}
+              <TextArea
+                code
+                placeholder="/usr/bin/python3 /srv/worker.py --verbose"
+                rows={3}
+                {...text("command")}
               />
             </Field>
-          </div>
-        </Disclosure>
-        <Disclosure
-          label="Limits"
-          needed={opens(LIMIT_FIELDS)}
-          summary={limitsSummary(form)}
-        >
-          <div className="remForm">
-            <Field error={shown("memoryMaxMib")} label="Memory" optional>
-              <TextInput unit="MiB" {...number("memoryMaxMib")} />
-            </Field>
-            <Field error={shown("processesMax")} label="Processes" optional>
-              <TextInput {...number("processesMax")} />
-            </Field>
-            <Field error={shown("openFilesMax")} label="Open files" optional>
-              <TextInput {...number("openFilesMax")} />
-            </Field>
             <Field
-              error={shown("cpuShares")}
-              help="Its share of the CPU when the server is busy. 1024 is normal, 512 is half of that."
-              label="CPU shares"
+              error={shown("directory")}
+              label="Folder to start in"
               optional
             >
-              <TextInput {...number("cpuShares")} />
+              <TextInput
+                autoComplete="off"
+                code
+                placeholder="/srv"
+                {...text("directory")}
+              />
             </Field>
-            <Checkbox
-              checked={form.noNewPrivileges}
-              hint="Programs like sudo cannot raise its rights."
-              label="Never gain more rights"
-              onChange={(checked) => change("noNewPrivileges", checked)}
-            />
+            <Field
+              error={shown("environment")}
+              hint="One NAME=value per line."
+              label="Environment"
+              optional
+            >
+              <TextArea code rows={3} {...text("environment")} />
+            </Field>
           </div>
-        </Disclosure>
+          <div>
+            <FormPart title="When it ends">
+              <div className="formGrid">
+                <Field label="Start it again">
+                  <Select
+                    onChange={(event) =>
+                      change(
+                        "restart",
+                        event.target.value as StartProcessForm["restart"],
+                      )
+                    }
+                    options={[
+                      { label: "Never", value: "never" },
+                      { label: "After a crash", value: "on_failure" },
+                      { label: "Whenever it ends", value: "always" },
+                    ]}
+                    value={form.restart}
+                  />
+                </Field>
+                <Field
+                  error={shown("stopTimeoutSecs")}
+                  help="After this time a stop ends it by force."
+                  label="Time to shut down"
+                >
+                  <DurationInput
+                    maxUnit="minutes"
+                    onChange={(seconds) => change("stopTimeoutSecs", seconds)}
+                    value={form.stopTimeoutSecs}
+                  />
+                </Field>
+                {form.restart !== "never" && (
+                  <>
+                    <Field
+                      error={shown("restartRetries")}
+                      label="At most this many times"
+                    >
+                      <TextInput {...number("restartRetries")} />
+                    </Field>
+                    <Field
+                      error={shown("restartDelaySecs")}
+                      label="Wait before each restart"
+                    >
+                      <DurationInput
+                        maxUnit="hours"
+                        onChange={(seconds) =>
+                          change("restartDelaySecs", seconds)
+                        }
+                        value={form.restartDelaySecs}
+                      />
+                    </Field>
+                  </>
+                )}
+              </div>
+            </FormPart>
+            <FormPart title="Limits">
+              <div className="formGrid">
+                <Field error={shown("memoryMaxMib")} label="Memory" optional>
+                  <TextInput unit="MiB" {...number("memoryMaxMib")} />
+                </Field>
+                <Field error={shown("processesMax")} label="Processes" optional>
+                  <TextInput {...number("processesMax")} />
+                </Field>
+                <Field
+                  error={shown("openFilesMax")}
+                  label="Open files"
+                  optional
+                >
+                  <TextInput {...number("openFilesMax")} />
+                </Field>
+                <Field
+                  error={shown("cpuShares")}
+                  help="Its share of the CPU when the server is busy. 1024 is normal, 512 is half of that."
+                  label="CPU shares"
+                  optional
+                >
+                  <TextInput {...number("cpuShares")} />
+                </Field>
+              </div>
+              <Checkbox
+                checked={form.noNewPrivileges}
+                hint="Programs like sudo cannot raise its rights."
+                label="Never gain more rights"
+                onChange={(checked) => change("noNewPrivileges", checked)}
+              />
+            </FormPart>
+          </div>
+        </FormColumns>
         {limitsRefused && (
           <Notice
             title="The agent on this server cannot enforce limits"

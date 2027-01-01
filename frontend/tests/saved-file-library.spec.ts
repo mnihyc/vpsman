@@ -2,6 +2,7 @@ import { test, expect } from "@playwright/test";
 import { openAt } from "./support/runHelpers";
 import { fileTransferSourceArtifacts } from "./support/jobSessionFixtures";
 import { pageProblems } from "./support/pageChecks";
+import { openRareTransferTool } from "./support/remoteTools";
 
 const [original] = fileTransferSourceArtifacts;
 const version = (index: number) => {
@@ -18,6 +19,7 @@ const version = (index: number) => {
 };
 
 test("a saved version stays selectable from both lists after 1,000 later uploads with the same name", async ({
+  isMobile,
   page,
 }) => {
   const sources = [
@@ -27,7 +29,7 @@ test("a saved version stays selectable from both lists after 1,000 later uploads
   await openAt(page, "#/remote/transfers", {
     fileTransferSourceArtifactsOverride: sources,
   });
-  await page.getByRole("button", { name: "Saved files", exact: true }).click();
+  await openRareTransferTool(page, isMobile, "Saved files");
   const saved = page.getByRole("dialog", { name: "Saved files" });
   await expect(saved.getByRole("listitem")).toHaveCount(25);
   await saved.getByLabel("Search saved files").fill(original.id);
@@ -38,8 +40,13 @@ test("a saved version stays selectable from both lists after 1,000 later uploads
   expect(await pageProblems(page)).toEqual([]);
   await saved.getByRole("button", { name: "Close", exact: true }).click();
 
-  await page.getByRole("button", { name: "Upload", exact: true }).click();
-  const upload = page.getByRole("dialog", { name: "Upload files" });
+  // Without room beside the list the form is a sheet.
+  if (isMobile) {
+    await page.getByRole("button", { name: "Upload", exact: true }).click();
+  }
+  const upload = isMobile
+    ? page.getByRole("dialog", { name: "Upload files" })
+    : page.getByRole("region", { name: "New transfer" });
   await upload.getByRole("button", { name: "Use a saved file" }).click();
   const chooser = page.getByRole("dialog", { name: "Choose a saved file" });
   await chooser
@@ -54,19 +61,23 @@ test("a saved version stays selectable from both lists after 1,000 later uploads
 });
 
 test("wrong saved bytes of the same size do not reach the upload form", async ({
+  isMobile,
   page,
 }) => {
   const advertised = { ...original, sha256_hex: "e".repeat(64) };
   await openAt(page, "#/remote/transfers", {
     fileTransferSourceArtifactsOverride: [advertised],
   });
-  await page.getByRole("button", { name: "Saved files", exact: true }).click();
+  await openRareTransferTool(page, isMobile, "Saved files");
   const saved = page.getByRole("dialog", { name: "Saved files" });
   await saved.getByRole("button", { name: "Upload to a server" }).click();
   await expect(saved).toContainText(
     "The contents differ from the selected version",
   );
   await expect(page.getByRole("dialog", { name: "Upload files" })).toHaveCount(
+    0,
+  );
+  await expect(page.getByRole("list", { name: "Files to upload" })).toHaveCount(
     0,
   );
   expect(await pageProblems(page)).toEqual([]);

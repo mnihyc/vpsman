@@ -5,8 +5,8 @@ export const DEFAULT_UPDATE_VERSION_URL =
   "https://github.com/mnihyc/vpsman/releases/latest/download/version.json";
 
 /**
- * Fills in the Run page. What is left out keeps its default, or what the
- * person had already entered. Nothing runs until they review it there.
+ * Fills in the Run page. What is left out has its default, whatever was in the
+ * form before. Nothing runs until somebody reviews it there.
  */
 export type JobDispatchPreset = {
   maxTimeoutSecs?: number;

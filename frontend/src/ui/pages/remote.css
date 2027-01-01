@@ -73,6 +73,95 @@
   font-size: var(--fs-lg);
 }
 
+/* What to choose on the left, what there is on the right. */
+.remPanes {
+  display: grid;
+  grid-template-columns: 320px minmax(0, 1fr);
+}
+
+@media (min-width: 1600px) {
+  .remPanes {
+    grid-template-columns: 360px minmax(0, 1fr);
+  }
+}
+
+.remPane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  min-height: 0;
+  padding: var(--s4) var(--s4) 0 var(--gutter);
+  border-right: 1px solid var(--line);
+  background: var(--sunken);
+  overflow-y: auto;
+}
+
+.remPane > h2 {
+  font-size: var(--fs-md);
+}
+
+/* The servers keep a few lines even when the options need the room. */
+.remPane > .remChooser {
+  flex: 1 0 220px;
+}
+
+/* On a page nothing is chosen until somebody points at it or types. */
+.remPane > .remChooser:not(:focus-within, :hover) .menuItem[data-highlighted] {
+  background: none;
+}
+
+.remPane > .disclosure {
+  flex: none;
+  margin-inline: calc(-1 * var(--gutter)) calc(-1 * var(--s4));
+  padding: var(--s2) var(--s4) var(--s4) var(--gutter);
+  border-top: 1px solid var(--line);
+}
+
+.remPaneFields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s3);
+  align-items: end;
+}
+
+.remPaneFields > .check {
+  grid-column: 1 / -1;
+}
+
+/* The button stays in reach while the questions above it scroll. */
+.remPaneFoot {
+  position: sticky;
+  bottom: 0;
+  display: grid;
+  margin: 0 calc(-1 * var(--s4)) 0 calc(-1 * var(--gutter));
+  padding: var(--s3) var(--s4) var(--s4) var(--gutter);
+  background: var(--sunken);
+}
+
+.remLaunch {
+  display: grid;
+  gap: var(--s4);
+  width: min(880px, 100%);
+  margin-inline: auto;
+  padding: var(--s6) var(--gutter);
+}
+
+.remLaunch > h2 {
+  font-size: var(--fs-lg);
+}
+
+.remLaunchFields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: var(--s4);
+  align-items: start;
+}
+
+.remLaunchFields > .check {
+  align-self: end;
+  min-height: var(--ctl);
+}
+
 /* Lists ------------------------------------------------------------------------ */
 
 .remNotice {
@@ -89,10 +178,12 @@
   white-space: nowrap;
 }
 
-/* A fact among the filters of a list */
-.remFact {
-  font-size: var(--fs-sm);
-  white-space: nowrap;
+/* How full a disk is, is what this list is read for. */
+.remUsed .meter {
+  flex: none;
+  width: 120px;
+  max-width: none;
+  height: 6px;
 }
 
 /* A second fact in the same cell */
@@ -249,6 +340,20 @@
   min-height: 44px;
   padding: 0 var(--gutter);
   border-bottom: 1px solid var(--line);
+}
+
+.remLaunchOptions {
+  min-width: 0;
+  max-width: 280px;
+}
+
+/* A phone has the arrow alone. */
+@media (min-width: 721px) {
+  .remLaunchOptions > .btnLabel {
+    overflow: hidden;
+    font-weight: var(--fw);
+    text-overflow: ellipsis;
+  }
 }
 
 .remTerminalTabs {
@@ -523,6 +628,38 @@
   white-space: nowrap;
 }
 
+/* The path as a field: folders to click, and free space to type in. */
+.remPathBox {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  height: var(--ctl);
+  padding: 0 2px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  background: var(--surface);
+  transition: border-color var(--fast);
+}
+
+.remPathBox:hover {
+  border-color: var(--ink-3);
+}
+
+.remPathFree {
+  flex: 1;
+  align-self: stretch;
+  min-width: var(--s4);
+  cursor: text;
+}
+
+.remPathFacts {
+  flex: none;
+  margin: 0 var(--s2);
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+}
+
 .remCrumbs {
   min-width: 0;
   overflow-x: auto;
@@ -561,7 +698,7 @@
 
 .remPathField {
   display: flex;
-  flex: 0 1 560px;
+  flex: 1;
   align-items: center;
   gap: var(--s2);
   min-width: 0;
@@ -683,6 +820,19 @@
 .remFilesList {
   position: relative;
   min-width: 0;
+  container: files / inline-size;
+}
+
+.remExactTime {
+  display: none;
+  margin-left: var(--s3);
+  color: var(--ink-3);
+}
+
+@container files (min-width: 940px) {
+  .remExactTime {
+    display: inline;
+  }
 }
 
 .remDrop {
@@ -962,6 +1112,10 @@
   text-overflow: ellipsis;
 }
 
+.remTransferCell > .meter {
+  width: 96px;
+}
+
 .remTransferCell > :not(.muted) {
   flex: none;
 }
@@ -1000,6 +1154,13 @@
 .remChecks {
   display: grid;
   gap: var(--s2);
+}
+
+.remSideBySide {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: var(--s4) var(--s5);
+  align-items: start;
 }
 
 .remChosenFile {
@@ -1124,12 +1285,13 @@
     flex-wrap: wrap;
   }
 
-  .remPathBar > .remCrumbs {
+  .remPathBar > .remPathBox,
+  .remPathBar > .remPathField {
     flex: 1 1 60%;
   }
 
-  .remPathBar > .remSpace {
-    flex: 0 0 0;
+  .remPathFacts {
+    margin-right: auto;
   }
 
   .remEditorBar {
@@ -1156,7 +1318,7 @@
   }
 
   .remTerminalTabs,
-  .remPathBar > .remCrumbs {
+  .remPathBar > .remPathBox {
     flex: 1;
   }
 
@@ -1176,17 +1338,8 @@
   }
 }
 
-/* Search, New and Upload stay on one line; their names stay readable aloud. */
 @media (max-width: 480px) {
   .remOutcomes > li {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .remIconOnPhone > .btnLabel {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
   }
 }

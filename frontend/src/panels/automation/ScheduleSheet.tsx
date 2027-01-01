@@ -1,4 +1,4 @@
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, Trash2 } from "lucide-react";
 import { ServerNames } from "../../components/ServerPicker";
 import { LazyDetails, RequestDetails } from "../../components/RequestDetails";
 import { useConsole } from "../../console/ConsoleContext";
@@ -13,7 +13,12 @@ import {
   type ScheduleState,
 } from "../../schedules/scheduleState";
 import type { ScheduleRecord } from "../../types";
-import { Button, Menu, type MenuItem } from "../../ui/controls";
+import {
+  Button,
+  IconButton,
+  Menu,
+  type MenuItem,
+} from "../../ui/controls";
 import {
   CodeBlock,
   CopyValue,
@@ -53,9 +58,17 @@ export function ScheduleSheet({
     <Sheet
       actions={
         schedule && (
-          <ScheduleButtons
+          <DeleteSchedule
             actions={actions}
             onDeleted={onClose}
+            schedule={schedule}
+          />
+        )
+      }
+      footer={
+        schedule && (
+          <ScheduleButtons
+            actions={actions}
             onEdit={onEdit}
             outdated={facts?.outdated ?? false}
             schedule={schedule}
@@ -175,14 +188,19 @@ function scheduleFactItems(
     {
       label: "Servers",
       value: (
-        <ServerListValue
-          onUpdate={
-            outdated && !actions.pending && !actions.denied
-              ? () => actions.updateServers([schedule])
-              : null
-          }
-          serverIds={schedule.target_client_ids}
-        />
+        <>
+          <ServerListValue
+            onUpdate={
+              outdated && !actions.pending && !actions.denied
+                ? () => actions.updateServers([schedule])
+                : null
+            }
+            serverIds={schedule.target_client_ids}
+          />
+          <span className="muted">
+            Chosen with <code>{schedule.selector_expression}</code>
+          </span>
+        </>
       ),
     },
     {
@@ -201,7 +219,8 @@ function scheduleFactItems(
   ];
 }
 
-/** "Every day at 03:00 UTC", then the next runs in the operator's own time. */
+/** "Every day at 03:00 UTC" and its cron expression, then the next runs in
+ * the operator's own time. */
 export function WhenItRuns({
   cron,
   runs,
@@ -213,8 +232,9 @@ export function WhenItRuns({
   const upcoming = runs.filter((run) => Date.parse(run) > Date.now());
   return (
     <>
-      <span>{words}</span>
-      {words === "Custom time" && <code>{cron}</code>}
+      <span>
+        {words} <code>{cron}</code>
+      </span>
       {upcoming.length > 0 && (
         <span className="muted">{formatMoments(upcoming)} your time</span>
       )}
@@ -267,11 +287,10 @@ export function ServerListValue({
   );
 }
 
-/** What can be done with a schedule or a backup plan, in the sheet's header. */
+/** What can be done with a schedule or a backup plan, at the foot of its sheet. */
 export function ScheduleButtons({
   actions,
   extra = [],
-  onDeleted,
   onEdit,
   outdated,
   schedule,
@@ -279,7 +298,6 @@ export function ScheduleButtons({
   actions: ScheduleActions;
   /** Entries of the menu that only one of the two kinds has. */
   extra?: MenuItem[];
-  onDeleted: () => void;
   onEdit: (tab: "copy" | "edit") => void;
   outdated: boolean;
   schedule: ScheduleRecord;
@@ -292,6 +310,50 @@ export function ScheduleButtons({
   const resumable = !schedule.enabled || until;
   return (
     <>
+      <span className="btnRow" data-align="start">
+        {paused && resumable && (
+          <Button
+            disabledReason={actions.blocked(schedule, "resume")}
+            onClick={() => actions.resume(schedule)}
+          >
+            Resume
+          </Button>
+        )}
+        {schedule.enabled && (
+          <Button
+            disabledReason={actions.blocked(schedule, "pause")}
+            onClick={() => actions.pause(schedule)}
+          >
+            Pause
+          </Button>
+        )}
+        <Menu
+          items={[
+            schedule.enabled && {
+              disabledReason: actions.blocked(schedule, "pause_until"),
+              label: "Pause until",
+              onSelect: () => actions.askPauseUntil(schedule),
+            },
+            {
+              disabledReason:
+                actions.denied ??
+                (outdated
+                  ? null
+                  : "Its saved servers are the ones that match now"),
+              label: "Update servers",
+              onSelect: () => actions.updateServers([schedule]),
+            },
+            {
+              disabledReason: actions.editDenied(schedule),
+              label: "Duplicate",
+              onSelect: () => onEdit("copy"),
+            },
+            ...extra,
+          ]}
+          label={`More for ${schedule.name}`}
+          trigger={<Button iconRight={ChevronDown}>More</Button>}
+        />
+      </span>
       {schedule.trigger_kind === "cron" && (
         <Button
           disabledReason={actions.blocked(schedule, "run")}
@@ -300,54 +362,34 @@ export function ScheduleButtons({
           Run now
         </Button>
       )}
-      <Button disabledReason={actions.editDenied(schedule)} onClick={() => onEdit("edit")}>
+      <Button
+        disabledReason={actions.editDenied(schedule)}
+        onClick={() => onEdit("edit")}
+        variant="primary"
+      >
         Edit
       </Button>
-      <Menu
-        items={[
-          paused &&
-            resumable && {
-              disabledReason: actions.blocked(schedule, "resume"),
-              label: "Resume",
-              onSelect: () => actions.resume(schedule),
-            },
-          schedule.enabled && {
-            disabledReason: actions.blocked(schedule, "pause"),
-            label: "Pause",
-            onSelect: () => actions.pause(schedule),
-          },
-          schedule.enabled && {
-            disabledReason: actions.blocked(schedule, "pause_until"),
-            label: "Pause until",
-            onSelect: () => actions.askPauseUntil(schedule),
-          },
-          {
-            disabledReason:
-              actions.denied ??
-              (outdated
-                ? null
-                : "Its saved servers are the ones that match now"),
-            label: "Update servers",
-            onSelect: () => actions.updateServers([schedule]),
-          },
-          {
-            disabledReason: actions.editDenied(schedule),
-            label: "Duplicate",
-            onSelect: () => onEdit("copy"),
-          },
-          ...extra,
-          {
-            disabledReason: actions.blocked(schedule, "delete"),
-            label: "Delete",
-            onSelect: () => actions.remove(schedule, onDeleted),
-            separatorBefore: true,
-            tone: "danger",
-          },
-        ]}
-        label={`More for ${schedule.name}`}
-        trigger={<Button iconRight={ChevronDown}>More</Button>}
-      />
     </>
+  );
+}
+
+/** Stands in the head of the sheet, away from what is done every day. */
+export function DeleteSchedule({
+  actions,
+  onDeleted,
+  schedule,
+}: {
+  actions: ScheduleActions;
+  onDeleted: () => void;
+  schedule: ScheduleRecord;
+}) {
+  return (
+    <IconButton
+      disabledReason={actions.blocked(schedule, "delete")}
+      icon={Trash2}
+      label="Delete"
+      onClick={() => actions.remove(schedule, onDeleted)}
+    />
   );
 }
 

@@ -88,7 +88,7 @@ for (const { address, claims, name, request, shows } of LISTS) {
     expect(await pageProblems(page)).toEqual([]);
 
     await repair();
-    await notice.getByRole("button", { name: "Retry" }).click();
+    await notice.getByRole("button", { name: "Try again" }).click();
     await expect(notice).toHaveCount(0);
     await expect(page.locator(shows).first()).toBeVisible();
   });

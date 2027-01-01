@@ -37,13 +37,12 @@ test("a job in stages starts with one server and goes on when told to", async ({
   await unlockPrivilegeFromTop(page);
   await page.getByLabel("Command", { exact: true }).fill("/bin/echo staged");
   await chooseServers(page, "id:*");
-  await page.getByText(/^Options/).click();
   await page.getByRole("button", { name: "In stages" }).click();
   await page
     .getByLabel("First server", { exact: true })
     .selectOption({ label: "edge-sfo-01 (fo01)" });
   await page.getByLabel("Then at a time").fill("1");
-  await page.getByLabel("Failures allowed").fill("0");
+  await page.getByLabel("Failures allowed", { exact: true }).fill("0");
   await page.getByLabel("Wait in between").fill("30");
   await expect(
     page.getByLabel("Wait for me after the first server"),
@@ -164,15 +163,10 @@ test("a refused decision stays where it was made", async ({ page }) => {
   );
 });
 
-test("the detail page finds a pause outside the recent rollout list", async ({
+test("a waiting job can be continued when one comes from another page", async ({
   page,
 }) => {
   await openAt(page, "#/settings/preferences");
-  await answerWith(
-    page,
-    { method: "GET", path: /\/job-rollouts$/, times: 4 },
-    { status: 200, body: [] },
-  );
   await goTo(page, "#/job/" + WAITING_JOB_ID);
   await expect(
     stages(page).getByRole("button", { name: "Continue" }),

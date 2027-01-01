@@ -15,6 +15,8 @@ import {
 } from "./support/remoteTools";
 
 const show = (name: string) => ({ exact: true, name }) as const;
+/** A view with the number of rows in it. */
+const view = (name: string) => ({ name: new RegExp(`^${name} \\d+$`) });
 
 test("shows the fullest filesystem first, the disks below it, and every mount", async ({
   page,
@@ -31,7 +33,7 @@ test("shows the fullest filesystem first, the disks below it, and every mount", 
   const rows = page.locator("[data-row-id]");
   await expect(rows.filter({ hasText: "/srv/archive" })).toContainText("xfs");
 
-  await page.getByRole("button", show("Filesystems")).click();
+  await page.getByRole("button", view("Filesystems")).click();
   await expect(page).not.toHaveURL(/view=/);
   await expect(rows.first()).toContainText("/srv/archive");
   await expect(rows.first()).toContainText("91%");
@@ -50,7 +52,7 @@ test("shows the fullest filesystem first, the disks below it, and every mount", 
   );
   await page.keyboard.press("Escape");
 
-  await page.getByRole("button", show("Disks")).click();
+  await page.getByRole("button", view("Disks")).click();
   await expect(rows.first()).toContainText("vda");
   await expect(rows.nth(1)).toContainText("vda1");
   await expect(page.getByText("2 disks, 644 GB")).toBeVisible();
@@ -190,14 +192,12 @@ test("the reported snapshot includes the mount policy and a path with spaces sta
   await expect(first).toContainText("Read-only");
   await first.click();
   const details = dialog(page, path);
-  await details.getByText("Related devices and mounts").click();
   await expect(details).toContainText("inode64");
-  await details.getByText("Storage commands").click();
   await expect(details.getByRole("combobox", { name: "Command" })).toHaveValue(
     "Space by subfolder",
   );
   expect(await pageProblems(page)).toEqual([]);
-  await details.getByRole("button", { name: "Edit in Run…" }).click();
+  await details.getByRole("button", { name: "Edit in Run" }).click();
   await expect(page.getByRole("textbox", { name: "Command" })).toHaveValue(
     "du -x -h -d 1 -- '/srv/store for ops'",
   );

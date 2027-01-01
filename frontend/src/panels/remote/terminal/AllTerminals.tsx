@@ -1,27 +1,47 @@
 import { Plus } from "lucide-react";
 import { useMemo, useState } from "react";
+import { useMediaQuery } from "../../../components/ConsoleDataGrid";
 import { useConsole } from "../../../console/ConsoleContext";
 import { useNavigation } from "../../../console/navigation";
+import { useListMemory } from "../../../listMemory";
 import { Button, Popover, Segmented } from "../../../ui/controls";
 import { Empty, LoadingRows } from "../../../ui/display";
-import { PageActions } from "../../../ui/page";
+import { Disclosure, PageActions } from "../../../ui/page";
 import { remotePermissionsOf } from "../access";
 import { useRemoteBackground } from "../background";
-import { usePageParam } from "../pageParam";
 import { ServerChooser } from "../ServerChooser";
 import { ToolNotice } from "../ToolNotices";
-import { isOpenTerminal, terminalKey } from "./sessionModel";
+import {
+  optionsText,
+  readTerminalOptions,
+  rememberTerminalOptions,
+  terminalOptionProblems,
+  type TerminalOptions,
+} from "./launchOptions";
+import { TerminalOptionFields } from "./NewTerminalSheet";
+import {
+  isOpenTerminal,
+  terminalCommandText,
+  terminalKey,
+} from "./sessionModel";
 import { TerminalList } from "./TerminalList";
+import { useCloseTerminal } from "./useCloseTerminal";
 import { useTerminalSessions } from "./useTerminals";
 
-/** Terminals of every server, and the way to a new one. */
+/** Terminals of every server, and beside them the way to a new one. */
 export function AllTerminals() {
   const { dashboard, scope } = useConsole();
   const { go } = useNavigation();
   const { shells } = useRemoteBackground();
   const { error, loading, sessions } = useTerminalSessions(null);
-  const [view, setView] = usePageParam("view");
+  const closeTerminal = useCloseTerminal();
+  const [view, setView] = useListMemory<"open" | "past">(
+    "terminals:view",
+    "open",
+  );
   const [choosing, setChoosing] = useState(false);
+  // From here on the servers fit beside the list.
+  const wide = useMediaQuery("(min-width: 1200px)");
   const past = view === "past";
   const { operate, readTerminals } = remotePermissionsOf(dashboard.operator);
   const inScope = useMemo(() => {
@@ -29,9 +49,11 @@ export function AllTerminals() {
     return sessions.filter((session) => servers.has(session.client_id));
   }, [scope.agents, sessions]);
   const open = inScope.filter(isOpenTerminal);
-  const rows = past
-    ? inScope.filter((session) => !isOpenTerminal(session))
-    : open;
+  const ended = inScope.filter((session) => !isOpenTerminal(session));
+  const countOf = (rows: readonly unknown[]) =>
+    error || loading || dashboard.terminalSessionsTruncated
+      ? undefined
+      : rows.length;
 
   function openOn(clientId: string | null) {
     if (!clientId) return;
@@ -48,26 +70,8 @@ export function AllTerminals() {
       </Empty>
     );
   }
-  return (
+  const list = (
     <div className="fill">
-      {operate && (
-        <PageActions>
-          <Popover
-            align="end"
-            className="remChooserPopover"
-            label="Open a terminal on"
-            onOpenChange={setChoosing}
-            open={choosing}
-            trigger={
-              <Button icon={Plus} variant="primary">
-                New terminal
-              </Button>
-            }
-          >
-            <ServerChooser chosen={null} onChoose={openOn} />
-          </Popover>
-        </PageActions>
-      )}
       {error && (
         <ToolNotice
           action={
@@ -75,7 +79,7 @@ export function AllTerminals() {
               onClick={() => void dashboard.loadTerminalSessions()}
               size="sm"
             >
-              Retry
+              Try again
             </Button>
           }
           title="Could not load the terminals"
@@ -92,11 +96,22 @@ export function AllTerminals() {
             <Empty title="No past terminals" />
           ) : (
             <Empty title="No terminal is open">
-              {operate && "Choose New terminal, or a server at the top."}
+              {operate && "Choose a server to open one."}
             </Empty>
           )
         }
         loading={loading && sessions.length === 0}
+        onClose={
+          operate && !past
+            ? (session) =>
+                void (async () => {
+                  const title = terminalCommandText(session);
+                  if (await closeTerminal(session, title)) {
+                    shells.forget(terminalKey(session));
+                  }
+                })()
+            : undefined
+        }
         onOpen={(session) => {
           const { client_id: clientId } = session;
           shells.bringToFront(clientId, terminalKey(session));
@@ -104,28 +119,92 @@ export function AllTerminals() {
           go("Remote Operations", "terminal", { item: clientId });
         }}
         past={past}
-        sessions={rows}
+        sessions={past ? ended : open}
         title={past ? "Past terminals" : "Open terminals"}
         toolbar={
           <Segmented
             label="Show"
-            onChange={(next) => setView(next === "past" ? next : null)}
+            onChange={setView}
             options={[
-              {
-                count:
-                  error || loading || dashboard.terminalSessionsTruncated
-                    ? undefined
-                    : open.length,
-                label: "Open",
-                value: "open",
-              },
-              { label: "Past", value: "past" },
+              { count: countOf(open), label: "Open", value: "open" },
+              { count: countOf(ended), label: "Past", value: "past" },
             ]}
-            value={past ? "past" : "open"}
+            value={view}
           />
         }
         truncated={dashboard.terminalSessionsTruncated}
       />
     </div>
+  );
+  if (!operate) return list;
+  if (wide) {
+    return (
+      <div className="fill remPanes">
+        <NewTerminalPane onChoose={openOn} />
+        {list}
+      </div>
+    );
+  }
+  return (
+    <>
+      <PageActions>
+        <Popover
+          align="end"
+          className="remChooserPopover"
+          label="Open a terminal on"
+          onOpenChange={setChoosing}
+          open={choosing}
+          trigger={
+            <Button icon={Plus} variant="primary">
+              New terminal
+            </Button>
+          }
+        >
+          <ServerChooser chosen={null} onChoose={openOn} />
+        </Popover>
+      </PageActions>
+      {list}
+    </>
+  );
+}
+
+/** A click on a server opens a terminal there, in the way set below. */
+function NewTerminalPane({
+  onChoose,
+}: {
+  onChoose: (clientId: string | null) => void;
+}) {
+  const [options, setOptions] = useState(readTerminalOptions);
+  const [tried, setTried] = useState(false);
+  const usable = (wanted: TerminalOptions) =>
+    Object.keys(terminalOptionProblems(wanted)).length === 0;
+  return (
+    <section aria-label="New terminal" className="remPane">
+      <h2>New terminal on</h2>
+      <ServerChooser
+        chosen={null}
+        onChoose={(clientId) => {
+          setTried(true);
+          if (usable(options)) onChoose(clientId);
+        }}
+      />
+      <Disclosure
+        daily="terminal.options"
+        label="How it starts"
+        needed={tried && !usable(options)}
+        summary={optionsText(options)}
+      >
+        <div className="remPaneFields">
+          <TerminalOptionFields
+            onChange={(next) => {
+              setOptions(next);
+              if (usable(next)) rememberTerminalOptions(next);
+            }}
+            options={options}
+            tried={tried}
+          />
+        </div>
+      </Disclosure>
+    </section>
   );
 }

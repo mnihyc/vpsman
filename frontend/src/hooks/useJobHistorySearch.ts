@@ -4,14 +4,18 @@ import type { AuthSession } from "../authSession";
 import type { ConsoleDataGridRemote, ConsoleDataGridRemoteRequest } from "../components/ConsoleDataGrid";
 import type { SearchCompletion } from "../components/SearchExpressionInput";
 import { SEARCH_TYPING_DELAY_MS } from "../constants";
+import { useHistoryEntryState } from "../historyEntryState";
 import {
-  JOB_SEARCH_HELP, jobSearchCompletion, lookupKey,
+  activeStages, JOB_SEARCH_HELP, jobSearchCompletion, lookupKey,
   type JobSearchField, type JobSearchPage, type JobSearchValue, type JobRolloutSummary,
 } from "../jobHistorySearch";
 import { composeJobQuery } from "../panels/jobs/jobQuery";
 import { useJobTargets } from "./useJobTargets";
 import { parseSearchExpression } from "../searchExpression";
 import type { JobDetailsInvalidationSignal, JobHistoryRecord } from "../types";
+
+/** The open page of a list, and how to get to it and those before it. */
+type Place = { cursors: Array<string | null>; page: number; question: string };
 
 const EMPTY_ROWS: JobHistoryRecord[] = [];
 const EMPTY_STAGES: ReadonlyMap<string, JobRolloutSummary> = new Map();
@@ -27,7 +31,6 @@ export function useJobHistorySearch(
 ) {
   const [request, setRequest] = useState<ConsoleDataGridRemoteRequest | null>(null);
   const requested = useRef<ConsoleDataGridRemoteRequest | null>(null);
-  const [pageIndex, setPageIndex] = useState(0);
   const [rows, setRows] = useState<JobHistoryRecord[]>([]);
   const [published, setPublished] = useState<string | null>(null);
   const [stages, setStages] = useState<ReadonlyMap<string, JobRolloutSummary>>(new Map());
@@ -42,7 +45,6 @@ export function useJobHistorySearch(
   const [lookup, setLookup] = useState<SearchCompletion["lookup"]>();
   const [hintValues, setHintValues] = useState(new Map<string, JobSearchValue[]>());
   const [hintError, setHintError] = useState<string | null>(null);
-  const cursors = useRef<Array<string | null>>([null]);
   const generation = useRef(0);
   const active = useRef<AbortController | null>(null);
   const reads = useRef(new LatestReadConsumer<void>());
@@ -53,6 +55,18 @@ export function useJobHistorySearch(
   const filter = filterFor(request?.query ?? "");
   const { key: targetKey, ids: targetIds } = useJobTargets(targetClientIds);
   const filterKey = JSON.stringify([filter, targetKey]);
+  // Another question starts at its first page. Back leads to the page somebody
+  // was on.
+  const question = JSON.stringify([filterKey, request]);
+  const [held, hold] = useHistoryEntryState<Place>(
+    "page:jobs",
+    (shown, fresh) => (!fresh && shown) || { cursors: [null], page: 0, question },
+  );
+  const place =
+    held.question === question ? held : { cursors: [null], page: 0, question };
+  const pageIndex = place.page;
+  const latestPlace = useRef(place);
+  latestPlace.current = place;
   const selection = JSON.stringify([apiToken?.epoch, filterKey, request, pageIndex]);
   const desiredSelection = useRef(selection);
   desiredSelection.current = selection;
@@ -62,25 +76,23 @@ export function useJobHistorySearch(
     requested.current = next;
     generation.current += 1;
     active.current?.abort();
-    cursors.current = [null];
-    setPageIndex(0);
     setNextCursor(null);
     setTotal(0);
     setRequest(next);
   }, []);
   const onPageChange = useCallback((index: number) => {
-    if (index < 0 || index >= cursors.current.length) return;
+    if (index < 0 || index >= latestPlace.current.cursors.length) return;
     generation.current += 1;
     active.current?.abort();
-    setPageIndex(index);
-  }, []);
+    hold({ ...latestPlace.current, page: index });
+  }, [hold]);
   const refresh = useCallback(() => setRefreshVersion((value) => value + 1), []);
   const refreshNow = useCallback(() => {
     setRefreshing(true);
     refresh();
   }, [refresh]);
 
-  // Another filter is another list: its pages start over.
+  // Another filter is another list.
   const filtered = useRef(filterKey);
   useEffect(() => {
     if (filtered.current === filterKey) return;
@@ -90,8 +102,6 @@ export function useJobHistorySearch(
     setTotal(0);
     generation.current += 1;
     active.current?.abort();
-    cursors.current = [null];
-    setPageIndex(0);
     setNextCursor(null);
   }, [filterKey]);
 
@@ -99,9 +109,7 @@ export function useJobHistorySearch(
     generation.current += 1;
     active.current?.abort();
     reads.current.discardPending();
-    cursors.current = [null];
     asked.current = null;
-    setPageIndex(0);
     setRows([]);
     setStages(new Map());
     setTotal(0);
@@ -155,7 +163,7 @@ export function useJobHistorySearch(
           const page = await apiPost<JobSearchPage>("/api/v1/jobs/search", apiToken, {
             target_client_ids: targetIds,
             q: composeJobQuery(request.query, [filter]), sort: request.sorting, limit: request.pageSize,
-            cursor: cursors.current[pageIndex] ?? null,
+            cursor: latestPlace.current.cursors[pageIndex] ?? null,
           }, controller.signal);
           if (!wanted()) return;
           if (page.rows.length === 0 && pageIndex > 0) {
@@ -167,13 +175,14 @@ export function useJobHistorySearch(
           }
           setPublished(selection);
           setRows(page.rows);
-          setStages(new Map((page.rollouts ?? [])
-            .filter((entry) => entry.status === "running" || entry.status === "paused")
-            .map((entry) => [entry.job_id, entry])));
+          setStages(activeStages(page));
           setTotal(page.total);
           setNextCursor(page.next_cursor);
-          cursors.current = cursors.current.slice(0, pageIndex + 1);
-          if (page.next_cursor) cursors.current[pageIndex + 1] = page.next_cursor;
+          const passed = latestPlace.current.cursors.slice(0, pageIndex + 1);
+          hold({
+            cursors: page.next_cursor ? [...passed, page.next_cursor] : passed,
+            page: pageIndex, question,
+          });
           setError(null);
           setQueryError(null);
         } catch (cause) {
@@ -191,7 +200,7 @@ export function useJobHistorySearch(
       });
     }, typing ? SEARCH_TYPING_DELAY_MS : 0);
     return () => window.clearTimeout(timer);
-  }, [selection, apiToken, enabled, filter,targetIds, request, pageIndex, recentJobs, invalidation?.generation, refreshVersion, onPageChange]);
+  }, [selection, apiToken, enabled, filter,targetIds, request, pageIndex, recentJobs, invalidation?.generation, refreshVersion, onPageChange, hold, question]);
 
   useEffect(() => {
     if (!enabled || !apiToken || fields.length) return;

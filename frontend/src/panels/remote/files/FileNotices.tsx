@@ -129,7 +129,7 @@ export function FolderProblemNotice({
         </Button>
       )}
       <Button onClick={onRetry} size={size}>
-        Retry
+        Try again
       </Button>
     </>
   );

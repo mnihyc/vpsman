@@ -269,16 +269,15 @@ test.describe("terminal", () => {
     await installConsoleApiMock(page, { storedAuthSession: true });
     await openServer(page);
     await enterTerminal(page);
-    await page.getByRole("button", { name: "More for this terminal" }).click();
-    await page.getByRole("menuitem", { name: /^Disconnect/ }).click();
+    await page.getByRole("button", { name: "Disconnect" }).click();
     const notConnected = page.getByText("Not connected", { exact: true });
     await expect(notConnected).toBeVisible();
     await page.waitForTimeout(250);
     await expect(notConnected).toBeVisible();
     expect(await terminalSockets(page)).toBe(0);
     // Leaving the page and coming back does not connect it either.
-    await openConsoleSubpage(page, "Remote Operations", "Services");
-    await openConsoleSubpage(page, "Remote Operations", "Terminal");
+    await openConsoleSubpage(page, "Remote Operations", "services");
+    await openConsoleSubpage(page, "Remote Operations", "terminal");
     await expect(notConnected).toBeVisible();
     expect(await controls(page, "close")).toEqual([]);
 
@@ -367,13 +366,13 @@ test.describe("terminal", () => {
       .click();
     const form = page.getByRole("dialog", { name: /New terminal on/ });
     await form.getByLabel("Shell").selectOption("bash");
-    await form.getByLabel(/Start in/).fill("srv");
+    await form.getByLabel(/^Start in/).fill("srv");
     await form.getByLabel("Run as").selectOption("root");
-    await form.getByLabel("Close it after no typing for").fill("4");
-    await form.getByLabel("Output to keep").selectOption({ label: "256 KB" });
+    await form.getByLabel("Close when idle for", { exact: true }).fill("4");
+    await form.getByLabel("Output to keep", { exact: true }).selectOption({ label: "256 KB" });
     await form.getByRole("button", { name: "Open terminal" }).click();
     await expect(form.getByText(/Start the path with a slash/)).toBeVisible();
-    await form.getByLabel(/Start in/).fill("/srv");
+    await form.getByLabel(/^Start in/).fill("/srv");
     await form.getByRole("button", { name: "Open terminal" }).click();
     await fillUnlockDialog(page);
     await expect(tab(page, /bash -l.*connected/)).toHaveAttribute(
@@ -491,7 +490,7 @@ test.describe("terminal", () => {
     await openServer(page);
     await enterTerminal(page);
     await page.getByRole("button", { name: "Close sh -l" }).click();
-    const question = page.getByRole("dialog", { name: 'Close "sh -l"?' });
+    const question = page.getByRole("dialog", { name: "Close sh -l?" });
     await expect(question).toContainText("edge-sfo-01 (fo01)");
     await page.evaluate(() => {
       (
@@ -522,7 +521,7 @@ test.describe("terminal", () => {
         window as unknown as MockWindow
       ).__vpsmanLoseNextTerminalAnswer = "close";
     });
-    const question = page.getByRole("dialog", { name: 'Close "sh -l"?' });
+    const question = page.getByRole("dialog", { name: "Close sh -l?" });
     await question.getByRole("button", { name: "Close terminal" }).click();
     await expect(page.getByText("Terminal closed")).toBeVisible();
     await expect(question).toBeHidden();
@@ -580,14 +579,14 @@ test.describe("terminal", () => {
     });
 
     // Another page, a smaller window: nobody looks, so nothing is resized.
-    await openConsoleSubpage(page, "Remote Operations", "Services");
+    await openConsoleSubpage(page, "Remote Operations", "services");
     const before = (await controls(page, "resize")).length;
     await page.setViewportSize({ height: 700, width: 1_100 });
     await page.waitForTimeout(300);
     expect(await controls(page, "resize")).toHaveLength(before);
     expect(await terminalSockets(page)).toBe(2);
 
-    await openConsoleSubpage(page, "Remote Operations", "Terminal");
+    await openConsoleSubpage(page, "Remote Operations", "terminal");
     await expect(page.locator(".xterm[data-second]")).toBeVisible();
     await expect.poll(() => controls(page, "resize")).toHaveLength(before + 1);
     const inside = await page.evaluate(() => {
@@ -732,15 +731,121 @@ test.describe("on a touch screen", () => {
   });
 });
 
-test("the page of all servers leads to one of their terminals", async ({
+test("the page of all servers leads to one of their terminals, and Back to all of them", async ({
   page,
 }) => {
   await installConsoleApiMock(page, { storedAuthSession: true });
   await openServer(page, "#/remote/terminal");
-  await page.getByRole("button", { name: /^Past/ }).click();
-  await expect(page.getByText("core-fra-02 (ra02)")).toBeVisible();
+  await page.getByRole("button", { name: /^Past \d/ }).click();
+  await expect(page.locator("[data-row-id]")).toContainText(
+    "core-fra-02 (ra02)",
+  );
   await page.getByRole("button", { name: /^Open \d/ }).click();
   await page.getByText("sh -l").first().click();
   await expect(page).toHaveURL(/#\/remote\/terminal\/agent-sfo-01$/);
   await expect(status(page, "Live")).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/#\/remote\/terminal$/);
+  await expect(page.locator("[data-row-id]").first()).toContainText("sh -l");
+  await page.goForward();
+  await expect(status(page, "Live")).toBeVisible();
+});
+
+test("a server beside the list opens a terminal in the way that is set there", async ({
+  isMobile,
+  page,
+}) => {
+  test.skip(isMobile, "a phone has the same list of servers behind a button");
+  await installConsoleApiMock(page, { storedAuthSession: true });
+  await openServer(page, "#/remote/terminal");
+  const pane = page.getByRole("region", { name: "New terminal" });
+  await pane.getByLabel("Shell").selectOption("bash");
+  await pane.getByLabel(/^Start in/).fill("srv");
+  const server = pane.getByRole("option", { name: /edge-sfo-01/ }).last();
+  await server.click();
+  await expect(pane.getByText(/Start the path with a slash/)).toBeVisible();
+  await expect(page).toHaveURL(/#\/remote\/terminal$/);
+  await pane.getByLabel(/^Start in/).fill("/srv");
+  await server.click();
+  await fillUnlockDialog(page);
+  await expect(tab(page, /bash -l.*connected/)).toBeVisible();
+  expect((await jobs(page))[0]).toMatchObject({
+    operation: { argv: ["/bin/bash", "-l"], cwd: "/srv" },
+    target_client_ids: ["agent-sfo-01"],
+  });
+  // The next one starts the same way, and says so.
+  await expect(
+    page.getByRole("button", {
+      name: "New terminal with other options: bash in /srv",
+    }),
+  ).toBeVisible();
+});
+
+test("without a terminal the page asks how to open one, and the next server shows the same view", async ({
+  isMobile,
+  page,
+}) => {
+  test.skip(isMobile, "the rules do not depend on the width");
+  await installConsoleApiMock(page, { storedAuthSession: true });
+  await openServer(page, "#/remote/terminal/agent-fra-02");
+  const form = page.getByRole("form", { name: "New terminal" });
+  await form.getByLabel("Shell").selectOption("plain");
+  await form.getByRole("button", { name: "Open terminal" }).click();
+  await fillUnlockDialog(page);
+  await expect.poll(() => jobs(page)).toHaveLength(1);
+  expect((await jobs(page))[0]).toMatchObject({
+    operation: { argv: ["/bin/sh"] },
+    target_client_ids: ["agent-fra-02"],
+  });
+
+  await page.getByRole("button", { name: /^Past terminals 1/ }).click();
+  await expect(page.locator("[data-row-id]")).toHaveCount(1);
+  await page.locator(".remSwitcher").click();
+  await page.getByRole("option", { name: /backup-nyc-03/ }).last().click();
+  await expect(page).toHaveURL(/#\/remote\/terminal\/agent-nyc-03$/);
+  await expect(
+    page.getByRole("button", { name: /^Past terminals/ }),
+  ).toHaveAttribute("aria-pressed", "true");
+});
+
+test("a terminal can be closed from the list of all servers", async ({
+  isMobile,
+  page,
+}) => {
+  test.skip(isMobile, "the requests do not depend on the width");
+  await installConsoleApiMock(page, { storedAuthSession: true });
+  await openServer(page, "#/remote/terminal");
+  await page
+    .getByRole("button", { name: /^Close terminal: / })
+    .click();
+  const question = page.getByRole("dialog", { name: "Close sh -l?" });
+  await expect(question).toContainText("edge-sfo-01");
+  await question.getByRole("button", { name: "Close terminal" }).click();
+  await expect(question).toBeHidden();
+  expect(await controls(page, "close")).toHaveLength(1);
+  await expect(page).toHaveURL(/#\/remote\/terminal$/);
+});
+
+test("the list of all servers closes no shell of somebody else", async ({
+  isMobile,
+  page,
+}) => {
+  await installConsoleApiMock(page, {
+    storedAuthSession: true,
+    terminalSessionsOverride: [
+      {
+        ...OPEN_SESSION,
+        opened_by: "99999999-aaaa-4bbb-8ccc-000000000002",
+      },
+      CLOSED_SESSION,
+    ] as typeof terminalSessions,
+  });
+  await openServer(page, "#/remote/terminal");
+  const close = page.getByRole("button", { name: /^Close terminal: / });
+  await expect(close).toBeDisabled();
+  if (isMobile) await close.tap({ force: true });
+  else await close.hover();
+  await expect(page.getByRole("tooltip")).toHaveText(
+    "Only whoever opened it can close it",
+  );
 });

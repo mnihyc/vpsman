@@ -38,11 +38,6 @@ export type ServerListUpdate = {
   targetClientIds: string[];
 };
 
-type SavedServerList = Pick<
-  ScheduleRecord,
-  "selector_expression" | "target_client_ids"
->;
-
 /** What the saved choice matches now; null when that cannot be told here. */
 export function matchingServerIds(
   schedule: Pick<ScheduleRecord, "selector_expression">,
@@ -165,7 +160,7 @@ const REJECTIONS: Record<string, string> = {
 };
 
 /** Why the control plane did not update a schedule, inside a sentence. */
-export function rejectionText(errorCode: string | null | undefined): string {
+function rejectionText(errorCode: string | null | undefined): string {
   return (
     REJECTIONS[errorCode ?? ""] ??
     (errorCode ? errorCode.replace(/_/g, " ") : "no reason given")

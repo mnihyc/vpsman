@@ -25,6 +25,7 @@ import {
   linkDestination,
   LISTING_PAGE,
   listingNote,
+  listingSummary,
   startListing,
   withEntry,
   withoutEntry,
@@ -187,6 +188,27 @@ test.describe("folder listing", () => {
     });
     expect(listing.total).toBe(10_000);
     expect(listingNote(listing)).toBe("More than 10,000 entries, showing 1 of them");
+  });
+
+  test("sums up a folder only when all of it is known", () => {
+    const summary = (all: FileBrowserEntry[], limit = 75) =>
+      listingSummary(
+        startListing(page("/srv", all, { limit, offset: 0 })),
+        (size) => `${size} B`,
+      );
+    const link = {
+      ...entry("/srv/current"),
+      is_file: false,
+      is_symlink: true,
+      size_bytes: 7,
+    };
+    expect(summary([entry("/srv/app", true), entry("/srv/a"), link])).toBe(
+      "1 folder, 2 files, 123456 B",
+    );
+    expect(summary([entry("/srv/app", true)])).toBe("1 folder");
+    expect(summary([])).toBeNull();
+    // The list says how many of them it shows; a sum would be wrong.
+    expect(summary([entry("/srv/a"), entry("/srv/b")], 1)).toBeNull();
   });
 
   test("shows created and deleted entries without reading the folder again", () => {

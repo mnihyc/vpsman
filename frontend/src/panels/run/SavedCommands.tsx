@@ -1,4 +1,4 @@
-import { Bookmark, ChevronDown, Ellipsis } from "lucide-react";
+import { Bookmark, CalendarClock, Ellipsis } from "lucide-react";
 import { useMemo, useState } from "react";
 import { scopeFromRecord } from "../../backups/backupScope";
 import { useConfirm } from "../../console/confirm";
@@ -7,18 +7,20 @@ import { useNavigation, useServers } from "../../console/navigation";
 import { errorText } from "../../errorText";
 import { useCommandLibrary } from "../../hooks/useCommandLibrary";
 import { useOneAtATime } from "../../hooks/useOneAtATime";
+import { durationText, jobTypeLabel } from "../../jobLabels";
+import { useListMemory } from "../../listMemory";
 import { operationTitle } from "../../operationText";
 import type { CommandTemplateRecord, CommandTemplateReview } from "../../types";
 import {
   Button,
-  ButtonGroup,
   IconButton,
   Menu,
   SearchInput,
+  Segmented,
 } from "../../ui/controls";
-import { Empty, LoadingRows, Notice, toast } from "../../ui/display";
-import { Sheet } from "../../ui/overlays";
+import { Empty, LoadingRows, Notice, Time, toast } from "../../ui/display";
 import { PlanEditor } from "../backups/PlanEditor";
+import { jsonEqual } from "../config/jsonPaths";
 import { ScheduleEditor } from "../automation/ScheduleEditor";
 import {
   buildOperation,
@@ -26,7 +28,12 @@ import {
   formWithOperation,
   runFormProblems,
 } from "./runForm";
-import { chosenTimeLimit, needOfForm, type RunState } from "./runState";
+import {
+  chosenTimeLimit,
+  needOfForm,
+  withSavedCommand,
+  type RunState,
+} from "./runState";
 import {
   copyName,
   forFromServers,
@@ -77,14 +84,25 @@ export function SaveCommandButton({
     name: string,
     target: SavedFor,
     replace?: CommandTemplateRecord,
+    from = state,
   ) {
     return saveCommandRequest({
-      forceUnprivileged: state.force && needOfForm(state.form) !== "any",
-      maxTimeoutSecs: chosenTimeLimit(state.timeLimitSecs),
+      forceUnprivileged: from.force && needOfForm(from.form) !== "any",
+      maxTimeoutSecs: chosenTimeLimit(from.timeLimitSecs),
       name,
-      operation: buildOperation(state.form),
+      operation: buildOperation(from.form),
       scope: scopeOf(target, replace ?? own ?? undefined),
     });
+  }
+
+  /** The page would save the command as the page was filled with it. */
+  function isUnchanged(command: CommandTemplateRecord): boolean {
+    const filled = withSavedCommand(state, command);
+    const asSaved = (from: RunState) =>
+      request(command.name, savedFor(command), command, from);
+    return (
+      complete && filled !== null && jsonEqual(asSaved(state), asSaved(filled))
+    );
   }
 
   function saveAsNew() {
@@ -136,25 +154,16 @@ export function SaveCommandButton({
   return (
     <>
       {own ? (
-        <ButtonGroup label="Save">
+        <>
+          <Button onClick={saveAsNew}>Save as new</Button>
           <Button
             busy={saving}
+            disabledReason={isUnchanged(own) ? "Nothing has changed" : null}
             onClick={() => void once(() => saveChanges(own))}
           >
             Save changes
           </Button>
-          <Menu
-            items={[{ label: "Save as new", onSelect: saveAsNew }]}
-            label="More ways to save"
-            trigger={
-              <IconButton
-                icon={ChevronDown}
-                label="More ways to save"
-                variant="default"
-              />
-            }
-          />
-        </ButtonGroup>
+        </>
       ) : (
         <Button onClick={saveAsNew}>Save</Button>
       )}
@@ -163,11 +172,11 @@ export function SaveCommandButton({
   );
 }
 
-/* A first step for an empty page ------------------------------------------------------ */
+/* A first step on a small screen ------------------------------------------------------- */
 
 const PICKS_SHOWN = 6;
 
-/** Names only: what a saved command contains is shown once it is chosen. */
+/** Names only, where the whole list has no room beside the form. */
 export function SavedCommandPicks({
   onShowAll,
   onUse,
@@ -212,138 +221,221 @@ function byOwnThenName(
 
 /* The list ------------------------------------------------------------------------- */
 
-export function SavedCommands({
-  onClose,
+/** What is done with a saved command other than putting it into the form. */
+export type SavedTask =
+  | { command: CommandTemplateRecord; kind: "plan" | "schedule" }
+  | { kind: "save"; save: SaveCommandTask };
+
+const KINDS = [
+  { label: "All", value: "all" },
+  { label: "Own", value: "own" },
+  { label: "Built in", value: "built-in" },
+] as const;
+
+type Kind = (typeof KINDS)[number]["value"];
+
+const isKind = (command: CommandTemplateRecord, kind: Kind) =>
+  kind === "all" || command.built_in === (kind === "built-in");
+
+/** All saved commands: find one, use it, or change what is kept. */
+export function SavedCommandList({
+  heading,
+  onPage = false,
+  onTask,
   onUse,
-  open,
+  used,
 }: {
-  onClose: () => void;
+  /** The title of the list, where nothing around it says what it is. */
+  heading?: string;
+  /** It is what the page is about, so everything about a command is said. */
+  onPage?: boolean;
+  /** Opens a form of its own, which has no place inside the one on the page. */
+  onTask: (task: SavedTask) => void;
   onUse: (command: CommandTemplateRecord) => void;
-  open: boolean;
+  /** The one that is in the form right now. */
+  used: CommandTemplateRecord | null;
 }) {
   const { dashboard, permissions } = useConsole();
-  const library = useCommandLibrary(open && permissions.readTemplates);
-  const { query, setQuery } = library;
-  const [task, setTask] = useState<SaveCommandTask | null>(null);
-  const [planning, setPlanning] = useState<CommandTemplateRecord | null>(null);
-  const [scheduling, setScheduling] = useState<CommandTemplateRecord | null>(
-    null,
+  // The list beside the form and the one on its own page are the same list.
+  const library = useCommandLibrary(
+    permissions.readTemplates,
+    useListMemory("saved-commands:search", ""),
   );
+  const { query, setQuery } = library;
+  const [picked, setKind] = useListMemory<Kind>("saved-commands:kind", "all");
+  const kind = onPage ? picked : "all";
   const shown = useMemo(
-    () => [...library.commands].sort(byOwnThenName),
-    [library.commands],
+    () =>
+      library.commands
+        .filter((command) => isKind(command, kind))
+        .sort(byOwnThenName),
+    [kind, library.commands],
   );
   const loading =
     dashboard.jobSourcesLoading(["commandTemplates"]) &&
     !dashboard.commandTemplates.length;
   const error = dashboard.jobSourcesError(["commandTemplates"]);
   if (!permissions.readTemplates)
-    return open && dashboard.operator ? (
-      <Sheet onClose={onClose} open size="lg" title="Saved commands">
-        <Empty title="Your account may not read saved commands" />
-      </Sheet>
+    return dashboard.operator ? (
+      <Empty title="Your account may not read saved commands" />
     ) : null;
   return (
-    <>
-      <Sheet onClose={onClose} open={open} size="lg" title="Saved commands">
-        <div className="savedCommands">
+    <div className="savedCommands">
+      {(heading || dashboard.commandTemplates.length > 0 || query) && (
+        <div
+          className="savedHead"
+          data-page-search={onPage || undefined}
+          onKeyDown={(event) => {
+            // Enter in the search must not run what is in the form.
+            if (
+              event.key === "Enter" &&
+              event.target instanceof HTMLInputElement
+            ) {
+              event.preventDefault();
+            }
+          }}
+        >
+          {heading && <h2>{heading}</h2>}
           {(dashboard.commandTemplates.length > 0 || query) && (
             <SearchInput
               label="Find a saved command"
               onChange={setQuery}
+              placeholder="Name, command or server"
               value={query}
             />
           )}
-          {error && (
-            <Notice
-              action={
-                <Button
-                  onClick={() => void dashboard.loadCommandTemplates()}
-                  size="sm"
-                >
-                  Try again
-                </Button>
-              }
-              tone="bad"
-            >
-              {error}
-            </Notice>
-          )}
-          {library.error && (
-            <Notice
-              tone="bad"
-              action={
-                <Button onClick={library.loadMore} size="sm">
-                  Try again
-                </Button>
-              }
-            >
-              {library.error}
-            </Notice>
-          )}
-          {loading || (library.pending && !shown.length) ? (
-            <LoadingRows label="Loading saved commands" />
-          ) : shown.length > 0 ? (
-            <ul>
-              {shown.map((command) => (
-                <SavedRow
-                  command={command}
-                  key={command.id}
-                  onSchedule={setScheduling}
-                  onPlan={setPlanning}
-                  onTask={setTask}
-                  onUse={onUse}
-                />
-              ))}
-            </ul>
-          ) : library.error ? null : query ? (
-            <Empty
-              actions={
-                <Button onClick={() => setQuery("")}>Clear search</Button>
-              }
-              compact
-              title={`Nothing matches "${query.trim()}"`}
+          {onPage && dashboard.commandTemplates.length > 0 && (
+            <Segmented
+              label="Show"
+              onChange={setKind}
+              options={KINDS.map((option) => ({
+                ...option,
+                // Of more than were read, only the control plane knows.
+                count: dashboard.commandTemplatesTruncated
+                  ? undefined
+                  : library.commands.filter((command) =>
+                      isKind(command, option.value),
+                    ).length,
+              }))}
+              value={kind}
             />
-          ) : (
-            !error && (
-              <Empty icon={Bookmark} title="No saved commands yet">
-                Enter a command and choose Save to keep it here.
-              </Empty>
-            )
-          )}
-          {library.more && !library.error && (
-            <Button busy={library.pending} onClick={library.loadMore}>
-              Load more saved commands
-            </Button>
           )}
         </div>
-      </Sheet>
-      {task && <SaveCommandDialog onClose={() => setTask(null)} task={task} />}
-      {planning?.operation.type === "backup" && (
-        <PlanEditor
-          initial={{
-            name: planning.name,
-            scope: scopeFromRecord(planning.operation),
-          }}
-          servers={savedForExpression(planning)}
-          onClose={() => setPlanning(null)}
-        />
       )}
-      {scheduling && (
-        <ScheduleEditor
-          initial={{
-            name: scheduling.name,
-            templateId: scheduling.id,
-            template: scheduling,
-            servers: savedForExpression(scheduling),
-            timeLimitSecs: savedSettings(scheduling).maxTimeoutSecs,
-            what: "template",
-          }}
-          onClose={() => setScheduling(null)}
-        />
+      {error && (
+        <Notice
+          action={
+            <Button
+              onClick={() => void dashboard.loadCommandTemplates()}
+              size="sm"
+            >
+              Try again
+            </Button>
+          }
+          tone="bad"
+        >
+          {error}
+        </Notice>
       )}
-    </>
+      {library.error && (
+        <Notice
+          tone="bad"
+          action={
+            <Button onClick={library.loadMore} size="sm">
+              Try again
+            </Button>
+          }
+        >
+          {library.error}
+        </Notice>
+      )}
+      {loading || (library.pending && !shown.length) ? (
+        <LoadingRows label="Loading saved commands" />
+      ) : shown.length > 0 ? (
+        <ul data-on-page={onPage || undefined}>
+          {shown.map((command) => (
+            <SavedRow
+              command={command}
+              inUse={command.id === used?.id}
+              key={command.id}
+              onPage={onPage}
+              onTask={onTask}
+              onUse={onUse}
+            />
+          ))}
+        </ul>
+      ) : library.error ? null : !query && library.commands.length > 0 ? (
+        <Empty
+          actions={<Button onClick={() => setKind("all")}>Show all</Button>}
+          compact
+          title={
+            kind === "own"
+              ? "You have not saved a command yet"
+              : "No built-in commands"
+          }
+        />
+      ) : query ? (
+        <Empty
+          actions={<Button onClick={() => setQuery("")}>Clear search</Button>}
+          compact
+          title={`Nothing matches "${query.trim()}"`}
+        />
+      ) : (
+        !error && (
+          <Empty compact icon={Bookmark} title="No saved commands yet">
+            Enter a command and choose Save to keep it here.
+          </Empty>
+        )
+      )}
+      {library.more && !library.error && (
+        <Button busy={library.pending} onClick={library.loadMore}>
+          Load more saved commands
+        </Button>
+      )}
+    </div>
   );
+}
+
+/** The form for what was chosen in a row's menu. */
+export function SavedCommandTask({
+  onClose,
+  task,
+}: {
+  onClose: () => void;
+  /** Null while nothing is being done. */
+  task: SavedTask | null;
+}) {
+  if (!task) return null;
+  if (task.kind === "save") {
+    return <SaveCommandDialog onClose={onClose} task={task.save} />;
+  }
+  const { command } = task;
+  const servers = savedForExpression(command);
+  if (task.kind === "schedule") {
+    return (
+      <ScheduleEditor
+        initial={{
+          name: command.name,
+          servers,
+          template: command,
+          templateId: command.id,
+          timeLimitSecs: savedSettings(command).maxTimeoutSecs,
+          what: "template",
+        }}
+        onClose={onClose}
+      />
+    );
+  }
+  return command.operation.type === "backup" ? (
+    <PlanEditor
+      initial={{
+        name: command.name,
+        scope: scopeFromRecord(command.operation),
+      }}
+      onClose={onClose}
+      servers={servers}
+    />
+  ) : null;
 }
 
 /** The control plane refuses to run these by itself. */
@@ -365,15 +457,15 @@ function ownPage(type: string): { subpage: string; text: string } | null {
 
 function SavedRow({
   command,
-  onPlan,
-  onSchedule,
+  inUse,
+  onPage,
   onTask,
   onUse,
 }: {
   command: CommandTemplateRecord;
-  onSchedule: (command: CommandTemplateRecord) => void;
-  onPlan: (command: CommandTemplateRecord) => void;
-  onTask: (task: SaveCommandTask) => void;
+  inUse: boolean;
+  onPage: boolean;
+  onTask: (task: SavedTask) => void;
   onUse: (command: CommandTemplateRecord) => void;
 }) {
   const { dashboard, permissions } = useConsole();
@@ -383,6 +475,9 @@ function SavedRow({
   const target = savedFor(command);
   const usable = formWithOperation(emptyRunForm(), command.operation) !== null;
   const page = usable ? null : ownPage(command.operation.type);
+  const schedulable =
+    permissions.manageSchedules && !NEVER_SCHEDULED.has(command.operation.type);
+  const { maxTimeoutSecs } = savedSettings(command);
 
   /** The same operation and settings under another name or for others. */
   const requestFor = (
@@ -397,8 +492,10 @@ function SavedRow({
       scope: scopeOf(scope, replace ?? command),
     });
 
+  const save = (task: SaveCommandTask) => onTask({ kind: "save", save: task });
+
   function rename() {
-    onTask({
+    save({
       itself: command,
       name: command.name,
       save: async (name, scope, replace) => {
@@ -409,13 +506,13 @@ function SavedRow({
         toast({ title: `Renamed to "${renamed.name}"` });
       },
       target,
-      title: `Rename "${command.name}"`,
+      title: `Rename ${command.name}`,
     });
   }
 
   function duplicate() {
     const names = new Set(dashboard.commandTemplates.map(({ name }) => name));
-    onTask({
+    save({
       itself: null,
       name: copyName(command.name, names),
       save: async (name, scope, replace) => {
@@ -426,7 +523,7 @@ function SavedRow({
         toast({ title: `Saved "${name}"` });
       },
       target,
-      title: `Duplicate "${command.name}"`,
+      title: `Duplicate ${command.name}`,
     });
   }
 
@@ -443,7 +540,7 @@ function SavedRow({
       confirmLabel: "Delete saved command",
       detail: "Schedules made from it keep working. Jobs stay in the history.",
       run: () => remove(command),
-      title: `Delete "${command.name}"?`,
+      title: `Delete ${command.name}?`,
       tone: "danger",
     }).then((deleted) => {
       if (deleted) toast({ title: `Deleted "${command.name}"` });
@@ -451,56 +548,70 @@ function SavedRow({
   }
 
   return (
-    <li>
+    <li data-used={inUse || undefined}>
       <button
+        aria-current={inUse || undefined}
         disabled={!usable && !page}
         onClick={() =>
           page ? go("Remote Operations", page.subpage) : onUse(command)
         }
         type="button"
       >
-        <span>
-          <strong>{command.name}</strong>
-          <small>
-            {target.kind === "global"
-              ? "Any servers"
-              : target.kind === "client"
-                ? serverName(target.value)
-                : target.kind === "provider"
-                  ? `provider:${target.value}`
-                  : target.value}
-            {command.built_in && ", built in"}
-          </small>
-        </span>
+        <strong>{command.name}</strong>
+        <small>
+          {target.kind === "global"
+            ? "Any servers"
+            : target.kind === "client"
+              ? serverName(target.value)
+              : target.kind === "provider"
+                ? `provider:${target.value}`
+                : target.value}
+          {command.built_in && ", built in"}
+        </small>
         <code>{operationTitle(command.operation)}</code>
+        {onPage && (
+          <small className="savedFacts">
+            {jobTypeLabel(command.command_type)}
+            {maxTimeoutSecs !== null &&
+              `, at most ${durationText(maxTimeoutSecs)}`}
+            {!command.built_in && (
+              <>
+                , changed <Time value={command.updated_at} />
+              </>
+            )}
+          </small>
+        )}
         {!usable && (
-          <small>
+          <small className="savedElsewhere">
             {page?.text ?? "This kind of job cannot be run from here"}
           </small>
         )}
       </button>
-      {(permissions.manageTemplates ||
-        (permissions.manageSchedules &&
-          !NEVER_SCHEDULED.has(command.operation.type))) && (
+      {onPage && schedulable && (
+        <IconButton
+          icon={CalendarClock}
+          label={`Schedule ${command.name}`}
+          onClick={() => onTask({ command, kind: "schedule" })}
+        />
+      )}
+      {(permissions.manageTemplates || schedulable) && (
         <Menu
           items={[
-            permissions.manageSchedules &&
-              !NEVER_SCHEDULED.has(command.operation.type) && {
-                description:
-                  command.operation.type === "backup"
-                    ? "At set times, without retention rules"
-                    : command.operation.type === "shell" &&
-                        !command.operation.pty
-                      ? "Run it at set times or on an alert"
-                      : "Run it at set times",
-                label: "Schedule",
-                onSelect: () => onSchedule(command),
-              },
+            schedulable && {
+              description:
+                command.operation.type === "backup"
+                  ? "At set times, without retention rules"
+                  : command.operation.type === "shell" && !command.operation.pty
+                    ? "Run it at set times or on an alert"
+                    : "Run it at set times",
+              label: "Schedule",
+              onSelect: () => onTask({ command, kind: "schedule" }),
+            },
             permissions.manageBackupPlans &&
               command.operation.type === "backup" && {
                 label: "Create backup plan",
                 description: "Choose what to keep and when to back up",
-                onSelect: () => onPlan(command),
+                onSelect: () => onTask({ command, kind: "plan" }),
               },
             permissions.manageTemplates &&
               !command.built_in && { label: "Rename", onSelect: rename },

@@ -5,24 +5,31 @@ import {
   type ConsoleDataGridColumn,
 } from "../../../components/ConsoleDataGrid";
 import { useConsole } from "../../../console/ConsoleContext";
+import { useTableMemory } from "../../../listMemory";
 import { useByteCountFormatter } from "../../../panelDisplay";
 import type {
   HostMountRecord,
   HostStorageInventoryRecord,
 } from "../../../types";
 import { Segmented, Switch } from "../../../ui/controls";
-import { Empty, MeterCell, Status } from "../../../ui/display";
+import { Empty, Status } from "../../../ui/display";
 import { InventoryDownload } from "../HostCommands";
 import { useServerAccess } from "../access";
-import { usePageParam } from "../pageParam";
+import { useToolView } from "../pageParam";
 import { counted } from "../text";
-import { Freshness, SnapshotEmpty, SnapshotNotices } from "../ToolNotices";
+import {
+  Freshness,
+  SnapshotEmpty,
+  SnapshotNotices,
+  ToolSummary,
+} from "../ToolNotices";
 import { useSnapshot } from "../useSnapshot";
 import { WaitingNote } from "../WaitingNote";
 import {
   DeviceDetails,
   FilesystemDetails,
   MountDetails,
+  UsedMeter,
 } from "./StorageDetails";
 import {
   deviceTypeText,
@@ -33,6 +40,7 @@ import {
   isUnexpectedlyReadOnly,
   STORAGE_LIMIT,
   storageLimitsText,
+  storageSummary,
   type DiskRow,
   type FilesystemRow,
   type StorageView,
@@ -43,6 +51,8 @@ type ViewProps = {
   data: HostStorageInventoryRecord | null;
   empty: ReactNode;
   loading: boolean;
+  /** The three lists are about the same things, so they share the search. */
+  search: Pick<ReturnType<typeof useTableMemory>, "onSearchChange" | "search">;
   serverName: string;
   toolbar: ReactNode;
 };
@@ -51,7 +61,9 @@ type ViewProps = {
 export function ServerStorage({ clientId }: { clientId: string }) {
   const { dashboard } = useConsole();
   const access = useServerAccess(clientId);
-  const [param, setParam] = usePageParam("view");
+  const formatBytes = useByteCountFormatter();
+  const { onSearchChange, search } = useTableMemory("storage");
+  const [param, setParam] = useToolView("storage");
   const view: StorageView =
     param === "disks" || param === "mounts" ? param : "filesystems";
   // What was asked for last; a retry asks for the same.
@@ -80,8 +92,12 @@ export function ServerStorage({ clientId }: { clientId: string }) {
   };
 
   const View = VIEWS[view];
+  const known = Boolean(data?.observed_at);
   return (
     <div className="fill">
+      {data && known && (
+        <ToolSummary>{storageSummary(data, formatBytes)}</ToolSummary>
+      )}
       <WaitingNote clientId={clientId} />
       <SnapshotNotices
         access={access}
@@ -107,6 +123,7 @@ export function ServerStorage({ clientId }: { clientId: string }) {
         loading={
           snapshot.loading || (snapshot.refreshing && !data?.observed_at)
         }
+        search={{ onSearchChange, search }}
         serverName={access.name}
         toolbar={
           <>
@@ -116,13 +133,27 @@ export function ServerStorage({ clientId }: { clientId: string }) {
                 setParam(next === "filesystems" ? null : next)
               }
               options={[
-                { label: "Filesystems", value: "filesystems" },
-                { label: "Disks", value: "disks" },
-                { label: "Mounts", value: "mounts" },
+                {
+                  count: known ? filesystemRows(data).length : undefined,
+                  label: "Filesystems",
+                  value: "filesystems",
+                },
+                {
+                  // Partitions stand below their disk and do not count as one.
+                  count: known
+                    ? diskCapacity(data?.devices ?? []).disks || undefined
+                    : undefined,
+                  label: "Disks",
+                  value: "disks",
+                },
+                {
+                  count: known ? data?.mounts.length : undefined,
+                  label: "Mounts",
+                  value: "mounts",
+                },
               ]}
               value={view}
             />
-            {view === "disks" && data && <Capacity data={data} />}
             {view === "mounts" && (
               <Switch
                 checked={systemMounts ?? data?.include_pseudo_mounts ?? false}
@@ -151,17 +182,6 @@ const VIEWS: Record<StorageView, (props: ViewProps) => ReactNode> = {
   mounts: Mounts,
 };
 
-function Capacity({ data }: { data: HostStorageInventoryRecord }) {
-  const formatBytes = useByteCountFormatter();
-  const { bytes, disks } = diskCapacity(data.devices);
-  if (disks === 0) return null;
-  return (
-    <span className="remFact muted">
-      {counted(disks, "disk")}, {formatBytes(bytes)}
-    </span>
-  );
-}
-
 function ReadOnly() {
   return (
     <span className="remBeside">
@@ -175,6 +195,7 @@ function Filesystems({
   data,
   empty,
   loading,
+  search,
   serverName,
   toolbar,
 }: ViewProps) {
@@ -207,10 +228,7 @@ function Filesystems({
           row.usedPercent === null ? (
             <span className="muted">Not reported</span>
           ) : (
-            <MeterCell
-              label={`${row.mountPoint} is ${row.usedPercent}% full`}
-              value={row.usedPercent}
-            />
+            <UsedMeter path={row.mountPoint} percent={row.usedPercent} />
           ),
         header: "Used",
         id: "used",
@@ -223,11 +241,27 @@ function Filesystems({
           row.availableBytes === null ? (
             <span className="muted">Not reported</span>
           ) : (
-            <span className="num">{formatBytes(row.availableBytes)}</span>
+            <strong className="num">{formatBytes(row.availableBytes)}</strong>
           ),
         header: "Free",
         id: "free",
         sortValue: (row) => row.availableBytes ?? -1,
+        width: "fit",
+      },
+      {
+        align: "end",
+        cell: (row) =>
+          // Beside "Not reported" it would pass for the space there is.
+          row.usedPercent === null && row.availableBytes === null ? (
+            <span className="muted">–</span>
+          ) : (
+            <span className="num">{formatBytes(row.device.size_bytes)}</span>
+          ),
+        header: "Size",
+        headerTitle: "Size of the disk, partition or volume it is on",
+        hideBelow: 560,
+        id: "size",
+        sortValue: (row) => row.device.size_bytes,
         width: "fit",
       },
       {
@@ -240,7 +274,7 @@ function Filesystems({
       {
         cell: (row) => <span className="code">{row.device.path}</span>,
         header: "Device",
-        hideBelow: 640,
+        hideBelow: 720,
         id: "device",
         searchValue: (row) =>
           [
@@ -259,6 +293,7 @@ function Filesystems({
   );
   return (
     <ConsoleDataGrid
+      {...search}
       columns={columns}
       defaultPageSize={100}
       defaultSorting={[{ desc: true, id: "used" }]}
@@ -287,6 +322,7 @@ function Disks({
   data,
   empty,
   loading,
+  search,
   serverName,
   toolbar,
 }: ViewProps) {
@@ -349,6 +385,36 @@ function Disks({
         width: "grow",
       },
       {
+        cell: ({ device }) =>
+          device.filesystem_used_percent === null ? (
+            <span className="muted">–</span>
+          ) : (
+            <UsedMeter
+              path={device.path}
+              percent={device.filesystem_used_percent}
+            />
+          ),
+        header: "Used",
+        hideBelow: 640,
+        id: "used",
+        sortValue: ({ device }) => device.filesystem_used_percent ?? -1,
+        width: "fit",
+      },
+      {
+        cell: ({ device }) =>
+          device.read_only ? (
+            <Status tone="warn">Read-only</Status>
+          ) : (
+            <span className="muted">Writable</span>
+          ),
+        header: "Mode",
+        hideBelow: 900,
+        id: "mode",
+        searchValue: ({ device }) => (device.read_only ? "read-only" : ""),
+        sortValue: ({ device }) => Number(device.read_only),
+        width: "fit",
+      },
+      {
         cell: ({ device }) => device.model || <span className="muted">–</span>,
         header: "Model",
         hideBelow: 760,
@@ -363,6 +429,7 @@ function Disks({
   );
   return (
     <ConsoleDataGrid
+      {...search}
       columns={columns}
       defaultPageSize={100}
       detailSize="md"
@@ -393,6 +460,7 @@ function Mounts({
   data,
   empty,
   loading,
+  search,
   serverName,
   toolbar,
 }: ViewProps) {
@@ -448,6 +516,7 @@ function Mounts({
   );
   return (
     <ConsoleDataGrid
+      {...search}
       columns={columns}
       defaultPageSize={100}
       defaultSorting={[{ desc: false, id: "target" }]}

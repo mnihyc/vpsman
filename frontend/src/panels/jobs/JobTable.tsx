@@ -1,4 +1,4 @@
-import { RefreshCw } from "lucide-react";
+import { RefreshCw, RotateCw, Square } from "lucide-react";
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { BackgroundSteps } from "../../components/BackgroundSteps";
 import {
@@ -14,6 +14,7 @@ import { useJobTitles } from "../../hooks/useJobTitles";
 import { useRepeatJob } from "../../hooks/useRepeatJob";
 import { useSteadyRefresh } from "../../hooks/useSteadyRefresh";
 import { useStopJob } from "../../hooks/useStopJob";
+import { useTableMemory } from "../../listMemory";
 import {
   baseJobType,
   jobIsFinal,
@@ -68,6 +69,7 @@ export function JobTable({
   const { dashboard } = useConsole();
   const { apiToken, documentVisible, jobDetailsInvalidation, jobs } = dashboard;
   const { href } = useNavigation();
+  const table = useTableMemory(storageKey);
   const [commands, setCommands] = useBrowserFlag(
     "vpsman.jobs.showCommands",
     false,
@@ -193,6 +195,7 @@ export function JobTable({
         </div>
       )}
       <ConsoleDataGrid
+        {...table}
         actions={actions}
         columns={columns}
         defaultSorting={NEWEST_FIRST}
@@ -256,6 +259,7 @@ function useJobActions({
       hidden: (jobs) => !repeatable(jobs),
       label: "Run again",
       onSelect: ([job]) => repeat.repeat(job),
+      quick: RotateCw,
     },
     {
       hidden: (jobs) =>
@@ -271,6 +275,7 @@ function useJobActions({
         void stop({ jobId: job.id, staged: inStages(job) }).then((refused) => {
           if (refused !== undefined) onStopped(refused);
         }),
+      quick: Square,
       tone: "danger",
     },
     {
@@ -282,6 +287,7 @@ function useJobActions({
   const actions: ConsoleDataGridAction<JobHistoryRecord>[] = [
     {
       label: "Copy job IDs",
+      sameAs: "Copy job ID",
       onSelect: (jobs) => void copy(jobs.map(jobIdOf).join("\n")),
     },
   ];

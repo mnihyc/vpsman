@@ -1,5 +1,5 @@
-import { ChevronDown, RefreshCw } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Download, ListChecks, RefreshCw } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ConsoleDataGrid,
   type ConsoleDataGridAction,
@@ -9,6 +9,7 @@ import { JobOutcome } from "../../components/JobOutcome";
 import { useConsole } from "../../console/ConsoleContext";
 import { NoServers } from "../../console/NoServers";
 import { useNavigation, useServers } from "../../console/navigation";
+import { useAskedChoice, useTableMemory } from "../../listMemory";
 import {
   checkBlocked,
   providerLabel,
@@ -23,14 +24,8 @@ import {
   type UpdatesState,
 } from "../../osUpdates/packagePlans";
 import { serverCount } from "../../runTargets";
-import {
-  Button,
-  ButtonGroup,
-  IconButton,
-  Menu,
-  Segmented,
-} from "../../ui/controls";
-import { Notice, Status, Time } from "../../ui/display";
+import { Button, Segmented } from "../../ui/controls";
+import { Notice, Status, Time, TwoLines } from "../../ui/display";
 import { PageActions, PageSummary } from "../../ui/page";
 import "../../ui/pages/automation.css";
 import { LoadProblem } from "../../components/LoadProblem";
@@ -55,15 +50,18 @@ type Row = ServerUpdates & { state: UpdatesState };
 
 export function OsUpdatesPage() {
   const { agents, scope, permissions } = useConsole();
-  const { go, href, route, setTab } = useNavigation();
+  const { go, href, leave, route, setTab } = useNavigation();
   const { name } = useServers();
+  const table = useTableMemory("os-updates");
 
   // The address names a filter or the open server, which takes its place.
   const tab = route.tab ?? "all";
   const isFilter = (FILTERS as readonly string[]).includes(tab);
-  const lastFilter = useRef<Filter>("all");
-  if (isFilter) lastFilter.current = tab as Filter;
-  const filter = lastFilter.current;
+  const filter = useAskedChoice<Filter>(
+    "os-updates:view",
+    isFilter ? (tab as Filter) : undefined,
+    "all",
+  );
   const openId = isFilter ? null : tab;
 
   const updates = usePackageUpdates(openId);
@@ -99,16 +97,18 @@ export function OsUpdatesPage() {
     row.state.code !== "installing" &&
     row.state.code !== "checking";
   const displayed = listed.filter((row) => inFilter(row, filter));
+  // Most servers share a number of updates: those stand in order of their names.
+  const ordered = [...displayed].sort((left, right) =>
+    name(left.server.id).localeCompare(name(right.server.id), undefined, {
+      numeric: true,
+    }),
+  );
   const opened = rows.find((row) => row.server.id === openId) ?? null;
   const next =
     serversToUpdate(displayed).find(
       ({ server }) => server.id !== openId && !isInstalling(server.id),
     ) ?? null;
 
-  const open = (id: string | null) =>
-    go("Automation", "os_updates", {
-      tab: id ?? (filter === "all" ? null : filter),
-    });
   // Which servers can fetch new package lists is only known from their lists.
   // A click before those have arrived counts as soon as they are there.
   const [asked, setAsked] = useState<Set<string> | null>(null);
@@ -119,7 +119,7 @@ export function OsUpdatesPage() {
       (row) => asked.has(row.server.id) && checkable(row),
     );
     if (!denied && chosen.length) void updates.check(chosen, true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- resolve the initial click only once
+    // Resolve the initial click only once.
   }, [asked, plans]);
 
   function showInstall(rows: readonly ServerUpdates[]) {
@@ -142,6 +142,7 @@ export function OsUpdatesPage() {
         installReason(rows) ?? "Review the selected package lists together",
       label: "Install selected",
       onSelect: showInstall,
+      sameAs: "Install updates",
     },
     {
       description: () => denied ?? "Check selected servers",
@@ -154,7 +155,7 @@ export function OsUpdatesPage() {
       description: () => denied ?? "Faster, and needs no unlock",
       disabled: (chosen) =>
         !!denied || updates.starting || !chosen.some(checkable),
-      label: "Check without new package lists",
+      label: "Check without new lists",
       onSelect: (chosen) => void updates.check(chosen.filter(checkable), false),
     },
   ];
@@ -174,44 +175,33 @@ export function OsUpdatesPage() {
             Install on {serverCount(selection.ready.length)}
           </Button>
         )}
-        <ButtonGroup label="Check for updates">
-          <Button
-            busy={updates.starting || !!asked}
-            disabledReason={cannotCheck}
-            icon={RefreshCw}
-            onClick={() =>
-              plans === null
-                ? setAsked(new Set(inScope))
-                : void updates.check(reachable, true)
-            }
-            tooltip={plans && `Asks ${serverCount(reachable.length)}`}
-            variant="primary"
-          >
-            {selected.length ? "Check selected" : "Check for updates"}
-          </Button>
-          <Menu
-            items={[
-              {
-                description: "Faster, and needs no unlock",
-                disabled: updates.starting,
-                disabledReason:
-                  plans === null && !updates.error
-                    ? "The lists are still loading"
-                    : cannotCheck || null,
-                label: "Check without new package lists",
-                onSelect: () => void updates.check(reachable, false),
-              },
-            ]}
-            label="More ways to check"
-            trigger={
-              <IconButton
-                icon={ChevronDown}
-                label="More ways to check"
-                variant="primary"
-              />
-            }
-          />
-        </ButtonGroup>
+        <Button
+          disabledReason={
+            plans === null && !updates.error
+              ? "The lists are still loading"
+              : cannotCheck
+          }
+          icon={ListChecks}
+          iconOnPhone
+          onClick={() => void updates.check(reachable, false)}
+          tooltip="Uses the existing package lists. Faster, and needs no unlock"
+        >
+          Check without new lists
+        </Button>
+        <Button
+          busy={updates.starting || !!asked}
+          disabledReason={cannotCheck}
+          icon={RefreshCw}
+          onClick={() =>
+            plans === null
+              ? setAsked(new Set(inScope))
+              : void updates.check(reachable, true)
+          }
+          tooltip={plans && `Asks ${serverCount(reachable.length)}`}
+          variant="primary"
+        >
+          {selected.length ? "Check selected" : "Check for updates"}
+        </Button>
       </PageActions>
     );
   }
@@ -246,6 +236,7 @@ export function OsUpdatesPage() {
           </div>
         )}
         <ConsoleDataGrid
+          {...table}
           actions={bulkActions}
           columns={columns(name)}
           defaultColumnVisibility={{ provider: false }}
@@ -256,7 +247,7 @@ export function OsUpdatesPage() {
                 filter === "all"
                   ? null
                   : {
-                      onShowAll: () => setTab(null),
+                      onShowAll: () => setTab(null, { fresh: true }),
                       title: EMPTY_FILTER[filter],
                     }
               }
@@ -266,9 +257,17 @@ export function OsUpdatesPage() {
           getRowId={(row) => row.server.id}
           itemLabel="servers"
           loading={plans === null}
-          onOpenRow={(row) => open(row.server.id)}
+          onOpenRow={(row) => setTab(row.server.id)}
           pageResetKey={filter}
           rowActions={[
+            {
+              description: ([row]) => installReason([row]) ?? "",
+              disabled: ([row]) => !!installReason([row]),
+              hidden: ([row]) => row.plan.packages.length === 0,
+              label: "Install updates",
+              onSelect: showInstall,
+              quick: Download,
+            },
             {
               disabled: ([row]) =>
                 !!denied || updates.starting || !checkable(row),
@@ -276,13 +275,12 @@ export function OsUpdatesPage() {
                 denied ??
                 checkBlocked(row) ??
                 (checkable(row) ? "" : "Wait for the current job to finish"),
-              hidden: (chosen) => chosen.length !== 1,
               label: "Check for updates",
               onSelect: (chosen) =>
                 void updates.check(chosen.filter(checkable), true),
+              quick: RefreshCw,
             },
             {
-              hidden: (chosen) => chosen.length !== 1,
               label: "Open server",
               onSelect: ([row]) =>
                 go("Fleet", "instance_detail", { item: row.server.id }),
@@ -293,7 +291,7 @@ export function OsUpdatesPage() {
             href("Automation", "os_updates", { tab: row.server.id })
           }
           renderMatchingActions={renderActions}
-          rows={displayed}
+          rows={ordered}
           searchPlaceholder="Filter by server, system or package"
           storageKey="vpsman.automation.osUpdates"
           title="OS updates"
@@ -302,7 +300,7 @@ export function OsUpdatesPage() {
               label="Show"
               onChange={(value) => setTab(value === "all" ? null : value)}
               options={FILTERS.map((value) => ({
-                count: value === "all" ? undefined : counts[value] || undefined,
+                count: plans === null ? undefined : counts[value],
                 label: FILTER_LABELS[value],
                 value,
               }))}
@@ -315,8 +313,14 @@ export function OsUpdatesPage() {
           id={openId}
           loading={plans === null}
           next={next}
-          onClose={() => open(null)}
-          onOpen={open}
+          onClose={() =>
+            leave("Automation", "os_updates", {
+              tab: filter === "all" ? null : filter,
+            })
+          }
+          onNext={(id) =>
+            go("Automation", "os_updates", { replace: true, tab: id })
+          }
           problem={
             opened && updates.checkProblem && <CheckProblem updates={updates} />
           }
@@ -334,6 +338,9 @@ export function OsUpdatesPage() {
     </>
   );
 }
+
+/** Packages named in the list; the server's sheet has all of them. */
+const NAMED = 6;
 
 const FILTER_LABELS: Record<Filter, string> = {
   all: "All",
@@ -402,14 +409,27 @@ function columns(
       width: "fit",
     },
     {
-      cell: ({ state }) => <UpdatesValue state={state} />,
+      cell: ({ plan, state }) => (
+        <TwoLines
+          below={
+            plan.packages
+              .slice(0, NAMED)
+              .map((item) => item.name)
+              .join(", ") + (plan.packages.length > NAMED ? "…" : "")
+          }
+        >
+          <UpdatesValue state={state} />
+        </TwoLines>
+      ),
       header: "Updates",
       id: "updates",
+      minSize: 130,
       mobileState: true,
       searchValue: ({ plan, state }) =>
         `${state.label} ${plan.packages.map((item) => item.name).join(" ")}`,
+      size: 340,
       sortValue: ({ plan, state }) => updatesRank(plan, state),
-      width: "fit",
+      width: "grow",
     },
     {
       cell: ({ plan }) =>
@@ -429,9 +449,15 @@ function columns(
       width: "fit",
     },
     {
-      cell: ({ plan }) => systemLabel(plan) ?? <span className="muted">–</span>,
+      cell: ({ plan }) => (
+        <TwoLines below={providerLabel(plan.capability?.provider)}>
+          {systemLabel(plan) ?? <span className="muted">–</span>}
+        </TwoLines>
+      ),
       header: "System",
+      hideBelow: 692,
       id: "system",
+      mobileValue: true,
       sortValue: ({ plan }) => systemLabel(plan) ?? "",
       width: "fit",
     },
@@ -447,12 +473,19 @@ function columns(
     },
     {
       cell: (row) => {
-        const away = checkBlocked(row);
+        const { observed_at, metadata_refreshed } = row.plan;
         return (
-          <>
-            <Time value={row.plan.observed_at} />
-            {away && <span className="muted"> {away.toLowerCase()}</span>}
-          </>
+          <TwoLines
+            below={
+              checkBlocked(row) ??
+              (observed_at &&
+                (metadata_refreshed
+                  ? "New package lists"
+                  : "Existing package lists"))
+            }
+          >
+            <Time value={observed_at} />
+          </TwoLines>
         );
       },
       header: "Checked",
@@ -460,7 +493,7 @@ function columns(
       searchValue: (row) => checkBlocked(row) ?? "online",
       sortValue: ({ plan }) =>
         plan.observed_at ? Date.parse(plan.observed_at) : 0,
-      width: "grow",
+      width: "fit",
     },
   ];
 }
@@ -479,7 +512,7 @@ function UpdatesValue({ state }: { state: UpdatesState }) {
     );
   }
   return state.code === "updates" ? (
-    <>{state.label}</>
+    <strong>{state.label}</strong>
   ) : (
     <span className="muted">{state.label}</span>
   );

@@ -9,7 +9,12 @@ import {
   type SchedulePrivilegeIntentInput,
 } from "../privilege";
 import { jobTimeoutProblem, reviewedJobTimeout } from "../jobMaxTimeout";
-import { scriptProblem } from "../shellScript";
+import {
+  carryText,
+  isCarried,
+  scriptProblem,
+  type CarriedText,
+} from "../shellScript";
 import { commandLine } from "../operationText";
 import { commandTypeOf } from "../runRequest";
 import type {
@@ -31,10 +36,12 @@ import {
   NOTHING_ARGV,
 } from "./alertCommand";
 import { hasCronShape } from "./cadence";
-import { parseCommand } from "./whatRuns";
+import { parseCommand, scheduleProgram } from "./whatRuns";
 
 /** What the schedule form holds, exactly as typed. */
 export type ScheduleDraft = {
+  /** What was taken along between the command and the script. */
+  carried: CarriedText | null;
   command: string;
   script: string;
   terminal: boolean;
@@ -61,12 +68,15 @@ export type ScheduleDraft = {
   trigger: ScheduleTriggerKind;
   /** "keep" leaves a saved operation that is not a plain command as it is. */
   what: "command" | "script" | "keep" | "nothing" | "template";
+  /** What was chosen for the other trigger, which has other choices. */
+  whatFor: Partial<Record<ScheduleTriggerKind, ScheduleDraft["what"]>>;
 };
 
 /** `max_failures` of a schedule that keeps running however often it fails. */
 export const NEVER_PAUSE = -1;
 
 export const NEW_SCHEDULE: ScheduleDraft = {
+  carried: null,
   command: "",
   script: "",
   terminal: false,
@@ -86,7 +96,78 @@ export const NEW_SCHEDULE: ScheduleDraft = {
   timeLimitSecs: null,
   trigger: "cron",
   what: "command",
+  whatFor: {},
 };
+
+/* Switching ------------------------------------------------------------------- */
+
+const CHOICES: Record<
+  ScheduleTriggerKind,
+  ReadonlySet<ScheduleDraft["what"]>
+> = {
+  cron: new Set(["command", "keep", "script", "template"] as const),
+  event: new Set(["command", "nothing", "template"] as const),
+};
+
+/**
+ * Another way to say what runs. The text is taken along: that of the command
+ * into the script and back, and that of the chosen saved command into either.
+ */
+export function withWhat(
+  draft: ScheduleDraft,
+  what: ScheduleDraft["what"],
+  saved?: CommandTemplateRecord,
+): Partial<ScheduleDraft> {
+  if (what !== "command" && what !== "script") return { what };
+  const operation = draft.what === "template" ? saved?.operation : undefined;
+  const { carried, command, script } = carryText(
+    draft,
+    what,
+    operation ? (scheduleProgram(operation) ?? undefined) : undefined,
+  );
+  return {
+    carried,
+    command,
+    script,
+    what,
+    ...(operation?.type === "shell" &&
+      isCarried({ carried, command, script }, "command") && {
+        terminal: operation.pty,
+      }),
+  };
+}
+
+/** Another trigger. What only one of them can run is there again with it. */
+export function withTrigger(
+  draft: ScheduleDraft,
+  trigger: ScheduleTriggerKind,
+): Partial<ScheduleDraft> {
+  if (draft.trigger === trigger) return {};
+  const what =
+    draft.whatFor[trigger] ??
+    (CHOICES[trigger].has(draft.what) ? draft.what : "command");
+  return {
+    ...(what === draft.what ? {} : withWhat(draft, what)),
+    trigger,
+    whatFor: { ...draft.whatFor, [draft.trigger]: draft.what },
+  };
+}
+
+/** Whether something was entered or chosen, apart from looking around. */
+export function draftChanged(
+  draft: ScheduleDraft,
+  start: ScheduleDraft,
+): boolean {
+  const own = ({ carried, whatFor: _whatFor, ...rest }: ScheduleDraft) =>
+    JSON.stringify({
+      ...rest,
+      ...(carried &&
+        isCarried({ ...rest, carried }, carried.into) && {
+          [carried.into]: start[carried.into],
+        }),
+    });
+  return own(draft) !== own(start);
+}
 
 export function draftFromSchedule(schedule: ScheduleRecord): ScheduleDraft {
   const event = schedule.trigger_kind === "event";
@@ -96,6 +177,7 @@ export function draftFromSchedule(schedule: ScheduleRecord): ScheduleDraft {
       : null;
   const argv = event ? schedule.event_argv_template : plainCommand;
   return {
+    carried: null,
     command: argv ? commandLine(argv) : "",
     script:
       !event && schedule.operation?.type === "shell_script"
@@ -126,6 +208,7 @@ export function draftFromSchedule(schedule: ScheduleRecord): ScheduleDraft {
           : schedule.operation
             ? "keep"
             : "command",
+    whatFor: {},
   };
 }
 

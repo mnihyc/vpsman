@@ -5,19 +5,6 @@ import type { Tone } from "../../../ui/display";
 import { formatMode, modeText } from "../files/fileActions";
 import { fileErrorText, isMissing } from "../files/fileErrors";
 import { pathName } from "../files/paths";
-import type { ManyFilesAction } from "./manyFilesForm";
-
-export const ACTION_LABELS: Record<ManyFilesAction, string> = {
-  chmod: "Change permissions",
-  chown: "Change owner",
-  copy: "Copy",
-  delete: "Delete",
-  fetch: "Collect and compare",
-  mkdir: "Create a folder",
-  move: "Move or rename",
-  send: "Send a file",
-  write: "Write a text file",
-};
 
 export type ManyFilesWords = {
   confirmLabel: string;

@@ -6,6 +6,7 @@ import {
 } from "../../eventExpression";
 import {
   ALERT_PERMISSION_TEXT,
+  withTrigger,
   type ScheduleDraft,
 } from "../../schedules/scheduleDraft";
 import { Button, ChoiceCards, Menu, Segmented } from "../../ui/controls";
@@ -26,19 +27,7 @@ export function TriggerField({
     <div className="autoPart">
       <Segmented
         label="Trigger"
-        onChange={(trigger) =>
-          onChange({
-            trigger,
-            // Each trigger has a choice the other one does not know.
-            what:
-              trigger === "event" &&
-              (draft.what === "keep" || draft.what === "script")
-                ? "command"
-                : trigger === "cron" && draft.what === "nothing"
-                  ? "command"
-                  : draft.what,
-          })
-        }
+        onChange={(trigger) => onChange(withTrigger(draft, trigger))}
         options={[
           { label: "At set times", value: "cron" },
           {

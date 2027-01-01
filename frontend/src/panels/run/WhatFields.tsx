@@ -22,6 +22,8 @@ type FieldsProps = {
   onChange: (form: RunForm) => void;
   /** Only passed once the person tried to run it. */
   problems: RunProblems;
+  /** Whether this is where one starts on the page. */
+  startsHere?: boolean;
 };
 
 /** The fields of the chosen kind, most jobs needing one or two. */
@@ -32,7 +34,9 @@ export function WhatFields(props: FieldsProps) {
     case "script":
       return (
         <ShellScriptField
-          autoFocus={!props.form.script && focusTextOnOpen()}
+          autoFocus={
+            props.startsHere && !props.form.script && focusTextOnOpen()
+          }
           error={props.problems.script}
           onChange={(script) => props.onChange({ ...props.form, script })}
           value={props.form.script}
@@ -76,7 +80,7 @@ export function WhatFields(props: FieldsProps) {
   }
 }
 
-function CommandFields({ form, onChange, problems }: FieldsProps) {
+function CommandFields({ form, onChange, problems, startsHere }: FieldsProps) {
   const { text } = form.command;
   const argv = useMemo(() => {
     try {
@@ -93,7 +97,7 @@ function CommandFields({ form, onChange, problems }: FieldsProps) {
           autoCapitalize="off"
           autoComplete="off"
           autoCorrect="off"
-          autoFocus={!text && focusTextOnOpen()}
+          autoFocus={startsHere && !text && focusTextOnOpen()}
           className="runCommand"
           code
           onChange={(event) =>
@@ -108,6 +112,14 @@ function CommandFields({ form, onChange, problems }: FieldsProps) {
         />
       </Field>
       {argv.length > 0 && <Arguments argv={argv} />}
+      <Checkbox
+        checked={form.command.terminal}
+        hint="For programs that do not work without one. Output and errors then arrive as one text."
+        label="Give the command a terminal"
+        onChange={(terminal) =>
+          onChange({ ...form, command: { ...form.command, terminal } })
+        }
+      />
       {shellSyntax && (
         <div className="runHint">
           <p className="runNote">
@@ -535,7 +547,7 @@ function Sha256Field({
 
 /** A whole number. Empty while the person is typing, not silently zero. */
 export function NumberField({
-  error,
+  help,
   hint,
   label,
   max,
@@ -544,7 +556,7 @@ export function NumberField({
   unit,
   value,
 }: {
-  error?: string | null;
+  help?: string;
   hint?: string;
   label: string;
   max: number;
@@ -554,7 +566,7 @@ export function NumberField({
   value: number | null;
 }) {
   return (
-    <Field error={error} hint={hint} label={label}>
+    <Field help={help} hint={hint} label={label}>
       <TextInput
         inputMode="numeric"
         max={max}

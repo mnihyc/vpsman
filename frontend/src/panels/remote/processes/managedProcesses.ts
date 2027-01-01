@@ -50,6 +50,26 @@ export function canStop(row: ProcessSupervisorInventoryRecord): boolean {
   return row.status === "running";
 }
 
+/** Which managed processes the list is about. */
+export type ManagedFilter = "all" | "attention" | "ended" | "running";
+
+export function matchesManagedFilter(
+  row: ProcessSupervisorInventoryRecord,
+  filter: ManagedFilter,
+): boolean {
+  const { tone } = managedStateLook(row);
+  switch (filter) {
+    case "attention":
+      return tone === "bad" || tone === "warn";
+    case "ended":
+      return tone === "off";
+    case "running":
+      return tone === "ok" || tone === "info";
+    case "all":
+      return true;
+  }
+}
+
 export type ProcessTiming = {
   /** Started after it was seen running: one of the clocks is wrong. */
   clockWrong: boolean;

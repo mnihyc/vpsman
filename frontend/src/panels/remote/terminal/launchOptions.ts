@@ -55,8 +55,8 @@ const IDLE_LIMITS = { max: 86_400, min: 10 } as const;
 const HISTORY_LIMITS = { max: 1024 * 1024, min: 4 * 1024 } as const;
 
 /** The largest window the API accepts; a bigger one is refused outright. */
-export const MAX_TERMINAL_COLS = 240;
-export const MAX_TERMINAL_ROWS = 120;
+const MAX_TERMINAL_COLS = 240;
+const MAX_TERMINAL_ROWS = 120;
 
 export type TerminalSize = { cols: number; rows: number };
 
@@ -175,9 +175,8 @@ export function optionsCommandText(options: TerminalOptions): string {
   return program.replace(/^.*\//, "") || "custom command";
 }
 
-/** "Starts bash as root in /srv. Closes after 4 h without typing." */
-export function optionsSummary(options: TerminalOptions): string {
-  const shell = optionsCommandText(options);
+/** "bash as root in /srv" */
+export function optionsText(options: TerminalOptions): string {
   const user =
     options.runAs === "agent"
       ? ""
@@ -189,7 +188,12 @@ export function optionsSummary(options: TerminalOptions): string {
   const directory = options.directory.trim()
     ? ` in ${options.directory.trim()}`
     : "";
-  return `Starts ${shell}${user}${directory}. Closes after ${durationText(options.idleSecs)} without typing.`;
+  return `${optionsCommandText(options)}${user}${directory}`;
+}
+
+/** "Starts bash as root in /srv. Closes after 4 h without typing." */
+export function optionsSummary(options: TerminalOptions): string {
+  return `Starts ${optionsText(options)}. Closes after ${durationText(options.idleSecs)} without typing.`;
 }
 
 /* Remembered in this browser ------------------------------------------------- */

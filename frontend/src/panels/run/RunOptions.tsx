@@ -1,5 +1,3 @@
-import { durationText } from "../../jobLabels";
-import { automaticJobTimeout } from "../../jobMaxTimeout";
 import { usePanelDisplaySettings } from "../../panelDisplay";
 import { STAGE_LIMITS, type Stages } from "../../runRequest";
 import type { AgentView } from "../../types";
@@ -10,73 +8,41 @@ import {
   Segmented,
   Select,
 } from "../../ui/controls";
-import { Disclosure } from "../../ui/page";
 import { formatVpsName } from "../../utils";
 import { NumberField } from "./WhatFields";
 
-/** Time limit, order and terminal. Closed, it still says what is set. */
-export function RunOptions({
-  onStagedChange,
-  onStagesChange,
-  onTerminalChange,
-  onTimeLimitChange,
-  servers,
-  staged,
-  stages,
-  stagesProblem,
-  terminal,
-  timeLimitProblem,
-  timeLimitSecs,
-}: {
+type OrderProps = {
   onStagedChange: (staged: boolean) => void;
   onStagesChange: (stages: Stages) => void;
-  onTerminalChange: (terminal: boolean) => void;
-  onTimeLimitChange: (seconds: number | null) => void;
   /** The servers the job would be submitted for. */
   servers: readonly AgentView[];
   staged: boolean;
   stages: Stages;
   stagesProblem: string | null;
-  /** Null for everything but a command, which alone can have one. */
-  terminal: boolean | null;
+};
+
+/** How long a job may take, and whether the servers take turns. */
+export function RunOptions({
+  onTimeLimitChange,
+  timeLimitProblem,
+  timeLimitSecs,
+  ...order
+}: OrderProps & {
+  onTimeLimitChange: (seconds: number | null) => void;
   timeLimitProblem: string | null;
   timeLimitSecs: number | null;
 }) {
-  const limit = durationText(timeLimitSecs ?? automaticJobTimeout());
   return (
-    <Disclosure
-      label="Options"
-      needed={stagesProblem ?? timeLimitProblem ?? staged}
-      summary={`Stops after ${limit}, ${staged ? "in stages" : "all at once"}${terminal ? ", in a terminal" : ""}`}
-    >
-      <div className="runOptions">
-        <Field
-          error={timeLimitProblem}
-          hint="A server that is offline is waited for just as long."
-          label="Time limit"
-        >
-          <DurationInput onChange={onTimeLimitChange} value={timeLimitSecs} />
-        </Field>
-        <DeliveryOrder
-          {...{
-            servers,
-            staged,
-            stages,
-            stagesProblem,
-            onStagedChange,
-            onStagesChange,
-          }}
-        />
-        {terminal !== null && (
-          <Checkbox
-            checked={terminal}
-            hint="For programs that do not work without one. Output and errors then arrive as one text."
-            label="Give the command a terminal"
-            onChange={onTerminalChange}
-          />
-        )}
-      </div>
-    </Disclosure>
+    <div className="runOptions">
+      <Field
+        error={timeLimitProblem}
+        help="A server that is offline is waited for just as long."
+        label="Time limit"
+      >
+        <DurationInput onChange={onTimeLimitChange} value={timeLimitSecs} />
+      </Field>
+      <DeliveryOrder {...order} />
+    </div>
   );
 }
 
@@ -164,16 +130,16 @@ function StageFields({
             value={stages.batchDelaySecs || null}
           />
         </Field>
+        <NumberField
+          {...STAGE_LIMITS.maxFailures}
+          help="With one failure more, the job pauses until you look at it."
+          label="Failures allowed"
+          onChange={(maxFailures) =>
+            onChange({ ...stages, maxFailures: maxFailures ?? Number.NaN })
+          }
+          value={numberOrNull(stages.maxFailures)}
+        />
       </div>
-      <NumberField
-        {...STAGE_LIMITS.maxFailures}
-        hint="With one failure more, the job pauses until you look at it"
-        label="Failures allowed"
-        onChange={(maxFailures) =>
-          onChange({ ...stages, maxFailures: maxFailures ?? Number.NaN })
-        }
-        value={numberOrNull(stages.maxFailures)}
-      />
     </>
   );
 }
@@ -189,15 +155,7 @@ export function DeliveryOrder({
   stagesProblem,
   onStagedChange,
   onStagesChange,
-}: Pick<
-  Parameters<typeof RunOptions>[0],
-  | "servers"
-  | "staged"
-  | "stages"
-  | "stagesProblem"
-  | "onStagedChange"
-  | "onStagesChange"
->) {
+}: OrderProps) {
   return (
     <>
       <div className="field runOrder">

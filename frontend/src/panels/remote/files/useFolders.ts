@@ -17,11 +17,7 @@ import {
   type ListingPage,
 } from "./listing";
 
-export type FolderProblem = {
-  detail: string | null;
-  jobId: string | null;
-  text: string;
-};
+export type FolderProblem = { jobId: string | null; text: string };
 
 export type FolderState = {
   listing: FolderListing | null;
@@ -138,12 +134,11 @@ export function useFolders({
         return listing;
       } catch (error) {
         if (isCurrent()) {
-          const { detail, text } = describeFolderError(error);
+          const text = folderErrorText(error);
           change(path, (state) => ({
             ...state,
             loading: false,
             problem: {
-              detail,
               jobId: error instanceof ServerJobError ? error.jobId : null,
               text,
             },
@@ -190,11 +185,11 @@ export function useFolders({
   };
 }
 
-function describeFolderError(error: unknown) {
-  const described = describeTransferError(error);
-  return /os error 2\)/.test(described.detail ?? "")
-    ? { ...described, text: "This folder does not exist on the server." }
-    : described;
+function folderErrorText(error: unknown): string {
+  const { detail, text } = describeTransferError(error);
+  return /os error 2\)/.test(detail ?? "")
+    ? "This folder does not exist on the server."
+    : text;
 }
 
 type ReadPage = (page: ListingPage) => Promise<FileListStatus>;

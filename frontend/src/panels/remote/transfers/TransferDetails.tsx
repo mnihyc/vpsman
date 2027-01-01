@@ -8,7 +8,7 @@ import { useWaitingJobs } from "../waitingJobs";
 import { speedLimitText } from "./transferChoice";
 import {
   missingCopyText,
-  recordPercent,
+  unfinishedPercent,
   type TransferRow,
 } from "./transferRows";
 import { KeepTransfer } from "./TransferRecovery";
@@ -26,10 +26,7 @@ export function TransferDetails({
 }) {
   const formatBytes = useByteCountFormatter();
   const { local, record } = row;
-  const percent =
-    local?.parted && local.sizeBytes
-      ? Math.round((local.doneBytes / local.sizeBytes) * 100)
-      : record && recordPercent(record);
+  const percent = unfinishedPercent(row);
   const missing = record && missingCopyText(record);
   const jobId = local?.jobId ?? record?.last_job_id ?? null;
   const waiting = useWaitingJobs().get(jobId ?? "");
@@ -80,7 +77,7 @@ export function TransferDetails({
               </>
             ),
           },
-          ...(percent !== null && percent < 100
+          ...(percent !== null
             ? [
                 {
                   label: "Arrived",
@@ -88,7 +85,6 @@ export function TransferDetails({
                     <span className="remArrived">
                       <Meter
                         label={`${percent}% of ${row.name}`}
-                        tone="accent"
                         value={percent}
                       />
                       <span className="num">{percent}%</span>

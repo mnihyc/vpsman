@@ -1,6 +1,5 @@
 import { useRef, useState, type FormEvent } from "react";
 import {
-  hasRollback,
   NEW_RELEASE,
   releaseProblems,
   releaseRequest,
@@ -12,8 +11,8 @@ import { useDiscard } from "../../hooks/useDiscard";
 import { Button, Field, TextArea, TextInput } from "../../ui/controls";
 import { Notice, toast } from "../../ui/display";
 import { Sheet } from "../../ui/overlays";
-import { Disclosure } from "../../ui/page";
 import { focusFirstMistake } from "../../ui/firstMistake";
+import { FormColumns, FormPart } from "./FormPart";
 
 /** Registers the address and hash of an agent build. It installs nothing. */
 export function RegisterRelease({ onClose }: { onClose: () => void }) {
@@ -59,7 +58,6 @@ export function RegisterRelease({ onClose }: { onClose: () => void }) {
       ...look
     }: {
       code?: boolean;
-      help?: string;
       hint?: string;
       optional?: boolean;
       placeholder?: string;
@@ -68,7 +66,6 @@ export function RegisterRelease({ onClose }: { onClose: () => void }) {
   ) => (
     <Field
       error={shown[key]}
-      help={look.help}
       hint={look.hint}
       label={label}
       optional={look.optional}
@@ -106,6 +103,7 @@ export function RegisterRelease({ onClose }: { onClose: () => void }) {
       keepOnOutsideClick
       onClose={() => void discard(onClose)}
       open
+      size="xl"
       title="Register a build"
     >
       <form
@@ -115,52 +113,51 @@ export function RegisterRelease({ onClose }: { onClose: () => void }) {
         onSubmit={(event) => void submit(event)}
         ref={formRef}
       >
-        {field("version", "Version", { placeholder: "0.5.44" })}
-        {field("url", "Address of the file", {
-          code: true,
-          placeholder: "https://",
-        })}
-        {field("sha256", "SHA-256 of the file", { code: true })}
-        <Disclosure
-          needed={
-            shown.rollbackUrl || shown.rollbackSha256 || shown.rollbackSize
-          }
-          label="Roll-back file"
-          summary={hasRollback(draft) ? "Given" : "None"}
-        >
-          <div className="autoForm">
-            {field("rollbackUrl", "Address", {
-              code: true,
-              hint: "The build to go back to when this one does not work",
-              placeholder: "https://",
-            })}
-            {field("rollbackSha256", "SHA-256", { code: true })}
-            {field("rollbackSize", "Size", { optional: true, unit: "bytes" })}
+        <FormColumns>
+          <div>
+            <FormPart title="Build">
+              {field("version", "Version", { placeholder: "1.2.3" })}
+              {field("url", "Address of the file", {
+                code: true,
+                placeholder: "https://",
+              })}
+              {field("sha256", "SHA-256 of the file", { code: true })}
+              {field("size", "Size", { optional: true, unit: "bytes" })}
+            </FormPart>
           </div>
-        </Disclosure>
-        <Disclosure
-          needed={shown.channel || shown.name || shown.size || shown.notes}
-          label="More"
-          summary={`${draft.name}, ${draft.channel || NEW_RELEASE.channel}`}
-        >
-          <div className="autoForm">
+          <div>
+            <FormPart title="Roll-back file, optional">
+              {field("rollbackUrl", "Address", {
+                code: true,
+                hint: "The build to go back to when this one does not work",
+                placeholder: "https://",
+              })}
+              {field("rollbackSha256", "SHA-256", { code: true })}
+              {field("rollbackSize", "Size of the roll-back file", {
+                optional: true,
+                unit: "bytes",
+              })}
+            </FormPart>
+          </div>
+        </FormColumns>
+        <FormPart title="In the list">
+          <div className="formGrid">
             {field("name", "Name")}
             {field("channel", "Channel")}
-            {field("size", "Size", { optional: true, unit: "bytes" })}
-            <Field error={shown.notes} label="Notes" optional>
-              <TextArea
-                onChange={(event) =>
-                  setDraft((current) => ({
-                    ...current,
-                    notes: event.target.value,
-                  }))
-                }
-                rows={3}
-                value={draft.notes}
-              />
-            </Field>
           </div>
-        </Disclosure>
+          <Field error={shown.notes} label="Notes" optional>
+            <TextArea
+              onChange={(event) =>
+                setDraft((current) => ({
+                  ...current,
+                  notes: event.target.value,
+                }))
+              }
+              rows={2}
+              value={draft.notes}
+            />
+          </Field>
+        </FormPart>
         {error && (
           <Notice title="The build was not registered" tone="bad">
             {error}

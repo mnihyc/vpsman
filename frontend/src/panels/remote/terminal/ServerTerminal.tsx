@@ -5,7 +5,6 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { useConfirm } from "../../../console/confirm";
 import { useConsole } from "../../../console/ConsoleContext";
 import { loadTerminal } from "../remoteApi";
 import { JobLink, useNavigation } from "../../../console/navigation";
@@ -23,12 +22,11 @@ import { WaitingReason } from "../WaitingNote";
 import { useWaitingJobs } from "../waitingJobs";
 import { useFullWindow } from "./fullWindow";
 import {
-  optionsSummary,
   readTerminalOptions,
   rememberTerminalOptions,
   type TerminalOptions,
 } from "./launchOptions";
-import { NewTerminalSheet } from "./NewTerminalSheet";
+import { NewTerminalForm, NewTerminalSheet } from "./NewTerminalSheet";
 import {
   isForeignTerminal,
   isOpenTerminal,
@@ -46,6 +44,7 @@ import { TerminalStatusLine } from "./TerminalStatusLine";
 import { terminalTabs, type TerminalTab } from "./terminalTabs";
 import { TERMINAL_PANEL_ID, TerminalTabStrip } from "./TerminalTabStrip";
 import type { TerminalView } from "./terminalView";
+import { useCloseTerminal } from "./useCloseTerminal";
 import {
   useTerminalOwners,
   useTerminalSessions,
@@ -116,7 +115,9 @@ function LinkedTerminal({
   return problem ? (
     <Empty
       title={problem}
-      actions={<Button onClick={() => setAttempt((n) => n + 1)}>Retry</Button>}
+      actions={
+        <Button onClick={() => setAttempt((n) => n + 1)}>Try again</Button>
+      }
     />
   ) : (
     <LoadingRows label="Opening this terminal" />
@@ -126,7 +127,7 @@ function LinkedTerminal({
 function Workspace({ clientId }: { clientId: string }) {
   const { dashboard, privilege } = useConsole();
   const access = useServerAccess(clientId);
-  const confirm = useConfirm();
+  const closeTerminal = useCloseTerminal();
   const { shells } = useRemoteBackground();
   const held = useSyncExternalStore(shells.subscribe, shells.getSnapshot);
   const { error, loading, sessions } = useTerminalSessions(clientId);
@@ -169,7 +170,6 @@ function Workspace({ clientId }: { clientId: string }) {
       fontSize: options.fontSize,
     }),
     // The colors are read again when the theme has changed them.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `theme` is what changes them
     [options.copyOnSelect, options.fontSize, theme],
   );
 
@@ -229,19 +229,12 @@ function Workspace({ clientId }: { clientId: string }) {
       forget(tab);
       return;
     }
-    let ended = true;
-    const closed = await confirm({
-      confirmLabel: "Close terminal",
-      detail: `The shell on ${access.name} ends, together with everything that was started in it. To keep it running, use Disconnect instead.`,
-      run: async () => {
-        ended = await shells.close(record);
-      },
-      title: `Close "${title}"?`,
-      tone: "danger",
-    });
+    const closed = await closeTerminal(
+      record,
+      title,
+      "To keep it running, use Disconnect instead.",
+    );
     if (!closed) return;
-    toast({ title: ended ? "Terminal closed" : "It had already ended" });
-    await dashboard.loadTerminalSessions();
     latest.current.forget(tab);
   }
 
@@ -308,16 +301,19 @@ function Workspace({ clientId }: { clientId: string }) {
     shells.read(session);
     show(terminalKey(session));
   }
+  const ended = pastTerminals(sessions);
   const record = snapshot?.record ?? active?.record ?? null;
   const live = record !== null && isOpenTerminal(record);
+  // Nothing is open, so the page itself asks how to open one.
+  const asking =
+    !past &&
+    !active &&
+    access.operate &&
+    known &&
+    !loading &&
+    readOnly.length === 0;
   const menu: Array<MenuItem | false> = [
     record !== null && { label: "Details", onSelect: () => setDetails(record) },
-    live &&
-      Boolean(shell?.stream) && {
-        description: "It keeps running on the server",
-        label: "Disconnect",
-        onSelect: () => shell && shells.detach(shell.key),
-      },
     live &&
       active !== null &&
       !shell?.recording && {
@@ -360,7 +356,7 @@ function Workspace({ clientId }: { clientId: string }) {
                 onClick={() => void dashboard.loadTerminalSessions()}
                 size="sm"
               >
-                Retry
+                Try again
               </Button>
             }
             title="Could not load the terminals"
@@ -380,11 +376,16 @@ function Workspace({ clientId }: { clientId: string }) {
             setFullWindow(!fullWindow);
             if (!fullWindow) view?.focus();
           }}
-          onOpen={() => void open(options)}
+          onOpen={asking ? null : () => void open(options)}
           onPast={() => setPage(past ? null : "past")}
           onSelect={select}
-          optionsText={optionsSummary(options)}
+          options={options}
           past={past}
+          pastCount={
+            error || loading || dashboard.terminalSessionsTruncated
+              ? null
+              : readOnly.length + ended.length
+          }
           readOnlyCount={readOnly.length}
           tabs={tabs}
         />
@@ -401,7 +402,7 @@ function Workspace({ clientId }: { clientId: string }) {
               loading={loading && sessions.length === 0}
               past
               onOpen={readSession}
-              sessions={[...readOnly, ...pastTerminals(sessions)]}
+              sessions={[...readOnly, ...ended]}
               title={
                 readOnly.length
                   ? `Read-only and past terminals on ${access.name}`
@@ -464,7 +465,7 @@ function Workspace({ clientId }: { clientId: string }) {
               }
               title="The terminal did not open"
             >
-              {shell.failure.text}{" "}
+              {shell.failure}{" "}
               {shell.jobId && <JobLink id={shell.jobId}>Show the job</JobLink>}
             </Empty>
           ) : active && !shell ? (
@@ -519,34 +520,23 @@ function Workspace({ clientId }: { clientId: string }) {
             >
               You can read the stored output without connecting to the shell.
             </Empty>
-          ) : (
-            <Empty
-              actions={
-                <>
-                  <Button
-                    disabledReason={access.blocked}
-                    onClick={() => void open(options)}
-                    variant="primary"
-                  >
-                    Open terminal
-                  </Button>
-                  <Button
-                    disabledReason={access.blocked}
-                    onClick={() => setChoosingOptions(true)}
-                  >
-                    Change the options
-                  </Button>
-                </>
-              }
+          ) : access.operate ? (
+            <NewTerminalForm
+              blocked={access.blocked}
+              initial={options}
+              onOpen={(next) => {
+                changeOptions(next);
+                void open(next);
+              }}
               title={
                 // Without an answer it is not known whether one is open.
                 error
                   ? `Open a terminal on ${access.name}`
                   : `No terminal is open on ${access.name}`
               }
-            >
-              {optionsSummary(options)}
-            </Empty>
+            />
+          ) : (
+            <Empty title={`No terminal is open on ${access.name}`} />
           )}
           {finding && view && (
             <TerminalFind
@@ -569,6 +559,9 @@ function Workspace({ clientId }: { clientId: string }) {
               void (async () => {
                 if (view) await copy(view.selection() || (await view.text()));
               })()
+            }
+            onDisconnect={
+              live && shell.stream ? () => shells.detach(shell.key) : null
             }
             onFind={() => setFinding(true)}
             onFontSize={(fontSize) => changeOptions({ ...options, fontSize })}

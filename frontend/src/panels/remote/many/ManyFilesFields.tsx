@@ -88,7 +88,6 @@ export function ManyFilesFields(props: FieldsProps) {
             />
           </Field>
           <ModeField
-            label="Permissions"
             mode={form.fileMode}
             onChange={(fileMode) => change({ fileMode })}
           />
@@ -105,7 +104,6 @@ export function ManyFilesFields(props: FieldsProps) {
             onChange={(recursive) => change({ recursive })}
           />
           <ModeField
-            label="Permissions"
             mode={form.folderMode}
             onChange={(folderMode) => change({ folderMode })}
           />
@@ -192,7 +190,12 @@ export function ManyFilesFields(props: FieldsProps) {
       return (
         <>
           <PathField {...props} label="File or folder" placeholder="/srv/app" />
-          <OwnerFields {...props} hint="A name or a number. Empty stays as it is." />
+          <div className="remSideBySide">
+            <OwnerFields
+              {...props}
+              help="A name or a number. Empty stays as it is."
+            />
+          </div>
           <InsideField {...props} />
           <PolicyField {...props} />
         </>
@@ -296,8 +299,9 @@ function SendOptions({ form, onChange, problems }: FieldsProps) {
   const change = (part: Partial<ManyFilesForm>) => onChange({ ...form, ...part });
   return (
     <Disclosure
+      daily="upload.options"
       label="Permissions, owner and speed"
-      needed={problems.speedLimit}
+      needed={problems.speedLimit || problems.owner}
       summary={[
         formatMode(form.fileMode),
         ownerSummary(form.owner, form.group),
@@ -306,25 +310,27 @@ function SendOptions({ form, onChange, problems }: FieldsProps) {
         .filter(Boolean)
         .join(", ")}
     >
-      <div className="remForm">
+      <div className="remSideBySide">
         <PermissionFields
           mode={form.fileMode}
           onChange={(fileMode) => change({ fileMode })}
         />
-        <OwnerFields
-          form={form}
-          hint="A name or a number. Empty: the user the agent runs as."
-          onChange={onChange}
-          problems={problems}
-        />
-        <Field error={problems.speedLimit} label="Speed limit" optional>
-          <TextInput
-            inputMode="decimal"
-            onChange={(event) => change({ speedLimit: event.target.value })}
-            unit="Mbps"
-            value={form.speedLimit}
+        <div className="remForm">
+          <OwnerFields
+            form={form}
+            help="A name or a number. Empty: the agent's user."
+            onChange={onChange}
+            problems={problems}
           />
-        </Field>
+          <Field error={problems.speedLimit} label="Speed limit" optional>
+            <TextInput
+              inputMode="decimal"
+              onChange={(event) => change({ speedLimit: event.target.value })}
+              unit="Mbps"
+              value={form.speedLimit}
+            />
+          </Field>
+        </div>
       </div>
     </Disclosure>
   );
@@ -332,14 +338,14 @@ function SendOptions({ form, onChange, problems }: FieldsProps) {
 
 function OwnerFields({
   form,
-  hint,
+  help,
   onChange,
   problems,
-}: FieldsProps & { hint: string }) {
+}: FieldsProps & { help: string }) {
   const change = (part: Partial<ManyFilesForm>) => onChange({ ...form, ...part });
   return (
     <>
-      <Field error={problems.owner} hint={hint} label="User">
+      <Field error={problems.owner} help={help} label="User">
         <TextInput
           autoComplete="off"
           code
@@ -384,16 +390,18 @@ function OwnerFields({
 }
 
 function ModeField({
-  label,
   mode,
   onChange,
 }: {
-  label: string;
   mode: number;
   onChange: (mode: number) => void;
 }) {
   return (
-    <Disclosure label={label} summary={formatMode(mode)}>
+    <Disclosure
+      daily="files.permissions"
+      label="Permissions"
+      summary={formatMode(mode)}
+    >
       <PermissionFields mode={mode} onChange={onChange} />
     </Disclosure>
   );

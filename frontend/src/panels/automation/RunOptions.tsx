@@ -19,10 +19,7 @@ const MISSED_RUNS: ReadonlyArray<{
   { label: "Catch up several at once", value: "run_all_limited" },
 ];
 
-/**
- * What happens when a run is missed or fails, closed until something there
- * needs work. The line beside it says what is set.
- */
+/** What happens when a run is missed or fails, and how long one may take. */
 export function RunOptionsField({
   children,
   onChange,
@@ -46,7 +43,11 @@ export function RunOptionsField({
   const pauses = options.maxFailures !== NEVER_PAUSE;
   return (
     <Disclosure
-      label="More options"
+      daily="schedule.options"
+      label={
+        (trigger === "cron" ? "Missed and failed runs" : "Failed runs") +
+        (timeLimit ? ", time limit" : "")
+      }
       needed={
         problems.failures ||
         problems.missedRuns ||

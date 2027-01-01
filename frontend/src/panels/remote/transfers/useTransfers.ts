@@ -143,7 +143,11 @@ export function useRowLook(
       case "gone":
         return { detail: null, label: "No longer available", tone: "off" };
       case "stopped":
-        return { detail: null, label: "Stopped", tone: "off" };
+        return {
+          detail: percent === null ? null : `${percent}% arrived`,
+          label: "Stopped",
+          tone: "off",
+        };
       case "unknown":
         return { detail: null, label: "Unknown", tone: "off" };
     }

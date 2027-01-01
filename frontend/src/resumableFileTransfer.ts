@@ -6,6 +6,7 @@ import {
   memorySink,
   type DownloadSink,
 } from "./downloadSink";
+import { bytesToHex, randomBytes } from "./bytes";
 import {
   base64ToBytes,
   bytesToBase64,
@@ -31,8 +32,8 @@ const TRANSFER_EVIDENCE_OUTAGE_LIMIT_MS = 30_000;
 const LEAVE_BEHIND_AFTER_MS = 60_000;
 
 export const MAX_BROWSER_RESUMABLE_DOWNLOAD_BYTES = 128 * 1024 * 1024;
-export const MAX_RESUMABLE_FILE_PUSH_BYTES = 1024 * 1024 * 1024;
-export const MAX_RESUMABLE_FILE_DOWNLOAD_BYTES = 1024 * 1024 * 1024;
+const MAX_RESUMABLE_FILE_PUSH_BYTES = 1024 * 1024 * 1024;
+const MAX_RESUMABLE_FILE_DOWNLOAD_BYTES = 1024 * 1024 * 1024;
 export const MAX_BROWSER_RESUMABLE_UPLOAD_BYTES = MAX_RESUMABLE_FILE_PUSH_BYTES;
 export const MAX_BROWSER_STREAMING_RESUMABLE_DOWNLOAD_BYTES = MAX_RESUMABLE_FILE_DOWNLOAD_BYTES;
 export const MAX_FILE_TRANSFER_RATE_LIMIT_KBPS = 1_000_000;
@@ -56,7 +57,6 @@ export type ResumableUploadProgress = {
   /** Committed without the missing account when explicitly allowed. */
   skippedOwnershipIds?: string[];
   nextOffset: number;
-  targetOffsets: Record<string, number>;
   sizeBytes: number;
   sessionId: string;
   resumeToken: string;
@@ -188,12 +188,11 @@ export async function runBrowserResumableUpload(request: ResumableUploadRequest)
   const rateLimitKbps = clampInteger(request.rateLimitKbps, 0, MAX_FILE_TRANSFER_RATE_LIMIT_KBPS);
   const existingPolicy = request.existingPolicy ?? "skip";
   const sessionId = request.sessionId?.trim() || crypto.randomUUID();
-  const resumeToken = request.resumeToken?.trim() || randomHex(32);
+  const resumeToken = request.resumeToken?.trim() || bytesToHex(randomBytes(32));
   const mode = parseFileMode(request.modeText);
   const sha256HexValue = await uploadSourceHash(request.file, request.expectedSha256);
   const resumeTokenHash = await sha256Hex(new TextEncoder().encode(resumeToken));
   const sizeBytes = request.file.size;
-  const initialTargetOffsets = Object.fromEntries(request.clientIds.map((clientId) => [clientId, 0]));
   const submitStep = firstAcceptedTransferStep(request);
   let skippedClientIds: string[] = [];
 
@@ -206,7 +205,6 @@ export async function runBrowserResumableUpload(request: ResumableUploadRequest)
     resumeToken,
     sessionId,
     sizeBytes,
-    targetOffsets: initialTargetOffsets,
   });
   const start = await submitStep("file_transfer_start", {
     type: "file_transfer_start",
@@ -247,7 +245,6 @@ export async function runBrowserResumableUpload(request: ResumableUploadRequest)
       resumeToken,
       sessionId,
       sizeBytes,
-      targetOffsets,
     });
     return start;
   }
@@ -260,7 +257,6 @@ export async function runBrowserResumableUpload(request: ResumableUploadRequest)
     resumeToken,
     sessionId,
     sizeBytes,
-    targetOffsets,
   });
 
   const leaveOut = (clientId: string) => {
@@ -311,7 +307,6 @@ export async function runBrowserResumableUpload(request: ResumableUploadRequest)
         resumeToken,
         sessionId,
         sizeBytes,
-        targetOffsets: { ...targetOffsets },
       });
     }
   }
@@ -346,7 +341,6 @@ export async function runBrowserResumableUpload(request: ResumableUploadRequest)
     resumeToken,
     sessionId,
     sizeBytes,
-    targetOffsets,
   });
   return commit;
 }
@@ -366,7 +360,7 @@ export async function runBrowserResumableDownload(request: ResumableDownloadRequ
   const chunkSizeBytes = clampInteger(request.chunkSizeBytes, 1, FILE_TRANSFER_CHUNK_BYTES);
   const rateLimitKbps = clampInteger(request.rateLimitKbps, 0, MAX_FILE_TRANSFER_RATE_LIMIT_KBPS);
   const sessionId = request.sessionId?.trim() || crypto.randomUUID();
-  const resumeToken = request.resumeToken?.trim() || randomHex(32);
+  const resumeToken = request.resumeToken?.trim() || bytesToHex(randomBytes(32));
   const resumeTokenHash = await sha256Hex(new TextEncoder().encode(resumeToken));
   const clientId = request.clientIds[0];
   const downloadSinkMode = request.downloadSink ?? "browser-download";
@@ -892,12 +886,6 @@ function normalizeTransferAbsolutePath(path: string, label: string): string {
 
 function isTerminalJobStatus(status: string): boolean {
   return (JOB_TERMINAL_STATUSES as readonly string[]).includes(status);
-}
-
-function randomHex(byteLength: number): string {
-  const bytes = new Uint8Array(byteLength);
-  crypto.getRandomValues(bytes);
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 async function loadDownloadChunkBytes(

@@ -62,7 +62,7 @@ export function savedDocument(
 }
 
 /** Exactly what a save sends, read back from the request itself. */
-export function writtenText(operation: WriteTextOperation): string {
+function writtenText(operation: WriteTextOperation): string {
   return decodeText(base64ToBytes(operation.content_base64));
 }
 

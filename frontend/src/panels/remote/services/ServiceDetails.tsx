@@ -152,6 +152,22 @@ export function ServiceDetails({
           },
         ]}
       />
+      <LogPanel
+        automatic
+        blocked={
+          access.blocked ??
+          (capability?.can_read_logs
+            ? null
+            : "The service manager of this server keeps no log the console can read")
+        }
+        clientId={clientId}
+        describe={serviceFailureText}
+        emptyText="This service has not logged anything"
+        label={`Log of ${title}`}
+        load={loadLog}
+        customLinesMax={2000}
+        sizes={LOG_SIZES}
+      />
       <HostCommands
         clientId={clientId}
         label="Service commands"
@@ -177,22 +193,6 @@ export function ServiceDetails({
           ]}
         />
       </Disclosure>
-      <LogPanel
-        automatic
-        blocked={
-          access.blocked ??
-          (capability?.can_read_logs
-            ? null
-            : "The service manager of this server keeps no log the console can read")
-        }
-        clientId={clientId}
-        describe={serviceFailureText}
-        emptyText="This service has not logged anything"
-        label={`Log of ${title}`}
-        load={loadLog}
-        customLinesMax={2000}
-        sizes={LOG_SIZES}
-      />
     </div>
   );
 }

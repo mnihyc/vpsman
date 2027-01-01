@@ -38,6 +38,17 @@ export type JobSearchPage = {
   as_of: string;
 };
 
+/** Jobs of a page that still go through their stages, by job. */
+export function activeStages(
+  page: Pick<JobSearchPage, "rollouts">,
+): ReadonlyMap<string, JobRolloutSummary> {
+  return new Map(
+    (page.rollouts ?? [])
+      .filter(({ status }) => status === "running" || status === "paused")
+      .map((rollout) => [rollout.job_id, rollout]),
+  );
+}
+
 export const JOB_SEARCH_HELP = 'Searches every job that is kept. Combine conditions with &&, ||, ! and parentheses. Examples: type = shell_script && status = failed; created_at >= now-24h; duration > 30s; target = v-11. Use target_result = "id = v-11 && status = failed" for the result on one server.';
 
 const REMOTE_VALUE_FIELDS = new Set(["target", "actor", "actor_id", "schedule", "schedule_id"]);

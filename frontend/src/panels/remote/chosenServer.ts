@@ -5,6 +5,18 @@
  */
 let chosen: string | null = null;
 
+/** The open view of each tool, which the next server and visit start with. */
+const views = new Map<string, string>();
+
+export function chosenView(tool: string): string | null {
+  return views.get(tool) ?? null;
+}
+
+export function chooseView(tool: string, view: string | null): void {
+  if (view === null) views.delete(tool);
+  else views.set(tool, view);
+}
+
 const RECENT_KEY = "vpsman.remote.recentServers";
 const RECENT_LIMIT = 6;
 

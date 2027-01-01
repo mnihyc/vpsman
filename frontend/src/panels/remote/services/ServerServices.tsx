@@ -1,13 +1,21 @@
-import { useMemo, useState } from "react";
+import {
+  Play,
+  RotateCw,
+  ScrollText,
+  Square,
+  type LucideIcon,
+} from "lucide-react";
+import { useMemo } from "react";
 import {
   ConsoleDataGrid,
   type ConsoleDataGridAction,
   type ConsoleDataGridColumn,
 } from "../../../components/ConsoleDataGrid";
 import { useConsole } from "../../../console/ConsoleContext";
+import { useListMemory, useTableMemory } from "../../../listMemory";
 import type { HostServiceAction, HostServiceRecord } from "../../../types";
 import { Button, Segmented } from "../../../ui/controls";
-import { Empty, Status } from "../../../ui/display";
+import { Empty, Status, TwoLines } from "../../../ui/display";
 import { InventoryDownload } from "../HostCommands";
 import { useServerAccess } from "../access";
 import {
@@ -15,6 +23,7 @@ import {
   Freshness,
   SnapshotEmpty,
   SnapshotNotices,
+  ToolSummary,
 } from "../ToolNotices";
 import { useServerActions } from "../useServerActions";
 import { useSnapshot } from "../useSnapshot";
@@ -24,6 +33,7 @@ import {
   bootText,
   countServices,
   matchesServiceFilter,
+  providerName,
   SERVICE_LIMIT,
   serviceAction,
   serviceActionAllowed,
@@ -47,12 +57,29 @@ const ACTIONS: readonly HostServiceAction[] = [
   "enable",
   "disable",
 ];
+/** What is done to a service day after day stands in its row. */
+const QUICK: Partial<Record<HostServiceAction, LucideIcon>> = {
+  restart: RotateCw,
+  start: Play,
+  stop: Square,
+};
+
+const FILTERS: ReadonlyArray<{ label: string; value: ServiceFilter }> = [
+  { label: "All", value: "all" },
+  { label: "Failed", value: "failed" },
+  { label: "Running", value: "running" },
+  { label: "Start at boot", value: "boot" },
+];
 
 /** The services of one server: what failed, what runs, and its logs. */
 export function ServerServices({ clientId }: { clientId: string }) {
   const { dashboard } = useConsole();
   const access = useServerAccess(clientId);
-  const [filter, setFilter] = useState<ServiceFilter>("all");
+  const [filter, setFilter] = useListMemory<ServiceFilter>(
+    "services:state",
+    "all",
+  );
+  const table = useTableMemory("services");
   const snapshot = useSnapshot({
     access,
     clientId,
@@ -105,18 +132,16 @@ export function ServerServices({ clientId }: { clientId: string }) {
         cell: (service) => {
           const doing = running.get(service.name);
           const look = serviceStateLook(service);
-          return doing ? (
-            <Status pulse tone="info">
-              {doing}
-            </Status>
-          ) : (
-            <Status
-              detail={serviceReason(service)}
-              pulse={look.active}
-              tone={look.tone}
-            >
-              {look.label}
-            </Status>
+          const reason = serviceReason(service);
+          return (
+            <TwoLines below={!doing && reason}>
+              <Status
+                pulse={Boolean(doing) || look.active}
+                tone={doing ? "info" : look.tone}
+              >
+                {doing ?? look.label}
+              </Status>
+            </TwoLines>
           );
         },
         header: "State",
@@ -128,7 +153,12 @@ export function ServerServices({ clientId }: { clientId: string }) {
         width: "fit",
       },
       {
-        cell: (service) => bootText(service),
+        cell: (service) =>
+          startsAtBoot(service) ? (
+            bootText(service)
+          ) : (
+            <span className="muted">{bootText(service)}</span>
+          ),
         header: "Starts at boot",
         id: "boot",
         searchValue: (service) =>
@@ -148,8 +178,8 @@ export function ServerServices({ clientId }: { clientId: string }) {
     ],
     [running],
   );
-  const rowActions = ACTIONS.map<ConsoleDataGridAction<HostServiceRecord>>(
-    (action) => ({
+  const rowActions: ConsoleDataGridAction<HostServiceRecord>[] = [
+    ...ACTIONS.map((action): ConsoleDataGridAction<HostServiceRecord> => ({
       description: () =>
         access.blocked ?? "This service is being changed right now",
       disabled: ([service]) =>
@@ -160,13 +190,28 @@ export function ServerServices({ clientId }: { clientId: string }) {
         !serviceActionAllowed(capability, action),
       label: serviceActionLabel(action),
       onSelect: ([service]) => change(service, action),
+      quick: QUICK[action],
       separatorBefore: action === "enable" || action === "disable",
       tone: action === "stop" ? "danger" : "normal",
-    }),
-  );
+    })),
+    {
+      expandRow: true,
+      label: "Show log",
+      onSelect: () => undefined,
+      quick: ScrollText,
+      separatorBefore: true,
+    },
+  ];
 
   return (
     <div className="fill">
+      {capability?.provider && (
+        <ToolSummary>
+          {[providerName(capability.provider), capability.provider_version]
+            .filter(Boolean)
+            .join(" ")}
+        </ToolSummary>
+      )}
       <WaitingNote clientId={clientId} />
       <SnapshotNotices
         access={access}
@@ -197,6 +242,7 @@ export function ServerServices({ clientId }: { clientId: string }) {
         problem={problem}
       />
       <ConsoleDataGrid
+        {...table}
         columns={columns}
         defaultPageSize={100}
         detailTitle={(service) => serviceTitle(service.name)}
@@ -204,7 +250,12 @@ export function ServerServices({ clientId }: { clientId: string }) {
           services.length > 0 ? (
             <Empty
               actions={
-                <Button onClick={() => setFilter("all")}>
+                <Button
+                  onClick={() => {
+                    setFilter("all");
+                    table.onSearchChange("");
+                  }}
+                >
                   Show all services
                 </Button>
               }
@@ -248,16 +299,10 @@ export function ServerServices({ clientId }: { clientId: string }) {
             <Segmented
               label="Show"
               onChange={setFilter}
-              options={[
-                { label: "All", value: "all" },
-                {
-                  count: data?.observed_at ? counts.failed : undefined,
-                  label: "Failed",
-                  value: "failed",
-                },
-                { label: "Running", value: "running" },
-                { label: "Start at boot", value: "boot" },
-              ]}
+              options={FILTERS.map((option) => ({
+                ...option,
+                count: data?.observed_at ? counts[option.value] : undefined,
+              }))}
               value={filter}
             />
             <InventoryDownload inventory={data} />

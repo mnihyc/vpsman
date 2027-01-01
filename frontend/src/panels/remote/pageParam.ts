@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { pushHistoryEntry, replaceHistoryEntry } from "../../historyEntryState";
+import {
+  onAddressChange,
+  pushHistoryEntry,
+  replaceHistoryEntry,
+} from "../../historyEntryState";
+import { chooseView } from "./chosenServer";
 
 /**
  * A choice inside one page that Back, reload and a copied link should keep,
@@ -7,27 +12,36 @@ import { pushHistoryEntry, replaceHistoryEntry } from "../../historyEntryState";
  */
 export function usePageParam(
   name: string,
-): [
-  string | null,
-  (value: string | null, options?: { replace?: boolean }) => void,
-] {
+): [string | null, (value: string | null) => void] {
   const [value, setValue] = useState(() => readPageParam(name));
-  useEffect(() => {
-    const follow = () => setValue(readPageParam(name));
-    window.addEventListener("popstate", follow);
-    return () => window.removeEventListener("popstate", follow);
-  }, [name]);
+  useEffect(() => onAddressChange(() => setValue(readPageParam(name))), [name]);
   const change = useCallback(
-    (next: string | null, { replace = false }: { replace?: boolean } = {}) => {
+    (next: string | null) => {
       setValue(next);
       if (readPageParam(name) === next) return;
-      const url = pageUrl({ [name]: next });
-      if (replace) replaceHistoryEntry(url);
-      else pushHistoryEntry(url);
+      pushHistoryEntry(pageUrl({ [name]: next }));
     },
     [name],
   );
   return [value, change];
+}
+
+/**
+ * The open view of one tool, such as the mounts of the storage. The address
+ * names it, and the next server or visit starts with it again.
+ */
+export function useToolView(
+  tool: string,
+): [string | null, (view: string | null) => void] {
+  const [view, setView] = usePageParam("view");
+  const change = useCallback(
+    (next: string | null) => {
+      chooseView(tool, next);
+      setView(next);
+    },
+    [setView, tool],
+  );
+  return [view, change];
 }
 
 /** Several of them that change together, as one step for Back. */
@@ -49,11 +63,7 @@ export function usePageParams<Name extends string>(
     [known],
   );
   const [values, setValues] = useState(read);
-  useEffect(() => {
-    const follow = () => setValues(read());
-    window.addEventListener("popstate", follow);
-    return () => window.removeEventListener("popstate", follow);
-  }, [read]);
+  useEffect(() => onAddressChange(() => setValues(read())), [read]);
   const change = useCallback(
     (
       changes: Partial<Record<Name, string | null>>,

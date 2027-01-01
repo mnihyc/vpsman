@@ -1,5 +1,6 @@
 import { FILE_BROWSER_ARCHIVE_LIMIT_BYTES } from "../../../fileBrowser";
 import { MAX_CHUNKED_FILE_PUSH_BYTES } from "../../../fileTransfer";
+import type { Stages } from "../../../runRequest";
 import type {
   FileActionPolicy,
   FileExistingPolicy,
@@ -33,6 +34,20 @@ export type ManyFilesAction =
   | "send"
   | "write";
 
+/** What is dangerous, or has another meaning for another action. */
+type OwnChoices = Pick<
+  ManyFilesForm,
+  "existing" | "followLinks" | "overwrite" | "policy" | "recursive"
+>;
+
+const CAREFUL: OwnChoices = {
+  existing: "skip",
+  followLinks: false,
+  overwrite: false,
+  policy: "fail",
+  recursive: false,
+};
+
 /** Everything the form holds. Only the fields of the chosen action are sent. */
 export type ManyFilesForm = {
   action: ManyFilesAction;
@@ -50,6 +65,8 @@ export type ManyFilesForm = {
   overwrite: boolean;
   owner: string;
   ownershipPolicy: FileOwnershipPolicy;
+  /** What waits for somebody to come back to an action. */
+  parked: Partial<Record<ManyFilesAction, OwnChoices>>;
   path: string;
   policy: FileActionPolicy;
   recursive: boolean;
@@ -58,44 +75,59 @@ export type ManyFilesForm = {
   speedLimit: string;
 };
 
+/** Everything the page holds until it is sent. */
+export type ManyFilesDraft = {
+  form: ManyFilesForm;
+  /** Selector expression; empty means nothing has been chosen. */
+  servers: string;
+  staged: boolean;
+  stages: Stages;
+  timeLimitSecs: number | null;
+};
+
 export function emptyManyFilesForm(
   action: ManyFilesAction = "fetch",
 ): ManyFilesForm {
   return {
+    ...CAREFUL,
     action,
     content: "",
-    existing: "skip",
     file: null,
     fileMode: NEW_FILE_MODE,
-    followLinks: false,
     folderMode: NEW_FOLDER_MODE,
     group: "",
     newPath: "",
-    overwrite: false,
     owner: "",
     ownershipPolicy: "fail",
+    parked: {},
     path: "",
-    policy: "fail",
-    recursive: false,
     rootAllowed: false,
     speedLimit: "",
   };
 }
 
-/** Another action keeps the path, and starts without anything risky. */
+/**
+ * Another action keeps everything it can use: the path, the file, the owner.
+ * Nothing risky goes along; each action has its own answers to that, which
+ * are there again when somebody comes back to it.
+ */
 export function withAction(
   form: ManyFilesForm,
   action: ManyFilesAction,
 ): ManyFilesForm {
-  return form.action === action
-    ? form
-    : {
-        ...emptyManyFilesForm(action),
-        content: form.content,
-        file: form.file,
-        newPath: form.newPath,
-        path: form.path,
-      };
+  if (form.action === action) return form;
+  const { existing, followLinks, overwrite, policy, recursive } = form;
+  return {
+    ...form,
+    ...CAREFUL,
+    ...form.parked[action],
+    action,
+    parked: {
+      ...form.parked,
+      [form.action]: { existing, followLinks, overwrite, policy, recursive },
+    },
+    rootAllowed: false,
+  };
 }
 
 /** A new path is a new decision about the root folder. */
@@ -104,9 +136,12 @@ export function withPath(form: ManyFilesForm, path: string): ManyFilesForm {
 }
 
 /** A trailing slash means "into this folder", like everywhere in a shell. */
-export function sendDestination(form: ManyFilesForm): string {
-  const path = form.path.trim();
-  return form.file && path.endsWith("/") ? `${path}${form.file.name}` : path;
+export function sendDestination({
+  file,
+  path,
+}: Pick<ManyFilesForm, "file" | "path">): string {
+  const typed = path.trim();
+  return file && typed.endsWith("/") ? `${typed}${file.name}` : typed;
 }
 
 /* What is missing or wrong --------------------------------------------------- */

@@ -87,7 +87,7 @@ export function SavedFilesMenu({
   if (usable.length === 0)
     return error ? (
       <Button size="sm" onClick={() => void retry()}>
-        Retry loading saved files
+        Load the saved files again
       </Button>
     ) : null;
   // A menu of identical names and sizes cannot distinguish two versions.
@@ -287,7 +287,7 @@ function SavedFiles({
                 }
                 size="sm"
               >
-                Retry
+                Try again
               </Button>
             )
           }

@@ -120,13 +120,11 @@ test("creates a schedule from what was reviewed", async ({ page }) => {
   await review.click();
   await expect(command).toHaveAttribute("aria-invalid", "true");
   await command.fill(`/usr/bin/printf '%s %s' 'hello cron' tail`);
-  await form.getByText("How it is split").click();
-  await expect(
-    form.getByRole("list", { name: "Program and arguments" }),
-  ).toContainText("hello cron");
+  await expect(form.getByRole("list", { name: "Arguments" })).toContainText(
+    "hello cron",
+  );
   await chooseServers(page, "country:US");
   await expect(form).toContainText("Saves the 2 servers that match now.");
-  await form.getByText("More options").click();
   await form.getByLabel("Missed runs", { exact: true }).selectOption("run_all_limited");
   await form.getByLabel("At most at once").fill("4");
   await form.getByLabel("Pause after failed runs", { exact: true }).selectOption("after");
@@ -190,7 +188,6 @@ test("a script moves from Run into a timed job with its exact text, list and tim
   const script = "  set -eu\nprintf '%s' 'preserve this text ' | wc -c\n";
   await run.getByLabel("Script", { exact: true }).fill(script);
   await chooseServers(page, "id:agent-sfo-01");
-  await run.getByText(/^Options/).click();
   await run.getByLabel("Time limit", { exact: true }).fill("2");
   await run.getByRole("button", { name: "Schedule", exact: true }).click();
   const form = page.getByRole("dialog", { name: "New schedule" });
@@ -615,8 +612,7 @@ test("asks before a resume that starts a missed run at once", async ({
     ],
   });
   const sheet = page.getByRole("dialog", { name: "edge-health-hourly" });
-  await sheet.getByRole("button", { name: "More" }).click();
-  await page.getByRole("menuitem", { exact: true, name: "Resume" }).click();
+  await sheet.getByRole("button", { exact: true, name: "Resume" }).click();
   const question = page.getByRole("dialog", {
     name: "Resume edge-health-hourly?",
   });
@@ -652,7 +648,6 @@ test("reacts to alerts, with a command the control plane has filled in", async (
   await expect(form).toContainText(/program/i);
   await expect(command).toHaveAttribute("aria-invalid", "true");
   await form.getByRole("button", { name: "Use an alert summary" }).click();
-  await form.getByText("More options").click();
   await form.getByLabel("Time limit").fill("2");
   await review.click();
   await fillUnlockDialog(page);
@@ -735,7 +730,6 @@ test("reacts to alerts, with a command the control plane has filled in", async (
   // Without a command it still tells when it would have run.
   await choose(page, "traffic mitigation", "Edit");
   await edit.getByRole("button", { name: "Nothing (test)" }).click();
-  await edit.getByText("More options").click();
   await edit.getByLabel("Time limit").fill("");
   await edit.getByRole("button", { name: "Review changes" }).click();
   await expect(save).toContainText("Nothing (test)");
@@ -875,6 +869,235 @@ test("shows how the last run ended, also without a set time", async ({
   await expect(row(page, "event failed")).toContainText(
     "3 failed runs in a row",
   );
+});
+
+test("the list says when, what, how it ended and where, and runs it from the row", async ({
+  isMobile,
+  page,
+}) => {
+  test.skip(isMobile, "a phone shows the same as cards");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openAt(page, "#/automation/schedules", {
+    schedulesOverride: [
+      schedule({
+        last_job_completed_at: at(-HOUR_MS),
+        last_job_created_at: at(-HOUR_MS),
+        last_job_id: "55555555-aaaa-4bbb-8ccc-dddddddddddd",
+        last_job_status: "completed",
+        selector_expression: "country:US",
+        target_client_ids: ["agent-nyc-03", "agent-sfo-01"],
+      } as Partial<ScheduleRecord>),
+      schedule({
+        enabled: false,
+        event_argv_template: ["/bin/true"],
+        event_armed_at: at(-HOUR_MS),
+        event_expression: "alert.triggered",
+        id: CAPACITY,
+        name: "on an alert",
+        operation: null,
+        trigger_kind: "event",
+      } as Partial<ScheduleRecord>),
+    ],
+  });
+  const line = row(page, "edge-health-hourly");
+  for (const text of ["0 * * * *", "uptime", "Command", "Succeeded", "1 h ago"]) {
+    await expect(line).toContainText(text);
+  }
+  await expect(line).toContainText("2 servers");
+  await expect(line).toContainText("edge-sfo-01");
+  await expect(row(page, "on an alert")).toContainText("alert.triggered");
+
+  // How many there are behind each filter is known before choosing it.
+  const filters = page.getByRole("group", { name: "Show" });
+  await expect(filters.getByRole("button")).toHaveText([
+    "All2",
+    "On1",
+    "Paused1",
+    "Needs attention0",
+  ]);
+  await page.getByLabel("Trigger", { exact: true }).selectOption("event");
+  await expect(row(page, "edge-health-hourly")).toHaveCount(0);
+  await expect(filters.getByRole("button")).toHaveText([
+    "All1",
+    "On0",
+    "Paused1",
+    "Needs attention0",
+  ]);
+  await page.getByLabel("Trigger", { exact: true }).selectOption("");
+
+  await line.getByRole("button", { name: /^Run now/ }).click();
+  await expect(
+    page.getByRole("dialog", { name: "Run edge-health-hourly now?" }),
+  ).toBeVisible();
+});
+
+test("search and filters outlast an opened schedule and a look at another page", async ({
+  isMobile,
+  page,
+}) => {
+  test.skip(isMobile, "the rules do not depend on the width");
+  await openAt(page, "#/automation/schedules", {
+    schedulesOverride: [
+      schedule(),
+      schedule({ id: CAPACITY, name: "capacity-daily" }),
+    ],
+  });
+  const search = page.getByPlaceholder("Filter by name, command or server");
+  await search.fill("health");
+  await page.getByLabel("Trigger", { exact: true }).selectOption("cron");
+  await expect(row(page, "capacity-daily")).toHaveCount(0);
+  const kept = async () => {
+    await expect(search).toHaveValue("health");
+    await expect(page.getByLabel("Trigger", { exact: true })).toHaveValue(
+      "cron",
+    );
+    await expect(row(page, "capacity-daily")).toHaveCount(0);
+  };
+  await row(page, "edge-health-hourly").getByRole("link").first().click();
+  await expect(
+    page.getByRole("dialog", { name: "edge-health-hourly" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await kept();
+  await goTo(page, "#/automation/os-updates");
+  await goTo(page, "#/automation/schedules");
+  await kept();
+});
+
+test("a new schedule is there whatever was listed, and closing the form changes nothing", async ({
+  isMobile,
+  page,
+}) => {
+  test.skip(isMobile, "the rules do not depend on the width");
+  await openAt(page, "#/automation/schedules/paused");
+  await expect(row(page, "edge-health-hourly")).toHaveCount(0);
+  const form = page.getByRole("dialog", { name: "New schedule" });
+  const start = () =>
+    page.getByRole("button", { name: "New schedule" }).first().click();
+  await start();
+  await form.getByRole("button", { name: "Cancel" }).click();
+  await expect(form).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/automation\/schedules\/paused$/);
+
+  await start();
+  await form.getByLabel("Name").fill("clock check");
+  await form.getByLabel("Command", { exact: true }).fill("/usr/bin/date");
+  await chooseServers(page, "country:US");
+  await form.getByRole("button", { name: "Review schedule" }).click();
+  await fillUnlockDialog(page);
+  await page
+    .getByRole("dialog", { name: "Create clock check?" })
+    .getByRole("button", { name: "Create and turn on" })
+    .click();
+  await expect(form).toHaveCount(0);
+  await expect(row(page, "clock check")).toBeVisible();
+  await expect(page).toHaveURL(/#\/automation\/schedules$/);
+
+  // An editor opened from a row leads back to the same part of the list.
+  await page.getByRole("button", { name: /^On/ }).click();
+  await expect(page).toHaveURL(/#\/automation\/schedules\/on$/);
+  await choose(page, "clock check", "Edit");
+  const editor = page.getByRole("dialog", { name: "Edit clock check" });
+  await editor.getByRole("button", { name: "Cancel" }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/automation\/schedules\/on$/);
+
+  // A copy starts paused, so it is not in this part, and was not searched for.
+  const search = page.getByPlaceholder("Filter by name, command or server");
+  await search.fill("clock check");
+  await choose(page, "clock check", "Duplicate");
+  await form.getByRole("button", { name: "Review schedule" }).click();
+  await page
+    .getByRole("dialog", { name: "Create clock check copy?" })
+    .getByRole("button", { name: "Create, paused" })
+    .click();
+  await expect(form).toHaveCount(0);
+  await expect(row(page, "clock check copy")).toBeVisible();
+  await expect(search).toHaveValue("");
+  await expect(page).toHaveURL(/#\/automation\/schedules$/);
+});
+
+test("a look at another timing, trigger or kind of command loses nothing", async ({
+  isMobile,
+  page,
+}) => {
+  test.skip(isMobile, "the rules do not depend on the width");
+  await openAt(page, "#/automation/schedules/new", { schedulesOverride: [] });
+  const form = page.getByRole("dialog", { name: "New schedule" });
+  const pick = (name: string) =>
+    form.getByRole("button", { exact: true, name }).click();
+  const time = form.getByLabel("Time", { exact: true });
+  const cron = form.getByLabel("Cron expression", { exact: true });
+  const command = form.getByLabel("Command", { exact: true });
+  const script = form.getByLabel("Script", { exact: true });
+
+  // The days belong to the week, the time of day to all of them.
+  await pick("Weekly");
+  await pick("Friday");
+  await time.fill("04:30");
+  await pick("Monthly");
+  await expect(time).toHaveValue("04:30");
+  await form.getByLabel("Day of the month").selectOption("15");
+  await pick("Weekly");
+  await expect(
+    form.getByRole("button", { exact: true, name: "Friday" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await pick("Monthly");
+  await expect(form.getByLabel("Day of the month")).toHaveValue("15");
+  await pick("Custom");
+  await cron.fill("0 9 L * *");
+  await pick("Interval");
+  await pick("Daily");
+  await pick("Custom");
+  await expect(cron).toHaveValue("0 9 L * *");
+
+  // The command is taken along into the script; what is written stays apart.
+  await command.fill("uptime -p");
+  await pick("Script");
+  await expect(script).toHaveValue("uptime -p");
+  await script.fill("set -eu\nuptime -p");
+  await pick("When an alert changes");
+  await expect(command).toHaveValue("uptime -p");
+  await pick("Nothing (test)");
+  await pick("At set times");
+  await expect(script).toHaveValue("set -eu\nuptime -p");
+  await expect(cron).toHaveValue("0 9 L * *");
+  await pick("When an alert changes");
+  await expect(
+    form.getByRole("button", { exact: true, name: "Nothing (test)" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await pick("At set times");
+
+  // A saved command is a good start for one of its own.
+  await pick("Command");
+  await command.fill("");
+  await pick("Saved command");
+  await form
+    .getByLabel("Saved command", { exact: true })
+    .selectOption(SAVED_COMMAND);
+  await pick("Command");
+  await expect(command).toHaveValue("uptime");
+  await pick("Saved command");
+  await expect(form.getByLabel("Saved command", { exact: true })).toHaveValue(
+    SAVED_COMMAND,
+  );
+});
+
+test("looking around in the form is nothing to discard", async ({
+  isMobile,
+  page,
+}) => {
+  test.skip(isMobile, "the rules do not depend on the width");
+  await openAt(page, `#/automation/schedule/${HOURLY}/edit`, {
+    schedulesOverride: [schedule()],
+  });
+  const form = page.getByRole("dialog", { name: "Edit edge-health-hourly" });
+  for (const name of ["Script", "When an alert changes", "At set times", "Command"]) {
+    await form.getByRole("button", { exact: true, name }).click();
+  }
+  await form.getByRole("button", { name: "Cancel" }).click();
+  await expect(form).toHaveCount(0);
+  await expect(page.getByText("Discard your changes?")).toHaveCount(0);
 });
 
 const manySchedules = () =>

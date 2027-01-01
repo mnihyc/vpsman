@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ServerPicker, TargetSummary } from "../../../components/ServerPicker";
 import { useServers } from "../../../console/navigation";
 import { useConsole } from "../../../console/ConsoleContext";
@@ -8,6 +8,7 @@ import {
   FILE_TRANSFER_CHUNK_BYTES,
   parseFileMode,
 } from "../../../fileTransfer";
+import { useDiscard } from "../../../hooks/useDiscard";
 import { useServerResolution } from "../../../hooks/useServerResolution";
 import { automaticJobTimeout } from "../../../jobMaxTimeout";
 import {
@@ -30,15 +31,39 @@ import { Disclosure } from "../../../ui/page";
 import { Sheet } from "../../../ui/overlays";
 import { useRemoteBackground } from "../background";
 import type { FileOwnershipPolicy } from "../../../types";
+import { FormColumns, FormPart } from "../../automation/FormPart";
 import { UploadOwnershipFields } from "./UploadOwnershipFields";
 import { formatMode, ownerProblem, ownerSummary } from "../files/fileActions";
-import { normalizePath, pathName } from "../files/paths";
+import {
+  intoFolder,
+  normalizePath,
+  parentPath,
+  pathName,
+} from "../files/paths";
+import { sendDestination } from "../many/manyFilesForm";
+import type { TransferStart } from "./NewTransfer";
 import type { TransferRow } from "./transferRows";
 import { PART_TIMEOUT_SECS } from "./transferRun";
 import { LoadTransfer } from "./TransferRecovery";
 import { TRANSFER_ID, type TransferSettings } from "./recoverySettings";
 
-type TransferProps = { row: TransferRow | null; onClose: () => void };
+type TransferProps = {
+  onClose: () => void;
+  /** It is on its way, with the file from the form beside the list. */
+  onSent?: () => void;
+  row: TransferRow | null;
+  /** What was entered in the form beside the list. */
+  start?: TransferStart;
+};
+
+type Direction = TransferSettings["direction"];
+/** What belongs to one direction: a source file is not a partial download. */
+type OwnFields = {
+  file: File | null;
+  selection: string;
+  session: string;
+  token: string;
+};
 
 export function AdvancedTransfer(props: TransferProps) {
   const [settings, setSettings] = useState<TransferSettings | null>(null);
@@ -56,13 +81,17 @@ export function AdvancedTransfer(props: TransferProps) {
 function TransferForm({
   row,
   onClose,
+  onSent,
   settings,
   setSettings,
+  start,
 }: TransferProps & {
   settings: TransferSettings | null;
   setSettings: (next: TransferSettings | null) => void;
 }) {
   const originalIds = row ? [row.clientId] : settings?.clientIds;
+  // What is resumed says by itself what it needs.
+  const given = originalIds ? undefined : start;
   const [selectedIds, setSelectedIds] = useState(originalIds ?? []);
   const { name } = useServers();
   const originalUpload = settings?.direction === "upload" ? settings : null;
@@ -71,19 +100,43 @@ function TransferForm({
   const { privilege } = useConsole();
   const { transfers } = useRemoteBackground();
   const [direction, setDirection] = useState(
-    settings?.direction ?? row?.direction ?? "upload",
+    settings?.direction ?? row?.direction ?? given?.direction ?? "upload",
   );
   const upload = direction === "upload";
-  const [session, setSession] = useState(
-    settings?.sessionId ?? row?.sessionId ?? "",
-  );
-  const [token, setToken] = useState("");
-  const [selection, setSelection] = useState("");
+  // Each direction keeps what only it can use, so a look at the other one
+  // costs nothing.
+  const [own, setOwn] = useState<Record<Direction, OwnFields>>(() => {
+    const fields: OwnFields = {
+      file: null,
+      selection: given?.clientId ? exactServerExpression([given.clientId]) : "",
+      session: settings?.sessionId ?? row?.sessionId ?? "",
+      token: "",
+    };
+    return {
+      download: fields,
+      upload: { ...fields, file: given?.file ?? null },
+    };
+  });
+  // A file field can be given its file in no other way than this.
+  const source = useCallback((field: HTMLInputElement | null) => {
+    if (!field || !given?.file) return;
+    const chosen = new DataTransfer();
+    chosen.items.add(given.file);
+    field.files = chosen.files;
+    // Only what it starts with.
+  }, []);
+  const { file, selection, session, token } = own[direction];
+  const change = (part: Partial<OwnFields>) =>
+    setOwn((known) => ({
+      ...known,
+      [direction]: { ...known[direction], ...part },
+    }));
   const resolution = useServerResolution(
     originalIds ? exactServerExpression(selectedIds) : selection,
   );
-  const [path, setPath] = useState(settings?.path ?? row?.path ?? "");
-  const [file, setFile] = useState<File | null>(null);
+  const [path, setPath] = useState(
+    settings?.path ?? row?.path ?? given?.path ?? "",
+  );
   const [chunk, setChunk] = useState(
     String(
       settings?.chunkSizeBytes ??
@@ -92,18 +145,26 @@ function TransferForm({
     ),
   );
   const [rate, setRate] = useState(
-    String(settings?.rateLimitKbps ?? row?.record?.rate_limit_kbps ?? 0),
+    String(
+      settings?.rateLimitKbps ??
+        row?.record?.rate_limit_kbps ??
+        given?.rateLimitKbps ??
+        0,
+    ),
   );
   const [mode, setMode] = useState(
-    originalUpload ? formatMode(originalUpload.options.mode) : "0644",
+    originalUpload
+      ? formatMode(originalUpload.options.mode)
+      : (given?.mode ?? "0644"),
   );
   const [replace, setReplace] = useState(
-    originalUpload?.options.existingPolicy === "replace",
+    (originalUpload?.options.existingPolicy ?? given?.existing) === "replace",
   );
-  const [owner, setOwner] = useState(originalUpload?.options.owner ?? "");
-  const [group, setGroup] = useState(originalUpload?.options.group ?? "");
+  const owned = originalUpload?.options ?? given;
+  const [owner, setOwner] = useState(owned?.owner ?? "");
+  const [group, setGroup] = useState(owned?.group ?? "");
   const [ownershipPolicy, setOwnershipPolicy] = useState<FileOwnershipPolicy>(
-    originalUpload?.options.ownershipPolicy ?? "fail",
+    owned?.ownershipPolicy ?? "fail",
   );
   const ownershipLabel = ownerSummary(owner, group);
   const invalidOwner = upload ? ownerProblem(owner, group) : null;
@@ -117,10 +178,35 @@ function TransferForm({
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const entered = [
+    chunk,
+    disk,
+    filename,
+    follow,
+    group,
+    mode,
+    own,
+    owner,
+    ownershipPolicy,
+    path,
+    rate,
+    replace,
+    selectedIds,
+    shared,
+  ];
+  const untouched = useRef(entered);
+  const discard = useDiscard({
+    dirty:
+      !busy && entered.some((value, at) => value !== untouched.current[at]),
+    title: "Discard this transfer?",
+    unsaved: "This transfer has not been started.",
+  });
+  const cancel = () => void discard(onClose);
   const failureNote = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (error) failureNote.current?.scrollIntoView({ block: "nearest" });
   }, [error]);
+  const destination = upload ? sendDestination({ file, path }) : path.trim();
   const plan = planRun(resolution.servers, { leaveOutOffline: true });
   const exact =
     !originalIds ||
@@ -128,13 +214,25 @@ function TransferForm({
       selectedIds.every((id) => plan.now.some((server) => server.id === id)));
   const ready = resolution.state === "ready" && plan.now.length > 0 && exact;
   const sessionId = session.trim().toLowerCase();
+  function turn(next: Direction) {
+    setError(null);
+    setDirection(next);
+    // One server fits both. Several cannot be the source of a download.
+    if (own[next].selection || plan.now.length !== 1) return;
+    setOwn((known) => ({
+      ...known,
+      [next]: { ...known[next], selection },
+    }));
+  }
   async function submit() {
     if (busy || !ready) return;
     setError(null);
     setBusy(true);
     try {
-      const remote = normalizePath(path);
+      const remote = normalizePath(destination);
       if (remote === "/") throw new Error("Choose a file path.");
+      if (!upload && destination.endsWith("/"))
+        throw new Error("Enter the path of a file, not of a folder.");
       if (sessionId && !TRANSFER_ID.test(sessionId))
         throw new Error("Enter the transfer session ID as a UUID.");
       if (sessionId && !token.trim())
@@ -243,6 +341,7 @@ function TransferForm({
         );
         if (!accepted) return;
       }
+      if (upload && file === given?.file) onSent?.();
       onClose();
     } catch (failure) {
       setError(errorText(failure));
@@ -252,68 +351,69 @@ function TransferForm({
   }
   const tokenField = (
     <Field
-      label="Resume token"
-      optional={!sessionId}
-      hint={
+      help={
         sessionId
           ? "Use the token from the original transfer."
           : "Choose a token or let the console generate one. Open the running transfer to save settings and copy the token."
       }
+      label="Resume token"
+      optional={!sessionId}
     >
       <TextInput
-        disabled={busy}
-        type="password"
         autoComplete="off"
+        disabled={busy}
+        onChange={(e) => change({ token: e.target.value })}
+        type="password"
         value={token}
-        onChange={(e) => setToken(e.target.value)}
       />
     </Field>
   );
   const transportFields = (
-    <div className="remForm">
+    <div className="remPaneFields">
       <Field label="Chunk bytes">
         <TextInput
           inputMode="numeric"
+          onChange={(e) => setChunk(e.target.value)}
           readOnly={!!settings}
           value={chunk}
-          onChange={(e) => setChunk(e.target.value)}
         />
       </Field>
-      <Field label="Speed limit in Kbit/s" hint="0 means unlimited">
+      <Field help="0 means unlimited." label="Speed limit in Kbit/s">
         <TextInput
           inputMode="numeric"
+          onChange={(e) => setRate(e.target.value)}
           readOnly={!!settings}
           value={rate}
-          onChange={(e) => setRate(e.target.value)}
-        />
-      </Field>
-      <Field
-        label="Transfer session ID"
-        optional={!originalIds}
-        hint={
-          originalIds
-            ? undefined
-            : "Leave empty for a new transfer. To resume, match the original session and settings."
-        }
-      >
-        <TextInput
-          value={session}
-          readOnly={!!originalIds}
-          onChange={(e) => setSession(e.target.value)}
         />
       </Field>
     </div>
   );
+  const sessionField = (
+    <Field
+      help={
+        originalIds
+          ? undefined
+          : "Leave empty for a new transfer. To resume, match the original session and settings."
+      }
+      label="Transfer session ID"
+      optional={!originalIds}
+    >
+      <TextInput
+        onChange={(e) => change({ session: e.target.value })}
+        readOnly={!!originalIds}
+        value={session}
+      />
+    </Field>
+  );
+  const directions: Direction[] = originalIds
+    ? [direction]
+    : ["upload", "download"];
   return (
     <Sheet
-      open
-      size="lg"
-      title={row || settings ? "Resume transfer" : "Advanced transfer"}
-      onClose={onClose}
       closeDisabled={busy}
       footer={
         <>
-          <Button disabled={busy} onClick={onClose}>
+          <Button disabled={busy} onClick={cancel}>
             Cancel
           </Button>
           <Button
@@ -325,24 +425,28 @@ function TransferForm({
                   ? "Checking selected servers"
                   : "Choose an online server"))
             }
-            variant={upload && replace ? "danger" : "primary"}
             onClick={() => void submit()}
+            variant={upload && replace ? "danger" : "primary"}
           >
             {upload ? (replace ? "Upload and replace" : "Upload") : "Download"}
           </Button>
         </>
       }
+      onClose={cancel}
+      open
+      size="xl"
+      title={row || settings ? "Resume transfer" : "Advanced transfer"}
     >
       <div className="remForm">
         {settings ? (
           <Notice
-            tone="info"
-            title={`Resume ${settings.direction} of ${settings.fileName}`}
             action={
               <Button disabled={busy} onClick={() => setSettings(null)}>
                 Clear settings
               </Button>
             }
+            title={`Resume ${settings.direction} of ${settings.fileName}`}
+            tone="info"
           >
             {originalUpload && ownershipLabel
               ? `Owner ${ownershipLabel}. ${ownershipPolicy === "fail" ? "Skip the upload if the account is missing." : "Upload even if the account is missing."} `
@@ -350,191 +454,217 @@ function TransferForm({
             Check the destination and enter your saved token.
           </Notice>
         ) : (
-          <LoadTransfer disabled={busy} row={row} onLoad={setSettings} />
+          <LoadTransfer disabled={busy} onLoad={setSettings} row={row} />
         )}
         {!originalIds && (
           <Segmented
             label="Direction"
-            value={direction}
+            onChange={turn}
             options={[
               { label: "Upload", value: "upload" },
               { label: "Download", value: "download" },
             ]}
-            onChange={(next) => {
-              setDirection(next);
-              setFile(null);
-              setSelection("");
-              setSession("");
-              setToken("");
-              setError(null);
-            }}
+            value={direction}
           />
         )}
-        {originalIds ? (
-          <>
-            {originalIds.length === 1 ? (
-              <Field label="Server ID">
-                <TextInput readOnly value={originalIds[0]} />
-              </Field>
-            ) : (
-              <div
-                className="remOriginalServers"
-                role="group"
-                aria-label="Original servers"
-              >
-                {originalIds.map((id) => (
-                  <Checkbox
-                    key={id}
-                    disabled={busy}
-                    label={name(id)}
-                    hint={name(id) !== id ? id : undefined}
-                    checked={selectedIds.includes(id)}
-                    onChange={(checked) =>
-                      setSelectedIds(
-                        originalIds.filter((item) =>
-                          item === id ? checked : selectedIds.includes(item),
-                        ),
-                      )
+        <FormColumns>
+          <FormPart title="File">
+            {originalIds ? (
+              <>
+                {originalIds.length === 1 ? (
+                  <Field label="Server ID">
+                    <TextInput readOnly value={originalIds[0]} />
+                  </Field>
+                ) : (
+                  <div
+                    aria-label="Original servers"
+                    className="remOriginalServers"
+                    role="group"
+                  >
+                    {originalIds.map((id) => (
+                      <Checkbox
+                        checked={selectedIds.includes(id)}
+                        disabled={busy}
+                        hint={name(id) !== id ? id : undefined}
+                        key={id}
+                        label={name(id)}
+                        onChange={(checked) =>
+                          setSelectedIds(
+                            originalIds.filter((item) =>
+                              item === id
+                                ? checked
+                                : selectedIds.includes(item),
+                            ),
+                          )
+                        }
+                      />
+                    ))}
+                  </div>
+                )}
+                {resolution.error && (
+                  <Notice
+                    action={
+                      <Button onClick={resolution.retry}>Try again</Button>
                     }
-                  />
-                ))}
-              </div>
+                    tone="bad"
+                  >
+                    {resolution.error}
+                  </Notice>
+                )}
+                {resolution.state === "ready" && !ready && (
+                  <Notice tone="warn">
+                    {originalIds.length === 1
+                      ? "The original server must be online to resume."
+                      : "Uncheck any unavailable servers to continue on the others."}
+                  </Notice>
+                )}
+              </>
+            ) : (
+              <ServerPicker
+                error={resolution.error}
+                label={upload ? "Servers" : "Server"}
+                onChange={(next) => change({ selection: next })}
+                resolution={resolution}
+                single={!upload}
+                value={selection}
+              />
             )}
-            {resolution.error && (
-              <Notice
-                tone="bad"
-                action={<Button onClick={resolution.retry}>Retry</Button>}
-              >
-                {resolution.error}
-              </Notice>
-            )}
-            {resolution.state === "ready" && !ready && (
-              <Notice tone="warn">
-                {originalIds.length === 1
-                  ? "The original server must be online to resume."
-                  : "Uncheck any unavailable servers to continue on the others."}
-              </Notice>
-            )}
-          </>
-        ) : (
-          <ServerPicker
-            value={selection}
-            onChange={setSelection}
-            single={!upload}
-            resolution={resolution}
-            error={resolution.error}
-          />
-        )}
-        <TargetSummary
-          servers={resolution.servers}
-          leaveOutOffline
-          waitSecs={automaticJobTimeout(PART_TIMEOUT_SECS)}
-        />
-        <Field label="Server file path">
-          <TextInput
-            readOnly={!!originalIds}
-            value={path}
-            onChange={(e) => setPath(e.target.value)}
-          />
-        </Field>
-        {originalIds && tokenField}
-        <Field
-          label={upload ? "Original file" : "Partial download"}
-          optional={!upload}
-          hint={
-            upload
-              ? settings
-                ? "The file must match the saved size and SHA-256."
-                : "On resume, use the same file, permissions and existing-file policy."
-              : "Choose the saved beginning of the file to continue there. With no local copy, download from the start. The final hash is checked."
-          }
-        >
-          <input
-            disabled={busy}
-            key={direction}
-            className="remTransferFile"
-            type="file"
-            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-          />
-        </Field>
-        {upload ? (
-          <>
-            <Field label="File mode">
+            <TargetSummary
+              leaveOutOffline
+              servers={resolution.servers}
+              waitSecs={automaticJobTimeout(PART_TIMEOUT_SECS)}
+            />
+            <Field
+              hint={destination !== path.trim() && `It becomes ${destination}.`}
+              label="Server file path"
+            >
               <TextInput
-                readOnly={!!settings}
-                value={mode}
-                onChange={(e) => setMode(e.target.value)}
+                onChange={(e) => setPath(e.target.value)}
+                readOnly={!!originalIds}
+                value={path}
               />
             </Field>
-            <Checkbox
-              label="Replace existing files"
-              disabled={!!settings}
-              checked={replace}
-              onChange={setReplace}
-            />
-            {!settings && (
+            {originalIds && tokenField}
+            {/* Each keeps its own file, which only the browser can show. */}
+            {directions.map((way) => (
+              <div hidden={way !== direction} key={way}>
+                <Field
+                  hint={
+                    way === "upload"
+                      ? settings
+                        ? "The file must match the saved size and SHA-256."
+                        : "On resume, use the same file, permissions and existing-file policy."
+                      : "Choose the saved beginning of the file to continue there. With no local copy, download from the start. The final hash is checked."
+                  }
+                  label={
+                    way === "upload" ? "Original file" : "Partial download"
+                  }
+                  optional={way === "download"}
+                >
+                  <input
+                    className="remTransferFile"
+                    disabled={busy}
+                    onChange={(e) => {
+                      change({ file: e.target.files?.[0] ?? null });
+                      // The path ends with the name of the file it came with.
+                      if (
+                        way === "upload" &&
+                        given?.file &&
+                        path === given.path
+                      )
+                        setPath(intoFolder(parentPath(path)));
+                    }}
+                    ref={way === "upload" ? source : undefined}
+                    type="file"
+                  />
+                </Field>
+              </div>
+            ))}
+            {!upload && (
+              <Field label="Save as" optional>
+                <TextInput
+                  onChange={(e) => setFilename(e.target.value)}
+                  placeholder={path.split("/").pop() || "File name"}
+                  value={filename}
+                />
+              </Field>
+            )}
+          </FormPart>
+          <FormPart title="Options">
+            {upload ? (
+              <>
+                <Field label="File mode">
+                  <TextInput
+                    onChange={(e) => setMode(e.target.value)}
+                    readOnly={!!settings}
+                    value={mode}
+                  />
+                </Field>
+                {!settings && (
+                  <div className="remPaneFields">
+                    <UploadOwnershipFields
+                      error={invalidOwner}
+                      group={group}
+                      owner={owner}
+                      ownershipPolicy={ownershipPolicy}
+                      setGroup={setGroup}
+                      setOwner={setOwner}
+                      setOwnershipPolicy={setOwnershipPolicy}
+                    />
+                  </div>
+                )}
+                <Checkbox
+                  checked={replace}
+                  disabled={!!settings}
+                  label="Replace existing files"
+                  onChange={setReplace}
+                />
+                {plan.now.length > 1 && (
+                  <Checkbox
+                    checked={shared}
+                    hint="Otherwise each server continues from its own position."
+                    label="Require the same offset on all servers"
+                    onChange={setShared}
+                  />
+                )}
+              </>
+            ) : (
+              <>
+                <Checkbox
+                  checked={follow}
+                  disabled={!!settings}
+                  label="Follow symbolic links"
+                  onChange={setFollow}
+                />
+                <Checkbox
+                  checked={disk}
+                  disabled={!browserSavesToDisk()}
+                  hint="Required above 128 MiB. Choose a separate destination when resuming."
+                  label="Stream directly to disk"
+                  onChange={setDisk}
+                />
+              </>
+            )}
+            {settings ? (
+              // They came from the recovery file and cannot be changed.
               <Disclosure
-                label="Owner and group"
-                summary={ownershipLabel || "Agent user"}
-                needed={invalidOwner}
+                label="Transfer settings"
+                summary={Number(rate) ? rate + " Kbit/s" : "Unlimited speed"}
               >
                 <div className="remForm">
-                  <UploadOwnershipFields
-                    owner={owner}
-                    group={group}
-                    ownershipPolicy={ownershipPolicy}
-                    setOwner={setOwner}
-                    setGroup={setGroup}
-                    setOwnershipPolicy={setOwnershipPolicy}
-                    error={invalidOwner}
-                  />
+                  {transportFields}
+                  {sessionField}
                 </div>
               </Disclosure>
+            ) : (
+              <>
+                {transportFields}
+                {sessionField}
+              </>
             )}
-            {plan.now.length > 1 && (
-              <Checkbox
-                label="Require the same offset on all servers"
-                checked={shared}
-                onChange={setShared}
-                hint="Otherwise each server continues from its own position."
-              />
-            )}
-          </>
-        ) : (
-          <>
-            <Field label="Save as" optional>
-              <TextInput
-                placeholder={path.split("/").pop() || "File name"}
-                value={filename}
-                onChange={(e) => setFilename(e.target.value)}
-              />
-            </Field>
-            <Checkbox
-              label="Follow symbolic links"
-              disabled={!!settings}
-              checked={follow}
-              onChange={setFollow}
-            />
-            <Checkbox
-              label="Stream directly to disk"
-              checked={disk}
-              disabled={!browserSavesToDisk()}
-              onChange={setDisk}
-              hint="Required above 128 MiB. Choose a separate destination when resuming."
-            />
-          </>
-        )}
-        {settings ? (
-          <Disclosure
-            label="Transfer settings"
-            summary={Number(rate) ? rate + " Kbit/s" : "Unlimited speed"}
-          >
-            {transportFields}
-          </Disclosure>
-        ) : (
-          transportFields
-        )}
-        {!originalIds && tokenField}
+            {!originalIds && tokenField}
+          </FormPart>
+        </FormColumns>
         {error && (
           <div ref={failureNote}>
             <Notice tone="bad">{error}</Notice>

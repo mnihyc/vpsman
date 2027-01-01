@@ -32,7 +32,9 @@ type Search = {
 const lastSearch = async (page: Page) =>
   (await postedBodies<Search>(page)).at(-1);
 const tab = (page: Page, name: string) =>
-  page.getByRole("navigation", { name: "Jobs" }).getByRole("link", { name });
+  page
+    .getByRole("navigation", { name: "Job filters" })
+    .getByRole("link", { name });
 const list = (page: Page) =>
   page.getByRole("group", { name: "Jobs data grid" });
 const row = (page: Page, name: RegExp) => list(page).getByRole("row", { name });
@@ -138,6 +140,12 @@ test("live results change rows in place and never read them one by one", async (
   const count = list(page).locator(".gridCount");
   await expect(count).toHaveText("60 jobs");
   await list(page).getByRole("button", { name: "Next page" }).click();
+  await expect(row(page, /History probe 55/)).toContainText("Running");
+  await expect(row(page, /History probe 1 /)).toHaveCount(0);
+  // Back from a job leads to this page again.
+  await row(page, /History probe 55/).getByRole("link").first().click();
+  await expect(page).toHaveURL(new RegExp(`#/job/${probeJob(55).id}$`));
+  await page.goBack();
   await expect(row(page, /History probe 55/)).toContainText("Running");
   await expect(row(page, /History probe 1 /)).toHaveCount(0);
   const reads = async () => ({
@@ -299,7 +307,7 @@ test("a job that waits for a person says so in the list", async ({
   await expect(row(page, /Command/)).toHaveCount(1);
   const jobs = await postedBodies<{ q: string }>(page);
   expect(jobs[jobs.length - 1].q).toContain("rollout != none");
-  expect(await requestCount(page, "GET", /job-rollouts$/)).toBe(0);
+  expect(await requestCount(page, "GET", /job-rollouts/)).toBe(0);
   await row(page, /Waiting for you/)
     .getByRole("link")
     .first()
@@ -339,12 +347,35 @@ test("approval history does not show an empty queue before its first answer", as
   await expect(
     page.getByRole("status", { name: "Loading requests" }),
   ).toBeVisible();
-  await expect(page.getByText("No requests for approval")).toHaveCount(0);
+  const none = page.getByText("Nothing has been requested for approval");
+  await expect(none).toHaveCount(0);
   await releaseApprovals();
   await expect(page.getByText(/^Restart app service/)).toBeVisible();
-  await tab(page, "In stages").click();
+  // It is a page of its own, without the filters of the jobs.
+  await expect(
+    page.getByRole("navigation", { name: "Job filters" }),
+  ).toHaveCount(0);
+  await goTo(page, "#/jobs/staged");
   await expect(list(page)).toContainText("Waiting for you");
   await expect(list(page)).toContainText("stage 1 of 3");
+});
+
+test("what waits for approval is said above the jobs, and only while it waits", async ({
+  page,
+}) => {
+  await openAt(page, "#/jobs", stories());
+  const main = page.getByRole("main");
+  await expect(main).toContainText("1 request waits for approval.");
+  await main.getByRole("link", { name: "Show approvals" }).click();
+  await expect(page).toHaveURL(/#\/jobs\/approvals$/);
+  await page.getByText("Restart app service during maintenance window").click();
+  const sheet = page.getByRole("dialog", { name: "Command" });
+  await sheet.getByLabel("Note").fill("window closed");
+  await sheet.getByRole("button", { name: "Reject" }).click();
+  await expect(sheet).toBeHidden();
+  await goTo(page, "#/jobs");
+  await expect(list(page)).toContainText("Succeeded");
+  await expect(main.getByText(/waits? for approval/)).toHaveCount(0);
 });
 
 test("a job can be run again right from the list, on the same servers", async ({
@@ -369,7 +400,8 @@ test("a job can be run again right from the list, on the same servers", async ({
   });
 });
 
-test("rejecting needs a reason, and the request is read on demand", async ({
+test("an approval shows what it runs, and rejecting it needs a reason", async ({
+  isMobile,
   page,
 }) => {
   await openAt(page, "#/jobs/approvals");
@@ -386,12 +418,14 @@ test("rejecting needs a reason, and the request is read on demand", async ({
   const sheet = page.getByRole("dialog", { name: "Command" });
   await expect(sheet).toContainText("noc-operator (operator)");
   await expect(sheet).toContainText("Destructive");
-  await expect(sheet).not.toContainText("systemctl");
-  await sheet.getByText("Submitted request").click();
-  await expect(sheet).toContainText("systemctl");
+  await expect(sheet.getByText('["systemctl","restart","app"]')).toBeVisible();
 
+  // What is missing comes into sight, however long the request is.
+  await page.setViewportSize({ height: 520, width: isMobile ? 390 : 1280 });
   await sheet.getByRole("button", { name: "Reject" }).click();
   await expect(sheet.getByRole("alert")).toHaveText("Say why it is rejected");
+  await expect(sheet.getByRole("alert")).toBeInViewport();
+  await expect(sheet.getByLabel("Note")).toBeFocused();
   expect(await decisions()).toEqual([]);
   await sheet.getByLabel("Note").fill(" maintenance window closed ");
   await sheet.getByRole("button", { name: "Reject" }).click();
@@ -421,12 +455,12 @@ test("approval filters keep the complete request visible inside a server selecti
   await page.getByRole("combobox", { name: "Servers to show" }).fill("sfo");
   await page.keyboard.press("Escape");
   await page
-    .getByLabel("Approval status")
-    .selectOption({ label: "Approved, not started" });
+    .getByLabel("Status", { exact: true })
+    .selectOption("state = awaiting_dispatch");
   await expect(page.getByText("No matching requests")).toBeVisible();
   await page
-    .getByLabel("Approval status")
-    .selectOption({ label: "Needs action" });
+    .getByLabel("Status", { exact: true })
+    .selectOption("state in [pending, awaiting_dispatch]");
   await page.getByText("Restart app service during maintenance window").click();
   const sheet = page.getByRole("dialog", { name: "Command" });
   await expect(sheet).toContainText("edge-sfo-01");
@@ -439,6 +473,7 @@ test("approval filters keep the complete request visible inside a server selecti
 });
 
 test("after a lost decision and status response only a status check is offered", async ({
+  isMobile,
   page,
 }) => {
   await openAt(page, "#/jobs/approvals");
@@ -453,9 +488,10 @@ test("after a lost decision and status response only a status check is offered",
   await answerWith(page, read, { status: 503, body: { error: "unavailable" } });
   await recordPosts(page, post.path);
   const confirm = sheet.getByRole("button", { name: "Approve and run" });
+  await page.setViewportSize({ height: 520, width: isMobile ? 390 : 1280 });
   await confirm.click();
   const check = sheet.getByRole("button", { name: "Check status" });
-  await expect(check).toBeVisible();
+  await expect(check).toBeInViewport();
   await expect(confirm).toHaveCount(0);
   await expect(sheet.getByRole("button", { name: "Reject" })).toHaveCount(0);
   await answerWith(page, read, {

@@ -1,4 +1,4 @@
-import { ChevronDown, Download, RotateCw, Square } from "lucide-react";
+import { ChevronDown, Download, Pencil, RotateCw, Square } from "lucide-react";
 import { useState } from "react";
 import { OperationDetail } from "../../components/OperationDetail";
 import { RunReviewDialog } from "../../components/RunReviewDialog";
@@ -89,40 +89,32 @@ export function RunAgainButton({
   const main = some ? failed : everyone;
   return (
     <>
-      <ButtonGroup label="Run again">
+      {editable && (
         <Button
-          busy={again.busy}
-          icon={RotateCw}
-          onClick={() => again.repeat(job, targets, main)}
-          variant={failed.length > 0 ? "primary" : "default"}
+          icon={Pencil}
+          iconOnPhone
+          onClick={() => again.change(job, main)}
+          tooltip="Opens Run with everything filled in"
         >
-          {some ? `Run again on ${failed.length} failed` : "Run again"}
+          Change and run
         </Button>
-        {((some && final) || editable) && (
-          <Menu
-            items={[
-              some &&
-                final && {
-                  label: `Run again on all ${everyone.length}`,
-                  onSelect: () => again.repeat(job, targets, everyone),
-                },
-              editable && {
-                description: "Opens Run with everything filled in",
-                label: "Change it first",
-                onSelect: () => again.change(job, main),
-              },
-            ]}
-            label="More ways to run it again"
-            trigger={
-              <IconButton
-                icon={ChevronDown}
-                label="More ways to run it again"
-                variant={failed.length > 0 ? "primary" : "default"}
-              />
-            }
-          />
-        )}
-      </ButtonGroup>
+      )}
+      {some && final && (
+        <Button
+          icon={RotateCw}
+          onClick={() => again.repeat(job, targets, everyone)}
+        >
+          Run again on all {everyone.length}
+        </Button>
+      )}
+      <Button
+        busy={again.busy}
+        icon={RotateCw}
+        onClick={() => again.repeat(job, targets, main)}
+        variant={failed.length > 0 ? "primary" : "default"}
+      >
+        {some ? `Run again on ${failed.length} failed` : "Run again"}
+      </Button>
       <RepeatReview repeat={again} />
     </>
   );
@@ -253,38 +245,45 @@ export function DownloadJobButton({
       </Button>
     );
   return (
-    <ButtonGroup label="Download">
-      <Button busy={busy} icon={Download} onClick={() => download("all")}>
-        Download all
-      </Button>
-      <Menu
-        items={[
-          hasFiles && {
-            description: "The files the servers sent",
-            label: "Files only",
-            onSelect: () => download("files"),
-          },
-          {
-            description: "Output and errors of every server",
-            label: "Output only",
-            onSelect: () => download("output"),
-          },
-          {
-            description: "State, exit code and times of every server",
-            label: "Results only",
-            onSelect: () => download("status"),
-          },
-        ]}
-        label="Download a part"
-        trigger={
-          <IconButton
-            disabled={busy}
-            icon={ChevronDown}
-            label="Download a part"
-            variant="default"
-          />
-        }
-      />
-    </ButtonGroup>
+    <>
+      {hasFiles && (
+        <Button icon={Download} onClick={() => download("files")}>
+          Download files
+        </Button>
+      )}
+      <ButtonGroup label="Download">
+        <Button
+          busy={busy}
+          icon={Download}
+          iconOnPhone
+          onClick={() => download("all")}
+        >
+          Download all
+        </Button>
+        <Menu
+          items={[
+            {
+              description: "Output and errors of every server",
+              label: "Output only",
+              onSelect: () => download("output"),
+            },
+            {
+              description: "State, exit code and times of every server",
+              label: "Results only",
+              onSelect: () => download("status"),
+            },
+          ]}
+          label="Download a part"
+          trigger={
+            <IconButton
+              disabled={busy}
+              icon={ChevronDown}
+              label="Download a part"
+              variant="default"
+            />
+          }
+        />
+      </ButtonGroup>
+    </>
   );
 }

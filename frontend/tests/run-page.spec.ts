@@ -30,7 +30,7 @@ test("a touch user can see both the saved library and the first command line on 
   await page.setViewportSize({ width: 568, height: 320 });
   await openAt(page, "#/run");
   await expect(
-    page.getByRole("button", { name: "Saved commands" }),
+    page.getByRole("link", { name: "Saved commands" }),
   ).toBeInViewport({ ratio: 1 });
   const field = page.getByLabel("Command", { exact: true });
   await expect(field).not.toBeFocused();
@@ -345,8 +345,7 @@ test.describe("Run", () => {
   test("what only reads starts at once", async ({ page }) => {
     await openAt(page, "#/run");
     await unlockPrivilegeFromTop(page);
-    await page.getByRole("button", { name: "More", exact: true }).click();
-    await page.getByRole("menuitem", { name: /^List processes/ }).click();
+    await page.getByRole("button", { name: "Processes", exact: true }).click();
     await chooseServers(page, "id:agent-sfo-01");
     await expect(runButton(page)).toHaveText("Run on 1 server");
     await runButton(page).click();
@@ -378,14 +377,88 @@ test.describe("Run", () => {
     expect(await requestCount(page, "GET", others)).toBe(before);
   });
 
-  test("a terminal is opened in Remote, not run as a job", async ({ page }) => {
+  test("kinds, time limit, order and saved commands are in sight, not behind a menu", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
     await openAt(page, "#/run");
-    await page.getByRole("button", { name: "More", exact: true }).click();
-    await page.getByRole("menuitem", { name: /^Terminal/ }).click();
-    await expect(page).toHaveURL(/#\/remote\/terminal/);
+    const run = page.getByRole("form", { name: "Run" });
+    for (const kind of [
+      "Command",
+      "Script",
+      "Backup",
+      "Processes",
+      "Users",
+      "Managed process",
+      "vnStat traffic",
+      "Update",
+      "Download build",
+      "Switch build",
+      "Roll back",
+    ]) {
+      await expect(
+        run.getByRole("button", { exact: true, name: kind }),
+      ).toBeInViewport({ ratio: 1 });
+    }
+    await expect(run.getByLabel("Time limit", { exact: true })).toHaveValue("1");
+    await expect(
+      run.getByRole("button", { name: "All at once" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(run.getByLabel("Give the command a terminal")).toBeInViewport();
+    const saved = run.getByRole("region", { name: "Saved commands" });
+    await expect(
+      saved.getByRole("button", { name: /^edge-health-check/ }),
+    ).toBeInViewport({ ratio: 1 });
+    // One that waits for its next stage says so here as well.
+    await expect(
+      run
+        .getByRole("region", { name: "Your recent runs" })
+        .getByRole("link", { name: /Waiting for you/ }),
+    ).toContainText("stage 1 of 2");
   });
 
-  test("a draft belongs to its place in the browser history", async ({
+  test("another kind keeps the servers, the order and the time limit that were set", async ({
+    page,
+  }) => {
+    await openAt(page, "#/run");
+    const run = page.getByRole("form", { name: "Run" });
+    const kind = (name: string) =>
+      run.getByRole("button", { exact: true, name }).click();
+    const limit = run.getByLabel("Time limit", { exact: true });
+    const command = run.getByLabel("Command", { exact: true });
+    const script = run.getByLabel("Script", { exact: true });
+
+    // A limit nobody touched is the usual one of each kind.
+    await kind("Update");
+    await expect(limit).toHaveValue("5");
+    await kind("Command");
+    await expect(limit).toHaveValue("1");
+
+    await command.fill("uptime -p");
+    await chooseServers(page, "id:*");
+    await limit.fill("2");
+    await kind("In stages");
+    await run.getByLabel("Then at a time").fill("1");
+
+    // The same text as a script; what is written there stays there.
+    await kind("Script");
+    await expect(script).toHaveValue("uptime -p");
+    await script.fill("set -eu\nuptime -p | cut -d, -f1");
+    for (const next of ["Backup", "Update", "Script"]) {
+      await kind(next);
+      await expect(limit).toHaveValue("2");
+      await expect(
+        run.getByRole("button", { exact: true, name: "In stages" }),
+      ).toHaveAttribute("aria-pressed", "true");
+      await expect(run.getByLabel("Then at a time")).toHaveValue("1");
+      await expect(runButton(page)).toHaveText("Review run on 3 servers");
+    }
+    await expect(script).toHaveValue("set -eu\nuptime -p | cut -d, -f1");
+    await kind("Command");
+    await expect(command).toHaveValue("uptime -p");
+  });
+
+  test("a draft waits while another area is open, and Back shows each step as it was", async ({
     page,
   }) => {
     await openAt(page, "#/run");
@@ -395,8 +468,8 @@ test.describe("Run", () => {
     await chooseServers(page, "id:agent-sfo-01");
     await goTo(page, "#/jobs");
     await goTo(page, "#/run");
-    await expect(command).toHaveValue("");
-    await expect(servers).toContainText("Choose servers");
+    await expect(command).toHaveValue("first");
+    await expect(servers).toContainText("1 server");
     await command.fill("second");
 
     await page.goBack();
@@ -406,6 +479,106 @@ test.describe("Run", () => {
     await page.goForward();
     await page.goForward();
     await expect(command).toHaveValue("second");
+
+    // What was sent is done. Back still finds it.
+    await runButton(page).click();
+    await fillUnlockDialog(page);
+    await page
+      .getByRole("dialog", { name: "Run on 1 server?" })
+      .getByRole("button", { name: "Run on 1 server" })
+      .click();
+    await expect(page).toHaveURL(/#\/job\//);
+    await goTo(page, "#/run");
+    await expect(command).toHaveValue("");
+    await page.goBack();
+    await page.goBack();
+    await expect(command).toHaveValue("second");
+  });
+
+  test("the drafts of Run and of Files wait while the other page is open", async ({
+    page,
+  }) => {
+    await openAt(page, "#/run");
+    const run = page.getByRole("form", { name: "Run" });
+    const script = run.getByLabel("Script", { exact: true });
+    const limit = run.getByLabel("Time limit", { exact: true });
+    const staged = run.getByRole("button", { exact: true, name: "In stages" });
+    await run.getByRole("button", { exact: true, name: "Script" }).click();
+    await script.fill("set -eu\ngit pull");
+    await limit.fill("2");
+    await staged.click();
+
+    await goTo(page, "#/run/files");
+    const files = page.getByRole("form", { name: "Files on many servers" });
+    const path = files.getByLabel("File or folder");
+    await path.fill("/srv/app/config.toml");
+    await chooseServers(page, "id:agent-sfo-01");
+
+    await goTo(page, "#/run");
+    await expect(script).toHaveValue("set -eu\ngit pull");
+    await expect(limit).toHaveValue("2");
+    await expect(staged).toHaveAttribute("aria-pressed", "true");
+    // Servers belong to both. The last choice counts.
+    await expect(runButton(page)).toHaveText("Review run on 1 server");
+    await script.fill("set -eu\ngit pull --rebase");
+    await goTo(page, "#/run/files");
+    await expect(path).toHaveValue("/srv/app/config.toml");
+
+    // Back shows every step as it was.
+    await page.goBack();
+    await expect(script).toHaveValue("set -eu\ngit pull --rebase");
+    await page.goBack();
+    await expect(path).toHaveValue("/srv/app/config.toml");
+    await page.goBack();
+    await expect(script).toHaveValue("set -eu\ngit pull");
+
+    // Another area does not end them.
+    await goTo(page, "#/jobs");
+    await goTo(page, "#/run/files");
+    await expect(path).toHaveValue("/srv/app/config.toml");
+    await goTo(page, "#/run");
+    await expect(script).toHaveValue("set -eu\ngit pull");
+    await expect(staged).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("something asked for on a server starts afresh, and Back finds the draft before it", async ({
+    page,
+  }) => {
+    await openAt(page, "#/run");
+    const run = page.getByRole("form", { name: "Run" });
+    const script = run.getByLabel("Script", { exact: true });
+    const kind = (name: string) => run.getByRole("button", { exact: true, name });
+    await kind("Script").click();
+    await script.fill("set -eu\ngit pull");
+    await kind("In stages").click();
+
+    const askFor = async (server: string) => {
+      await page.keyboard.press("ControlOrMeta+k");
+      const palette = page.getByRole("dialog", { name: "Search and commands" });
+      await palette.getByRole("combobox").fill(`run a command ${server}`);
+      await palette
+        .getByRole("option", { name: new RegExp(`^Run a command on ${server}`) })
+        .click();
+      await expect(run.getByLabel("Command", { exact: true })).toHaveValue("");
+      await expect(runButton(page)).toHaveText("Review run on 1 server");
+      await expect(kind("All at once")).toHaveAttribute("aria-pressed", "true");
+      await kind("Script").click();
+      await expect(script).toHaveValue("");
+    };
+
+    // On this very page it is a step of its own.
+    await askFor("core-fra-02");
+    await page.goBack();
+    await expect(script).toHaveValue("set -eu\ngit pull");
+    await expect(kind("In stages")).toHaveAttribute("aria-pressed", "true");
+
+    // The same from the page beside it.
+    await goTo(page, "#/run/files");
+    await askFor("edge-sfo-01");
+    await page.goBack();
+    await expect(page).toHaveURL(/#\/run\/files$/);
+    await page.goBack();
+    await expect(script).toHaveValue("set -eu\ngit pull");
   });
 
   test("arguments are shown as they are sent, and shell syntax is pointed out", async ({
@@ -451,7 +624,6 @@ test.describe("Run", () => {
     await unlockPrivilegeFromTop(page);
     await page.getByLabel("Command", { exact: true }).fill("uptime");
     await chooseServers(page, "id:*");
-    await page.getByText(/^Options/).click();
     await page.getByRole("button", { name: "In stages" }).click();
     await page
       .getByLabel("First server", { exact: true })
@@ -486,8 +658,7 @@ test.describe("Run", () => {
     page,
   }) => {
     await openAt(page, "#/run");
-    await page.getByRole("button", { name: "More", exact: true }).click();
-    await page.getByRole("menuitem", { name: /^Backup/ }).click();
+    await page.getByRole("button", { name: "Backup", exact: true }).click();
     await page.getByLabel("Files and folders").fill("etc/nginx");
     await page.getByRole("button", { name: "Create backup plan" }).click();
     const plan = page.getByRole("dialog", { name: "New backup plan" });
@@ -502,8 +673,9 @@ test.describe("Run", () => {
   }) => {
     await openAt(page, "#/run");
     await unlockPrivilegeFromTop(page);
-    await page.getByRole("button", { name: "More", exact: true }).click();
-    await page.getByRole("menuitem", { name: /^Download agent build/ }).click();
+    await page
+      .getByRole("button", { name: "Download build", exact: true })
+      .click();
     await page
       .getByLabel("Download from")
       .fill("https://updates.example/vpsman-agent");
@@ -552,7 +724,6 @@ test.describe("Run", () => {
       /edge-11.+ never connected, left out$/,
     ]);
     // The job waits for them as long as it may take.
-    await page.getByText(/^Options/).click();
     await page.getByLabel("Time limit", { exact: true }).fill("2");
     await expect(summary).toContainText("so the job waits up to 2 h");
     await summary.getByRole("button", { name: "Leave out" }).click();

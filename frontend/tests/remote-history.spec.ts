@@ -107,7 +107,7 @@ test("an older terminal read can be retried instead of opening a new shell", asy
   const main = page.getByRole("main");
   await expect(main).toContainText("Could not load the terminals");
   await expect(main).not.toContainText("No terminal is open");
-  await main.getByRole("button", { name: "Retry", exact: true }).click();
+  await main.getByRole("button", { name: "Try again", exact: true }).click();
   await expect(page.locator(".xterm-rows")).toContainText("ready");
 });
 
@@ -121,7 +121,9 @@ test("recover a multipart transfer by remote path, outside the newest 200", asyn
     .getByRole("button", { name: "Search history", exact: true })
     .click();
   const grid = main.getByRole("group", { name: "Transfer history data grid" });
-  await grid.getByRole("combobox").fill(transfer.path);
+  await grid
+    .getByPlaceholder("File, path, server, SHA-256 or job")
+    .fill(transfer.path);
   const match = grid.locator("[data-row-id]").filter({ hasText: "quiet.img" });
   await expect(match).toContainText("Interrupted");
   await match.getByRole("button", { name: /^Actions for/ }).click();
@@ -132,6 +134,8 @@ test("recover a multipart transfer by remote path, outside the newest 200", asyn
   await expect(form.getByLabel("Transfer session ID")).toHaveValue(
     transfer.session_id,
   );
-  await expect(form.getByLabel("Resume token")).toHaveValue("");
+  await expect(form.getByLabel("Resume token", { exact: true })).toHaveValue(
+    "",
+  );
   expect(await pageProblems(page)).toEqual([]);
 });

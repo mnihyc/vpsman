@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import type { CommandTemplateRecord } from "../src/types";
 import {
   answerWith,
+  chooseServers,
   goTo,
   openAt,
   postedBodies,
@@ -13,32 +14,43 @@ import {
 const SAVED_ID = "46464646-5656-4789-8abc-defdefdefdef";
 const SAVE = /^\/api\/v1\/command-templates$/;
 
-const sheet = (page: Page) =>
-  page.getByRole("dialog", { name: "Saved commands" });
+/** Beside the form, or alone on its page on a small screen. */
+const savedList = (page: Page) =>
+  page.getByRole("region", { name: "Saved commands" });
 
 async function choose(page: Page, action: string) {
-  await sheet(page)
+  await savedList(page)
     .getByRole("button", { name: "Actions for edge-health-check" })
     .click();
   await page.getByRole("menuitem", { name: action }).click();
 }
 
-test("a saved command fills in the form and its servers", async ({ page }) => {
+test("a saved command fills in the form and its servers", async ({
+  isMobile,
+  page,
+}) => {
   // The former page of saved commands leads here.
   await openAt(page, "#/automation/runbooks");
   await expect(page).toHaveURL(/#\/run\/saved$/);
-  const own = sheet(page).getByRole("button", { name: /^edge-health-check/ });
+  const own = savedList(page).getByRole("button", {
+    name: /^edge-health-check/,
+  });
   await expect(own).toContainText("provider:alpha");
   await expect(own).toContainText("uptime");
   await own.click();
-  await expect(sheet(page)).toBeHidden();
+  if (isMobile) await expect(savedList(page)).toBeHidden();
+  else await expect(own).toHaveAttribute("aria-current", "true");
   await expect(page.getByLabel("Command", { exact: true })).toHaveValue(
     "uptime",
   );
   await expect(
     page.getByRole("button", { exact: true, name: "Servers" }),
   ).toContainText("1 server");
-  await expect(page.getByText(/^Options/)).toContainText("Stops after 30 s");
+  const limit = page.getByLabel("Time limit", { exact: true });
+  await expect(limit).toHaveValue("30");
+  await expect(
+    page.locator(".durationInput", { has: limit }).getByLabel("Unit"),
+  ).toHaveValue("seconds");
   await expect(runButton(page)).toHaveText("Review run on 1 server");
 });
 
@@ -57,34 +69,155 @@ test("scheduling a saved command carries the server filter and time limit, both 
   await expect(editor.locator(".serverPickerChips")).toContainText(
     "provider:alpha",
   );
-  await expect(editor).toContainText("time limit 30 s");
-  await editor.getByText(/^More options/).click();
   const limit = editor.getByRole("spinbutton", {
     name: "Time limit (optional)",
   });
   await expect(limit).toHaveValue("30");
   await limit.fill("45");
-  await expect(editor).toContainText("time limit 45 s");
+  // Folded, the part still says what is set in it.
+  const options = editor.getByText(/^Missed and failed runs/);
+  await options.click();
+  await expect(options).toContainText("time limit 45 s");
 });
 
-test("looking at the saved commands keeps what was typed", async ({ page }) => {
+test("looking for a saved command keeps what was typed", async ({
+  isMobile,
+  page,
+}) => {
   await openAt(page, "#/run");
   const command = page.getByLabel("Command", { exact: true });
   await command.fill("systemctl status nginx");
-  await page.getByRole("button", { name: "Saved commands" }).click();
-  await expect(sheet(page)).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(sheet(page)).toBeHidden();
+  const visit = (name: string) =>
+    page
+      .getByRole("navigation", { exact: true, name: isMobile ? "Run" : "Main" })
+      .getByRole("link", { exact: true, name })
+      .click();
+  await visit("Saved commands");
+  await expect(page).toHaveURL(/#\/run\/saved$/);
+  const list = savedList(page);
+  const search = list.getByLabel("Find a saved command");
+  if (isMobile) await expect(command).toHaveCount(0);
+  else {
+    // The form stands beside the list, with everything in it.
+    await expect(search).toBeFocused();
+    await expect(command).toHaveValue("systemctl status nginx");
+  }
+  // Enter there searches and runs nothing.
+  await search.fill("edge-health");
+  await search.press("Enter");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(
+    list.getByRole("button", { name: /^Default shell command/ }),
+  ).toHaveCount(0);
+  await visit("Command");
   await expect(command).toHaveValue("systemctl status nginx");
 
   // Using one replaces the draft, and Back brings the draft back.
-  await page.getByRole("button", { name: "Saved commands" }).click();
-  await sheet(page)
-    .getByRole("button", { name: /^edge-health-check/ })
-    .click();
+  await visit("Saved commands");
+  await expect(search).toHaveValue("edge-health");
+  await list.getByRole("button", { name: /^edge-health-check/ }).click();
   await expect(command).toHaveValue("uptime");
   await page.goBack();
+  if (isMobile) {
+    await expect(list).toBeVisible();
+    await page.goBack();
+  }
   await expect(command).toHaveValue("systemctl status nginx");
+});
+
+test("the page of the saved commands says what each one is and for whom", async ({
+  page,
+}) => {
+  await openAt(page, "#/run/saved");
+  const list = savedList(page);
+  const own = list.getByRole("button", { name: /^edge-health-check/ });
+  await expect(own).toContainText("Command, at most 30 s, changed");
+  await list.getByRole("button", { name: "Built in 1" }).click();
+  await expect(own).toHaveCount(0);
+  await expect(
+    list.getByRole("button", { name: /^Default shell command/ }),
+  ).toBeVisible();
+  await list.getByRole("button", { name: "Own 1" }).click();
+  // A schedule for it is one click away.
+  await list
+    .getByRole("button", { name: "Schedule edge-health-check" })
+    .click();
+  await expect(
+    page
+      .getByRole("dialog", { name: "New schedule" })
+      .getByLabel("Name", { exact: true }),
+  ).toHaveValue("edge-health-check");
+});
+
+test("a saved command is still in use after a look at another kind of job", async ({
+  isMobile,
+  page,
+}) => {
+  test.skip(isMobile, "the rules do not depend on the width");
+  await openAt(page, "#/run");
+  const run = page.getByRole("form", { name: "Run" });
+  await savedList(page)
+    .getByRole("button", { name: /^edge-health-check/ })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Save changes" }),
+  ).toBeVisible();
+  const limit = run.getByLabel("Time limit", { exact: true });
+  await run.getByRole("button", { exact: true, name: "Backup" }).click();
+  // Its limit was meant for that command only, and it is not a backup.
+  await expect(limit).toHaveValue("1");
+  await expect(page.getByRole("button", { name: "Save changes" })).toHaveCount(
+    0,
+  );
+  await run.getByRole("button", { exact: true, name: "Command" }).click();
+  await expect(run.getByLabel("Command", { exact: true })).toHaveValue(
+    "uptime",
+  );
+  await expect(limit).toHaveValue("30");
+  await expect(
+    page.getByRole("button", { name: "Save changes" }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Save as new" })).toBeVisible();
+});
+
+test("a saved command takes the order chosen for it, and nothing of a draft typed before", async ({
+  isMobile,
+  page,
+}) => {
+  test.skip(isMobile, "the rules do not depend on width");
+  await openAt(page, "#/run/saved");
+  const run = page.getByRole("form", { name: "Run" });
+  const command = run.getByLabel("Command", { exact: true });
+  const button = (name: string) =>
+    run.getByRole("button", { exact: true, name });
+  const use = (name: string) =>
+    savedList(page)
+      .getByRole("button", { name: new RegExp(`^${name}`) })
+      .click();
+  // Nothing was typed yet: servers and order are for what comes now.
+  await chooseServers(page, "id:agent-sfo-01 || id:agent-fra-02");
+  await button("In stages").click();
+  await use("Default shell command");
+  await expect(command).toHaveValue("/usr/bin/uptime");
+  await expect(button("In stages")).toHaveAttribute("aria-pressed", "true");
+  await expect(runButton(page)).toHaveText("Review run on 2 servers");
+
+  // A script of one's own is another draft. It waits in the step before.
+  await button("Script").click();
+  await run.getByLabel("Script", { exact: true }).fill("set -eu\ngit pull");
+  await use("Default shell command");
+  await expect(command).toHaveValue("/usr/bin/uptime");
+  await expect(button("All at once")).toHaveAttribute("aria-pressed", "true");
+  await expect(runButton(page)).toHaveText("Review run on 2 servers");
+  await button("Script").click();
+  await expect(run.getByLabel("Script", { exact: true })).not.toHaveValue(
+    /git pull/,
+  );
+  await page.goBack();
+  await expect(run.getByLabel("Script", { exact: true })).toHaveValue(
+    "set -eu\ngit pull",
+  );
+  await expect(button("In stages")).toHaveAttribute("aria-pressed", "true");
 });
 
 test("saving keeps the command with its time limit and servers", async ({
@@ -93,12 +226,27 @@ test("saving keeps the command with its time limit and servers", async ({
 }) => {
   test.skip(isMobile, "saving does not depend on the width");
   await openAt(page, "#/run/saved");
-  await sheet(page)
+  await savedList(page)
     .getByRole("button", { name: /^edge-health-check/ })
     .click();
   await recordPosts(page, SAVE);
-  await page.getByLabel("Command", { exact: true }).fill("uptime --pretty");
-  await page.getByRole("button", { name: "Save changes" }).click();
+  const command = page.getByLabel("Command", { exact: true });
+  const save = page.getByRole("button", { name: "Save changes" });
+  const limit = page.getByLabel("Time limit", { exact: true });
+  await expect(save).toBeDisabled();
+  await save.hover();
+  const why = page.locator(".tooltip");
+  await expect(why).toHaveText("Nothing has changed");
+  await limit.fill("45");
+  await expect(save).toBeEnabled();
+  await expect(why).toHaveCount(0);
+  // Nobody points at it any more when it is off again.
+  await page.mouse.move(0, 0);
+  await limit.fill("30");
+  await expect(save).toBeDisabled();
+  await expect(why).toHaveCount(0);
+  await command.fill("uptime --pretty");
+  await save.click();
   await expect
     .poll(() => postedBodies(page))
     .toEqual([
@@ -137,10 +285,10 @@ test("a rename moves the exact version in one request", async ({
   });
   expect(await deletes(page)).toEqual([]);
   await expect(
-    sheet(page).getByRole("button", { name: /^edge-check/ }),
+    savedList(page).getByRole("button", { name: /^edge-check/ }),
   ).toBeVisible();
   await expect(
-    sheet(page).getByRole("button", { name: /^edge-health-check/ }),
+    savedList(page).getByRole("button", { name: /^edge-health-check/ }),
   ).toHaveCount(0);
 });
 
@@ -157,12 +305,12 @@ test("a failed deletion stays in the question", async ({ isMobile, page }) => {
   );
   await choose(page, "Delete");
   const question = page.getByRole("dialog", {
-    name: 'Delete "edge-health-check"?',
+    name: "Delete edge-health-check?",
   });
   await question.getByRole("button", { name: "Delete saved command" }).click();
   await expect(question).toContainText("changed meanwhile");
   await question.getByRole("button", { name: "Cancel" }).click();
-  await expect(sheet(page)).toContainText("edge-health-check");
+  await expect(savedList(page)).toContainText("edge-health-check");
 });
 
 test("built-in commands can only be used, scheduled and copied", async ({
@@ -171,7 +319,7 @@ test("built-in commands can only be used, scheduled and copied", async ({
 }) => {
   test.skip(isMobile, "the menu does not depend on the width");
   await openAt(page, "#/run/saved");
-  await sheet(page)
+  await savedList(page)
     .getByRole("button", { name: "Actions for Default shell command" })
     .click();
   await expect(page.getByRole("menuitem")).toHaveText([
@@ -210,9 +358,9 @@ test("a command for another page leads there", async ({ isMobile, page }) => {
   );
   await goTo(page, "#/run/saved");
   await expect(
-    sheet(page).getByRole("button", { name: /^Apply it all/ }),
+    savedList(page).getByRole("button", { name: /^Apply it all/ }),
   ).toBeDisabled();
-  await sheet(page)
+  await savedList(page)
     .getByRole("button", { name: /^Default terminal shell/ })
     .click();
   await expect(page).toHaveURL(/#\/remote\/terminal/);
@@ -272,7 +420,7 @@ test("opening, scheduling and editing an older command keep its exact ID and sco
   page,
 }) => {
   await openAt(page, "#/run/saved", { commandTemplatesOverride: library });
-  const list = sheet(page);
+  const list = savedList(page);
   const old = list.getByRole("button", { name: /^Original clock/ });
   await expect(
     list.getByRole("button", { name: "Load more saved commands" }),
@@ -292,19 +440,20 @@ test("opening, scheduling and editing an older command keep its exact ID and sco
   await schedule.getByRole("button", { name: "Cancel" }).click();
   await expect(schedule).toBeHidden();
   await old.click();
-  await expect(page.getByLabel("Command", { exact: true })).toHaveValue(
-    "date -u",
-  );
+  const command = page.getByLabel("Command", { exact: true });
+  await expect(command).toHaveValue("date -u");
   await expect(page.getByRole("form", { name: "Run" })).toContainText(
     "Original clock",
   );
   await recordPosts(page, SAVE);
+  await command.fill("date -u +%s");
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect
     .poll(() => postedBodies(page))
     .toMatchObject([
       {
         name: "Original clock",
+        operation: { argv: ["date", "-u", "+%s"] },
         scope_kind: "client",
         scope_value: "agent-sfo-01",
         review: {
@@ -323,7 +472,7 @@ test("an unseen destination is shown before a replacement and keeps the original
     { ...library[204], scope_value: "id:agent-sfo-01" },
   ];
   await openAt(page, "#/run/saved", { commandTemplatesOverride: choices });
-  const list = sheet(page);
+  const list = savedList(page);
   await list
     .getByRole("button", { name: "Actions for Check 0", exact: true })
     .click();
@@ -376,7 +525,7 @@ test("make a retention plan from a saved or edited backup while keeping the plai
     },
   };
   await openAt(page, "#/run/saved", { commandTemplatesOverride: [command] });
-  const list = sheet(page);
+  const list = savedList(page);
   await list.getByRole("button", { name: "Actions for Weekly web" }).click();
   await expect(page.getByRole("menuitem", { name: /^Schedule/ })).toBeVisible();
   await page.getByRole("menuitem", { name: /^Create backup plan/ }).click();
@@ -446,7 +595,6 @@ test("switching saved commands updates the suggestions and keeps deliberate over
     .click();
   const choice = form.getByLabel("Saved command", { exact: true });
   const name = form.getByLabel("Name", { exact: true });
-  await form.getByText(/^More options/).click();
   const time = form.getByRole("spinbutton", { name: "Time limit (optional)" });
   const units = time.locator("..").getByRole("combobox");
   await expect(units).toHaveValue("minutes");
@@ -473,7 +621,7 @@ test("paging the command list advances beyond the first two hundred", async ({
   page,
 }) => {
   await openAt(page, "#/run/saved", { commandTemplatesOverride: library });
-  const list = sheet(page);
+  const list = savedList(page);
   const more = list.getByRole("button", { name: "Load more saved commands" });
   await more.click();
   await expect(
@@ -497,4 +645,12 @@ test("a viewer without template access can still enter a one-off command", async
     page.getByRole("button", { name: "Save", exact: true }),
   ).toHaveCount(0);
   expect(await requestCount(page, "GET", SAVE)).toBe(0);
+
+  // Their own page says why there are none.
+  await page.evaluate(() => {
+    window.location.hash = "#/run/saved";
+  });
+  await expect(
+    page.getByText("Your account may not read saved commands"),
+  ).toBeVisible();
 });

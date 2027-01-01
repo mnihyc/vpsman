@@ -48,34 +48,95 @@ export function NewTerminalSheet({
       title={`New terminal on ${serverName}`}
     >
       {/* Mounted with each opening, so that it starts from what is remembered. */}
-      <OptionsForm initial={initial} onOpen={onOpen} />
+      <SheetForm initial={initial} onOpen={onOpen} />
     </Sheet>
   );
 }
 
-function OptionsForm({
+function SheetForm({
   initial,
   onOpen,
 }: {
   initial: TerminalOptions;
   onOpen: (options: TerminalOptions) => void;
 }) {
+  const form = useOptionsForm(initial, onOpen);
+  return (
+    <form className="remForm" id={FORM_ID} noValidate onSubmit={form.submit}>
+      <TerminalOptionFields {...form.fields} />
+    </form>
+  );
+}
+
+/** The same questions on a page that has nothing else to show yet. */
+export function NewTerminalForm({
+  blocked,
+  initial,
+  onOpen,
+  title,
+}: {
+  /** Why no terminal can be opened now, or null. */
+  blocked: string | null;
+  initial: TerminalOptions;
+  onOpen: (options: TerminalOptions) => void;
+  title: string;
+}) {
+  const form = useOptionsForm(initial, onOpen);
+  return (
+    <form
+      aria-label="New terminal"
+      className="remLaunch"
+      noValidate
+      onSubmit={form.submit}
+    >
+      <h2>{title}</h2>
+      <div className="remLaunchFields">
+        <TerminalOptionFields {...form.fields} />
+      </div>
+      <div className="btnRow">
+        <Button disabledReason={blocked} type="submit" variant="primary">
+          Open terminal
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function useOptionsForm(
+  initial: TerminalOptions,
+  onOpen: (options: TerminalOptions) => void,
+) {
   const [options, setOptions] = useState(initial);
   const [tried, setTried] = useState(false);
+  return {
+    fields: { onChange: setOptions, options, tried },
+    submit(event: FormEvent) {
+      event.preventDefault();
+      setTried(true);
+      if (Object.keys(terminalOptionProblems(options)).length === 0) {
+        onOpen(options);
+      }
+    },
+  };
+}
+
+export function TerminalOptionFields({
+  onChange,
+  options,
+  tried,
+}: {
+  onChange: (options: TerminalOptions) => void;
+  options: TerminalOptions;
+  /** Whether somebody tried to open one, so that problems are shown. */
+  tried: boolean;
+}) {
   const problems = terminalOptionProblems(options);
   const error = (field: TerminalOptionField) =>
     tried ? problems[field] : undefined;
   const change = (part: Partial<TerminalOptions>) =>
-    setOptions((current) => ({ ...current, ...part }));
-
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    setTried(true);
-    if (Object.keys(problems).length === 0) onOpen(options);
-  }
-
+    onChange({ ...options, ...part });
   return (
-    <form className="remForm" id={FORM_ID} noValidate onSubmit={submit}>
+    <>
       <Field label="Shell">
         <Select
           onChange={(event) =>
@@ -94,7 +155,7 @@ function OptionsForm({
       {options.shell === "custom" && (
         <Field
           error={error("command")}
-          hint="The full path, then its arguments."
+          help="The full path, then its arguments."
           label="Program"
         >
           <TextInput
@@ -108,7 +169,7 @@ function OptionsForm({
       )}
       <Field
         error={error("directory")}
-        hint="Empty: the folder the agent is set up to start in."
+        help="Empty: the folder the agent is set up to start in."
         label="Start in"
         optional
       >
@@ -126,7 +187,7 @@ function OptionsForm({
             change({ runAs: event.target.value as TerminalOptions["runAs"] })
           }
           options={[
-            { label: "The user the agent runs as", value: "agent" },
+            { label: "Agent's user", value: "agent" },
             { label: "root", value: "root" },
             { label: "root if possible", value: "root-if-possible" },
             { label: "Another user", value: "other" },
@@ -147,8 +208,8 @@ function OptionsForm({
       )}
       <Field
         error={error("idleSecs")}
-        hint="An open terminal keeps running while other pages are open."
-        label="Close it after no typing for"
+        help="Idle means that nobody types. It keeps running while other pages are open."
+        label="Close when idle for"
       >
         <DurationInput
           maxUnit="hours"
@@ -157,7 +218,7 @@ function OptionsForm({
         />
       </Field>
       <Field
-        hint="Output that can be read again later. 64 KB are about 800 lines."
+        help="Output that can be read again later. 64 KB are about 800 lines."
         label="Output to keep"
       >
         <Select
@@ -180,6 +241,6 @@ function OptionsForm({
         label="Copy text as soon as it is selected"
         onChange={(copyOnSelect) => change({ copyOnSelect })}
       />
-    </form>
+    </>
   );
 }

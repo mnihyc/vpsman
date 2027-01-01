@@ -132,6 +132,46 @@ test.describe("files of one server", () => {
     ).toBeVisible();
   });
 
+  test("Back returns to the folder that the tool opened with", async ({
+    page,
+  }) => {
+    await openFiles(page);
+    await row(page, "srv").click();
+    await expect(row(page, "app")).toBeVisible();
+    await row(page, "app").click();
+    await expect(row(page, "app.py")).toBeVisible();
+    await page.goBack();
+    await expect(row(page, "app.py")).toHaveCount(0);
+    await expect(row(page, "app")).toBeVisible();
+    await page.goBack();
+    await expect(row(page, "srv")).toBeVisible();
+    await page.goForward();
+    await expect(row(page, "app")).toBeVisible();
+  });
+
+  test("closing a file is the step back to its folder", async ({ page }) => {
+    await openFiles(page, "?path=/srv");
+    await row(page, "app").click();
+    await row(page, "app.py").click();
+    await expect(editor(page)).toBeVisible(EDITOR_LOADS);
+    await expect(page).toHaveURL(/file=/);
+    const close = page.getByRole("button", { name: "Close the file" });
+    await close.click();
+    await expect(row(page, "app.py")).toBeVisible();
+    await page.goBack();
+    await expect(row(page, "app")).toBeVisible();
+    // Opened by its address, no step leads back to the folder.
+    await page.goForward();
+    await expect(row(page, "app.py")).toBeVisible();
+    await page.goForward();
+    await expect(editor(page)).toBeVisible(EDITOR_LOADS);
+    await page.reload();
+    await expect(editor(page)).toBeVisible(EDITOR_LOADS);
+    await close.click();
+    await expect(row(page, "app.py")).toBeVisible();
+    await expect(page).not.toHaveURL(/file=/);
+  });
+
   test("saves exactly what was edited over exactly the version that was opened", async ({
     page,
   }) => {
@@ -371,10 +411,8 @@ test.describe("files of one server", () => {
   }) => {
     const { server, servers } = await openFiles(page, "?path=/srv/app");
     await expect(row(page, "app.py")).toBeVisible();
-    const add = async (item: string) => {
-      await page.getByRole("button", { exact: true, name: "New" }).click();
-      await page.getByRole("menuitem", { name: item }).click();
-    };
+    const add = (item: string) =>
+      page.getByRole("button", { exact: true, name: item }).click();
     await add("New folder");
     const folder = dialog(page, "New folder in /srv/app");
     await folder.getByLabel("Name").fill("releases/2026");
@@ -410,14 +448,14 @@ test.describe("files of one server", () => {
     });
     await page.getByRole("button", { name: "Close the file" }).click();
 
-    await choose(page, "notes.txt", "Rename…");
+    await choose(page, "notes.txt", "Rename");
     const rename = dialog(page, "Rename notes.txt");
     await rename.getByLabel("New name").fill("readme.txt");
     await rename.getByRole("button", { name: "Rename" }).click();
     await expect(row(page, "readme.txt")).toBeVisible();
     await expect(row(page, "notes.txt")).toHaveCount(0);
 
-    await choose(page, "readme.txt", "Copy to…");
+    await choose(page, "readme.txt", "Copy to");
     const copy = dialog(page, "Copy readme.txt");
     await copy.getByLabel("To the folder").fill("/srv/app/releases/2026");
     await copy.getByRole("button", { exact: true, name: "Copy" }).click();
@@ -450,6 +488,62 @@ test.describe("files of one server", () => {
     }
   });
 
+  test("a search, what was copied and the folder stay where they are still wanted", async ({
+    page,
+  }) => {
+    const { servers } = await openFiles(page, "?path=/srv/app");
+    await expect(row(page, "app.py")).toBeVisible();
+    // How much there is stands beside the path.
+    await expect(page.getByText("4 files, 140 KB")).toBeVisible();
+    const search = page.getByPlaceholder("Search in this folder");
+    await search.fill("app");
+    await search.press("Escape");
+    await expect(row(page, "logo.png")).toHaveCount(0);
+    await row(page, "app.py").click();
+    await expect(editor(page)).toBeVisible(EDITOR_LOADS);
+    await page.getByRole("button", { name: "Close the file" }).click();
+    await expect(search).toHaveValue("app");
+    // The next folder shows everything in it; Back shows what was found.
+    await page.getByRole("button", { name: "Up one folder" }).click();
+    await expect(row(page, "current")).toBeVisible();
+    await expect(search).toHaveValue("");
+    await page.goBack();
+    await expect(search).toHaveValue("app");
+    await expect(row(page, "logo.png")).toHaveCount(0);
+
+    // A look at another tool, and what was copied still waits.
+    await choose(page, "app.py", "Copy");
+    const paste = page.getByRole("button", { name: "Paste 1 item here" });
+    await expect(paste).toBeVisible();
+    const main = page.getByRole("navigation", { name: "Main" });
+    await main.getByRole("link", { exact: true, name: "Services" }).click();
+    await expect(page).toHaveURL(/#\/remote\/services\//);
+    await main.getByRole("link", { exact: true, name: "Files" }).first().click();
+    await expect(paste).toBeVisible();
+
+    // The next server opens the same folder.
+    await page.locator(".remSwitcher").click();
+    await page.getByRole("option", { name: /core-fra-02/ }).last().click();
+    await expect(page).toHaveURL(
+      /\?path=%2Fsrv%2Fapp#\/remote\/files\/agent-fra-02$/,
+    );
+    await expect(row(page, "app.py")).toBeVisible();
+    expect(servers.requests.at(-1)).toMatchObject({
+      operation: { path: "/srv/app", type: "file_list_dir" },
+      target_client_ids: ["agent-fra-02"],
+    });
+    // It was copied on the other one.
+    await expect(paste).toHaveCount(0);
+
+    // The path is a field: a click beside the folders starts typing.
+    await page.locator(".remPathFree").click();
+    const path = page.getByRole("textbox", { name: "Path" });
+    await expect(path).toBeFocused();
+    await path.fill("/etc");
+    await path.press("Enter");
+    await expect(row(page, "nginx")).toBeVisible();
+  });
+
   test("asks before deleting and before changing whole folders, and reports each failure", async ({
     page,
   }) => {
@@ -480,7 +574,7 @@ test.describe("files of one server", () => {
     ]);
 
     await page.getByRole("button", { name: "Up one folder" }).click();
-    await choose(page, "app", "Permissions…");
+    await choose(page, "app", "Permissions");
     const permissions = dialog(page, "Permissions of app");
     await expect(permissions.getByLabel("As a number")).toHaveValue("0755");
     await permissions.getByLabel("Everybody else: Read").uncheck();
@@ -507,14 +601,14 @@ test.describe("files of one server", () => {
       },
     ]);
 
-    await choose(page, "app", "Owner…");
+    await choose(page, "app", "Owner");
     const owner = dialog(page, "Owner of app");
     await owner.getByLabel("User").fill("nobody-here");
     await owner.getByRole("button", { name: "Change owner" }).click();
     await expect(
       page.getByText("This user or group does not exist on the server."),
     ).toBeVisible();
-    await choose(page, "app", "Owner…");
+    await choose(page, "app", "Owner");
     await owner.getByLabel("User").fill("www-data");
     await owner.getByLabel("Group").fill("www-data");
     await owner.getByRole("button", { name: "Change owner" }).click();
@@ -632,7 +726,6 @@ test.describe("files of one server", () => {
       name: "release.bin",
     });
     // Only a transfer in parts can keep to a speed, and shows its progress.
-    await form.getByText("Permissions, owner and speed").click();
     await form.getByLabel(/Speed limit/).fill("80");
     await form.getByRole("button", { exact: true, name: "Upload" }).click();
     const transfers = page.getByRole("button", { name: /^Transfers/ });
@@ -765,8 +858,7 @@ test("the list, a form and the editor are readable, fit and are named", async ({
   await openFiles(page, "?path=/srv/app");
   await expect(row(page, "app.py")).toBeVisible();
   await expectNoProblems(page);
-  await page.getByRole("button", { exact: true, name: "New" }).click();
-  await page.getByRole("menuitem", { name: "New file" }).click();
+  await page.getByRole("button", { exact: true, name: "New file" }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await expectNoProblems(page);
   await page.keyboard.press("Escape");

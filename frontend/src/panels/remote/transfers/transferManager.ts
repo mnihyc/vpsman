@@ -1,3 +1,4 @@
+import { bytesToHex, randomBytes } from "../../../bytes";
 import {
   chooseDiskFile,
   diskSink,
@@ -277,7 +278,7 @@ export class TransferManager {
       controller: new AbortController(),
       partial: sink ? { nextOffset: 0, sink } : null,
       request,
-      resumeToken: identity?.resumeToken || randomToken(),
+      resumeToken: identity?.resumeToken || bytesToHex(randomBytes(32)),
       samples: [],
       sessionId,
     });
@@ -560,12 +561,6 @@ export class TransferManager {
 /** Still on its way or waiting for its turn. */
 export function isMoving(transfer: LocalTransfer): boolean {
   return ["running", "stopping", "waiting"].includes(transfer.state);
-}
-
-function randomToken(): string {
-  return Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
 }
 
 function tokenHash(token: string): Promise<string> {

@@ -64,17 +64,9 @@ async function chooseAllServers(page: Page) {
   await page.keyboard.press("Escape");
 }
 
-async function chooseAction(page: Page, name: string) {
-  const direct = form(page)
-    .getByRole("group", { name: "Action" })
-    .getByRole("button", { exact: true, name });
-  if (await direct.isVisible()) {
-    await direct.click();
-    return;
-  }
-  await form(page).getByRole("button", { exact: true, name: "More" }).click();
-  await page.getByRole("menuitem", { name }).click();
-}
+/** All of them stand above the form. */
+const chooseAction = (page: Page, name: string) =>
+  form(page).getByRole("button", { exact: true, name }).click();
 
 const last = (servers: RemoteServers) =>
   servers.requests.at(-1)! as (typeof servers.requests)[number] & {
@@ -349,7 +341,7 @@ test("every action sends what the form says, and nothing risky by itself", async
     type: "file_push",
   });
 
-  await chooseAction(page, "Write a text file");
+  await chooseAction(page, "Text file");
   await path("New file").fill("/etc/motd");
   await form(page).getByLabel("Text", { exact: true }).fill("Welcome\n");
   expect(await run("Create motd on 3 servers")).toMatchObject({
@@ -361,7 +353,7 @@ test("every action sends what the form says, and nothing risky by itself", async
     type: "file_write_text",
   });
 
-  await chooseAction(page, "Create a folder");
+  await chooseAction(page, "Folder");
   await path("Folder").fill("/srv/data/new");
   await form(page).getByLabel(/folders on the way/).check();
   await form(page)
@@ -405,7 +397,7 @@ test("every action sends what the form says, and nothing risky by itself", async
     type: "file_rename",
   });
 
-  await chooseAction(page, "Change permissions");
+  await chooseAction(page, "Permissions");
   await path().fill("/srv/app.older");
   await form(page).getByLabel("As a number").fill("750");
   await form(page).getByLabel("Also everything inside").check();
@@ -418,11 +410,11 @@ test("every action sends what the form says, and nothing risky by itself", async
     type: "file_chmod",
   });
 
-  await chooseAction(page, "Change owner");
+  await chooseAction(page, "Owner");
   await path().fill("/srv/app.older");
   await submit(page).click();
   await expect(form(page)).toContainText("Enter a user, a group, or both.");
-  await form(page).getByLabel("User").fill("www-data");
+  await form(page).getByLabel("User", { exact: true }).fill("www-data");
   expect(await run("Change the owner of app.older on 3 servers")).toEqual({
     group: null,
     owner: "www-data",
@@ -601,7 +593,6 @@ test("a large file goes to all servers together, and on without one that fails",
     name: "image.raw",
   });
   await form(page).getByLabel("Save it as").fill("/srv/");
-  await form(page).getByText("Permissions, owner and speed").click();
   await form(page).getByLabel(/Speed limit/).fill("100");
   await submit(page).click();
   await unlockWhenAsked(page);
@@ -650,6 +641,83 @@ test("a large file goes to all servers together, and on without one that fails",
   ]);
 });
 
+test("a file job that was started ends its draft, but not the choice of servers", async ({
+  page,
+}) => {
+  await openManyFiles(page);
+  await chooseAllServers(page);
+  const path = form(page).getByLabel("File or folder");
+  await path.fill("/etc/nginx/mime.types");
+  await submit(page).click();
+  await unlockWhenAsked(page);
+  await expect(page).toHaveURL(/#\/run\/files\/[0-9a-f-]{36}$/);
+  await page.evaluate(() => {
+    window.location.hash = "#/run/files";
+  });
+  await expect(path).toHaveValue("");
+  await expect(submit(page)).toHaveText("Collect from 3 servers");
+  // The step before the results still says what was collected.
+  await page.goBack();
+  await page.goBack();
+  await expect(path).toHaveValue("/etc/nginx/mime.types");
+});
+
+test("the last file jobs on several servers stand beside the form", async ({
+  page,
+}) => {
+  await installConsoleApiMock(page, { storedAuthSession: true });
+  await installRemoteServers(page);
+  await openAddress(page, "/#/jobs/artifacts");
+  const job = (id: string, command_type: string, status: string) => ({
+    actor_id: "99999999-aaaa-4bbb-8ccc-000000000001",
+    command_type,
+    completed_at: status === "completed" ? new Date().toISOString() : null,
+    created_at: new Date(Date.now() - 5_000).toISOString(),
+    id,
+    preview_target_client_ids: ALL.slice(0, 2),
+    status,
+    target_count: ALL.length,
+  });
+  await answerWith(
+    page,
+    { method: "POST", path: /\/jobs\/search$/, times: 9 },
+    {
+      status: 200,
+      body: {
+        as_of: new Date().toISOString(),
+        next_cursor: null,
+        rollouts: [
+          {
+            canary_count: 1,
+            current_batch: 1,
+            job_id: "staged",
+            status: "paused",
+            total_batches: 3,
+          },
+        ],
+        rows: [
+          job("collected", "file_download", "completed"),
+          job("staged", "file_chmod", "running"),
+        ],
+        total: 2,
+      },
+    },
+  );
+  await page.goto("/#/run/files");
+  const recent = form(page).getByRole("region", {
+    name: "Your recent file jobs",
+  });
+  // What was read opens side by side. Only its job can continue the stages.
+  const collected = recent.getByRole("link", { name: /Succeeded/ });
+  await expect(collected).toContainText("Download file, 3 servers");
+  await expect(collected).toHaveAttribute("href", /#\/run\/files\/collected$/);
+  const staged = recent.getByRole("link", { name: /Waiting for you/ });
+  await expect(staged).toContainText("stage 1 of 2");
+  await expect(staged).toHaveAttribute("href", /#\/job\/staged$/);
+  const [asked] = await answeredBodies<{ q: string }>(page);
+  expect(asked.q).toContain("target_count > 1");
+});
+
 test("a file of one server can be taken to many", async ({
   isMobile,
   page,
@@ -663,14 +731,16 @@ test("a file of one server can be taken to many", async ({
     .getByRole("button", { exact: true, name: "Unlock" })
     .click();
   await unlockWhenAsked(page);
-  await chooseRowAction(page, "/srv/app/config.yaml", "Compare with other servers…");
+  await chooseRowAction(page, "/srv/app/config.yaml", "Compare with other servers");
   await expect(page).toHaveURL(/#\/run\/files$/);
   await expect(form(page).getByLabel("File or folder")).toHaveValue(
     "/srv/app/config.yaml",
   );
   await expect(submit(page)).toHaveText("Collect from 1 server");
-  // It was meant for this visit only.
+  // It waits there, also while another area is open.
   await page.goto("/#/home");
   await page.goto("/#/run/files");
-  await expect(form(page).getByLabel("File or folder")).toHaveValue("");
+  await expect(form(page).getByLabel("File or folder")).toHaveValue(
+    "/srv/app/config.yaml",
+  );
 });

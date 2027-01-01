@@ -153,9 +153,7 @@ test("temporary enablement is distinct from boot and a log query hands off only 
   await openAddress(page, `/#/remote/services/${EDGE}`);
   const ssh = row(page, "sshd.service");
   await expect(ssh).toContainText("Enabled until reboot");
-  await page
-    .getByRole("button", { name: "Start at boot", exact: true })
-    .click();
+  await page.getByRole("button", { name: /^Start at boot \d+$/ }).click();
   await expect(ssh).toHaveCount(0);
   await page.getByRole("button", { name: "Show all services" }).click();
   await ssh.click();
@@ -183,12 +181,11 @@ test("temporary enablement is distinct from boot and a log query hands off only 
       ),
     )
     .toEqual([500, 89]);
-  await details.getByText("Service commands").click();
   await details
     .getByRole("combobox", { name: "Command" })
     .selectOption({ label: "Errors since yesterday" });
   expect(await pageProblems(page)).toEqual([]);
-  await details.getByRole("button", { name: "Edit in Run…" }).click();
+  await details.getByRole("button", { name: "Edit in Run" }).click();
   await expect(page).toHaveURL(/#\/run$/);
   await expect(page.getByRole("textbox", { name: "Command" })).toHaveValue(
     "journalctl --no-pager --unit sshd.service --priority=err --since=yesterday",
@@ -221,4 +218,85 @@ test("redetect the service manager after a failed provider check", async ({
     target_client_ids: [EDGE],
     operation: { type: "service_inventory", expected_provider: null },
   });
+});
+
+for (const [status, told] of [
+  ["failed", "Could not refresh"],
+  ["running", null],
+] as const) {
+  test(`a list whose last refresh is ${status} says ${told ? "why it is old" : "nothing about it"}`, async ({
+    page,
+  }) => {
+    const inventory = hostServiceInventory(EDGE);
+    inventory.observed_at = new Date().toISOString();
+    inventory.last_attempt = {
+      ...inventory.last_attempt!,
+      message: "systemctl did not answer within 10 seconds",
+      status,
+    };
+    await installConsoleApiMock(page, {
+      hostServiceInventoryOverride: inventory,
+      storedAuthSession: true,
+    });
+    await openAddress(page, `/#/remote/services/${EDGE}`);
+    await expect(page.locator("main [data-row-id]").first()).toBeVisible();
+    const notice = page
+      .locator("main .notice")
+      .filter({ hasText: "Could not refresh" });
+    await expect(notice).toHaveCount(told ? 1 : 0);
+    if (told) {
+      await expect(notice).toContainText(
+        "Systemctl did not answer within 10 seconds.",
+      );
+    }
+  });
+}
+
+test("the next server and the next visit start with what was looked for", async ({
+  isMobile,
+  page,
+}) => {
+  test.skip(isMobile, "the rules do not depend on width");
+  await installConsoleApiMock(page, { storedAuthSession: true });
+  await openAddress(page, `/#/remote/services/${EDGE}`);
+  const services = page.getByPlaceholder("Search services");
+  const failed = page.getByRole("button", { name: /^Failed \d+$/ });
+  await services.fill("worker");
+  await services.press("Escape");
+  await failed.click();
+  const switchTo = async (name: RegExp) => {
+    await page.locator(".remSwitcher").click();
+    await page.getByRole("option", { name }).last().click();
+  };
+  const visit = (name: string) =>
+    page
+      .getByRole("navigation", { name: "Main" })
+      .getByRole("link", { exact: true, name })
+      .click();
+  await switchTo(/core-fra-02/);
+  await expect(page).toHaveURL(/#\/remote\/services\/agent-fra-02$/);
+  await expect(services).toHaveValue("worker");
+  await expect(failed).toHaveAttribute("aria-pressed", "true");
+
+  // Another tool goes on with the same server, and keeps its own view.
+  await visit("Storage");
+  await expect(page).toHaveURL(/#\/remote\/storage\/agent-fra-02$/);
+  await page.getByRole("button", { name: /^Disks \d+$/ }).click();
+  const disks = page.getByPlaceholder("Search devices");
+  await disks.fill("vda");
+  await disks.press("Escape");
+  await switchTo(/edge-sfo-01/);
+  await expect(page).toHaveURL(
+    new RegExp(`\\?view=disks#/remote/storage/${EDGE}$`),
+  );
+  await expect(disks).toHaveValue("vda");
+  await visit("Services");
+  await expect(page).toHaveURL(new RegExp(`#/remote/services/${EDGE}$`));
+  await expect(services).toHaveValue("worker");
+  await expect(failed).toHaveAttribute("aria-pressed", "true");
+  await visit("Storage");
+  await expect(
+    page.getByRole("button", { name: /^Disks \d+$/ }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(disks).toHaveValue("vda");
 });

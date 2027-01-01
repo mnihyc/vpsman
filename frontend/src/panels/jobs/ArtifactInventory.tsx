@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { RefreshCw } from "lucide-react";
 import {
   ConsoleDataGrid,
   type ConsoleDataGridColumn,
@@ -6,9 +6,17 @@ import {
 import { useConsole } from "../../console/ConsoleContext";
 import { RouteButton, ServerLink } from "../../console/navigation";
 import { useEvidenceSearch } from "../../hooks/useEvidenceSearch";
+import { useListMemory, useTableMemory } from "../../listMemory";
 import { useByteCountFormatter } from "../../panelDisplay";
-import { Button, Select } from "../../ui/controls";
-import { CopyValue, Empty, Facts, Notice, Time } from "../../ui/display";
+import { Button, IconButton, ToolbarSelect } from "../../ui/controls";
+import {
+  CopyValue,
+  Empty,
+  Facts,
+  Notice,
+  Time,
+  useCopy,
+} from "../../ui/display";
 import { PageSummary } from "../../ui/page";
 import { hasPermission } from "../access/permissions";
 
@@ -41,9 +49,11 @@ export function ArtifactInventory() {
 
 function Inventory({ kinds }: { kinds: string[] }) {
   const { scope } = useConsole();
-  const [picked, setPicked] = useState("");
+  const [picked, setPicked] = useListMemory("artifacts:kind", "");
+  const table = useTableMemory("artifacts");
   const kind = kinds.includes(picked) ? picked : "";
   const bytes = useByteCountFormatter();
+  const [, copy] = useCopy();
   const { rows, remote, refresh } = useEvidenceSearch<Artifact>(
     "/api/v1/job-artifacts/search",
     "Search all retained artifacts. Try size > 1048576 && created >= now-7d or hash = abc*.",
@@ -102,13 +112,33 @@ function Inventory({ kinds }: { kinds: string[] }) {
           : "All retained artifacts"}
       </PageSummary>
       {remote.error && !remote.queryError && (
-        <Notice tone="bad" action={<Button onClick={refresh}>Retry</Button>}>
+        <Notice
+          tone="bad"
+          action={<Button onClick={refresh}>Try again</Button>}
+        >
           {remote.error}
         </Notice>
       )}
       <ConsoleDataGrid
+        {...table}
+        actions={[
+          {
+            disabled: (chosen) => chosen.every((r) => !r.object_key),
+            label: "Copy paths in storage",
+            onSelect: (chosen) =>
+              void copy(chosen.flatMap((r) => r.object_key ?? []).join("\n")),
+          },
+          {
+            label: "Copy SHA-256",
+            onSelect: (chosen) =>
+              void copy(chosen.map((r) => r.sha256_hex).join("\n")),
+          },
+          {
+            label: "Copy IDs",
+            onSelect: (chosen) => void copy(chosen.map((r) => r.id).join("\n")),
+          },
+        ]}
         fill
-        selectable={false}
         title="Job artifacts"
         itemLabel="artifacts"
         rows={rows}
@@ -125,18 +155,22 @@ function Inventory({ kinds }: { kinds: string[] }) {
         searchPlaceholder="Name, kind, ID, object key or hash"
         toolbarActions={
           <>
-            <Select
-              aria-label="Artifact kind"
-              value={kind}
+            <ToolbarSelect
+              idle=""
+              label="Kind"
+              onChange={setPicked}
               options={[
-                { label: "All kinds", value: "" },
+                { label: "Any", value: "" },
                 ...kinds.map((value) => ({ label: value, value })),
               ]}
-              onChange={(event) => setPicked(event.target.value)}
+              value={kind}
             />
-            <Button busy={remote.loading} onClick={refresh}>
-              Refresh
-            </Button>
+            <IconButton
+              busy={remote.loading}
+              icon={RefreshCw}
+              label="Refresh"
+              onClick={refresh}
+            />
           </>
         }
         detailTitle={() => "Artifact"}
@@ -218,7 +252,7 @@ function ArtifactActions({ row }: { row: Artifact }) {
         </RouteButton>
         {row.state === "active" && (
           <RouteButton view="Backups" subpage="restore" item={row.backup_id}>
-            Restore…
+            Restore
           </RouteButton>
         )}
       </>

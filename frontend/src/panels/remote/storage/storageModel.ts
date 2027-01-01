@@ -3,8 +3,9 @@ import type {
   HostMountRecord,
   HostStorageInventoryRecord,
 } from "../../../types";
+import { usageTone } from "../../../ui/display";
 import type { HostCommand } from "../HostCommands";
-import { asSentence } from "../text";
+import { asSentence, counted } from "../text";
 
 export const STORAGE_LIMIT = 2048;
 
@@ -21,6 +22,27 @@ export type FilesystemRow = {
   readOnly: boolean;
   usedPercent: number | null;
 };
+
+/** What stands out about the disks of a server, in one line. */
+export function storageSummary(
+  inventory: HostStorageInventoryRecord,
+  formatBytes: (bytes: number) => string,
+): string {
+  const { bytes, disks } = diskCapacity(inventory.devices);
+  const filesystems = filesystemRows(inventory);
+  const full = filesystems.filter(
+    ({ usedPercent }) => usageTone(usedPercent) !== undefined,
+  );
+  const readOnly = filesystems.filter((row) => row.readOnly).length;
+  return [
+    disks > 0 && `${counted(disks, "disk")}, ${formatBytes(bytes)}`,
+    full.length > 0 &&
+      `${full[0].mountPoint} is ${full[0].usedPercent}% full${full.length > 1 ? `, and ${full.length - 1} more nearly` : ""}`,
+    readOnly > 0 && `${readOnly} read-only`,
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
 
 /** Fullest first; filesystems without a figure come last, by mount point. */
 export function filesystemRows(

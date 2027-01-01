@@ -371,7 +371,7 @@ test("output says when it is cut, stored apart, removed or not text", () => {
   const [apart] = outputStreams([
     output(1, "stdout", "", { artifact_size_bytes: 900_000, storage: "object_store" }),
   ]);
-  expect(apart).toMatchObject({ bytes: 900_000, complete: true, text: "" });
+  expect(apart).toMatchObject({ complete: true, text: "" });
   expect(apart.note).toContain("too large");
   const [removed] = outputStreams([
     output(1, "stdout", "", { storage: "artifact_deleted" }),

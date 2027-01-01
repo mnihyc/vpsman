@@ -1,38 +1,52 @@
-import { Bookmark, CalendarClock, ChevronDown, Play, X } from "lucide-react";
+import { Bookmark, CalendarClock, Play, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { BackupScopeDraft } from "../../backups/backupScope";
+import { useMediaQuery } from "../../components/dataGrid/gridState";
 import { OperationDetail } from "../../components/OperationDetail";
 import { RunReviewDialog } from "../../components/RunReviewDialog";
 import { ServerPicker, TargetSummary } from "../../components/ServerPicker";
 import { useConsole } from "../../console/ConsoleContext";
 import { useNavigation } from "../../console/navigation";
-import { useHistoryEntryState } from "../../historyEntryState";
+import {
+  ensureHistoryEntryId,
+  pushHistoryEntry,
+  useHistoryEntryState,
+} from "../../historyEntryState";
 import { useBrowserFlag } from "../../hooks/useBrowserFlag";
 import { useRunReview, type RunDraft } from "../../hooks/useRunReview";
 import { useServerResolution } from "../../hooks/useServerResolution";
 import { PlanEditor } from "../backups/PlanEditor";
 import { ScheduleEditor } from "../automation/ScheduleEditor";
+import { useRemoteBackground } from "../remote/background";
 import type { ScheduleDraft } from "../../schedules/scheduleDraft";
-import { exactServerExpression } from "../../serverChoice";
 import { automaticJobTimeout } from "../../jobMaxTimeout";
 import type { FrozenRun } from "../../runRequest";
 import { fixedTargets, planRun, serverCount } from "../../runTargets";
 import type { CommandTemplateRecord } from "../../types";
-import { Button, IconButton, Menu, Segmented } from "../../ui/controls";
-import { Kbd, Notice } from "../../ui/display";
+import { Button, IconButton } from "../../ui/controls";
+import { Empty, Kbd, Notice } from "../../ui/display";
 import { PageActions } from "../../ui/page";
 import { focusFirstMistake } from "../../ui/firstMistake";
 import "../../ui/pages/jobs.css";
-import { buildOperation, runFormProblems, type RunKind } from "./runForm";
+import { KindChoice } from "./KindChoice";
+import { OwnRecentRuns } from "./OwnRecentRuns";
+import {
+  buildOperation,
+  RUN_JOB_TYPES,
+  runFormProblems,
+  type RunForm,
+} from "./runForm";
 import { RunOptions } from "./RunOptions";
 import {
   displayedTimeLimit,
   effectiveStages,
+  forServers,
   lastServers,
   needOfForm,
   newRun,
   onlyReads,
   rememberServers,
+  serversOf,
   stagesError,
   timeLimitProblem,
   withKind,
@@ -43,31 +57,15 @@ import {
 import { runWords } from "./runWords";
 import {
   SaveCommandButton,
+  SavedCommandList,
   SavedCommandPicks,
-  SavedCommands,
+  SavedCommandTask,
+  type SavedTask,
 } from "./SavedCommands";
 import { WhatFields } from "./WhatFields";
 
-const MORE_KINDS: ReadonlyArray<{
-  detail: string;
-  kind: RunKind;
-  label: string;
-}> = [
-  { detail: "Keep files and settings as a backup", kind: "backup", label: "Backup" },
-  { detail: "What runs there right now", kind: "processes", label: "List processes" },
-  { detail: "Who is logged in", kind: "users", label: "List users" },
-  { detail: "Start, stop or read a supervised one", kind: "managed-process", label: "Managed process" },
-  { detail: "Find, download and switch to a new build", kind: "agent-check", label: "Update agent" },
-  { detail: "Keep one exact build ready to switch to", kind: "agent-install", label: "Download agent build" },
-  { detail: "Use a build that is already there", kind: "agent-switch", label: "Switch agent build" },
-  { detail: "Put the previous build back", kind: "agent-roll-back", label: "Roll back agent" },
-  { detail: "Fill in older traffic", kind: "vnstat", label: "Import vnStat traffic" },
-];
-
-/** Files are collected on their own tab; this opens from what was saved or run before. */
-const READ_FILE = { kind: "read-file", label: "Read a file" } as const;
-
 const isMac = /mac|iphone|ipad/i.test(navigator.platform);
+const RUN_JOBS = `type in [${[...RUN_JOB_TYPES].join(", ")}]`;
 
 /**
  * Run something on any number of servers: what, where, and one button. Every
@@ -76,7 +74,9 @@ const isMac = /mac|iphone|ipad/i.test(navigator.platform);
 export function RunPage() {
   const { clearRunPreset, dashboard, permissions, runPreset, scope } =
     useConsole();
-  const { go, openJob, route, setTab } = useNavigation();
+  const { openJob, route, setTab } = useNavigation();
+  const { operator } = dashboard;
+  const wide = useMediaQuery("(min-width: 961px)");
   const [startWithScript, setStartWithScript] = useBrowserFlag(
     "vpsman.run.script",
     false,
@@ -85,21 +85,47 @@ export function RunPage() {
     "vpsman.run.leaveOutOffline",
     false,
   );
-  // Opening the saved commands is a step in the history, but not a new draft.
-  const [state, setState] = useHistoryEntryState<RunState>(
-    "run",
-    (shown) =>
-      shown ??
-      newRun(
-        startWithScript ? "script" : "command",
-        scope.active ? scope.fleetQuery.trim() : lastServers(),
-      ),
-  );
+  const { drafts } = useRemoteBackground();
+  const freshRun = () =>
+    newRun(
+      startWithScript ? "script" : "command",
+      scope.active ? scope.fleetQuery.trim() : lastServers(),
+    );
+  // Another page is a step in the history, but not a new draft. Whoever asks
+  // for something to run gets that, and nothing of an older draft.
+  const untouched = useRef<RunState | null>(null);
+  const [state, setState] = useHistoryEntryState<RunState>("run", (shown) => {
+    const { run, servers } = drafts.current;
+    if (!runPreset) {
+      if (shown) return shown;
+      if (run || servers !== null) {
+        return forServers(run ?? freshRun(), servers);
+      }
+    }
+    untouched.current = freshRun();
+    return untouched.current;
+  });
+  useEffect(() => {
+    // Until something is entered, the servers shown or used last are offered.
+    if (state === untouched.current) return;
+    drafts.current = {
+      ...drafts.current,
+      run: state,
+      servers: serversOf(state),
+    };
+  }, [drafts, state]);
   const [showProblems, setShowProblems] = useState(false);
   const [planning, setPlanning] = useState<BackupScopeDraft | null>(null);
   const [scheduled, setScheduled] = useState<Partial<ScheduleDraft> | null>(null);
+  const [savedTask, setSavedTask] = useState<SavedTask | null>(null);
   const [presetProblem, setPresetProblem] = useState<string | null>(null);
   const pageRef = useRef<HTMLFormElement>(null);
+  const savedRef = useRef<HTMLElement>(null);
+
+  // The page of the saved commands has the form beside the list. A narrow
+  // screen shows the list alone; the form waits with everything in it.
+  const onSaved = route.tab === "saved";
+  const listOnly = onSaved && !wide;
 
   const { form } = state;
   const resolved = useServerResolution(state.servers);
@@ -137,9 +163,11 @@ export function RunPage() {
       if (form.kind === "command" || form.kind === "script") {
         setStartWithScript(form.kind === "script");
       }
+      // That is done. Back still finds it.
+      drafts.current = { ...drafts.current, run: null, servers: null };
       openJob(job.job_id);
     },
-    [form.kind, openJob, setStartWithScript, state.servers],
+    [drafts, form.kind, openJob, setStartWithScript, state.servers],
   );
   const review = useRunReview(onAccepted);
   const { close, prepare } = review;
@@ -147,32 +175,53 @@ export function RunPage() {
   // What was reviewed must be what is on the page, so any change ends it.
   useLayoutEffect(close, [close, leaveOutOffline, state]);
 
+  // Something else for the form. What somebody has entered stays in the step
+  // before it, where Back finds it.
+  const loaded = useRef<RunState | null>(null);
+  const [loading, setLoading] = useState<RunState | null>(null);
+  function load(next: RunState) {
+    if (!isBlank(form) && state !== loaded.current) {
+      pushHistoryEntry(window.location.href);
+    }
+    setLoading(next);
+  }
+  useEffect(() => {
+    // After the draft has moved on to the new step, so it stays in the old one.
+    if (!loading) return;
+    loaded.current = loading;
+    setState(loading);
+    setLoading(null);
+  }, [loading, setState]);
+
   const applied = useRef<string | null>(null);
-  const focusOrder = useRef(false);
+  /** The step in the history that the form was last shown for. */
+  const step = useRef<string | null>(null);
+  const [focusOrder, setFocusOrder] = useState(false);
   useEffect(() => {
     if (!runPreset || applied.current === runPreset.requestId) return;
-    const result = withPreset(state, runPreset);
     applied.current = runPreset.requestId;
-    setPresetProblem(result.problem);
-    if (result.state) {
-      focusOrder.current = !!runPreset.focusOrder && result.state.staged;
-      setState(result.state);
+    const { problem, state: wanted } = withPreset(freshRun(), runPreset);
+    if (wanted) {
+      // Asked for on this very page, it has no step of its own yet.
+      if (step.current === ensureHistoryEntryId()) load(wanted);
+      else setState(wanted);
     }
+    setPresetProblem(problem);
+    setFocusOrder(!!runPreset.focusOrder && !!wanted?.staged);
     setShowProblems(false);
     clearRunPreset();
-  }, [
-    clearRunPreset,
-    runPreset,
-    setState,
-    state,
-  ]);
+    // Once per request.
+  }, [clearRunPreset, runPreset]);
+  useEffect(() => {
+    step.current = ensureHistoryEntryId();
+  });
 
   // The shortcut asks for the order, below the update source and targets on
   // a phone. Focus the selected option without opening a native picker. Do
   // this only for that visit, never on a later edit or history restoration.
   useLayoutEffect(() => {
-    if (!focusOrder.current) return;
-    focusOrder.current = false;
+    if (!focusOrder) return;
+    setFocusOrder(false);
     const form = pageRef.current;
     const order = form?.querySelector<HTMLElement>(".runOrder");
     const first = form?.querySelector(".runFirstServer");
@@ -186,7 +235,7 @@ export function RunPage() {
     ) {
       order.scrollIntoView({ block: "start" });
     }
-  }, [state]);
+  }, [focusOrder]);
 
   function change(part: Partial<RunState>) {
     setState((current) => ({ ...current, ...part }));
@@ -221,40 +270,158 @@ export function RunPage() {
     prepare(draft);
   }
 
-  function recurringServers() {
-    return state.fixedClientIds
-      ? exactServerExpression(state.fixedClientIds)
-      : state.servers;
-  }
-
   function loadSaved(command: CommandTemplateRecord) {
-    const next = withSavedCommand(state, command);
+    const { fixedClientIds, servers } = state;
+    const typed = !isBlank(form) && form !== loaded.current?.form;
+    const next = withSavedCommand(
+      // Of what somebody typed only the servers stay, where the command names
+      // none. Without it, they and the order were chosen for what comes now.
+      typed ? { ...freshRun(), fixedClientIds, servers } : state,
+      command,
+    );
     if (!next) return;
-    setState(next);
+    if (listOnly) {
+      // Without room beside the list, the form is a page of its own.
+      setTab(null);
+      setLoading(next);
+    } else load(next);
     setShowProblems(false);
     setPresetProblem(null);
-    setTab(null, { replace: true });
   }
 
-  const empty =
-    (form.kind === "command" && !form.command.text.trim()) ||
-    (form.kind === "script" && !form.script.trim());
-  const more = [...MORE_KINDS, READ_FILE].find(({ kind }) => kind === form.kind);
+  // On their own page the list comes first, and its search is where one starts.
+  const findSaved =
+    wide && onSaved && dashboard.commandTemplates.length > 0;
+  useEffect(() => {
+    if (!findSaved) return;
+    // Whoever was faster than the list goes on where they are.
+    const { activeElement } = document;
+    if (
+      pageRef.current?.contains(activeElement) ||
+      activeElement?.closest("[data-overlay-part]")
+    ) {
+      return;
+    }
+    savedRef.current?.querySelector("input")?.focus({ preventScroll: true });
+  }, [findSaved]);
+
   const count = plan.submitted.length;
-  const where = resolving === "none" || count === 0 ? "" : ` on ${serverCount(count)}`;
+  const onServers =
+    resolving === "none" || count === 0 ? "" : ` on ${serverCount(count)}`;
+  // Their own page says why there are none; beside a command nobody asked.
+  const library = (permissions.readTemplates || (onSaved && operator)) && (
+    <section
+      aria-label="Saved commands"
+      className="runLibrary"
+      key="library"
+      ref={savedRef}
+    >
+      {permissions.readTemplates ? (
+        <SavedCommandList
+          heading={onSaved ? undefined : "Saved commands"}
+          onPage={onSaved}
+          onTask={setSavedTask}
+          onUse={loadSaved}
+          used={saved}
+        />
+      ) : (
+        <Empty title="Your account may not read saved commands" />
+      )}
+    </section>
+  );
+  const savedTasks = (
+    <SavedCommandTask onClose={() => setSavedTask(null)} task={savedTask} />
+  );
+  if (listOnly) {
+    return (
+      <div className="runPage">
+        {library}
+        {savedTasks}
+      </div>
+    );
+  }
+  const what = (
+    <section aria-label="What to run" className="runWhat" key="what">
+      {presetProblem && <Notice tone="warn">{presetProblem}</Notice>}
+      <WhatFields
+        form={form}
+        onChange={(next) => change({ form: next })}
+        problems={problems}
+        startsHere={!onSaved}
+      />
+      {!wide && isBlank(form) && !saved && permissions.readTemplates && (
+        <SavedCommandPicks
+          onShowAll={() => setTab("saved")}
+          onUse={loadSaved}
+        />
+      )}
+    </section>
+  );
+  const where = (
+    <section aria-label="Where to run it" className="runWhere" key="where">
+      <ServerPicker
+        error={serversProblem}
+        onChange={(value) => change({ servers: value, fixedClientIds: undefined })}
+        resolution={resolution}
+        value={state.servers}
+      />
+      {resolving === "failed" ? (
+        <Notice
+          action={
+            <Button onClick={retry} size="sm">
+              Try again
+            </Button>
+          }
+          tone="bad"
+        >
+          {resolveError}
+        </Notice>
+      ) : (
+        resolving === "ready" &&
+        servers.length === 0 && (
+          <p className="runNote">No server matches this choice.</p>
+        )
+      )}
+      {servers.length > 0 && (
+        <TargetSummary
+          force={state.force}
+          leaveOutOffline={leaveOutOffline}
+          need={need}
+          onForceChange={(force) => change({ force })}
+          onLeaveOutOfflineChange={setLeaveOutOffline}
+          servers={servers}
+          staged={state.staged}
+          waitSecs={limit ?? automaticJobTimeout()}
+        />
+      )}
+      <RunOptions
+        onStagedChange={(staged) => change({ staged })}
+        onStagesChange={(next) => change({ stages: next })}
+        onTimeLimitChange={(timeLimitSecs) => change({ timeLimitSecs, suggestedLimit: false })}
+        servers={plan.submitted}
+        staged={state.staged}
+        stages={stages ?? state.stages}
+        stagesProblem={
+          showProblems ? stagesError(stages, plan.submitted) : null
+        }
+        timeLimitProblem={timeLimitProblem(limit)}
+        timeLimitSecs={limit}
+      />
+      <OwnRecentRuns condition={RUN_JOBS} />
+    </section>
+  );
   return (
     <>
-    <PageActions>
-      {permissions.readTemplates && <Button icon={Bookmark} onClick={() => setTab("saved")}>
-        Saved commands
-      </Button>}
-      {permissions.manageTemplates && <SaveCommandButton
-        onProblems={() => setShowProblems(true)}
-        onSaved={(command) => change({ saved: command })}
-        saved={saved}
-        state={state}
-      />}
-    </PageActions>
+    {permissions.manageTemplates && (
+      <PageActions>
+        <SaveCommandButton
+          onProblems={() => setShowProblems(true)}
+          onSaved={(command) => change({ saved: command })}
+          saved={saved}
+          state={state}
+        />
+      </PageActions>
+    )}
     <form
       aria-label="Run"
       className="runPage"
@@ -271,130 +438,29 @@ export function RunPage() {
       }}
       ref={pageRef}
     >
-      <div className="runColumns">
-        <section aria-label="What to run" className="runWhat">
-          <div className="runKinds">
-            <Segmented<RunKind>
-              label="Kind of job"
-              onChange={(kind) => setState((current) => withKind(current, kind))}
-              options={[
-                { label: "Command", value: "command" },
-                { label: "Script", value: "script" },
-                ...(more ? [{ label: more.label, value: more.kind }] : []),
-              ]}
-              value={form.kind}
+      <div className="runKinds">
+        <KindChoice
+          kind={form.kind}
+          onChange={(kind) => {
+            setState((current) => withKind(current, kind));
+            setPresetProblem(null);
+          }}
+        />
+        {saved && (
+          <span className="runSaved">
+            <Bookmark aria-hidden />
+            {saved.name}
+            <IconButton
+              icon={X}
+              label="Stop using the saved command"
+              onClick={() => change({ saved: null })}
+              size="sm"
             />
-            <Menu
-              align="start"
-              items={[
-                ...MORE_KINDS.map(({ detail, kind, label }, index) => ({
-                  description: detail,
-                  key: kind,
-                  label,
-                  onSelect: () => setState((current) => withKind(current, kind)),
-                  separatorBefore: index === 4 || index === 8,
-                })),
-                {
-                  description: "Collect, compare, send, change or delete them",
-                  label: "Files on many servers",
-                  onSelect: () => go("Remote Operations", "bulk_files"),
-                  separatorBefore: true,
-                },
-                {
-                  description: "Work on one server interactively",
-                  label: "Terminal",
-                  onSelect: () => go("Remote Operations", "terminal"),
-                },
-              ]}
-              label="More kinds of jobs"
-              trigger={
-                <Button iconRight={ChevronDown} variant="quiet">
-                  More
-                </Button>
-              }
-            />
-            {saved && (
-              <span className="runSaved">
-                <Bookmark aria-hidden />
-                {saved.name}
-                <IconButton
-                  icon={X}
-                  label="Stop using the saved command"
-                  onClick={() => change({ saved: null })}
-                  size="sm"
-                />
-              </span>
-            )}
-          </div>
-          {presetProblem && <Notice tone="warn">{presetProblem}</Notice>}
-          <WhatFields
-            form={form}
-            onChange={(next) => change({ form: next })}
-            problems={problems}
-          />
-          {empty && !saved && permissions.readTemplates && (
-            <SavedCommandPicks
-              onShowAll={() => setTab("saved")}
-              onUse={loadSaved}
-            />
-          )}
-        </section>
-        <section aria-label="Where to run it" className="runWhere">
-          <ServerPicker
-            error={serversProblem}
-            onChange={(value) => change({ servers: value, fixedClientIds: undefined })}
-            resolution={resolution}
-            value={state.servers}
-          />
-          {resolving === "failed" ? (
-            <Notice
-              action={
-                <Button onClick={retry} size="sm">
-                  Try again
-                </Button>
-              }
-              tone="bad"
-            >
-              {resolveError}
-            </Notice>
-          ) : (
-            resolving === "ready" &&
-            servers.length === 0 && (
-              <p className="runNote">No server matches this choice.</p>
-            )
-          )}
-          {servers.length > 0 && (
-            <TargetSummary
-              force={state.force}
-              leaveOutOffline={leaveOutOffline}
-              need={need}
-              onForceChange={(force) => change({ force })}
-              onLeaveOutOfflineChange={setLeaveOutOffline}
-              servers={servers}
-              staged={state.staged}
-              waitSecs={limit ?? automaticJobTimeout()}
-            />
-          )}
-          <RunOptions
-            onStagedChange={(staged) => change({ staged })}
-            onStagesChange={(next) => change({ stages: next })}
-            onTerminalChange={(terminal) =>
-              change({
-                form: { ...form, command: { ...form.command, terminal } },
-              })
-            }
-            onTimeLimitChange={(timeLimitSecs) => change({ timeLimitSecs, suggestedLimit: false })}
-            servers={plan.submitted}
-            staged={state.staged}
-            stages={stages ?? state.stages}
-            stagesProblem={
-              showProblems ? stagesError(stages, plan.submitted) : null
-            }
-            terminal={form.kind === "command" ? form.command.terminal : null}
-            timeLimitProblem={timeLimitProblem(limit)}
-            timeLimitSecs={limit}
-          />
-        </section>
+          </span>
+        )}
+      </div>
+      <div className="runColumns" data-saved={onSaved || undefined}>
+        {onSaved ? [library, what, where] : [what, where, wide && library]}
       </div>
       <footer className="runBar">
         <div>
@@ -414,7 +480,7 @@ export function RunPage() {
                   command: form.kind === "command" ? form.command.text : "",
                   terminal: form.kind === "command" && form.command.terminal,
                   script: form.kind === "script" ? form.script : "",
-                  servers: recurringServers(),
+                  servers: serversOf(state),
                   name: saved?.name ?? "",
                   timeLimitSecs: limit,
                 })
@@ -453,7 +519,7 @@ export function RunPage() {
           type="submit"
           variant="primary"
         >
-          {reads ? `Run${where}` : `Review run${where}`}
+          {reads ? `Run${onServers}` : `Review run${onServers}`}
         </Button>
       </footer>
     </form>
@@ -468,7 +534,7 @@ export function RunPage() {
     {planning && (
       <PlanEditor
         initial={{name: saved?.name ?? "", scope: planning}}
-        servers={recurringServers()}
+        servers={serversOf(state)}
         onClose={() => setPlanning(null)}
       />
     )}
@@ -479,12 +545,16 @@ export function RunPage() {
         onClose={() => setScheduled(null)}
       />
     )}
-    <SavedCommands
-      onClose={() => setTab(null)}
-      onUse={loadSaved}
-      open={route.tab === "saved"}
-    />
+    {savedTasks}
     </>
+  );
+}
+
+/** Nobody has entered a command or a script yet. */
+function isBlank(form: RunForm): boolean {
+  return (
+    (form.kind === "command" && !form.command.text.trim()) ||
+    (form.kind === "script" && !form.script.trim())
   );
 }
 

@@ -15,8 +15,12 @@ type Page = {
 const EMPTY: Page = { commands: [], offset: 0, more: false };
 
 /** A small library is already loaded. Larger ones are searched on the server
- * with the same page size as the initial view. Open only as much as needed. */
-export function useCommandLibrary(open: boolean) {
+ * with the same page size as the initial view. Open only as much as needed.
+ * `kept` holds the search of a list that somebody comes back to. */
+export function useCommandLibrary(
+  open: boolean,
+  kept?: readonly [query: string, setQuery: (query: string) => void],
+) {
   const {
     dashboard: {
       apiToken,
@@ -24,7 +28,8 @@ export function useCommandLibrary(open: boolean) {
       commandTemplatesTruncated: truncated,
     },
   } = useConsole();
-  const [query, setQuery] = useState("");
+  const own = useState("");
+  const [query, setQuery] = kept ?? own;
   const q = query.trim();
   const [result, setResult] = useState<{
     page: Page;

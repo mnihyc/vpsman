@@ -1,3 +1,4 @@
+import { Download, PencilLine, Trash2 } from "lucide-react";
 import type { ConsoleDataGridAction } from "../../../components/ConsoleDataGrid";
 import type { FileBrowserEntry } from "../../../fileBrowser";
 import type { FileClipboard } from "./fileActions";
@@ -46,32 +47,34 @@ export function fileMenus({
     ...needsServer,
     label: "Download",
     onSelect: onDownload,
+    quick: Download,
   };
   const moveTo: Action = {
     ...needsServer,
-    label: "Move to…",
+    label: "Move to",
     onSelect: (entries) => onForm({ entries, kind: "move" }),
   };
   const copyTo: Action = {
     ...needsServer,
-    label: "Copy to…",
+    label: "Copy to",
     onSelect: (entries) => onForm({ entries, kind: "copy" }),
   };
   const permissions: Action = {
     ...needsServer,
-    label: "Permissions…",
+    label: "Permissions",
     onSelect: (entries) => onForm({ entries, kind: "permissions" }),
     separatorBefore: true,
   };
   const owner: Action = {
     ...needsServer,
-    label: "Owner…",
+    label: "Owner",
     onSelect: (entries) => onForm({ entries, kind: "owner" }),
   };
   const remove: Action = {
     ...needsServer,
     label: "Delete",
     onSelect: onDelete,
+    quick: Trash2,
     separatorBefore: true,
     tone: "danger",
   };
@@ -91,8 +94,9 @@ export function fileMenus({
       download,
       {
         ...needsServer,
-        label: "Rename…",
+        label: "Rename",
         onSelect: ([entry]) => onForm({ entry, kind: "rename" }),
+        quick: PencilLine,
       },
       copy,
       cut,
@@ -107,7 +111,7 @@ export function fileMenus({
       },
       { label: "Details", onSelect: ([entry]) => onDetails(entry) },
       {
-        label: "Compare with other servers…",
+        label: "Compare with other servers",
         onSelect: ([entry]) => onManyServers(entry),
       },
       remove,

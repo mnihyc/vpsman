@@ -1,9 +1,10 @@
 import { switchBuildRun } from "../../agentUpdates/agentBuilds";
 import { useConsole } from "../../console/ConsoleContext";
 import { useServers } from "../../console/navigation";
-import { isObject, parsedResult } from "../../jobData";
-import { useByteCountFormatter } from "../../panelDisplay";
+import { parsedResult } from "../../jobData";
 import { baseJobType } from "../../jobLabels";
+import { isObject } from "../../jsonObject";
+import { useByteCountFormatter } from "../../panelDisplay";
 import type { JobTargetRecord } from "../../types";
 import { Button } from "../../ui/controls";
 import { CopyValue, Facts } from "../../ui/display";

@@ -1,45 +1,54 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import {
   ConsoleDataGrid,
   type ConsoleDataGridColumn,
 } from "../../components/ConsoleDataGrid";
 import { useConsole } from "../../console/ConsoleContext";
 import { useServers } from "../../console/navigation";
+import { useTableMemory } from "../../listMemory";
 import { errorText } from "../../errorText";
-import { targetDetail, targetStatusLook } from "../../jobLabels";
+import {
+  durationText,
+  targetDetail,
+  targetStatusLook,
+  type StateLook,
+} from "../../jobLabels";
 import { outputStreams } from "../../jobOutput";
+import { NO_OUTPUT } from "../../jobResults";
 import type {
   JobOutputRecord,
   JobOutputComparisonRecord,
   JobTargetRecord,
 } from "../../types";
 import { Button } from "../../ui/controls";
-import { Notice, Time } from "../../ui/display";
-import { Sheet } from "../../ui/overlays";
+import { Notice, Status, Time } from "../../ui/display";
+import { secondsTaken } from "./targetFacts";
 
 type Row = {
   target: JobTargetRecord;
   server: string;
-  result: string;
+  look: StateLook;
   reason: string;
   group: number | null;
   digest: string;
   output: string;
 };
 
-/** The ordinary view reads a single server. Only an explicit request here
- * loads inline output across the whole job. Large stored files stay separate. */
+/** One line per server. The other view reads a single server; only an explicit
+ * request here loads inline output across the whole job. Large stored files
+ * stay separate. */
 export function ResultTable({
+  children,
   jobId,
   targets,
   comparison,
-  onClose,
   onOpen,
 }: {
+  /** Controls beside the search. */
+  children: ReactNode;
   jobId: string;
   targets: JobTargetRecord[];
   comparison: JobOutputComparisonRecord | null;
-  onClose: () => void;
   onOpen: (id: string) => void;
 }) {
   const {
@@ -47,6 +56,7 @@ export function ResultTable({
     permissions: { readJobDetails },
   } = useConsole();
   const { name } = useServers();
+  const table = useTableMemory(`job:${jobId}`);
   const [output, setOutput] = useState<Map<string, string> | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -99,39 +109,30 @@ export function ResultTable({
       return {
         target,
         server: name(id),
-        result: targetStatusLook(target.status).label,
+        look: targetStatusLook(target.status),
         reason: targetDetail(target) ?? target.message ?? "",
         group: group?.group ?? null,
         digest: group?.digest ?? "",
-        output: output?.get(id) || group?.preview || "",
+        output:
+          output?.get(id) ||
+          (group && group.preview !== NO_OUTPUT ? group.preview : ""),
       };
     });
   }, [targets, comparison, name, output]);
   return (
-    <Sheet
-      open
-      size="xl"
-      title="Results by server"
-      onClose={onClose}
-      description={
-        !readJobDetails
-          ? "Server status, exit codes and completion times."
-          : output
-            ? "Inline output at the time of loading. Choose a server for its files and full details."
-            : "Output previews. Open any server for its full result."
-      }
-      actions={
-        readJobDetails && (
-          <Button busy={loading} onClick={() => void load()}>
-            {output ? "Refresh output" : "Load all inline output"}
-          </Button>
-        )
-      }
-    >
-      {error && <Notice tone="bad">{error}</Notice>}
+    <>
+      {error && (
+        <div className="pageNotice">
+          <Notice onDismiss={() => setError(null)} tone="bad">
+            {error}
+          </Notice>
+        </div>
+      )}
       <ConsoleDataGrid
+        {...table}
         columns={readJobDetails ? COLUMNS : STATUS_COLUMNS}
         rows={rows}
+        fill
         getRowId={(row) => row.target.client_id}
         title="Job results"
         itemLabel="servers"
@@ -146,8 +147,18 @@ export function ResultTable({
             ? "Server, status, exit code, reason or output"
             : "Server, status, exit code or reason"
         }
+        toolbarActions={
+          <>
+            {children}
+            {readJobDetails && (
+              <Button busy={loading} onClick={() => void load()}>
+                {output ? "Refresh output" : "Load all output"}
+              </Button>
+            )}
+          </>
+        }
       />
-    </Sheet>
+    </>
   );
 }
 
@@ -171,8 +182,12 @@ const COLUMNS: ConsoleDataGridColumn<Row>[] = [
     header: "Status",
     width: "fit",
     mobileState: true,
-    cell: (r) => r.result,
-    searchValue: (r) => r.result + " " + r.target.status,
+    cell: (r) => (
+      <Status pulse={r.look.active} tone={r.look.tone}>
+        {r.look.label}
+      </Status>
+    ),
+    searchValue: (r) => r.look.label + " " + r.target.status,
   },
   {
     id: "exit",
@@ -196,6 +211,18 @@ const COLUMNS: ConsoleDataGridColumn<Row>[] = [
     size: 340,
     cell: (r) => <code className="jobTableOutput">{r.output}</code>,
     searchValue: (r) => r.output,
+  },
+  {
+    id: "took",
+    header: "Took",
+    width: "fit",
+    align: "end",
+    hideBelow: 900,
+    cell: (r) => {
+      const seconds = secondsTaken(r.target);
+      return seconds === null ? "–" : durationText(seconds);
+    },
+    sortValue: (r) => secondsTaken(r.target) ?? -1,
   },
   {
     id: "finished",

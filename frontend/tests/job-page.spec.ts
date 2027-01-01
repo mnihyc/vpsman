@@ -7,6 +7,7 @@ import { fleetOf, JOB_IDS, jobStories } from "./support/jobFixtures";
 import {
   answeredBodies,
   answerWith,
+  goTo,
   openAt,
   requestCount,
   sendEvents,
@@ -86,8 +87,7 @@ test("failures come first, and equal results share one line", async ({
     "/dev/vda1",
   );
 
-  await page.getByRole("button", { name: "How output is compared" }).click();
-  await page.getByRole("menuitemcheckbox", { name: /The same text/ }).click();
+  await page.getByLabel("Compare", { exact: true }).selectOption("text");
   await expect
     .poll(() =>
       page.evaluate(
@@ -198,8 +198,67 @@ test("failed servers can be tried again while others still work", async ({
   expect(job.target_client_ids).toEqual(["v-104"]);
   // The rest is still at it, so running it everywhere again is not offered.
   await page.goBack();
-  await page.getByRole("button", { name: "More ways to run it again" }).click();
-  await expect(page.getByRole("menuitem")).toHaveText([/^Change it first/]);
+  await expect(
+    page.getByRole("button", { name: "Change and run" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /^Run again on all/ }),
+  ).toHaveCount(0);
+});
+
+test("everything to do with a finished job and each exit code is in sight", async ({
+  isMobile,
+  page,
+}) => {
+  test.skip(isMobile, "the two panes are a desktop layout");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openAt(page, `#/job/${JOB_IDS.mixed}`, stories());
+  for (const name of [
+    "Change and run",
+    "Run again on all 24",
+    "Run again on 3 failed",
+    "Download all",
+  ]) {
+    await expect(page.getByRole("button", { name })).toBeInViewport({
+      ratio: 1,
+    });
+  }
+  await expect(
+    results(page).getByRole("region", { name: "Failed" }).getByRole("button"),
+  ).toContainText(/exit 127, \d/);
+  await expect(page.getByRole("region", { name: /^Result on/ })).toContainText(
+    /Exit code 127.*took .+started/,
+  );
+});
+
+test("the results as a table keep the search, the page and the choice", async ({
+  isMobile,
+  page,
+}) => {
+  test.skip(isMobile, "the table is a desktop layout");
+  await openAt(page, `#/job/${JOB_IDS.mixed}`, stories());
+  await page.getByLabel("Find a server or output").fill("127");
+  await expect(results(page).getByRole("region")).toHaveCount(1);
+  await page.getByRole("button", { exact: true, name: "Table" }).click();
+  const table = page.getByRole("group", { name: "Job results data grid" });
+  await expect(table.locator("[data-row-id]")).toHaveCount(1);
+  await expect(table).toContainText("Exit code 127");
+
+  // The result opens over the table, and closing it leads back to the row.
+  await table.locator("[data-row-id]").click();
+  const sheet = page.getByRole("dialog");
+  await expect(sheet).toContainText("free: not found");
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
+  await expect(table.locator("[data-row-id]")).toHaveCount(1);
+
+  // The next job opens the same way.
+  await goTo(page, `#/job/${JOB_IDS.running}`);
+  await expect(
+    page.getByRole("button", { exact: true, name: "Table" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { exact: true, name: "By result" }).click();
+  await expect(results(page)).toBeVisible();
 });
 
 test("files from several servers are compared where files are collected", async ({
@@ -389,7 +448,11 @@ test("a job that is gone says so and leads back", async ({ page }) => {
     window.location.hash = `#/job/${id}`;
   }, gone);
   await expect(page.getByText("This job cannot be shown")).toBeVisible();
-  await page.getByRole("link", { name: "All jobs" }).click();
+  await page
+    .getByRole("main")
+    .getByRole("link", { exact: true, name: "All jobs" })
+    .last()
+    .click();
   await expect(page).toHaveURL(/#\/jobs$/);
 });
 
@@ -573,21 +636,17 @@ test("a fleet reader can investigate a mixed job and download statuses without a
   await expect(page.getByRole("button", { name: "Download all" })).toHaveCount(
     0,
   );
-  await expect(
-    page.getByRole("button", { name: "How output is compared" }),
-  ).toHaveCount(0);
+  await expect(page.getByLabel("Compare", { exact: true })).toHaveCount(0);
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download statuses" }).click();
   expect((await download).suggestedFilename()).toBe(
     `job-status-${JOB_IDS.mixed.slice(0, 8)}.tar`,
   );
-  await page.getByRole("button", { name: "Results table" }).click();
-  const view = page.getByRole("dialog", { name: "Results by server" });
+  await page.getByRole("button", { exact: true, name: "Table" }).click();
+  const view = page.getByRole("group", { name: "Job results data grid" });
   await expect(view).toContainText("Exit code 127");
-  await expect(
-    view.getByRole("button", { name: /Load all inline/ }),
-  ).toHaveCount(0);
-  await page.keyboard.press("Escape");
+  await expect(view.getByRole("button", { name: /^Load all/ })).toHaveCount(0);
+  await page.getByRole("button", { exact: true, name: "By result" }).click();
   if (isMobile)
     await results(page)
       .getByRole("region", { name: "Failed" })
@@ -596,7 +655,6 @@ test("a fleet reader can investigate a mixed job and download statuses without a
       .click();
   await expect(page.getByText(/Your account can see job status/)).toBeVisible();
   expect(
-    await requestCount(page, "GET", /job-rollouts|\/outputs|\/schedules/),
+    await requestCount(page, "GET", /job-rollouts|\/output|\/schedules/),
   ).toBe(0);
-  expect(await requestCount(page, "POST", /\/compare/)).toBe(0);
 });

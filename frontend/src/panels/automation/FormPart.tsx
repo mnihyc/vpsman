@@ -17,3 +17,8 @@ export function FormPart({
     </section>
   );
 }
+
+/** Parts of a form side by side, as soon as there is room for two. */
+export function FormColumns({ children }: { children: ReactNode }) {
+  return <div className="autoColumns">{children}</div>;
+}

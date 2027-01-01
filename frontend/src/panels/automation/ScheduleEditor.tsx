@@ -7,6 +7,7 @@ import { useSaveReview } from "../../hooks/useSaveReview";
 import { useServerResolution } from "../../hooks/useServerResolution";
 import {
   createScheduleRequest,
+  draftChanged,
   draftFromSchedule,
   freezeSchedule,
   NEW_SCHEDULE,
@@ -37,6 +38,7 @@ export function ScheduleEditor({
   initial,
   oneOffOptions = false,
   onClose,
+  onSaved = onClose,
 }: {
   /** The schedule being changed. */
   base?: ScheduleRecord | null;
@@ -45,6 +47,8 @@ export function ScheduleEditor({
   initial?: Partial<ScheduleDraft>;
   oneOffOptions?: boolean;
   onClose: () => void;
+  /** Where a saved one leads, when that is not where closing does. */
+  onSaved?: () => void;
 }) {
   const { dashboard, permissions } = useConsole();
   const servers = useInitialServers();
@@ -80,7 +84,7 @@ export function ScheduleEditor({
         resolveServers: dashboard.resolveJobTargets,
         templates: dashboard.commandTemplates,
       }),
-    onSaved: onClose,
+    onSaved,
     save: async (snapshot, privilegeMaterial) => {
       const assertion = await signScheduleSave(snapshot, privilegeMaterial);
       return snapshot.scheduleId
@@ -95,12 +99,11 @@ export function ScheduleEditor({
     unlockReason: "to save this schedule",
   });
 
+  const changed = draftChanged(draft, opened.draft);
   const discard = useDiscard({
     detail: opened.base ? "The saved schedule stays as it is." : undefined,
     // On its way it is not unsaved any more; if it fails, a message says so.
-    dirty:
-      review.step !== "saving" &&
-      JSON.stringify(draft) !== JSON.stringify(opened.draft),
+    dirty: changed && review.step !== "saving",
     title: opened.base ? "Discard your changes?" : "Discard this schedule?",
     unsaved: "This schedule has not been saved.",
   });
@@ -142,6 +145,9 @@ export function ScheduleEditor({
             <Button onClick={() => void close()}>Cancel</Button>
             <Button
               busy={review.step === "preparing"}
+              disabledReason={
+                opened.base && !changed ? "Nothing has changed" : null
+              }
               form="schedule-form"
               type="submit"
               variant="primary"
@@ -153,7 +159,7 @@ export function ScheduleEditor({
         keepOnOutsideClick
         onClose={() => void close()}
         open
-        size="lg"
+        size="xl"
         title={opened.base ? `Edit ${opened.base.name}` : "New schedule"}
       >
         <form
@@ -172,48 +178,63 @@ export function ScheduleEditor({
               value={draft.name}
             />
           </Field>
-          <FormPart title="When">
-            <TriggerField draft={draft} error={shown.when} onChange={change} />
-          </FormPart>
-          <FormPart title="What to run">
-            <CommandField
-              draft={draft}
-              error={shown.what}
-              kept={opened.kept}
-              onChange={change}
-              templates={dashboard.commandTemplates}
-              templatesTruncated={dashboard.commandTemplatesTruncated}
-            />
-          </FormPart>
-          <FormPart title="Where">
-            {oneOffOptions && draft.trigger === "cron" && (
-              <Notice tone="info">
-                Timed runs use all the servers you save here together. Stages
-                and skipping offline servers apply only to the one-off run.
-              </Notice>
-            )}
-            <ServerPicker
-              error={shown.servers}
-              onChange={(servers) => change({ servers })}
-              value={draft.servers}
-            />
-            <SavedServersNote
-              base={opened.base}
-              draft={draft}
-              onRefreshChange={(refreshServers) => change({ refreshServers })}
-              resolution={resolution}
-            />
-          </FormPart>
-          <RunOptionsField
-            onChange={change}
-            options={draft}
-            problems={shown}
-            timeLimit={{
-              onChange: (timeLimitSecs) => change({ timeLimitSecs }),
-              value: draft.timeLimitSecs,
-            }}
-            trigger={draft.trigger}
-          />
+          <div className="autoColumns">
+            <div>
+              <FormPart title="When">
+                <TriggerField
+                  draft={draft}
+                  error={shown.when}
+                  onChange={change}
+                />
+              </FormPart>
+              <FormPart title="What to run">
+                <CommandField
+                  draft={draft}
+                  error={shown.what}
+                  kept={opened.kept}
+                  onChange={change}
+                  templates={dashboard.commandTemplates}
+                  templatesTruncated={dashboard.commandTemplatesTruncated}
+                />
+              </FormPart>
+            </div>
+            <div>
+              <FormPart title="Where">
+                {oneOffOptions && draft.trigger === "cron" && (
+                  <Notice tone="info">
+                    Timed runs use all the servers you save here together.
+                    Stages and skipping offline servers apply only to the
+                    one-off run.
+                  </Notice>
+                )}
+                <ServerPicker
+                  error={shown.servers}
+                  onChange={(servers) => change({ servers })}
+                  value={draft.servers}
+                />
+                <SavedServersNote
+                  base={opened.base}
+                  draft={draft}
+                  onRefreshChange={(refreshServers) =>
+                    change({ refreshServers })
+                  }
+                  resolution={resolution}
+                />
+              </FormPart>
+              <div className="autoFormPart">
+                <RunOptionsField
+                  onChange={change}
+                  options={draft}
+                  problems={shown}
+                  timeLimit={{
+                    onChange: (timeLimitSecs) => change({ timeLimitSecs }),
+                    value: draft.timeLimitSecs,
+                  }}
+                  trigger={draft.trigger}
+                />
+              </div>
+            </div>
+          </div>
           {review.error && <Notice tone="bad">{review.error}</Notice>}
         </form>
       </Sheet>

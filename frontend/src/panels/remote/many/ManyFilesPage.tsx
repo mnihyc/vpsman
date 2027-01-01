@@ -1,5 +1,11 @@
-import { ChevronDown } from "lucide-react";
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { RunReviewDialog } from "../../../components/RunReviewDialog";
 import { ServerPicker, TargetSummary } from "../../../components/ServerPicker";
 import { useConsole } from "../../../console/ConsoleContext";
@@ -13,9 +19,11 @@ import {
   DEFAULT_STAGES,
   stagesProblem,
   type FrozenRun,
-  type Stages,
 } from "../../../runRequest";
+import { GroupedChoice, type ChoiceGroup } from "../../run/KindChoice";
+import { OwnRecentRuns } from "../../run/OwnRecentRuns";
 import { DeliveryOrder } from "../../run/RunOptions";
+import { lastServers, rememberServers } from "../../run/runState";
 import { automaticJobTimeout, jobTimeoutProblem } from "../../../jobMaxTimeout";
 import { planRun, serverCount } from "../../../runTargets";
 import { useHandedServers } from "../../../serverHandover";
@@ -24,14 +32,12 @@ import {
   Button,
   DurationInput,
   Field,
-  Menu,
-  Segmented,
+  type Option,
 } from "../../../ui/controls";
 import { Notice, Status } from "../../../ui/display";
-import { Disclosure } from "../../../ui/page";
 import { focusFirstMistake } from "../../../ui/firstMistake";
 import "../../../ui/pages/jobs.css";
-import { durationText } from "../../../jobLabels";
+import { useRemoteBackground } from "../background";
 import { ManyFilesFields } from "./ManyFilesFields";
 import {
   emptyManyFilesForm,
@@ -40,11 +46,15 @@ import {
   manyFilesProblems,
   withAction,
   type ManyFilesAction,
-  type ManyFilesForm,
+  type ManyFilesDraft,
 } from "./manyFilesForm";
 import { ManyFilesResults } from "./ManyFilesResults";
-import { MANY_FILES_PAGE, useManyFilesRequest } from "./manyFilesRequest";
-import { ACTION_LABELS, manyFilesWords } from "./manyFilesWords";
+import {
+  MANY_FILES_PAGE,
+  useManyFilesRequest,
+  type ManyFilesRequest,
+} from "./manyFilesRequest";
+import { manyFilesWords } from "./manyFilesWords";
 import { rememberRun } from "./lastRun";
 import { HeldCollectionNotice } from "./HeldCollectionNotice";
 import { useCollect } from "./useCollect";
@@ -53,24 +63,34 @@ import { useSendInParts } from "./useSendInParts";
 /** Files are read and written at once or not at all, so this is generous. */
 const USUAL_TIME_LIMIT_SECS = 60;
 
-const OTHER_ACTIONS: readonly { action: ManyFilesAction; detail: string }[] = [
-  { action: "write", detail: "Type it here" },
-  { action: "mkdir", detail: "With its permissions" },
-  { action: "copy", detail: "From one place on a server to another" },
-  { action: "move", detail: "Give it another name or folder" },
-  { action: "chmod", detail: "Who may read, write and run it" },
-  { action: "chown", detail: "User and group" },
-  { action: "delete", detail: "Files, or folders with everything inside" },
+/** The file browser starts the same jobs, but on one server at a time. */
+const FILE_JOBS =
+  "target_count > 1 && type in [file_chmod, file_chown, file_copy, file_delete, file_download, file_mkdir, file_push, file_push_chunked, file_rename, file_write_text]";
+
+const COMMON: ReadonlyArray<Option<ManyFilesAction>> = [
+  { label: "Collect and compare", value: "fetch" },
+  { label: "Send a file", value: "send" },
 ];
 
-type State = {
-  form: ManyFilesForm;
-  /** Selector expression; empty means nothing has been chosen. */
-  servers: string;
-  timeLimitSecs: number | null;
-  staged: boolean;
-  stages: Stages;
-};
+const OTHERS: readonly ChoiceGroup<ManyFilesAction>[] = [
+  {
+    label: "Create",
+    options: [
+      { label: "Text file", value: "write" },
+      { label: "Folder", value: "mkdir" },
+    ],
+  },
+  {
+    label: "Change",
+    options: [
+      { label: "Copy", value: "copy" },
+      { label: "Move or rename", value: "move" },
+      { label: "Permissions", value: "chmod" },
+      { label: "Owner", value: "chown" },
+      { label: "Delete", value: "delete" },
+    ],
+  },
+];
 
 /** The same file action on any number of servers, or what became of one. */
 export function ManyFilesPage() {
@@ -84,17 +104,31 @@ export function ManyFilesPage() {
 
 function ManyFilesTask() {
   const { permissions, scope } = useConsole();
-  const { setTab, openJob } = useNavigation();
+  const { href, openJob, setTab } = useNavigation();
   const formatBytes = useByteCountFormatter();
   const request = useManyFilesRequest();
   const handed = useHandedServers(MANY_FILES_PAGE);
-  const [state, setState] = useHistoryEntryState<State>("manyFiles", () => ({
-    form: { ...emptyManyFilesForm(), ...request },
-    servers: handed ?? (scope.active ? scope.fleetQuery.trim() : ""),
-    timeLimitSecs: automaticJobTimeout(USUAL_TIME_LIMIT_SECS),
-    staged: false,
-    stages: DEFAULT_STAGES,
-  }));
+  const { drafts } = useRemoteBackground();
+  const untouched = useRef<ManyFilesDraft | null>(null);
+  const [state, setState] = useHistoryEntryState<ManyFilesDraft>(
+    "manyFiles",
+    (shown) => {
+      const { files, servers } = drafts.current;
+      // What another page asks for starts afresh.
+      const asked = request !== null || handed !== null;
+      const draft = asked ? null : (shown ?? files);
+      const first = {
+        ...(draft ?? newManyFiles(request)),
+        servers:
+          handed ??
+          servers ??
+          (scope.active ? scope.fleetQuery.trim() : lastServers()),
+      };
+      const typed = draft !== null && draft !== untouched.current;
+      if (!typed && !asked && servers === null) untouched.current = first;
+      return first;
+    },
+  );
   const [leaveOutOffline, setLeaveOutOffline] = useBrowserFlag(
     "vpsman.run.leaveOutOffline",
     false,
@@ -102,6 +136,16 @@ function ManyFilesTask() {
   const [tried, setTried] = useState(false);
   const page = useRef<HTMLFormElement>(null);
   const { form, servers: expression } = state;
+  // A look at another page costs nothing of this. Until something is entered,
+  // the servers shown or used last are offered.
+  useEffect(() => {
+    if (state === untouched.current) return;
+    drafts.current = {
+      ...drafts.current,
+      files: state,
+      servers: state.servers,
+    };
+  }, [drafts, state]);
   const resolution = useServerResolution(expression);
   const { error: resolveError, retry, servers, state: resolving } = resolution;
   const parted = goesInParts(form);
@@ -131,11 +175,14 @@ function ManyFilesTask() {
   const onAccepted = useCallback(
     (job: CreateJobResponse, run: FrozenRun) => {
       rememberRun(job.job_id, { form, operation: run.operation });
+      rememberServers(expression);
+      // That is done. The next one starts with the same servers only.
+      drafts.current = { ...drafts.current, files: null };
       // Staged work needs the live Pause, Continue and Stop controls.
       if (run.rollout) openJob(job.job_id);
       else setTab(job.job_id);
     },
-    [form, openJob, setTab],
+    [drafts, expression, form, openJob, setTab],
   );
   const review = useRunReview(onAccepted);
   const { close, prepare } = review;
@@ -148,19 +195,14 @@ function ManyFilesTask() {
   }, [close, endCollection, leaveOutOffline, state]);
   const parts = useSendInParts();
 
-  function change(next: Partial<State>) {
+  function change(next: Partial<ManyFilesDraft>) {
     setState((current) => ({ ...current, ...next }));
   }
 
   function choose(action: ManyFilesAction) {
     setTried(false);
-    if (action !== form.action) {
-      change({
-        form: withAction(form, action),
-        staged: false,
-        stages: DEFAULT_STAGES,
-      });
-    }
+    // The order was chosen for these servers, so it stays with them.
+    change({ form: withAction(form, action) });
   }
 
   function submit() {
@@ -199,7 +241,6 @@ function ManyFilesTask() {
 
   const error = review.error ?? parts.error ?? collection.error;
   const where = count > 0 ? ` on ${serverCount(count)}` : "";
-  const other = OTHER_ACTIONS.some(({ action }) => action === form.action);
   return (
     <>
       <form
@@ -212,43 +253,18 @@ function ManyFilesTask() {
         }}
         ref={page}
       >
+        <div className="runKinds">
+          <GroupedChoice
+            first={COMMON}
+            groups={OTHERS}
+            label="Action"
+            onChange={choose}
+            othersLabel="Others"
+            value={form.action}
+          />
+        </div>
         <div className="runColumns">
           <section aria-label="What to do" className="runWhat">
-            <div className="runKinds">
-              <Segmented<ManyFilesAction>
-                label="Action"
-                onChange={choose}
-                options={[
-                  { label: ACTION_LABELS.fetch, value: "fetch" },
-                  { label: ACTION_LABELS.send, value: "send" },
-                  ...(other
-                    ? [
-                        {
-                          label: ACTION_LABELS[form.action],
-                          value: form.action,
-                        },
-                      ]
-                    : []),
-                ]}
-                value={form.action}
-              />
-              <Menu
-                align="start"
-                items={OTHER_ACTIONS.map(({ action, detail }) => ({
-                  description: detail,
-                  key: action,
-                  label: ACTION_LABELS[action],
-                  onSelect: () => choose(action),
-                  separatorBefore: ["copy", "chmod", "delete"].includes(action),
-                }))}
-                label="More actions"
-                trigger={
-                  <Button iconRight={ChevronDown} variant="quiet">
-                    More
-                  </Button>
-                }
-              />
-            </div>
             <ManyFilesFields
               form={form}
               key={form.action}
@@ -313,42 +329,38 @@ function ManyFilesTask() {
                 without a speed limit or switch to all at once.
               </Notice>
             )}
-            {!parted && !reading && (
-              <Disclosure
-                label="Order"
-                needed={state.staged}
-                summary={state.staged ? "In stages" : "All at once"}
-              >
-                <DeliveryOrder
-                  onStagedChange={(staged) => change({ staged })}
-                  onStagesChange={(stages) => change({ stages })}
-                  servers={plan.submitted}
-                  staged={state.staged}
-                  stages={stages ?? state.stages}
-                  stagesProblem={tried ? orderProblem : null}
-                />
-              </Disclosure>
-            )}
             {!parted && (
-              <Disclosure
-                label="Time limit"
-                summary={durationText(
-                  state.timeLimitSecs ??
-                    automaticJobTimeout(USUAL_TIME_LIMIT_SECS),
-                )}
-              >
+              <div className="runOptions">
                 <Field
                   error={timeoutProblem}
-                  hint="For large folders. What is not done by then is stopped."
-                  label="Stop after"
+                  help="For large folders. What is not done by then is stopped."
+                  label="Time limit"
                 >
                   <DurationInput
                     onChange={(timeLimitSecs) => change({ timeLimitSecs })}
                     value={state.timeLimitSecs}
                   />
                 </Field>
-              </Disclosure>
+                {!reading && (
+                  <DeliveryOrder
+                    onStagedChange={(staged) => change({ staged })}
+                    onStagesChange={(stages) => change({ stages })}
+                    servers={plan.submitted}
+                    staged={state.staged}
+                    stages={stages ?? state.stages}
+                    stagesProblem={tried ? orderProblem : null}
+                  />
+                )}
+              </div>
             )}
+            <OwnRecentRuns
+              condition={FILE_JOBS}
+              empty="None on several servers yet."
+              hrefOf={(job) =>
+                href("Remote Operations", "bulk_files", { tab: job.id })
+              }
+              title="Your recent file jobs"
+            />
           </section>
         </div>
         <footer className="runBar">
@@ -400,6 +412,16 @@ function ManyFilesTask() {
       />
     </>
   );
+}
+
+function newManyFiles(request: ManyFilesRequest | null): ManyFilesDraft {
+  return {
+    form: { ...emptyManyFilesForm(), ...request },
+    servers: "",
+    staged: false,
+    stages: DEFAULT_STAGES,
+    timeLimitSecs: automaticJobTimeout(USUAL_TIME_LIMIT_SECS),
+  };
 }
 
 function from(count: number): string {

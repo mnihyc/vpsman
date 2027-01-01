@@ -1,3 +1,4 @@
+import { CirclePlay, Pause, Play } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { isBackupPlan } from "../../backups/planSchedule";
 import type { ConsoleDataGridAction } from "../../components/ConsoleDataGrid";
@@ -287,12 +288,11 @@ export function useScheduleActions(noun: ScheduleNoun = "schedule") {
       ...action,
       description: ([schedule]) => (schedule && blocked(schedule, type)) || "",
       disabled: ([schedule]) => !schedule || blocked(schedule, type) !== null,
-      hidden: (rows) => rows.length !== 1 || (action.hidden?.(rows) ?? false),
       onSelect: ([schedule]) => action.onSelect(schedule),
     };
   }
 
-  /** The "..." menu of a list row; the sheet offers the same. */
+  /** What can be done from a list row; the sheet offers the same. */
   function rowActions(): ConsoleDataGridAction<ScheduleRecord>[] {
     const paused = (schedule: ScheduleRecord) =>
       !schedule.enabled || scheduleState(schedule).code === "paused_until";
@@ -301,16 +301,19 @@ export function useScheduleActions(noun: ScheduleNoun = "schedule") {
         hidden: ([schedule]) => schedule.trigger_kind === "event",
         label: "Run now",
         onSelect: runNow,
+        quick: Play,
       }),
       rowAction("resume", {
         hidden: ([schedule]) => !paused(schedule),
         label: "Resume",
         onSelect: resume,
+        quick: CirclePlay,
       }),
       rowAction("pause", {
         hidden: ([schedule]) => !schedule.enabled,
         label: "Pause",
         onSelect: pause,
+        quick: Pause,
       }),
       rowAction("pause_until", {
         hidden: ([schedule]) => !schedule.enabled,

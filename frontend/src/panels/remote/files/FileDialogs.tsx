@@ -128,7 +128,11 @@ export function NewItemDialog({
           value={name}
         />
       </Field>
-      <Disclosure label="Permissions" summary={formatMode(mode)}>
+      <Disclosure
+        daily="files.permissions"
+        label="Permissions"
+        summary={formatMode(mode)}
+      >
         <PermissionFields mode={mode} onChange={setMode} />
       </Disclosure>
     </FormDialog>

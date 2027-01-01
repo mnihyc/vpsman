@@ -203,18 +203,39 @@ test.describe("the form for many servers", () => {
     expect(manyFilesProblems(withPath(allowed, "/srv/.."))).toHaveProperty("path");
   });
 
-  test("another action keeps the path and drops what is risky", () => {
-    const next = withAction(
-      form({ action: "delete", path: "/srv/old", recursive: true, rootAllowed: true }),
-      "copy",
-    );
+  test("another action keeps what it can use, and nothing risky goes along", () => {
+    const start = form({
+      action: "delete",
+      fileMode: 0o600,
+      owner: "www-data",
+      path: "/srv/old",
+      recursive: true,
+      rootAllowed: true,
+      speedLimit: "20",
+    });
+    const next = withAction(start, "copy");
     expect(next).toMatchObject({
       action: "copy",
+      fileMode: 0o600,
       overwrite: false,
+      owner: "www-data",
       path: "/srv/old",
       recursive: false,
       rootAllowed: false,
+      speedLimit: "20",
     });
+    // Each action has its own answers, and finds them again.
+    const replaced = withAction({ ...next, overwrite: true }, "delete");
+    expect(replaced).toMatchObject({
+      overwrite: false,
+      recursive: true,
+      rootAllowed: false,
+    });
+    expect(withAction(replaced, "copy")).toMatchObject({
+      overwrite: true,
+      recursive: false,
+    });
+    expect(withAction(replaced, "move").overwrite).toBe(false);
   });
 
   test("puts a file into a folder, and sends large or slowed ones in parts", () => {

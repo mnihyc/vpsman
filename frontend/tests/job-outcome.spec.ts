@@ -43,7 +43,7 @@ async function restartAgents(page: Page, ids: readonly string[]) {
   await openAt(page, "#/servers");
   await unlockPrivilegeFromTop(page);
   await selectServers(page, ids);
-  await chooseForSelection(page, "Restart agents…");
+  await chooseForSelection(page, "Restart agents");
 }
 
 const answerTargets = (page: Page, times: number, ends: Record<string, End>) =>

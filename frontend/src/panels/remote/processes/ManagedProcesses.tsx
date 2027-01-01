@@ -1,4 +1,4 @@
-import { Plus } from "lucide-react";
+import { Plus, RotateCw, ScrollText, Square } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import {
   ConsoleDataGrid,
@@ -8,9 +8,10 @@ import {
 import { useConsole } from "../../../console/ConsoleContext";
 import { ServerLink, useServers } from "../../../console/navigation";
 import { durationText } from "../../../jobLabels";
+import { useListMemory, useTableMemory } from "../../../listMemory";
 import { useByteCountFormatter } from "../../../panelDisplay";
 import type { ProcessSupervisorInventoryRecord } from "../../../types";
-import { Button } from "../../../ui/controls";
+import { Button, ToolbarSelect } from "../../../ui/controls";
 import { Empty, Status, Time } from "../../../ui/display";
 import { remotePermissionsOf, useServerAccess } from "../access";
 import { ActionProblemNotice, ToolNotice } from "../ToolNotices";
@@ -21,14 +22,23 @@ import {
   managedStateLook,
   managedStateNote,
   managedStateOrder,
+  matchesManagedFilter,
   plausibleTime,
   processTiming,
+  type ManagedFilter,
 } from "./managedProcesses";
 import { useManagedInventory } from "./useManagedInventory";
 import { ReadStatesButton, useReadStates } from "./readStates";
 import { StartProcessSheet } from "./StartProcessSheet";
 
 type Row = ProcessSupervisorInventoryRecord;
+
+const FILTERS: ReadonlyArray<{ label: string; value: ManagedFilter }> = [
+  { label: "Any", value: "all" },
+  { label: "Running", value: "running" },
+  { label: "Crashed or lost", value: "attention" },
+  { label: "Not running", value: "ended" },
+];
 
 const rowId = (row: Row) => `${row.client_id}:${row.name}`;
 
@@ -53,6 +63,13 @@ export function ManagedProcesses({
     unavailable,
     error: loadError,
   } = useManagedInventory(clientId);
+  const [filter, setFilter] = useListMemory<ManagedFilter>(
+    "managed:state",
+    "all",
+  );
+  // A name looked for among all processes is the same one here.
+  const { onSearchChange, search } = useTableMemory("processes");
+  const listed = rows.filter((row) => matchesManagedFilter(row, filter));
   const [starting, setStarting] = useState(false);
   const reading = useReadStates(clientId, load);
   const { clearProblem, problem, running, start } = useServerActions(load);
@@ -116,9 +133,9 @@ export function ManagedProcesses({
           row.cgroup_memory_current_bytes === null ? (
             <span className="muted">–</span>
           ) : (
-            <span className="num">
+            <strong className="num">
               {formatBytes(row.cgroup_memory_current_bytes)}
-            </span>
+            </strong>
           ),
         header: "Memory",
         id: "memory",
@@ -143,7 +160,11 @@ export function ManagedProcesses({
         align: "end",
         cell: (row) =>
           row.restart_attempts !== null ? (
-            <span className="num">{row.restart_attempts}</span>
+            row.restart_attempts > 0 ? (
+              <strong className="num">{row.restart_attempts}</strong>
+            ) : (
+              <span className="muted num">0</span>
+            )
           ) : (
             <span className="muted">–</span>
           ),
@@ -165,6 +186,21 @@ export function ManagedProcesses({
         width: "grow",
       },
       {
+        align: "end",
+        cell: (row) =>
+          row.pid === null ? (
+            <span className="muted">–</span>
+          ) : (
+            <span className="num">{row.pid}</span>
+          ),
+        header: "PID",
+        hideBelow: 1040,
+        id: "pid",
+        searchValue: (row) => row.pid,
+        sortValue: (row) => row.pid ?? -1,
+        width: "fit",
+      },
+      {
         id: "seen",
         header: "Last read",
         cell: (row) => <Time value={row.observed_at} />,
@@ -181,6 +217,7 @@ export function ManagedProcesses({
       disabled: ([row]) => !row || running.has(rowId(row)),
       label: "Restart",
       onSelect: ([row]) => change(row, "restart"),
+      quick: RotateCw,
     },
     {
       description: () => "This process is being changed right now",
@@ -188,7 +225,15 @@ export function ManagedProcesses({
       hidden: ([row]) => !row || !canStop(row),
       label: "Stop",
       onSelect: ([row]) => change(row, "stop"),
+      quick: Square,
       tone: "danger",
+    },
+    {
+      expandRow: true,
+      label: "Show log",
+      onSelect: () => undefined,
+      quick: ScrollText,
+      separatorBefore: true,
     },
   ];
   const operate = remotePermissionsOf(dashboard.operator).operate;
@@ -200,7 +245,7 @@ export function ManagedProcesses({
           action={
             permissions.readJobDetails && (
               <Button onClick={() => void load()} size="sm">
-                Retry
+                Try again
               </Button>
             )
           }
@@ -245,11 +290,27 @@ export function ManagedProcesses({
       />
       {reading.notice}
       <ConsoleDataGrid
+        onSearchChange={onSearchChange}
+        search={search}
         columns={columns}
         defaultSorting={[{ desc: false, id: "state" }]}
         detailTitle={(row) => row.name}
         empty={
-          // The notice above says why there are none.
+          rows.length > 0 ? (
+            <Empty
+              actions={
+                <Button
+                  onClick={() => {
+                    setFilter("all");
+                    onSearchChange("");
+                  }}
+                >
+                  Show all processes
+                </Button>
+              }
+              title="No managed process is in this state"
+            />
+          ) : // The notice above says why there are none.
           loadError || unavailable.length ? null : (
             <Empty
               actions={
@@ -271,11 +332,12 @@ export function ManagedProcesses({
                       : "No managed processes"
               }
             >
-              {allChecked
-                ? "Programs you start here are watched and keep their logs."
-                : operate &&
-                  (clientId || scope.agents.length > 0) &&
-                  "Use Refresh to read the current processes."}
+              {clientId
+                ? allChecked
+                  ? "Programs you start here are watched and keep their logs."
+                  : operate && "Use Refresh to read the current processes."
+                : scope.agents.length > 0 &&
+                  `Choose a server to see what runs there. This list has the programs that vpsman keeps running, on all servers.${operate && !allChecked ? " Refresh asks each of them." : ""}`}
             </Empty>
           )
         }
@@ -283,7 +345,7 @@ export function ManagedProcesses({
         getRowId={rowId}
         itemLabel="processes"
         loading={rows.length === 0 && loading}
-        pageResetKey={clientId}
+        pageResetKey={`${clientId}:${filter}`}
         renderExpandedRow={(row) => (
           <ManagedDetails
             key={rowId(row)}
@@ -294,7 +356,7 @@ export function ManagedProcesses({
           />
         )}
         rowActions={operate ? rowActions : []}
-        rows={rows}
+        rows={listed}
         storageKey={
           clientId ? "vpsman.remote.managed" : "vpsman.remote.managed.all"
         }
@@ -306,6 +368,18 @@ export function ManagedProcesses({
         toolbarActions={
           <>
             {toolbar}
+            <ToolbarSelect
+              idle="all"
+              label="State"
+              onChange={setFilter}
+              options={FILTERS.map((option) => ({
+                ...option,
+                count: rows.filter((row) =>
+                  matchesManagedFilter(row, option.value),
+                ).length,
+              }))}
+              value={filter}
+            />
             {clientId && operate && (rows.length > 0 || loadError) && (
               <StartButton
                 clientId={clientId}

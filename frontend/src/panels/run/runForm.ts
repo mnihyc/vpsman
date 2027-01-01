@@ -1,4 +1,4 @@
-import { scriptProblem } from "../../shellScript";
+import { carryText, scriptProblem, type CarriedText } from "../../shellScript";
 import { DEFAULT_UPDATE_VERSION_URL } from "../../jobDispatchPreset";
 import { DEFAULT_MAX_JOB_TIMEOUT_SECS } from "../../jobMaxTimeout";
 import { commandLine } from "../../operationText";
@@ -39,6 +39,8 @@ export type RunForm = {
     paths: string;
     skipMissing: boolean;
   };
+  /** What was taken along between the command and the script. */
+  carried: CarriedText | null;
   command: { terminal: boolean; text: string };
   file: { followLinks: boolean; path: string };
   kind: RunKind;
@@ -73,6 +75,7 @@ export function emptyRunForm(now = new Date()): RunForm {
       paths: "/etc/hostname",
       skipMissing: false,
     },
+    carried: null,
     command: { terminal: false, text: "" },
     file: { followLinks: false, path: "" },
     kind: "command",
@@ -99,6 +102,54 @@ export function usualTimeLimit(kind: RunKind): number {
   return kind === "agent-check" || kind === "vnstat"
     ? 300
     : DEFAULT_MAX_JOB_TIMEOUT_SECS;
+}
+
+/**
+ * The same form for another kind of job. Each kind keeps its own fields; what
+ * two of them have in common is taken along while the other one is empty.
+ */
+export function formOfKind(form: RunForm, kind: RunKind): RunForm {
+  switch (kind) {
+    case "command":
+    case "script": {
+      const { carried, command, script } = carryText(
+        {
+          carried: form.carried,
+          command: form.command.text,
+          script: form.script,
+        },
+        kind,
+      );
+      return {
+        ...form,
+        carried,
+        command: { ...form.command, text: command },
+        kind,
+        script,
+      };
+    }
+    // The build that was downloaded is the one to switch to.
+    case "agent-install":
+      return {
+        ...form,
+        agentInstall: {
+          ...form.agentInstall,
+          sha256: form.agentInstall.sha256 || form.agentSwitch.sha256,
+        },
+        kind,
+      };
+    case "agent-switch":
+      return {
+        ...form,
+        agentSwitch: {
+          ...form.agentSwitch,
+          sha256: form.agentSwitch.sha256 || form.agentInstall.sha256,
+        },
+        kind,
+      };
+    default:
+      return { ...form, kind };
+  }
 }
 
 /* What is wrong --------------------------------------------------------------- */

@@ -1,4 +1,3 @@
-import { ChevronDown } from "lucide-react";
 import {
   downloadBuildRun,
   rollBackRun,
@@ -8,7 +7,7 @@ import { LazyDetails } from "../../components/RequestDetails";
 import { useConsole } from "../../console/ConsoleContext";
 import { formatByteCount } from "../../telemetryMetrics";
 import type { AgentUpdateReleaseRecord } from "../../types";
-import { Button, Menu } from "../../ui/controls";
+import { Button } from "../../ui/controls";
 import { CopyValue, Facts, Time } from "../../ui/display";
 import { Sheet } from "../../ui/overlays";
 
@@ -24,46 +23,47 @@ export function ReleaseSheet({
   release: AgentUpdateReleaseRecord | null;
 }) {
   const { openRun, permissions } = useConsole();
+  const denied = permissions.runJobs ? null : NO_RUN;
   return (
     <Sheet
-      actions={
+      footer={
         release && (
-          <Menu
-            items={[
-              {
-                label: "Download this build",
-                description:
-                  "Provide its HTTPS address. The file hash is already set.",
-                disabledReason: permissions.runJobs ? null : NO_RUN,
-                onSelect: () => openRun(downloadBuildRun(release)),
-              },
-              {
-                description: "For servers that have downloaded this build",
-                disabledReason: permissions.runJobs ? null : NO_RUN,
-                label: "Switch servers to it",
-                onSelect: () => openRun(switchBuildRun(release)),
-              },
-              {
-                description: "Puts the registered roll-back file back",
-                disabledReason: !permissions.runJobs
-                  ? NO_RUN
-                  : release.rollback_artifact_sha256_hex
-                    ? null
-                    : "No roll-back file is registered for this build",
-                label: "Roll servers back from it",
-                onSelect: () =>
-                  openRun(
-                    rollBackRun([], release.rollback_artifact_sha256_hex),
-                  ),
-              },
-            ]}
-            label={`Use ${release.version}`}
-            trigger={<Button iconRight={ChevronDown}>Use on servers</Button>}
-          />
+          <>
+            <Button
+              disabledReason={
+                denied ??
+                (release.rollback_artifact_sha256_hex
+                  ? null
+                  : "No roll-back file is registered for this build")
+              }
+              onClick={() =>
+                openRun(rollBackRun([], release.rollback_artifact_sha256_hex))
+              }
+              tooltip="Puts the registered roll-back file back"
+            >
+              Roll back
+            </Button>
+            <Button
+              disabledReason={denied}
+              onClick={() => openRun(switchBuildRun(release))}
+              tooltip="For servers that have downloaded this build"
+            >
+              Switch servers
+            </Button>
+            <Button
+              disabledReason={denied}
+              onClick={() => openRun(downloadBuildRun(release))}
+              tooltip="Provide its HTTPS address. The file hash is already set"
+              variant="primary"
+            >
+              Download to servers
+            </Button>
+          </>
         )
       }
       onClose={onClose}
       open={release !== null}
+      size="lg"
       title={release ? `${release.name} ${release.version}` : "Build"}
     >
       {release && (

@@ -1,53 +1,124 @@
-import { ChevronRight, Ellipsis } from "lucide-react";
-import { useMemo, useState, type KeyboardEvent } from "react";
+import { ChevronRight, RefreshCw } from "lucide-react";
+import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useConsole } from "../../console/ConsoleContext";
 import { useServers } from "../../console/navigation";
 import type { ResultGroup } from "../../jobResults";
+import { useListMemory } from "../../listMemory";
 import { serverCount } from "../../runTargets";
-import { ResultTable } from "./ResultTable";
 import type {
   JobTargetRecord,
   JobOutputComparisonRecord,
   JobOutputCompareMode,
 } from "../../types";
-import { Button, IconButton, Menu, SearchInput } from "../../ui/controls";
+import {
+  IconButton,
+  SearchInput,
+  Segmented,
+  ToolbarSelect,
+} from "../../ui/controls";
 import { Dot } from "../../ui/display";
+import { targetFacts } from "./targetFacts";
 
 /** Groups up to this size are open, so the common case needs no click. */
 const OPEN_UP_TO = 5;
 /** A page of names; more are shown on request. */
 const NAMES_SHOWN = 200;
 
+export type ResultView = "groups" | "table";
+
+/** The same results by outcome or as a table. The choice is remembered. */
+export function ResultViewSwitch({
+  onChange,
+  value,
+}: {
+  onChange: (view: ResultView) => void;
+  value: ResultView;
+}) {
+  return (
+    <Segmented
+      label="Show results"
+      onChange={onChange}
+      options={[
+        { label: "By result", value: "groups" },
+        { label: "Table", value: "table" },
+      ]}
+      value={value}
+    />
+  );
+}
+
+/** What counts as the same output, how many there are, and a fresh comparison. */
+export function CompareControls({
+  compare,
+  comparing,
+  different,
+  mode,
+}: {
+  compare: (mode: JobOutputCompareMode) => void;
+  comparing: boolean;
+  /** Null until the output has been compared. */
+  different: number | null;
+  mode: JobOutputCompareMode;
+}) {
+  return (
+    <>
+      <ToolbarSelect
+        label="Compare"
+        onChange={compare}
+        options={[
+          { label: "exactly", value: "binary" },
+          { label: "as text", value: "text" },
+        ]}
+        value={mode}
+      />
+      <IconButton
+        busy={comparing}
+        icon={RefreshCw}
+        label="Compare again"
+        onClick={() => compare(mode)}
+      />
+      {different !== null && (
+        <span className="muted">
+          {different === 1
+            ? "All output is the same"
+            : `${different} different outputs`}
+        </span>
+      )}
+    </>
+  );
+}
+
 /**
  * Every server of a job, grouped by how it ended and by what it wrote, so
  * "90 the same, 2 different, 1 failed" is visible without opening anything.
  */
 export function JobResults({
+  children,
   jobId,
   targets,
   comparison,
-  compare,
-  comparing,
-  comparisonMode,
   groups,
   onSelect,
   selected,
 }: {
+  /** Controls beside the search. */
+  children?: ReactNode;
   jobId: string;
   targets: JobTargetRecord[];
   comparison: JobOutputComparisonRecord | null;
-  /** Null while the output cannot be compared yet. */
-  compare: ((mode: JobOutputCompareMode) => void) | null;
-  comparing: boolean;
-  comparisonMode: JobOutputCompareMode;
   groups: readonly ResultGroup[];
   onSelect: (clientId: string) => void;
   selected: string | null;
 }) {
   const { name } = useServers();
   const { readJobDetails } = useConsole().permissions;
-  const [query, setQuery] = useState("");
-  const [table, setTable] = useState(false);
+  // The table has the same rows, so it finds the same ones.
+  const [query, setQuery] = useListMemory(`job:${jobId}:search`, "");
+  const facts = useMemo(
+    () =>
+      new Map(targets.map((target) => [target.client_id, targetFacts(target)])),
+    [targets],
+  );
   const targetText = useMemo(() => {
     const previews = new Map<string, string>();
     for (const group of comparison?.groups ?? []) {
@@ -88,7 +159,6 @@ export function JobResults({
       return clientIds.length > 0 ? [{ ...group, clientIds }] : [];
     });
     // `words` is derived from the query on every render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [groups, name, query, targetText]);
 
   function moveBy(event: KeyboardEvent<HTMLElement>) {
@@ -118,55 +188,8 @@ export function JobResults({
           onChange={setQuery}
           value={query}
         />
-        {compare && (
-          <Menu
-            header="Group servers whose output is"
-            items={[
-              {
-                checked: comparisonMode === "binary",
-                label: "Exactly the same",
-                onSelect: () => compare("binary"),
-              },
-              {
-                checked: comparisonMode === "text",
-                description: "Ignores line endings and spaces at the end",
-                label: "The same text",
-                onSelect: () => compare("text"),
-              },
-              {
-                label: "Compare again",
-                onSelect: () => compare(comparisonMode),
-                separatorBefore: true,
-              },
-            ]}
-            label="How output is compared"
-            trigger={
-              <IconButton
-                busy={comparing}
-                icon={Ellipsis}
-                label="How output is compared"
-              />
-            }
-          />
-        )}
+        {children}
       </div>
-      <Button size="sm" variant="link" onClick={() => setTable(true)}>
-        {comparison
-          ? `Compare results · ${comparison.group_count} ${comparison.group_count === 1 ? "group" : "groups"}`
-          : "Results table"}
-      </Button>
-      {table && (
-        <ResultTable
-          jobId={jobId}
-          targets={targets}
-          comparison={comparison}
-          onClose={() => setTable(false)}
-          onOpen={(id) => {
-            setTable(false);
-            onSelect(id);
-          }}
-        />
-      )}
       <div
         aria-label="Results by server"
         className="jobResultsList"
@@ -182,6 +205,7 @@ export function JobResults({
             </h2>
             {inside.map((group) => (
               <ResultRows
+                facts={facts}
                 group={group}
                 key={group.key}
                 onSelect={onSelect}
@@ -231,11 +255,13 @@ function sectionsOf(groups: readonly ResultGroup[]): Section[] {
 }
 
 function ResultRows({
+  facts,
   group,
   onSelect,
   open: startOpen,
   selected,
 }: {
+  facts: ReadonlyMap<string, string | null>;
   group: ResultGroup;
   onSelect: (clientId: string) => void;
   open: boolean;
@@ -249,6 +275,7 @@ function ResultRows({
   if (clientIds.length === 1) {
     return (
       <ServerRow
+        facts={facts.get(clientIds[0])}
         group={group}
         id={clientIds[0]}
         name={name(clientIds[0])}
@@ -283,6 +310,7 @@ function ResultRows({
           .slice(0, all ? undefined : NAMES_SHOWN)
           .map((id) => (
             <ServerRow
+              facts={facts.get(id)}
               id={id}
               key={id}
               name={name(id)}
@@ -324,6 +352,7 @@ function ResultText({
 }
 
 function ServerRow({
+  facts,
   group,
   id,
   name,
@@ -331,6 +360,8 @@ function ServerRow({
   onSelect,
   selected,
 }: {
+  /** Exit code and time taken. */
+  facts?: string | null;
   /** Given when the row stands for the whole group. */
   group?: ResultGroup;
   id: string;
@@ -350,6 +381,7 @@ function ServerRow({
     >
       <span>{name}</span>
       {group && <ResultText group={group} />}
+      {facts && <small className="jobRowFacts">{facts}</small>}
     </button>
   );
 }

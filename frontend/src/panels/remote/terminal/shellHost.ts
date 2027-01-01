@@ -44,7 +44,7 @@ import type { TerminalView } from "./terminalView";
 export type Shell = {
   clientId: string;
   /** Why it could not be opened. */
-  failure: { detail: string | null; text: string } | null;
+  failure: string | null;
   jobId: string | null;
   key: string;
   options: TerminalOptions | null;
@@ -221,8 +221,8 @@ export class ShellHost {
       this.update(key, {
         failure:
           error instanceof OpenFailed
-            ? { detail: error.detail, text: error.message }
-            : { detail: code, text: terminalErrorText(code) ?? errorText(error) },
+            ? error.message
+            : (terminalErrorText(code) ?? errorText(error)),
       });
     }
   }
@@ -250,7 +250,6 @@ export class ShellHost {
       if (record && !isOpenTerminal(record)) {
         throw new OpenFailed(
           terminalEndText(record) ?? "The server did not open the terminal.",
-          record.close_reason,
         );
       }
       const target = targets?.find((item) => item.client_id === shell.clientId);
@@ -259,7 +258,6 @@ export class ShellHost {
         throw new OpenFailed(
           terminalErrorText(detail) ??
             `${targetReason(target) ?? "The server did not open the terminal"}.`,
-          detail,
         );
       }
       const queued = target?.status === "queued";
@@ -271,7 +269,6 @@ export class ShellHost {
       } else if (elapsed > OPEN_LIMIT_MS) {
         throw new OpenFailed(
           "The server has not answered. If the terminal opens later, you find it here after a refresh.",
-          null,
         );
       }
       await pause(
@@ -464,14 +461,8 @@ export class ShellHost {
   }
 }
 
-class OpenFailed extends Error {
-  constructor(
-    message: string,
-    readonly detail: string | null,
-  ) {
-    super(message);
-  }
-}
+/** The server did not open it. The message is for people. */
+class OpenFailed extends Error {}
 
 function whenReady(stream: TerminalStream): Promise<void> {
   return new Promise((resolve, reject) => {

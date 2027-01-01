@@ -182,6 +182,16 @@ export function recordPercent(
   return Math.min(100, Math.floor((done / size) * 100));
 }
 
+/** The same for a row, or null when it is complete or has no parts. */
+export function unfinishedPercent({ local, record }: TransferRow): number | null {
+  const percent = local
+    ? local.parted && local.sizeBytes && !["done", "skipped"].includes(local.state)
+      ? Math.floor((local.doneBytes / local.sizeBytes) * 100)
+      : null
+    : record && recordPercent(record);
+  return percent === null || percent >= 100 ? null : percent;
+}
+
 /** Several files from several servers must not get the same name. */
 export function savedFileName(row: TransferRow, server: string): string {
   return `${server}-${row.sessionId.slice(0, 8)}-${row.name}`

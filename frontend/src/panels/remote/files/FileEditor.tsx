@@ -2,15 +2,18 @@ import { Download, Ellipsis, WrapText, X } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 import { useBrowserFlag } from "../../../hooks/useBrowserFlag";
 import { retryTransientModuleLoad } from "../../../lazyImport";
+import { useByteCountFormatter } from "../../../panelDisplay";
 import {
   Button,
   IconButton,
   Menu,
   type MenuItem,
 } from "../../../ui/controls";
-import { Badge, LoadingRows, Notice } from "../../../ui/display";
+import { Badge, LoadingRows, Notice, Time } from "../../../ui/display";
 import { Dialog } from "../../../ui/overlays";
 import { DiffView } from "./DiffView";
+import { modeText } from "./fileActions";
+import { modifiedAt, ownerText } from "./FileList";
 import { pathName } from "./paths";
 import type { useOpenFile } from "./useOpenFile";
 
@@ -38,10 +41,12 @@ export function FileEditor({
 }) {
   const [wrap, setWrap] = useBrowserFlag("vpsman.editor.wrap", false);
   const [reviewing, setReviewing] = useState(false);
+  const formatBytes = useByteCountFormatter();
   const { edited, file, saveError, saving } = opener;
   if (!file) return null;
   const { document, link } = file;
   const name = pathName(document.path);
+  const changedAt = modifiedAt(file.entry);
   const review = () => {
     if (edited && blocked === null) setReviewing(true);
   };
@@ -52,6 +57,18 @@ export function FileEditor({
         <h2 title={document.path}>{name}</h2>
         {edited && <Badge tone="info">Edited</Badge>}
         {link && <span className="muted">opened through {link}</span>}
+        <span className="muted num">
+          {[
+            formatBytes(file.entry.size_bytes),
+            modeText(file.entry.mode),
+            ownerText(file.entry),
+          ].join(", ")}
+          {changedAt && (
+            <>
+              , changed <Time value={changedAt} />
+            </>
+          )}
+        </span>
         <span className="remSpace" />
         <IconButton
           icon={WrapText}
@@ -66,7 +83,7 @@ export function FileEditor({
           trigger={<IconButton icon={Ellipsis} label={`More for ${name}`} />}
         />
         <Button
-          disabledReason={blocked ?? (!edited && "Nothing has been changed")}
+          disabledReason={blocked ?? (!edited && "Nothing has changed")}
           onClick={review}
           tooltip="Ctrl+S"
           variant="primary"

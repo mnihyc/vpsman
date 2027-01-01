@@ -1,5 +1,5 @@
-import { ChevronDown, FilePlus, FolderPlus, Plus, Upload, X } from "lucide-react";
-import { Button, IconButton, Menu } from "../../../ui/controls";
+import { FilePlus, FolderPlus, Upload, X } from "lucide-react";
+import { Button, IconButton } from "../../../ui/controls";
 import { Status } from "../../../ui/display";
 import { counted } from "../text";
 import type { FileClipboard } from "./fileActions";
@@ -32,36 +32,26 @@ export function FileListToolbar({
 }) {
   return (
     <>
-      <Menu
-        align="start"
-        items={[
-          {
-            icon: FilePlus,
-            label: "New file",
-            onSelect: () => onNew("file"),
-          },
-          {
-            icon: FolderPlus,
-            label: "New folder",
-            onSelect: () => onNew("folder"),
-          },
-        ]}
-        label="New"
-        trigger={
-          <Button
-            className="remIconOnPhone"
-            disabledReason={blocked}
-            icon={Plus}
-            iconRight={ChevronDown}
-          >
-            New
-          </Button>
-        }
-      />
       <Button
-        className="remIconOnPhone"
+        disabledReason={blocked}
+        icon={FilePlus}
+        iconOnPhone
+        onClick={() => onNew("file")}
+      >
+        New file
+      </Button>
+      <Button
+        disabledReason={blocked}
+        icon={FolderPlus}
+        iconOnPhone
+        onClick={() => onNew("folder")}
+      >
+        New folder
+      </Button>
+      <Button
         disabledReason={blocked}
         icon={Upload}
+        iconOnPhone
         onClick={onUpload}
       >
         Upload

@@ -8,7 +8,6 @@ import type { JobOutputRecord } from "./types";
 export type OutputStreamId = "pty" | "status" | "stderr" | "stdout";
 
 export type OutputStream = {
-  bytes: number;
   /** The complete stream is still stored and can be downloaded. */
   complete: boolean;
   id: OutputStreamId;
@@ -72,12 +71,7 @@ function readStream(
   const bytes = joinBytes(parts);
   const apart = chunks.filter((chunk) => chunk.storage === "object_store");
   const deleted = chunks.some((chunk) => chunk.storage === "artifact_deleted");
-  const apartBytes = apart.reduce(
-    (sum, chunk) => sum + (chunk.artifact_size_bytes ?? 0),
-    0,
-  );
   const base = {
-    bytes: bytes.length + apartBytes,
     complete: !deleted,
     id,
     label,
@@ -218,12 +212,12 @@ function readableJson(text: string, parts: readonly Uint8Array[]): string {
 export function cleanTerminalText(text: string): string {
   return (
     text
-      // eslint-disable-next-line no-control-regex -- escape sequences are control characters
+      // Escape sequences are control characters.
       .replace(/\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)?|[@-Z\\-_])/g, "")
       .replace(/\r+\n/g, "\n")
       .replace(/[^\n]*\r(?=[^\n])/g, "")
       .replace(/\r/g, "")
-      // eslint-disable-next-line no-control-regex -- same
+      // Same.
       .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "")
   );
 }

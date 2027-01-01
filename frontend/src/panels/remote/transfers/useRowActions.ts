@@ -123,7 +123,7 @@ export function useRowActions({
     {
       ...blocked,
       hidden: ([row]) => !row?.local || !leavesUnfinishedFile(row.local),
-      label: "Give up…",
+      label: "Give up",
       onSelect: ([row]) => row.local && void own.remove(row.local),
       tone: "danger",
     },

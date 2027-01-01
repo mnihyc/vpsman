@@ -20,15 +20,34 @@ import {
   outputStreamPath,
   readFilePath,
 } from "./remoteApi";
+import type { RunState } from "../run/runState";
+import type { FileClipboard } from "./files/fileActions";
+import type { ManyFilesDraft } from "./many/manyFilesForm";
 import { ShellHost } from "./terminal/shellHost";
 import { serversText } from "./text";
+import type { TransferDraft } from "./transfers/NewTransfer";
 import {
   isMoving,
   TransferManager,
   type LocalTransfer,
 } from "./transfers/transferManager";
 
+/**
+ * What was entered for work that has not started yet. It waits while other
+ * pages are open. Null: nobody has touched that form.
+ */
+type Drafts = {
+  files: ManyFilesDraft | null;
+  run: RunState | null;
+  /** Chosen last for either of them, as an expression. Empty: none. */
+  servers: string | null;
+  transfer: TransferDraft | null;
+};
+
 export type RemoteBackground = {
+  /** What was copied or cut on each server, until it is pasted. */
+  clipboards: Map<string, FileClipboard>;
+  drafts: { current: Drafts };
   shells: ShellHost;
   transfers: TransferManager;
 };
@@ -53,6 +72,10 @@ export function RemoteBackgroundProvider({ children }: { children: ReactNode }) 
   const { go, route } = useNavigation();
   const { name } = useServers();
   const [background] = useState<RemoteBackground>(() => ({
+    clipboards: new Map(),
+    drafts: {
+      current: { files: null, run: null, servers: null, transfer: null },
+    },
     shells: new ShellHost(),
     transfers: new TransferManager(),
   }));
@@ -99,7 +122,7 @@ export function RemoteBackgroundProvider({ children }: { children: ReactNode }) 
       },
       (transfer) => {
         // The restore flow shows its own copy progress and result in place.
-        if (latest.current.route.subpage === "restore" && isRestoreCopy(transfer.path)) return;
+        if (latest.current.route.subpage.startsWith("restore") && isRestoreCopy(transfer.path)) return;
         const text = finishedText(
           transfer,
           serversText(transfer.clientIds, latest.current.name),
@@ -113,7 +136,9 @@ export function RemoteBackgroundProvider({ children }: { children: ReactNode }) 
               : {
                   label: "Show transfers",
                   onClick: () =>
-                    latest.current.go("Remote Operations", "transfers"),
+                    latest.current.go("Remote Operations", "transfers", {
+                      fresh: true,
+                    }),
                 },
         });
       },

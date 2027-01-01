@@ -8,6 +8,26 @@
   gap: var(--s5);
 }
 
+/* A form that starts with its columns needs no line above them. */
+.autoForm > .autoColumns:first-child .autoFormPart:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+/* When and what beside where and how, as soon as there is room for both. */
+.autoColumns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
+  gap: var(--s5) var(--s6);
+  align-items: start;
+}
+
+.autoColumns > div {
+  display: grid;
+  gap: var(--s5);
+  min-width: 0;
+}
+
 .autoFormPart {
   display: grid;
   gap: var(--s3);
@@ -15,7 +35,8 @@
   border-top: 1px solid var(--line);
 }
 
-.autoFormPart > h3 {
+.autoFormPart > h3,
+.autoFormPart > .disclosure[data-daily] > summary {
   font-size: var(--fs-lg);
 }
 
@@ -63,23 +84,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.autoArguments {
-  display: grid;
-  gap: 4px;
-  font-size: var(--fs-sm);
-}
-
-.autoArguments > li {
-  display: grid;
-  grid-template-columns: 68px minmax(0, 1fr);
-  gap: var(--s2);
-}
-
-.autoArguments code {
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-
 /* Reviews --------------------------------------------------------------------- */
 
 .autoDelta {
@@ -123,9 +127,8 @@
 
 /* Lists and sheets ---------------------------------------------------------------- */
 
-.autoLastRun {
-  display: inline-flex;
-  gap: var(--s2);
+.autoOutdated {
+  color: var(--warn-ink);
 }
 
 .autoSheet {
@@ -194,6 +197,32 @@
   }
 }
 
+/* Agent updates ----------------------------------------------------------------------- */
+
+/* The servers, and what was done to them lately. */
+.autoBeside {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.autoBeside > .dataTable {
+  min-width: 0;
+}
+
+.autoAside {
+  flex: none;
+  width: 400px;
+  padding: var(--s4) var(--gutter);
+  border-left: 1px solid var(--line);
+  overflow-y: auto;
+}
+
+.autoAside > h2 {
+  margin-bottom: var(--s2);
+  font-size: var(--fs-lg);
+}
+
 /* OS updates ------------------------------------------------------------------------ */
 
 .autoNext {
@@ -208,8 +237,12 @@
   }
 }
 
-.autoPackageNames {
-  overflow-wrap: anywhere;
+/* All package versions of one server, with its own scroll. */
+.autoVersions {
+  border-block: 1px solid var(--line);
+  max-height: 40dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 
 /* Align the candidate count, package manager and age across servers. */
@@ -236,7 +269,7 @@
   overflow-wrap: anywhere;
 }
 
-fieldset.autoPart {
+fieldset.autoInstallOptions {
   min-width: 0;
   padding: 0;
   border: 0;

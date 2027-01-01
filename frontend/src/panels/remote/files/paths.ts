@@ -51,6 +51,11 @@ export function joinPath(folder: string, name: string): string {
   return child ? normalizePath(`${parent}/${child}`) : parent;
 }
 
+/** "/srv/" for "/srv": a trailing slash asks for a name. Nothing stays nothing. */
+export function intoFolder(folder: string): string {
+  return folder && `${folder.replace(/\/+$/, "")}/`;
+}
+
 /** The last part of the path. The root is called "/". */
 export function pathName(path: string): string {
   const normalized = normalizePath(path);

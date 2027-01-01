@@ -100,7 +100,7 @@ export function comparedOutputs(
 }
 
 /** What the API puts there when a server wrote nothing. */
-const NO_OUTPUT = "No retained output";
+export const NO_OUTPUT = "No retained output";
 
 function previewLine(preview: string): string | null {
   if (preview.trim() === NO_OUTPUT) return null;

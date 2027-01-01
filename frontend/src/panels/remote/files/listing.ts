@@ -1,4 +1,5 @@
 import type { FileBrowserEntry, FileListStatus } from "../../../fileBrowser";
+import { counted } from "../text";
 import { parentPath } from "./paths";
 
 /**
@@ -96,7 +97,7 @@ function pageSizeFor(entries: readonly FileBrowserEntry[]): number {
 }
 
 /** The agent's own order: folders first, then case-insensitive by name. */
-export function sortEntries(
+function sortEntries(
   entries: readonly FileBrowserEntry[],
 ): FileBrowserEntry[] {
   return [...entries].sort(
@@ -151,6 +152,27 @@ export function listingNote(listing: FolderListing): string | null {
   return hasMoreEntries(listing)
     ? `Showing ${shown} of ${listing.total.toLocaleString("en-US")}`
     : null;
+}
+
+/** "5 folders, 12 files, 3.4 MB", or null while only a part is on screen. */
+export function listingSummary(
+  listing: FolderListing,
+  formatBytes: (bytes: number) => string,
+): string | null {
+  const { entries } = listing;
+  if (entries.length === 0 || listingNote(listing) !== null) return null;
+  const files = entries.filter((entry) => !entry.is_dir);
+  const folders = entries.length - files.length;
+  return [
+    folders > 0 && counted(folders, "folder"),
+    files.length > 0 && counted(files.length, "file"),
+    files.some((file) => file.is_file) &&
+      formatBytes(
+        files.reduce((sum, file) => sum + (file.is_file ? file.size_bytes : 0), 0),
+      ),
+  ]
+    .filter(Boolean)
+    .join(", ");
 }
 
 /**

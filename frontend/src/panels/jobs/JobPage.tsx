@@ -9,6 +9,7 @@ import {
 } from "../../console/navigation";
 import { useErrorLines } from "../../hooks/useErrorLines";
 import { useJobDetail } from "../../hooks/useJobDetail";
+import { useBrowserFlag } from "../../hooks/useBrowserFlag";
 import { useJobPeople } from "../../hooks/useJobPeople";
 import { useLoadJobRequest } from "../../hooks/useJobRequest";
 import { useRepeatJob } from "../../hooks/useRepeatJob";
@@ -55,7 +56,12 @@ import { HeldBack, HeldBackLines } from "./HeldBack";
 import { tookText } from "./jobColumns";
 import { RetryPackages } from "../automation/RetryPackages";
 import { JobFacts } from "./JobFacts";
-import { JobResults } from "./JobResults";
+import {
+  CompareControls,
+  JobResults,
+  ResultViewSwitch,
+} from "./JobResults";
+import { ResultTable } from "./ResultTable";
 import { ServerResult } from "./ServerResult";
 import { StageStrip } from "./StageStrip";
 import { StartedBy } from "./startedBy";
@@ -68,18 +74,25 @@ const NO_TARGETS: readonly JobTargetRecord[] = [];
 
 /** One job: what it did on every server, and what to do about it. */
 export function JobPage({ jobId }: { jobId: string }) {
-  const { href, route, setTab } = useNavigation();
+  const { leave, listHref, route, setTab } = useNavigation();
   const { readJobDetails } = useConsole().permissions;
   const { byId } = useServers();
-  const wide = useMediaQuery("(min-width: 1000px)");
+  const roomForBoth = useMediaQuery("(min-width: 1000px)");
+  const [asTable, setAsTable] = useBrowserFlag(
+    "vpsman.jobs.resultTable",
+    false,
+  );
+  /** One server's result stands beside the list; otherwise it opens over it. */
+  const wide = roomForBoth && !asTable;
   const detail = useJobDetail(jobId);
   const repeat = useRepeatJob();
   const [problem, setProblem] = useState<string | null>(null);
   const { comparison, job, rollout, targets } = detail;
   useJobPeople(job ? [job] : []);
+  const { cut, title } = useJobTitle(job);
   usePageHeading({
-    parent: { href: href("Jobs", "history"), label: "Jobs" },
-    title: useJobTitle(job) ?? "Job",
+    parent: { href: listHref("Jobs", "history"), label: "Jobs" },
+    title: title ?? "Job",
   });
 
   const isOffline = useMemo(() => {
@@ -159,6 +172,22 @@ export function JobPage({ jobId }: { jobId: string }) {
     ) : (
       <p>Its stage has not started yet.</p>
     );
+  const resultControls = (
+    <>
+      <ResultViewSwitch
+        onChange={(view) => setAsTable(view === "table")}
+        value={asTable ? "table" : "groups"}
+      />
+      {readJobDetails && jobIsFinal(job.status) && (
+        <CompareControls
+          compare={detail.compare}
+          comparing={detail.comparing}
+          different={comparison?.group_count ?? null}
+          mode={detail.comparisonMode}
+        />
+      )}
+    </>
+  );
   return (
     <PageFill className="jobPage" scrollPage>
       <PageSummary>
@@ -170,6 +199,16 @@ export function JobPage({ jobId }: { jobId: string }) {
         />
       </PageSummary>
       <PageActions>
+        <DownloadJobButton job={job} onError={setProblem} targets={targets} />
+        {readJobDetails && hasFilesToCompare(job, targets) && (
+          <RouteButton
+            subpage="bulk_files"
+            tab={job.id}
+            view="Remote Operations"
+          >
+            Compare files
+          </RouteButton>
+        )}
         <StopJobButton
           job={job}
           offline={waiting.length}
@@ -183,16 +222,6 @@ export function JobPage({ jobId }: { jobId: string }) {
         {["package_update_apply","package_update_batch"].includes(baseJobType(job.command_type))
           ? <RetryPackages targets={targets}/>
           : <RunAgainButton job={job} repeat={repeat} targets={targets} />}
-        {readJobDetails && hasFilesToCompare(job, targets) && (
-          <RouteButton
-            subpage="bulk_files"
-            tab={job.id}
-            view="Remote Operations"
-          >
-            Compare files
-          </RouteButton>
-        )}
-        <DownloadJobButton job={job} onError={setProblem} targets={targets} />
       </PageActions>
       {rollout && (
         <StageStrip
@@ -219,23 +248,33 @@ export function JobPage({ jobId }: { jobId: string }) {
         !detail.refreshError && <LoadingRows label="Loading results" />
       ) : targets.length === 0 ? (
         <Empty title="No server was part of this job">
-          <JobFacts job={job} />
+          <JobFacts job={job} open={cut} />
         </Empty>
       ) : several ? (
-        <div className="jobPanes">
+        <div className="jobPanes" data-table={asTable || undefined}>
           <div className="jobPanesList">
-            <JobResults
-              jobId={jobId}
-              targets={targets}
-              comparison={comparison}
-              compare={readJobDetails && jobIsFinal(job.status) ? detail.compare : null}
-              comparing={detail.comparing}
-              comparisonMode={detail.comparisonMode}
-              groups={groups}
-              onSelect={(clientId) => setTab(clientId, { replace: wide })}
-              selected={shown?.client_id ?? null}
-            />
-            <JobFacts job={job} />
+            {asTable ? (
+              <ResultTable
+                comparison={comparison}
+                jobId={jobId}
+                onOpen={setTab}
+                targets={targets}
+              >
+                {resultControls}
+              </ResultTable>
+            ) : (
+              <JobResults
+                comparison={comparison}
+                groups={groups}
+                jobId={jobId}
+                onSelect={(clientId) => setTab(clientId, { replace: wide })}
+                selected={shown?.client_id ?? null}
+                targets={targets}
+              >
+                {resultControls}
+              </JobResults>
+            )}
+            <JobFacts job={job} open={cut} />
           </div>
           {wide ? (
             shown && (
@@ -246,7 +285,7 @@ export function JobPage({ jobId }: { jobId: string }) {
           ) : (
             <Sheet
               className="jobResultSheet"
-              onClose={() => setTab(null)}
+              onClose={() => leave("Jobs", "history", { item: jobId })}
               open={chosen !== undefined}
               size="lg"
               title={chosen && <ServerLink id={chosen.client_id} />}
@@ -261,7 +300,7 @@ export function JobPage({ jobId }: { jobId: string }) {
         </div>
       ) : (
         <ServerResult
-          footer={<JobFacts job={job} />}
+          footer={<JobFacts job={job} open={cut} />}
           job={job}
           target={targets[0]}
         />
@@ -282,9 +321,15 @@ function hasFilesToCompare(
 }
 
 /** The command itself, or what kind of job it is while that is being read. */
-function useJobTitle(job: JobHistoryRecord | null): string | null {
+function useJobTitle(job: JobHistoryRecord | null): {
+  /** There is more of it than the title says. */
+  cut: boolean;
+  title: string | null;
+} {
   const load = useLoadJobRequest();
-  const [title, setTitle] = useState<string | null>(null);
+  const [read, setRead] = useState<{ lines: number; title: string } | null>(
+    null,
+  );
   const jobId = job?.id ?? null;
   const type = job && baseJobType(job.command_type);
   useEffect(() => {
@@ -292,7 +337,14 @@ function useJobTitle(job: JobHistoryRecord | null): string | null {
     let current = true;
     load(jobId, { keep: true })
       .then((operation) => {
-        if (current && operation) setTitle(operationTitle(operation));
+        if (!current || !operation) return;
+        setRead({
+          lines:
+            operation.type === "shell_script"
+              ? operation.script.trim().split("\n").length
+              : 1,
+          title: operationTitle(operation),
+        });
       })
       .catch(() => {
         // The kind of job is title enough; the details say what went wrong.
@@ -301,11 +353,13 @@ function useJobTitle(job: JobHistoryRecord | null): string | null {
       current = false;
     };
   }, [jobId, load, type]);
-  if (!job) return null;
-  const full = title ?? jobTypeLabel(job.command_type);
-  return full.length > TITLE_LENGTH
-    ? `${full.slice(0, TITLE_LENGTH).trimEnd()}…`
-    : full;
+  if (!job) return { cut: false, title: null };
+  const full = read?.title ?? jobTypeLabel(job.command_type);
+  const long = full.length > TITLE_LENGTH;
+  return {
+    cut: read !== null && (long || read.lines > 1),
+    title: long ? `${full.slice(0, TITLE_LENGTH).trimEnd()}…` : full,
+  };
 }
 
 function JobSummary({

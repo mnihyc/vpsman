@@ -6,8 +6,9 @@ import {
 } from "./support/consoleLayoutFixtures";
 import {
   fillUnlockDialog,
-  unlockPrivilegeFromTop,
   openConsoleSubpage,
+  rowBox,
+  unlockPrivilegeFromTop,
   waitForConsoleShell,
   waitForPageReady,
 } from "./support/consoleNavigation";
@@ -21,7 +22,7 @@ test("installs the reviewed updates of one server and goes on to the next", asyn
 }) => {
   await installConsoleApiMock(page, { storedAuthSession: true });
   await page.goto("/");
-  await openConsoleSubpage(page, "Automation", "OS updates");
+  await openConsoleSubpage(page, "Automation", "os_updates");
   await expect(
     page.getByText("2 of 3 servers have updates, 1 not checked"),
   ).toBeVisible();
@@ -63,7 +64,10 @@ test("installs the reviewed updates of one server and goes on to the next", asyn
   const review = page.getByRole("dialog", {
     name: /Install 2 updates on edge-sfo-01/,
   });
-  await expect(review).toContainText("openssl, systemd");
+  const versions = review.getByRole("group", { name: "Package versions" });
+  await expect(versions).toContainText("openssl");
+  await expect(versions).toContainText("systemd");
+  await expect(review).toContainText("(APT), checked");
   await expect(review).toContainText("installs nothing if they differ");
   await expect(review).toContainText("not restarted");
   expect(await sentJobs(page, "package_update_apply")).toHaveLength(0);
@@ -98,10 +102,13 @@ test("installs the reviewed updates of one server and goes on to the next", asyn
   const arch = page.getByRole("dialog", { name: /core-fra-02/ });
   await expect(arch).toContainText("Arch Linux");
   await expect(arch).toContainText(
-    "Checks here use the package lists the server already has",
+    /checked .+ ago with the existing package lists/,
+  );
+  await expect(arch).toContainText(
+    "Checks here use the existing package lists.",
   );
   await expect(
-    arch.getByRole("button", { name: "More ways to check" }),
+    arch.getByRole("button", { name: "Check without new lists" }),
   ).toHaveCount(0);
   await arch.getByRole("button", { name: /Why no new package lists/ }).focus();
   await expect(page.getByRole("tooltip")).toContainText("full system upgrade");
@@ -160,8 +167,11 @@ test("one click checks all servers, with new package lists where that works", as
     max_timeout_secs: 180,
     operation: { expected_provider: null, refresh_metadata: false },
     privileged: false,
-    target_client_ids: ["agent-fra-02", "agent-nyc-03"],
   });
+  expect([...(asking.target_client_ids as string[])].sort()).toEqual([
+    "agent-fra-02",
+    "agent-nyc-03",
+  ]);
   expect(asking.privilege_assertion).toBeUndefined();
 });
 
@@ -191,10 +201,10 @@ test("a click before the lists have arrived counts once they are there", async (
 test("selected servers can be checked without unlocking", async ({ page }) => {
   await installConsoleApiMock(page, { storedAuthSession: true });
   await page.goto("/#/automation/os-updates");
-  await page.getByLabel("Select OS updates row agent-sfo-01").check();
+  await rowBox(page, "agent-sfo-01").check();
   await page
     .getByRole("toolbar", { name: "Selection" })
-    .getByRole("button", { name: "Check without new package lists" })
+    .getByRole("button", { name: "Check without new lists" })
     .click();
   await expect
     .poll(() => sentJobs(page, "package_update_plan"))
@@ -205,6 +215,54 @@ test("selected servers can be checked without unlocking", async ({ page }) => {
     privileged: false,
     target_client_ids: ["agent-sfo-01"],
   });
+});
+
+test("the list names the packages and installs or checks from the row", async ({
+  isMobile,
+  page,
+}) => {
+  test.skip(isMobile, "a phone shows the same as cards");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openAt(page, "#/automation/os-updates");
+  const list = page.getByRole("group", { name: "OS updates data grid" });
+  const row = list.locator('[data-row-id="agent-sfo-01"]');
+  for (const text of [
+    "2 updates",
+    "openssl",
+    "systemd",
+    "APT",
+    "New package lists",
+  ]) {
+    await expect(row).toContainText(text);
+  }
+  await expect(list.locator('[data-row-id="agent-fra-02"]')).toContainText(
+    "Existing package lists",
+  );
+  await expect(
+    page.getByRole("group", { name: "Show" }).getByRole("button"),
+  ).toHaveText([
+    /^All3/,
+    /^With updates2/,
+    /^Restart needed/,
+    /^Not checked1/,
+    /^Needs attention0/,
+  ]);
+  const again = page.getByRole("button", {
+    exact: true,
+    name: "Check without new lists",
+  });
+  await expect(again).toBeInViewport({ ratio: 1 });
+  await again.hover();
+  await expect(page.getByRole("tooltip")).toContainText(
+    "Uses the existing package lists.",
+  );
+  await expect(
+    row.getByRole("button", { name: /^Check for updates/ }),
+  ).toBeVisible();
+  await row.getByRole("button", { name: /^Install updates/ }).click();
+  await expect(
+    page.getByRole("dialog", { name: /Install 2 updates on edge-sfo-01/ }),
+  ).toBeVisible();
 });
 
 async function sentJobs(
@@ -240,6 +298,43 @@ async function refuseJobs(page: Page, body: Record<string, string>) {
   }, body);
 }
 
+test("on a phone everything to do with all servers fits on one line", async ({
+  isMobile,
+  page,
+}) => {
+  test.skip(!isMobile, "a wide header has room for all of it");
+  await openAt(page, "#/automation/os-updates");
+  const lines = new Set<number>();
+  for (const name of [
+    "Install on 2 servers",
+    "Check without new lists",
+    "Check for updates",
+  ]) {
+    const button = page.getByRole("button", { exact: true, name });
+    await expect(button).toBeInViewport({ ratio: 1 });
+    lines.add((await button.boundingBox())!.y);
+  }
+  expect(lines.size).toBe(1);
+});
+
+test("servers with as many updates stand in order of their names", async ({
+  isMobile,
+  page,
+}) => {
+  test.skip(isMobile, "cards follow the same order");
+  const agents = fleetOf(8);
+  await openAt(page, "#/automation/os-updates", {
+    agentListOverride: agents as never,
+    hostPackageUpdatePlansOverride: [],
+  });
+  const names = page
+    .getByRole("group", { name: "OS updates data grid" })
+    .getByRole("link", { name: /-edge-/ });
+  await expect(names).toHaveCount(8);
+  const shown = (await names.allInnerTexts()).map((text) => text.trim());
+  expect(shown).toEqual([...shown].sort());
+});
+
 test("ten hosts take one review and keep ten distinct package plans across a refresh", async ({
   page,
 }) => {
@@ -253,6 +348,11 @@ test("ten hosts take one review and keep ten distinct package plans across a ref
     client_id: agent.id,
     plan_hash: index.toString(16).repeat(64),
   }));
+  // The request follows the list, which is in order of the names.
+  const nameOf = new Map(agents.map((agent) => [agent.id, agent.display_name]));
+  const listed = [...plans].sort((left, right) =>
+    nameOf.get(left.client_id)!.localeCompare(nameOf.get(right.client_id)!),
+  );
   await page.clock.install();
   await openAt(page, "#/automation/os-updates", {
     agentListOverride: agents as never,
@@ -264,7 +364,9 @@ test("ten hosts take one review and keep ten distinct package plans across a ref
     name: "Install 15 updates on 10 servers?",
   });
   await expect(review.locator(".autoPlans details")).toHaveCount(10);
-  await expect(review).toContainText("all at once");
+  await expect(
+    review.getByRole("button", { name: "All at once" }),
+  ).toHaveAttribute("aria-pressed", "true");
   expect(await pageProblems(page)).toEqual([]);
   await answerWith(
     page,
@@ -282,14 +384,14 @@ test("ten hosts take one review and keep ten distinct package plans across a ref
   const jobs = await sentJobs(page, "package_update_batch");
   expect(jobs).toHaveLength(1);
   expect(jobs[0]).toMatchObject({
-    target_client_ids: agents.map((agent) => agent.id),
+    target_client_ids: listed.map((plan) => plan.client_id),
     rollout: null,
     confirmed: true,
     privileged: true,
     privilege_assertion: expect.anything(),
     operation: {
       type: "package_update_batch",
-      plans: plans.map((plan) => ({
+      plans: listed.map((plan) => ({
         client_id: plan.client_id,
         plan_hash: plan.plan_hash,
         provider: plan.capability!.provider,
@@ -303,7 +405,7 @@ test("install excludes unchecked hosts, supports optional stages and binds the f
 }) => {
   await openAt(page, "#/automation/os-updates");
   for (const id of ["agent-sfo-01", "agent-fra-02", "agent-nyc-03"])
-    await page.getByLabel("Select OS updates row " + id).check();
+    await rowBox(page, id).check();
   await page
     .getByRole("toolbar", { name: "Selection" })
     .getByRole("button", { name: "Install selected" })
@@ -313,7 +415,6 @@ test("install excludes unchecked hosts, supports optional stages and binds the f
   });
   await expect(review).toContainText("Leaving out 1 server");
   await expect(review).toContainText("Check for updates first");
-  await review.locator("summary").filter({ hasText: "Options" }).click();
   await review.getByRole("button", { name: "In stages" }).click();
   await review
     .getByLabel("First server", { exact: true })
@@ -345,7 +446,6 @@ test("one package-filtered list offers the matching host and preserves a custom 
   const review = page.getByRole("dialog", {
     name: /Install 2 updates on edge-sfo/,
   });
-  await review.locator("summary").filter({ hasText: "Options" }).click();
   await expect(review.getByText("In stages")).toHaveCount(0);
   await review.getByRole("spinbutton").fill("1");
   await review.getByRole("combobox").selectOption("minutes");

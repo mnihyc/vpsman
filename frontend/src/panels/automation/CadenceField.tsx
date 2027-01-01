@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import {
   describeCron,
   HOUR_STEPS,
@@ -34,10 +34,28 @@ function modeOf(expression: string): Mode {
     : form.every;
 }
 
+type Kept = {
+  /** The expression somebody wrote, and what a simple choice made of it. */
+  custom?: { expression: string; replacedBy: string };
+  day: number;
+  days: number[];
+  interval: Extract<CadenceForm, { every: "hours" | "minutes" }>;
+  time: { hour: number; minute: number };
+};
+
+/** What the simple choices start with. */
+const FIRST: Kept = {
+  day: 1,
+  days: [1],
+  interval: { every: "hours", minute: 0, step: 1 },
+  time: { hour: 3, minute: 0 },
+};
+
 /**
  * Chooses when something repeats. The value is always a cron expression in
  * UTC. The simple choices only rewrite it when they are used, so an existing
- * expression keeps its exact text until somebody changes it.
+ * expression keeps its exact text until somebody changes it. Going back to a
+ * choice shows what was set there, at the time of day that was set last.
  */
 export function CadenceField({
   error,
@@ -49,28 +67,46 @@ export function CadenceField({
   value: string;
 }) {
   const [custom, setCustom] = useState(() => modeOf(value) === "custom");
+  const kept = useRef(FIRST);
   const form = readCadence(value);
   const mode = custom || !form ? "custom" : modeOf(value);
 
   function switchTo(next: Mode) {
     if (next === mode) return;
+    const before = kept.current;
+    if (form) kept.current = { ...before, ...keptFrom(form) };
     setCustom(next === "custom");
-    if (next === "custom") return;
-    const time =
-      form && "hour" in form
-        ? { hour: form.hour, minute: form.minute }
-        : { hour: 3, minute: 0 };
-    onChange(
-      writeCadence(
-        next === "interval"
-          ? { every: "hours", minute: 0, step: 1 }
-          : next === "day"
-            ? { every: "day", ...time }
-            : next === "week"
-              ? { days: [1], every: "week", ...time }
-              : { day: 1, every: "month", ...time },
-      ),
+    if (next === "custom") {
+      // Unless something else was set since, what was written comes back.
+      if (before.custom?.replacedBy === value) {
+        onChange(before.custom.expression);
+      }
+      return;
+    }
+    const { day, days, interval, time } = kept.current;
+    const expression = writeCadence(
+      next === "interval"
+        ? interval
+        : next === "day"
+          ? { every: "day", ...time }
+          : next === "week"
+            ? { days, every: "week", ...time }
+            : { day, every: "month", ...time },
     );
+    const written =
+      mode === "custom"
+        ? value
+        : before.custom?.replacedBy === value
+          ? before.custom.expression
+          : null;
+    kept.current = {
+      ...kept.current,
+      custom:
+        written === null
+          ? undefined
+          : { expression: written, replacedBy: expression },
+    };
+    onChange(expression);
   }
 
   return (
@@ -106,6 +142,17 @@ export function CadenceField({
       <NextRuns expression={value} />
     </div>
   );
+}
+
+function keptFrom(form: CadenceForm): Partial<Kept> {
+  if (form.every === "minutes" || form.every === "hours") {
+    return { interval: form };
+  }
+  return {
+    time: { hour: form.hour, minute: form.minute },
+    ...(form.every === "week" && { days: form.days }),
+    ...(form.every === "month" && { day: form.day }),
+  };
 }
 
 function SimpleCadence({

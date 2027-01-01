@@ -22,7 +22,7 @@ export function UploadOwnershipFields({
     <>
       <Field
         error={error}
-        hint="Use a name or a number. Leave blank for the user the agent runs as."
+        help="A name or a number. Empty: the agent's user."
         label="User"
         optional
       >

@@ -1,12 +1,25 @@
 import { RefreshCw } from "lucide-react";
 import type { ReactNode } from "react";
-import { JobLink } from "../../console/navigation";
+import { JobLink, useNavigation } from "../../console/navigation";
+import { pageForRoute } from "../../console/routes";
 import { Button, IconButton, Tooltip } from "../../ui/controls";
 import { Empty, Notice, relativeTime, Time } from "../../ui/display";
+import { PageSummary } from "../../ui/page";
 import { formatClock, formatFullTime } from "../../utils";
 import type { ServerAccess } from "./access";
 import type { ActionProblem, ServerAction } from "./useServerActions";
 import type { Snapshot } from "./useSnapshot";
+
+/**
+ * The whole server in a few words beside the title of a tool. The page of a
+ * server has its own words there, the same ones on every tab.
+ */
+export function ToolSummary({ children }: { children: ReactNode }) {
+  const { route } = useNavigation();
+  return pageForRoute(route).id === "server" ? null : (
+    <PageSummary>{children}</PageSummary>
+  );
+}
 
 /** "Updated 2 min ago" and the button that reads the server again. */
 export function Freshness({
@@ -73,7 +86,7 @@ export function SnapshotNotices({
       <ToolNotice
         action={
           <Button onClick={() => void snapshot.reload()} size="sm">
-            Retry
+            Try again
           </Button>
         }
         title="Could not load the list"
@@ -98,7 +111,7 @@ export function SnapshotNotices({
           access.blocked === null && (
             <div className="btnRow">
               <Button onClick={() => void snapshot.refresh()} size="sm">
-                Retry
+                Try again
               </Button>
               {recoveryAction}
             </div>

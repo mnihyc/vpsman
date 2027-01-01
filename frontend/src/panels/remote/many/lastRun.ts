@@ -1,3 +1,4 @@
+import { forgetWithAccount } from "../../../accountMemory";
 import type { JobOperation } from "../../../types";
 import type { ManyFilesForm } from "./manyFilesForm";
 
@@ -10,6 +11,7 @@ export type StartedRun = { form: ManyFilesForm; operation: JobOperation };
 
 const RUNS_KEPT = 20;
 const runs = new Map<string, StartedRun>();
+forgetWithAccount(() => runs.clear());
 
 export function rememberRun(jobId: string, run: StartedRun): void {
   runs.set(jobId, run);

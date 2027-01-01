@@ -1,36 +1,55 @@
-import { ChevronDown, Plus } from "lucide-react";
+import {
+  ArrowLeftRight,
+  CircleArrowUp,
+  Download,
+  History,
+  Plus,
+  SlidersHorizontal,
+  Undo2,
+} from "lucide-react";
 import { useMemo } from "react";
-import { agentDisplayState, type ServerState } from "../../agentDisplayState";
+import {
+  agentDisplayState,
+  lastContactAt,
+  type ServerState,
+} from "../../agentDisplayState";
 import {
   buildGroups,
   buildLabel,
   buildOf,
   buildSummary,
+  downloadBuildRun,
   rollBackRun,
+  switchBuildRun,
   updateAgentsRun,
 } from "../../agentUpdates/agentBuilds";
 import { registrationRule } from "../../agentUpdates/releaseDraft";
 import { useAgentUpdate } from "../../agentUpdates/useAgentUpdate";
 import {
   ConsoleDataGrid,
+  searchRows,
   type ConsoleDataGridAction,
   type ConsoleDataGridColumn,
 } from "../../components/ConsoleDataGrid";
+import { useMediaQuery } from "../../components/dataGrid/gridState";
 import { useRecordById } from "../../hooks/useRecordById";
+import { useSettled } from "../../hooks/useSettled";
 import { useConsole } from "../../console/ConsoleContext";
 import { NoServers } from "../../console/NoServers";
 import { useNavigation, useServers } from "../../console/navigation";
+import { useListMemory, useTableMemory } from "../../listMemory";
 import { agentMay, serverCount } from "../../runTargets";
 import { formatByteCount } from "../../telemetryMetrics";
 import type { AgentUpdateReleaseRecord, AgentView } from "../../types";
+import { Button, ToolbarSelect } from "../../ui/controls";
 import {
-  Button,
-  ButtonGroup,
-  IconButton,
-  Menu,
-  Segmented,
-} from "../../ui/controls";
-import { Empty, LoadingRows, Notice, Status, Time } from "../../ui/display";
+  Empty,
+  LoadingRows,
+  Notice,
+  Status,
+  Time,
+  TwoLines,
+} from "../../ui/display";
 import { Sheet } from "../../ui/overlays";
 import { PageActions, PageSummary } from "../../ui/page";
 import "../../ui/pages/automation.css";
@@ -40,8 +59,12 @@ import { RegisterRelease } from "./RegisterRelease";
 import { ReleaseSheet } from "./ReleaseSheet";
 
 const NO_RUN = "Your account may not run jobs";
+const NO_ROLLBACK = "No roll-back file is registered for this build";
 
-/** Which agent versions are running, and the builds that are registered. */
+const UPDATE_JOBS =
+  "type in [agent_update, agent_update_activate, agent_update_check, agent_update_rollback, scheduled_agent_update, scheduled_agent_update_activate, scheduled_agent_update_check, scheduled_agent_update_rollback]";
+
+/** Which agent versions are running, and on its own page what is registered. */
 export function AgentUpdatesPage() {
   const { route } = useNavigation();
   return route.tab === null || route.tab === "jobs" ? (
@@ -51,28 +74,19 @@ export function AgentUpdatesPage() {
   );
 }
 
-function ViewSwitch({ value }: { value: "releases" | "servers" }) {
-  const { setTab } = useNavigation();
-  return (
-    <Segmented
-      label="Show"
-      onChange={(next) => setTab(next === "servers" ? null : next)}
-      options={[
-        { label: "Servers", value: "servers" },
-        { label: "Registered builds", value: "releases" },
-      ]}
-      value={value}
-    />
-  );
-}
-
 /* Servers by version ----------------------------------------------------------- */
+
+type Only = "" | "older" | "silent" | "stuck";
 
 function AgentBuilds() {
   const { dashboard, openRun, permissions, scope } = useConsole();
-  const { openServer, route, serverHref, setTab } = useNavigation();
+  const { leave, openServer, route, serverHref, setTab } = useNavigation();
   const { name } = useServers();
   const { updateAgents, dialog } = useAgentUpdate();
+  const table = useTableMemory("agents");
+  const [only, setOnly] = useListMemory<Only>("agents:only", "");
+  /** The recent updates stand beside the servers when there is room. */
+  const wide = useMediaQuery("(min-width: 1400px)");
   const groups = useMemo(() => buildGroups(scope.agents), [scope.agents]);
   const groupOf = useMemo(
     () =>
@@ -103,146 +117,211 @@ function AgentBuilds() {
     : dashboard.registeredUpdatesRequired &&
         !rollbacks.size &&
         dashboard.agentUpdateReleasesKnown
-      ? "Register a build with a rollback file under Registered builds."
+      ? "Register a build with a rollback file under Agent builds."
       : null;
+  const isOnly = (server: AgentView, value: Only) => {
+    const group = groupOf.get(server.id);
+    switch (value) {
+      case "older":
+        return group !== undefined && group.name !== null && !group.newest;
+      case "silent":
+        return group?.name === null;
+      case "stuck":
+        return !agentMay(server, "update-agent");
+      default:
+        return true;
+    }
+  };
+  const servers = groups.flatMap((group) => group.servers);
+  const countOf = (value: Only) =>
+    servers.filter((server) => isOnly(server, value)).length;
   const actions: ConsoleDataGridAction<AgentView>[] = [
     {
       description: () => (permissions.runJobs ? "" : NO_RUN),
       disabled: () => !permissions.runJobs,
       label: "Update agents",
       onSelect: updateAgents,
+      quick: CircleArrowUp,
+      sameAs: "Update agent",
     },
     {
       description: () => rollbackReason ?? "Puts the previous build back",
       disabled: () => !!rollbackReason,
       label: "Roll back agents",
       onSelect: (chosen) => openRun(rollBackRun(chosen, pinned)),
+      sameAs: "Roll back agent",
     },
   ];
   const rowActions = actions.map((action) => ({
     ...action,
-    hidden: (chosen: AgentView[]) => chosen.length !== 1,
-    label:
-      action.label === "Update agents" ? "Update agent" : "Roll back agent",
+    label: action.sameAs ?? action.label,
   }));
 
   function renderActions(matching: AgentView[], selected: AgentView[]) {
     const chosen = selected.length ? selected : matching;
-    const all =
-      !selected.length &&
-      !scope.active &&
-      matching.length === scope.agents.length;
-    const targets = all ? undefined : chosen.map((server) => server.id);
     const reason = !permissions.runJobs
       ? NO_RUN
       : !chosen.length && "No matching servers";
     return (
-      <>
-        <PageActions>
-          <Button onClick={() => setTab("jobs")}>Recent updates</Button>
-          <ButtonGroup label="Agent updates">
-            <Button
-              disabledReason={reason}
-              onClick={() => updateAgents(chosen)}
-              tooltip={
-                !selected.length && "Review every match, including other pages"
-              }
-              variant="primary"
-            >
-              {selected.length
-                ? "Update selected"
-                : `Update agents (${chosen.length} ${chosen.length === 1 ? "match" : "matches"})`}
-            </Button>
-            <Menu
-              label="More update options"
-              items={[
-                {
-                  label: "Update options",
-                  description: `Change the source, restart or order on ${serverCount(chosen.length)}`,
-                  disabledReason: reason || null,
-                  onSelect: () => openRun(updateAgentsRun(chosen)),
-                },
-                {
-                  label: "Choose servers in Run",
-                  description: "Start with a different selection or expression",
-                  disabledReason: permissions.runJobs ? null : NO_RUN,
-                  onSelect: () => updateAgents([]),
-                },
-              ]}
-              trigger={
-                <IconButton
-                  icon={ChevronDown}
-                  label="More update options"
-                  variant="primary"
-                />
-              }
-            />
-          </ButtonGroup>
-        </PageActions>
-        <Sheet
-          onClose={() => setTab(null)}
-          open={route.tab === "jobs"}
-          title={
-            all
-              ? "Recent updates"
-              : `Recent updates on ${serverCount(chosen.length)}`
-          }
+      <PageActions>
+        {!wide && (
+          <Button icon={History} iconOnPhone onClick={() => setTab("jobs")}>
+            Recent updates
+          </Button>
+        )}
+        <Button
+          disabledReason={reason}
+          icon={SlidersHorizontal}
+          iconOnPhone
+          onClick={() => openRun(updateAgentsRun(chosen))}
+          tooltip={`Change the source, restart or order on ${serverCount(chosen.length)}`}
         >
-          <RecentRuns
-            empty={
-              all
-                ? "No agent update jobs yet."
-                : "No updates on these servers yet."
-            }
-            query="type in [agent_update, agent_update_activate, agent_update_check, agent_update_rollback, scheduled_agent_update, scheduled_agent_update_activate, scheduled_agent_update_check, scheduled_agent_update_rollback]"
-            showType
-            targetClientIds={targets}
-          />
-        </Sheet>
-      </>
+          Update options
+        </Button>
+        <Button
+          disabledReason={reason}
+          onClick={() => updateAgents(chosen)}
+          tooltip={
+            !selected.length && "Review every match, including other pages"
+          }
+          variant="primary"
+        >
+          {selected.length
+            ? "Update selected"
+            : `Update agents (${chosen.length} ${chosen.length === 1 ? "match" : "matches"})`}
+        </Button>
+      </PageActions>
     );
   }
 
+  const columns = useMemo(
+    () => serverColumns(name, (server) => groupOf.get(server.id)?.name),
+    [groupOf, name],
+  );
+  const listed = servers.filter((server) => isOnly(server, only));
+  // The jobs of the ticked servers, or of all that are listed.
+  const found = searchRows(listed, columns, table.search);
+  const shown = found.error ? listed : found.items;
+  const chosen = table.selectedIds.length
+    ? table.selectedIds
+    : shown.length > 0 && (scope.active || shown.length < servers.length)
+      ? shown.map((server) => server.id)
+      : undefined;
+  const about = useSettled(chosen, chosen?.join("\n") ?? "all");
+  const recentTitle = about
+    ? `Recent updates on ${serverCount(about.length)}`
+    : "Recent updates";
+  const recent = (
+    <RecentRuns
+      empty={
+        about ? "No updates on these servers yet." : "No agent update jobs yet."
+      }
+      query={UPDATE_JOBS}
+      showType
+      targetClientIds={about}
+    />
+  );
   return (
     <>
       {dialog}
-      <PageSummary>{buildSummary(groups)}</PageSummary>
-      <ConsoleDataGrid
-        actions={actions.map((action) => ({
-          ...action,
-          hidden: (servers) => servers.length === 1,
-        }))}
-        columns={serverColumns(name, (server) => groupOf.get(server.id)?.name)}
-        defaultSorting={[{ desc: false, id: "server" }]}
-        empty={<NoServers />}
-        fill
-        getRowId={(server) => server.id}
-        groupBy={
-          groups.length > 1
-            ? (server) => {
-                const group = groupOf.get(server.id);
-                return group
-                  ? {
-                      id: group.name ?? "",
-                      label: buildLabel(group),
-                      order: groups.indexOf(group),
-                    }
-                  : null;
-              }
-            : undefined
-        }
-        itemLabel="servers"
-        loading={!dashboard.fleetCoreEvidenceAvailable}
-        onOpenRow={(server) => openServer(server.id)}
-        renderMatchingActions={renderActions}
-        rowActions={rowActions}
-        rowHref={(server) => serverHref(server.id)}
-        rows={groups.flatMap((group) => group.servers)}
-        searchPlaceholder="Filter by server or version"
-        storageKey="vpsman.automation.agentBuilds"
-        title="Agent versions"
-        toolbarActions={<ViewSwitch value="servers" />}
-      />
+      <PageSummary>
+        {[
+          buildSummary(groups),
+          dashboard.registeredUpdatesRequired &&
+            dashboard.agentUpdateReleasesKnown &&
+            `${registeredText(dashboard.agentUpdateReleases.length)}, nothing else can be installed`,
+        ]
+          .filter(Boolean)
+          .join(". ")}
+      </PageSummary>
+      <div className="autoBeside">
+        <ConsoleDataGrid
+          {...table}
+          actions={actions}
+          columns={columns}
+          defaultSorting={[{ desc: false, id: "server" }]}
+          empty={
+            only ? (
+              <Empty
+                actions={
+                  <Button onClick={() => setTab(null, { fresh: true })}>
+                    Show all servers
+                  </Button>
+                }
+                title="No server matches this filter"
+              />
+            ) : (
+              <NoServers />
+            )
+          }
+          fill
+          getRowId={(server) => server.id}
+          groupBy={
+            groups.length > 1
+              ? (server) => {
+                  const group = groupOf.get(server.id);
+                  return group
+                    ? {
+                        id: group.name ?? "",
+                        label: buildLabel(group),
+                        order: groups.indexOf(group),
+                      }
+                    : null;
+                }
+              : undefined
+          }
+          itemLabel="servers"
+          loading={!dashboard.fleetCoreEvidenceAvailable}
+          onOpenRow={(server) => openServer(server.id)}
+          pageResetKey={only}
+          renderMatchingActions={renderActions}
+          rowActions={rowActions}
+          rowHref={(server) => serverHref(server.id)}
+          rows={listed}
+          searchPlaceholder="Filter by server or version"
+          storageKey="vpsman.automation.agentBuilds"
+          title="Agent versions"
+          toolbarActions={
+            <ToolbarSelect
+              idle=""
+              label="Only"
+              onChange={setOnly}
+              options={[
+                { count: servers.length, label: "All servers", value: "" },
+                {
+                  count: countOf("older"),
+                  label: "Older versions",
+                  value: "older",
+                },
+                {
+                  count: countOf("silent"),
+                  label: "Version not reported",
+                  value: "silent",
+                },
+                {
+                  count: countOf("stuck"),
+                  label: "Cannot update itself",
+                  value: "stuck",
+                },
+              ]}
+              value={only}
+            />
+          }
+        />
+        {wide && (
+          <section aria-label={recentTitle} className="autoAside">
+            <h2>{recentTitle}</h2>
+            {recent}
+          </section>
+        )}
+      </div>
+      <Sheet
+        onClose={() => leave("Automation", "agent_updates")}
+        open={!wide && route.tab === "jobs"}
+        title={recentTitle}
+      >
+        {recent}
+      </Sheet>
     </>
   );
 }
@@ -271,7 +350,24 @@ function serverColumns(
       width: "fit",
     },
     {
-      cell: (server) => <Connection state={agentDisplayState(server)} />,
+      cell: (server) => {
+        const state = agentDisplayState(server);
+        const contact = lastContactAt(server);
+        return (
+          <TwoLines
+            below={
+              state.key !== "online" &&
+              contact && (
+                <>
+                  last seen <Time value={contact} />
+                </>
+              )
+            }
+          >
+            <Connection state={state} />
+          </TwoLines>
+        );
+      },
       header: "Connection",
       id: "connection",
       mobileState: true,
@@ -288,7 +384,9 @@ function serverColumns(
           </Status>
         ),
       header: "Can update itself",
+      hideBelow: 668,
       id: "self",
+      mobileValue: true,
       searchValue: (server) =>
         agentMay(server, "update-agent") ? "" : "runs without root",
       sortValue: (server) => Number(agentMay(server, "update-agent")),
@@ -308,9 +406,14 @@ function Connection({ state }: { state: ServerState }) {
 
 /* Registered builds -------------------------------------------------------------- */
 
+function registeredText(count: number): string {
+  return `${count} registered ${count === 1 ? "build" : "builds"}`;
+}
+
 function Releases() {
-  const { dashboard, permissions } = useConsole();
-  const { href, go, route, setTab } = useNavigation();
+  const { dashboard, openRun, permissions } = useConsole();
+  const table = useTableMemory("agent-builds");
+  const { href, leave, route, setTab } = useNavigation();
   const { agentUpdateReleases: releases } = dashboard;
   const registering = route.tab === "new";
   const listed = releases.find((release) => release.id === route.tab);
@@ -340,23 +443,43 @@ function Releases() {
       Register build
     </Button>
   );
-  const open = (release: AgentUpdateReleaseRecord | null) =>
-    go("Automation", "agent_updates", {
-      force: true,
-      tab: release?.id ?? "releases",
-    });
+  const close = () => leave("Automation", "agent_updates", { tab: "releases" });
+  const denied = permissions.runJobs ? null : NO_RUN;
+  const buildActions: ConsoleDataGridAction<AgentUpdateReleaseRecord>[] = [
+    {
+      description: () => denied ?? "",
+      disabled: () => denied !== null,
+      label: "Download to servers",
+      onSelect: ([release]) => openRun(downloadBuildRun(release)),
+      quick: Download,
+    },
+    {
+      description: () => denied ?? "",
+      disabled: () => denied !== null,
+      label: "Switch servers to it",
+      onSelect: ([release]) => openRun(switchBuildRun(release)),
+      quick: ArrowLeftRight,
+    },
+    {
+      description: ([release]) =>
+        denied ?? (release.rollback_artifact_sha256_hex ? "" : NO_ROLLBACK),
+      disabled: ([release]) =>
+        denied !== null || !release.rollback_artifact_sha256_hex,
+      label: "Roll servers back from it",
+      onSelect: ([release]) =>
+        openRun(rollBackRun([], release.rollback_artifact_sha256_hex)),
+      quick: Undo2,
+    },
+  ];
   if (dashboard.operator && !permissions.readReleases) {
     return (
       <>
         {permissions.manageReleases && <PageActions>{register}</PageActions>}
-        <div className="toolbar">
-          <ViewSwitch value="releases" />
-        </div>
         <Empty title="Your account may not read registered builds">
           You can still enter a known hash in Run.
         </Empty>
         {permissions.manageReleases && registering && (
-          <RegisterRelease onClose={() => open(null)} />
+          <RegisterRelease onClose={close} />
         )}
       </>
     );
@@ -364,11 +487,7 @@ function Releases() {
   return (
     <>
       <PageSummary>
-        {[
-          releases.length > 0 &&
-            `${releases.length} registered ${releases.length === 1 ? "build" : "builds"}`,
-          rule,
-        ]
+        {[releases.length > 0 && registeredText(releases.length), rule]
           .filter(Boolean)
           .join(". ")}
       </PageSummary>
@@ -380,8 +499,8 @@ function Releases() {
         what="registered builds"
       >
         <ConsoleDataGrid
+          {...table}
           columns={RELEASE_COLUMNS}
-          defaultColumnVisibility={{ hash: false }}
           defaultSorting={[{ desc: true, id: "created" }]}
           empty={
             <Empty actions={register} title="No registered builds">
@@ -397,7 +516,9 @@ function Releases() {
             !dashboard.agentUpdateReleasesKnown &&
             !dashboard.jobsError
           }
-          onOpenRow={open}
+          onOpenRow={(release) => setTab(release.id)}
+          rowActions={buildActions}
+          selectable={false}
           rowHref={(release) =>
             href("Automation", "agent_updates", { tab: release.id })
           }
@@ -405,7 +526,6 @@ function Releases() {
           searchPlaceholder="Filter by version, channel or SHA-256"
           storageKey="vpsman.automation.agentUpdateReleases"
           title="Registered builds"
-          toolbarActions={<ViewSwitch value="releases" />}
         />
       </LoadProblem>
       {remote.loading && (
@@ -414,24 +534,32 @@ function Releases() {
       {remote.error && (
         <Notice
           tone="bad"
-          action={<Button onClick={remote.retry}>Retry</Button>}
+          action={<Button onClick={remote.retry}>Try again</Button>}
         >
           {remote.error}
         </Notice>
       )}
-      <ReleaseSheet onClose={() => open(null)} release={opened} />
-      {registering && <RegisterRelease onClose={() => open(null)} />}
+      <ReleaseSheet onClose={close} release={opened} />
+      {registering && <RegisterRelease onClose={close} />}
     </>
   );
 }
 
 const RELEASE_COLUMNS: ConsoleDataGridColumn<AgentUpdateReleaseRecord>[] = [
   {
-    cell: (release) => `${release.name} ${release.version}`,
+    cell: (release) => (
+      <TwoLines below={release.notes}>
+        {release.name} {release.version}
+      </TwoLines>
+    ),
     header: "Build",
     id: "release",
+    minSize: 180,
+    searchValue: (release) =>
+      `${release.name} ${release.version} ${release.notes ?? ""}`,
+    size: 220,
     sortValue: (release) => `${release.name} ${release.version}`,
-    width: "fit",
+    width: "grow",
   },
   {
     cell: (release) => release.channel,
@@ -447,7 +575,8 @@ const RELEASE_COLUMNS: ConsoleDataGridColumn<AgentUpdateReleaseRecord>[] = [
       ) : (
         <span className="muted">No</span>
       ),
-    header: "Has a roll-back file",
+    header: "Roll back",
+    headerTitle: "Whether a roll-back file is registered with it",
     id: "rollback",
     searchValue: (release) => release.rollback_artifact_sha256_hex ?? "",
     sortValue: (release) =>
@@ -477,7 +606,10 @@ const RELEASE_COLUMNS: ConsoleDataGridColumn<AgentUpdateReleaseRecord>[] = [
   {
     cell: (release) => <code>{release.artifact_sha256_hex}</code>,
     header: "SHA-256",
+    hideBelow: 1040,
     id: "hash",
+    minSize: 140,
+    size: 480,
     searchValue: (release) => release.artifact_sha256_hex,
     sortValue: (release) => release.artifact_sha256_hex,
     width: "grow",

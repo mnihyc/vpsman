@@ -38,6 +38,25 @@ export function processCommand(process: HostProcessRecord): string {
   return command === process.name ? "" : command;
 }
 
+/** Which processes the list is about. */
+export type ProcessFilter = "all" | "attention" | "others" | "root";
+
+export function matchesProcessFilter(
+  process: HostProcessRecord,
+  filter: ProcessFilter,
+): boolean {
+  switch (filter) {
+    case "attention":
+      return processStateLook(process.state).tone === "warn";
+    case "others":
+      return process.uid !== 0;
+    case "root":
+      return process.uid === 0;
+    case "all":
+      return true;
+  }
+}
+
 export function parentOf(
   process: HostProcessRecord,
   all: readonly HostProcessRecord[],

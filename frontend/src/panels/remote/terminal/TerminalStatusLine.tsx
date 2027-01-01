@@ -7,8 +7,10 @@ import {
   Ellipsis,
   RefreshCw,
   Search,
+  Unplug,
 } from "lucide-react";
 import { durationText } from "../../../jobLabels";
+import { useByteCountFormatter } from "../../../panelDisplay";
 import {
   Button,
   HelpTip,
@@ -16,12 +18,13 @@ import {
   Menu,
   type MenuItem,
 } from "../../../ui/controls";
-import { Kbd, Status, type Tone } from "../../../ui/display";
+import { Kbd, Status, Time, type Tone } from "../../../ui/display";
 import { FONT_SIZES } from "./launchOptions";
 import {
   isOpenTerminal,
   terminalCommandText,
   terminalEndText,
+  terminalStart,
 } from "./sessionModel";
 import type { Shell } from "./shellHost";
 import type { TerminalSnapshot } from "./terminalStream";
@@ -33,6 +36,7 @@ export function TerminalStatusLine({
   hasScreen,
   menu,
   onCopy,
+  onDisconnect,
   onFind,
   onFontSize,
   onOpenAgain,
@@ -46,6 +50,8 @@ export function TerminalStatusLine({
   hasScreen: boolean;
   menu: MenuItem[];
   onCopy: () => void;
+  /** Null when this browser is not connected to it. */
+  onDisconnect: (() => void) | null;
   onFind: () => void;
   onFontSize: (size: number) => void;
   /** For one that has ended; null when none can be opened here. */
@@ -56,6 +62,7 @@ export function TerminalStatusLine({
   shell: Shell;
   snapshot: TerminalSnapshot | null;
 }) {
+  const formatBytes = useByteCountFormatter();
   const line = terminalLine(shell, snapshot);
   const record = snapshot?.record ?? shell.record;
   const open = record !== null && isOpenTerminal(record);
@@ -76,10 +83,18 @@ export function TerminalStatusLine({
               {record.cols} × {record.rows}
             </span>
           )}
+          <span>
+            opened <Time value={terminalStart(record)} />
+          </span>
           {open && record.idle_timeout_secs && !shell.recording && (
             <span>
               closes after {durationText(record.idle_timeout_secs)} without
               typing
+            </span>
+          )}
+          {record.flow_window_bytes !== null && !shell.recording && (
+            <span className="num">
+              keeps {formatBytes(record.flow_window_bytes)} of output
             </span>
           )}
           {snapshot?.olderOutputDropped && <span>older output is gone</span>}
@@ -139,6 +154,18 @@ export function TerminalStatusLine({
           </HelpTip>
         </>
       )}
+      {onDisconnect && (
+        <Button
+          icon={Unplug}
+          iconOnPhone
+          onClick={onDisconnect}
+          size="sm"
+          tooltip="It keeps running on the server"
+          variant="quiet"
+        >
+          Disconnect
+        </Button>
+      )}
       {menu.length > 0 && (
         <Menu
           items={menu}
@@ -176,10 +203,7 @@ type Line = {
   tone: Tone;
 };
 
-export function terminalLine(
-  shell: Shell,
-  snapshot: TerminalSnapshot | null,
-): Line {
+function terminalLine(shell: Shell, snapshot: TerminalSnapshot | null): Line {
   if (!snapshot) return { active: true, text: "Opening", tone: "info" };
   const { connection, feedback, record } = snapshot;
   switch (connection) {

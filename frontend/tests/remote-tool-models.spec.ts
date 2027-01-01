@@ -11,8 +11,6 @@ import {
 } from "../src/panels/remote/processes/managedProcesses";
 import {
   EMPTY_START_FORM,
-  limitsSummary,
-  restartSummary,
   startFormProblems,
   startOperation,
 } from "../src/panels/remote/processes/startProcess";
@@ -280,8 +278,6 @@ test.describe("managed processes", () => {
         restart_max_retries: 10,
       },
     });
-    expect(limitsSummary(form)).toBe("512 MiB memory, no new privileges");
-    expect(restartSummary(form)).toBe("Restarted after a crash, up to 10 times");
   });
 
   test("check the agent's rules while typing", () => {

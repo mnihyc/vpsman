@@ -6,7 +6,7 @@ import { useSteadyRefresh } from "../../hooks/useSteadyRefresh";
 
 type Counts = { total: number; pending: number; awaiting_dispatch: number };
 
-/** The Jobs tabs need only counts for the active fleet, never a page of requests. */
+/** How many requests wait on the servers in view, without reading a page of them. */
 export function useApprovalCounts(enabled: boolean) {
   const {
     dashboard: { apiToken, documentVisible },
@@ -22,7 +22,7 @@ export function useApprovalCounts(enabled: boolean) {
   } | null>(null);
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision((n) => n + 1), []);
-  // Approval decisions can arrive while a different Jobs tab is open.
+  // Decisions of other people arrive while the page is open.
   useSteadyRefresh(refresh, 60_000);
   useEffect(() => {
     if (!enabled || !apiToken || !documentVisible) return;
@@ -43,13 +43,9 @@ export function useApprovalCounts(enabled: boolean) {
       });
     return () => controller.abort();
   }, [apiToken, documentVisible, enabled, key, revision, targets]);
-  const current = enabled && result?.key === key ? result : null;
-  const counts = current?.counts;
   return {
-    counts,
+    /** Null while they are not known. */
+    counts: (enabled && result?.key === key && result.counts) || null,
     refresh,
-    // If counts are unavailable leave the list accessible without a badge.
-    show: current !== null && counts?.total !== 0,
-    waiting: counts ? counts.pending + counts.awaiting_dispatch : undefined,
   };
 }

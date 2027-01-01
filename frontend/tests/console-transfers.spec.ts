@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { JobOperation } from "../src/types";
 import { installConsoleApiMock } from "./support/consoleLayoutFixtures";
 import { pageProblems } from "./support/pageChecks";
@@ -13,6 +13,7 @@ import {
   dialog,
   EDGE,
   openAddress,
+  openRareTransferTool,
   row,
   unlockWhenAsked,
 } from "./support/remoteTools";
@@ -26,8 +27,23 @@ const sha256 = (data: Buffer | string) =>
   createHash("sha256").update(data).digest("hex");
 const notifications = (page: Page) =>
   page.getByRole("region", { name: "Notifications" });
-const primary = (page: Page) =>
-  page.getByRole("button", { exact: true, name: "Upload" });
+/** The form for a new transfer, which stands beside the list. */
+const newTransfer = (page: Page) =>
+  page.getByRole("region", { name: "New transfer" });
+/** The same for an upload, or a sheet where there is no room beside the list. */
+async function uploadForm(page: Page, isMobile: boolean) {
+  if (!isMobile) return newTransfer(page);
+  await page.getByRole("button", { exact: true, name: "Upload" }).click();
+  return dialog(page, "Upload files");
+}
+/** It is named like the direction above it. */
+const submit = (form: Locator, name = "Upload") =>
+  form.getByRole("button", { exact: true, name }).last();
+
+async function chooseServer(page: Page, form: Locator, name: RegExp) {
+  await form.locator(".remSwitcher").click();
+  await page.getByRole("option", { name }).last().click();
+}
 
 type Recorded = {
   fileTransferHandoffs: Array<Record<string, unknown>>;
@@ -62,6 +78,13 @@ function bytes(length: number): Buffer {
   return data;
 }
 
+/** Upload or download, in the form for a new transfer. */
+const turn = (form: Locator, name: string) =>
+  form
+    .getByRole("group", { name: "Direction" })
+    .getByRole("button", { exact: true, name })
+    .click();
+
 test("lists what was sent and fetched, and what can still be done", async ({
   page,
 }) => {
@@ -75,7 +98,7 @@ test("lists what was sent and fetched, and what can still be done", async ({
   await page.getByRole("button", { name: /^Ready to save/ }).click();
   await expect(page.locator("[data-row-id]")).toHaveCount(2);
   await expect(page).toHaveURL(/#\/remote\/transfers\/ready$/);
-  await row(page, SFO_LOG).click();
+  await row(page, SFO_LOG).getByText("routing.log").click();
   const details = dialog(page, "routing.log");
   await expect(details).toContainText("/var/log/routing/routing.log");
   await expect(details).toContainText("edge-sfo-01");
@@ -84,7 +107,7 @@ test("lists what was sent and fetched, and what can still be done", async ({
   await expect(details).toBeHidden();
 });
 
-test("starts empty with something to do", async ({ page }) => {
+test("starts empty with something to do", async ({ isMobile, page }) => {
   await installConsoleApiMock(page, {
     fileTransferSourceArtifactsOverride: [],
     fileTransfersOverride: [],
@@ -92,9 +115,14 @@ test("starts empty with something to do", async ({ page }) => {
   });
   await openAddress(page, "/#/remote/transfers");
   await expect(page.getByText("No uploads or downloads yet")).toBeVisible();
-  // The palette opens the form through the address, once.
+  // The palette leads to the form through the address, once.
   await openAddress(page, "/#/remote/transfers/new");
-  await expect(dialog(page, "Upload files")).toBeVisible();
+  if (isMobile) await expect(dialog(page, "Upload files")).toBeVisible();
+  else {
+    await expect(
+      newTransfer(page).getByRole("button", { name: "Choose files" }),
+    ).toBeFocused();
+  }
   await expect(page).toHaveURL(/#\/remote\/transfers$/);
   expect(await pageProblems(page)).toEqual([]);
 });
@@ -111,7 +139,7 @@ test.describe("finished downloads", () => {
     await openAddress(page, "/#/remote/transfers");
     const saving = page.waitForEvent("download");
     await row(page, FRA_LOG)
-      .getByRole("button", { exact: true, name: "Save" })
+      .getByRole("button", { exact: true, name: "Save: routing.log" })
       .click();
     const saved = await saving;
     expect(saved.suggestedFilename()).toBe("routing.log");
@@ -154,8 +182,8 @@ test.describe("finished downloads", () => {
     const names: string[] = [];
     page.on("download", (download) => names.push(download.suggestedFilename()));
     await page
+      .getByRole("toolbar", { name: "Selection" })
       .getByRole("button", { exact: true, name: "Save" })
-      .first()
       .click();
     await expect(
       page.getByText("1 of 2 files could not be saved"),
@@ -224,25 +252,21 @@ test.describe("transfers of this browser", () => {
     await installConsoleApiMock(page, { storedAuthSession: true });
     const servers = await installRemoteServers(page);
     await openAddress(page, "/#/remote/transfers");
-    await primary(page).click();
-    const form = dialog(page, "Upload files");
+    const form = newTransfer(page);
     const content = bytes(5 * PART + 100);
     await form.locator("input[type=file]").setInputFiles({
       buffer: content,
       mimeType: "application/octet-stream",
       name: "release.bin",
     });
-    await expect(
-      form.getByRole("button", { exact: true, name: "Upload" }),
-    ).toHaveAttribute("aria-disabled", "true");
+    await expect(submit(form)).toHaveAttribute("aria-disabled", "true");
     await form.getByRole("button", { name: "Choose a server" }).click();
     await page.getByRole("option", { name: /edge-sfo-01/ }).last().click();
     await form.getByLabel("To the folder").fill("/srv/app");
-    await form.getByText("Permissions, owner and speed").click();
     await form.getByLabel("Permissions", { exact: true }).fill("0755");
     // A limit is only possible in parts; it is entered as everywhere else.
     await form.getByLabel(/Speed limit/).fill("0.01");
-    await form.getByRole("button", { exact: true, name: "Upload" }).click();
+    await submit(form).click();
     await expect(form.getByText(/Enter a number from 0.1/)).toBeVisible();
     await form.getByLabel(/Speed limit/).fill("80");
     expect(await pageProblems(page)).toEqual([]);
@@ -255,18 +279,28 @@ test.describe("transfers of this browser", () => {
         await held;
       }
     };
-    await form.getByRole("button", { exact: true, name: "Upload" }).click();
+    await submit(form).click();
     await unlockWhenAsked(page);
     const upload = page.locator("[data-row-id]").first();
     await expect(upload).toContainText("release.bin");
     await expect(upload).toContainText(/Uploading\s*131 KB of 328 KB/);
-    await upload.getByRole("button", { exact: true, name: "Stop" }).click();
+    await expect(
+      upload.getByRole("meter", { name: "39% of release.bin" }),
+    ).toBeVisible();
+    // The next file mostly goes to the same place.
+    await expect(form.getByRole("list", { name: "Files to upload" })).toHaveCount(0);
+    await expect(form.getByLabel("To the folder")).toHaveValue("/srv/app");
+    await upload
+      .getByRole("button", { exact: true, name: "Stop: release.bin" })
+      .click();
     release();
     await expect(upload).toContainText("Stopped");
     expect(sent(servers, "file_transfer_commit")).toEqual([]);
     expect(servers.server(EDGE).nodes.has("/srv/app/release.bin")).toBe(false);
 
-    await upload.getByRole("button", { exact: true, name: "Continue" }).click();
+    await upload
+      .getByRole("button", { exact: true, name: "Continue: release.bin" })
+      .click();
     await expect(upload).toContainText("Uploaded");
     expect(
       servers.server(EDGE).nodes.get("/srv/app/release.bin")!.content.equals(content),
@@ -316,8 +350,8 @@ test.describe("transfers of this browser", () => {
     await installConsoleApiMock(page, { storedAuthSession: true });
     const servers = await installRemoteServers(page);
     servers.block();
-    await openAddress(page, "/#/remote/transfers/new");
-    const form = dialog(page, "Upload files");
+    await openAddress(page, "/#/remote/transfers");
+    const form = newTransfer(page);
     await form.locator("input[type=file]").setInputFiles({
       buffer: bytes(9 * 1024 * 1024),
       mimeType: "application/octet-stream",
@@ -326,7 +360,7 @@ test.describe("transfers of this browser", () => {
     await form.getByRole("button", { name: "Choose a server" }).click();
     await page.getByRole("option", { name: /edge-sfo-01/ }).last().click();
     await form.getByLabel("To the folder").fill("/srv/app");
-    await form.getByRole("button", { exact: true, name: "Upload" }).click();
+    await submit(form).click();
     await unlockWhenAsked(page);
     const upload = page.locator("[data-row-id]").first();
     await expect(upload).toContainText("Waiting for the server", {
@@ -339,7 +373,7 @@ test.describe("transfers of this browser", () => {
     );
     expect(await pageProblems(page)).toEqual([]);
     await page.keyboard.press("Escape");
-    await upload.getByRole("button", { exact: true, name: "Stop" }).click();
+    await upload.getByRole("button", { name: /^Stop: / }).click();
     await expect(upload).toContainText("Stopped");
     // Nothing is left that would run there later.
     expect(servers.canceled).toEqual([
@@ -381,7 +415,7 @@ test.describe("transfers of this browser", () => {
     await page.getByRole("button", { name: /^Not finished/ }).click();
     await upload.hover();
     await upload.getByRole("button", { name: /^Actions for/ }).click();
-    await page.getByRole("menuitem", { name: "Give up…" }).click();
+    await page.getByRole("menuitem", { name: "Give up" }).click();
     await dialog(page, "Give up this upload?")
       .getByRole("button", { name: "Delete the unfinished file" })
       .click();
@@ -471,17 +505,362 @@ test.describe("transfers of this browser", () => {
       .filter({ hasText: "payload.bin" })
       .getByRole("button", { name: "Upload to a server" })
       .click();
-    const form = dialog(page, "Upload files");
+    const form = newTransfer(page);
     await expect(form.getByRole("listitem")).toContainText("payload.bin");
     await form.getByRole("button", { name: "Choose a server" }).click();
     await page.getByRole("option", { name: /edge-sfo-01/ }).last().click();
     await form.getByLabel("To the folder").fill("/srv/app");
-    await form.getByRole("button", { exact: true, name: "Upload" }).click();
+    await submit(form).click();
     await unlockWhenAsked(page);
     await expect
       .poll(() => servers.server(EDGE).text("/srv/app/payload.bin"))
       .toBe("stored source artifact");
   });
+});
+
+test("a look at the other direction or another page loses nothing", async ({
+  isMobile,
+  page,
+}) => {
+  test.skip(isMobile, "the form beside the list is a desktop layout");
+  await installConsoleApiMock(page, { storedAuthSession: true });
+  const servers = await installRemoteServers(page);
+  await openAddress(page, "/#/remote/transfers");
+  const form = newTransfer(page);
+  // Beside the form the list is narrow, but nothing has to be scrolled to.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(page.locator("[data-row-id]")).not.toHaveCount(0);
+  expect(
+    await page.getByRole("grid", { name: "Transfers" }).evaluate((grid) => {
+      for (let part: Element | null = grid; part; part = part.parentElement) {
+        if (part.scrollWidth > part.clientWidth) return part.className;
+      }
+      return null;
+    }),
+  ).toBeNull();
+  await chooseServer(page, form, /edge-sfo-01/);
+  await form.getByLabel("To the folder").fill("/srv/app");
+  await form.getByLabel(/Speed limit/).fill("80");
+  await turn(form, "Download");
+  // The same server, the same place, the same limit.
+  await expect(form.locator(".remSwitcher")).toContainText("edge-sfo-01");
+  const path = form.getByLabel("File on the server");
+  await expect(path).toHaveValue("/srv/app/");
+  await expect(form.getByLabel(/Speed limit/)).toHaveValue("80");
+  await path.fill("/srv/app/config.yaml");
+  await turn(form, "Upload");
+  await expect(form.getByLabel("To the folder")).toHaveValue("/srv/app");
+  await turn(form, "Download");
+  await expect(path).toHaveValue("/srv/app/config.yaml");
+
+  // The filters count what they would show, and stay with the search.
+  const direction = page.getByLabel("Direction", { exact: true }).last();
+  await expect(direction.locator("option")).toHaveText([
+    "Any",
+    "Uploads (2)",
+    "Downloads (3)",
+  ]);
+  await direction.selectOption("download");
+  await expect(page.locator("[data-row-id]")).toHaveCount(3);
+  await expect(page.getByRole("button", { name: "All 3" })).toBeVisible();
+  const search = page.getByPlaceholder("Search transfers");
+  await search.fill("routing");
+  await expect(page.locator("[data-row-id]")).toHaveCount(2);
+  await search.press("Escape");
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { exact: true, name: "Services" })
+    .click();
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { exact: true, name: "Transfers" })
+    .click();
+  await expect(search).toHaveValue("routing");
+  await expect(direction).toHaveValue("download");
+  await expect(page.locator("[data-row-id]")).toHaveCount(2);
+  await expect(path).toHaveValue("/srv/app/config.yaml");
+
+  // After another area the list starts afresh. What was entered waits.
+  await page.goto("/#/jobs");
+  await page.goto("/#/remote/transfers");
+  await expect(search).toHaveValue("");
+  await expect(path).toHaveValue("/srv/app/config.yaml");
+  await expect(form.getByLabel(/Speed limit/)).toHaveValue("80");
+
+  // Without a way through the folders, and as limited.
+  await path.fill("/srv/app/none.log");
+  await submit(form, "Download").click();
+  await unlockWhenAsked(page);
+  await expect(form.getByText("Could not download none.log")).toBeVisible();
+  await path.fill("/srv/app/config.yaml");
+  await expect(form.getByText(/Could not download/)).toHaveCount(0);
+  const saving = page.waitForEvent("download");
+  await submit(form, "Download").click();
+  expect((await saving).suggestedFilename()).toBe("config.yaml");
+  expect(sent(servers, "file_transfer_download_start")[0]).toMatchObject({
+    path: "/srv/app/config.yaml",
+    rate_limit_kbps: 80_000,
+  });
+  await expect(form.getByText(/Could not download/)).toHaveCount(0);
+});
+
+test("chosen files stay for a look at another tool, and a name stays with its file", async ({
+  isMobile,
+  page,
+}) => {
+  test.skip(isMobile, "the form beside the list is a desktop layout");
+  await installConsoleApiMock(page, { storedAuthSession: true });
+  const servers = await installRemoteServers(page);
+  await openAddress(page, "/#/remote/transfers/broken");
+  const form = newTransfer(page);
+  const file = (name: string) => ({
+    buffer: Buffer.from(name),
+    mimeType: "text/plain",
+    name,
+  });
+  await chooseServer(page, form, /edge-sfo-01/);
+  await form.getByLabel("To the folder").fill("/srv/app");
+  await form.locator("input[type=file]").setInputFiles(file("app-2026.conf"));
+  const nameThere = form.getByLabel("Name there");
+  await nameThere.fill("app.conf");
+  const sidebar = page.getByRole("navigation", { name: "Main" });
+  await sidebar.getByRole("link", { exact: true, name: "Storage" }).click();
+  await sidebar.getByRole("link", { exact: true, name: "Transfers" }).click();
+  const chosen = form.getByRole("list", { name: "Files to upload" });
+  await expect(chosen).toContainText("app-2026.conf");
+  await expect(nameThere).toHaveValue("app.conf");
+
+  // Another file never goes under the name that was typed for the first.
+  await form.locator("input[type=file]").setInputFiles(file("backup.sql"));
+  await chosen
+    .getByRole("button", { name: "Leave out app-2026.conf" })
+    .click();
+  await expect(chosen).toContainText("backup.sql");
+  await expect(nameThere).toHaveValue("backup.sql");
+  await submit(form).click();
+  await unlockWhenAsked(page);
+  await expect
+    .poll(() => servers.server(EDGE).text("/srv/app/backup.sql"))
+    .toBe("backup.sql");
+  await expect(chosen).toHaveCount(0);
+});
+
+test("a message about a transfer leads to it, whatever was listed before", async ({
+  isMobile,
+  page,
+}) => {
+  test.skip(isMobile, "the rules do not depend on the width");
+  await installConsoleApiMock(page, { storedAuthSession: true });
+  await installRemoteServers(page);
+  await openAddress(page, "/#/remote/transfers/broken");
+  await expect(
+    page.getByRole("button", { name: /^Not finished/ }),
+  ).toHaveAttribute("aria-pressed", "true");
+  const direction = page.getByLabel("Direction", { exact: true }).last();
+  const search = page.getByPlaceholder("Search transfers");
+  await direction.selectOption("download");
+  await search.fill("nothing like it");
+  await page.evaluate((server) => {
+    window.location.hash = `#/remote/files/${server}`;
+  }, EDGE);
+  await page
+    .locator(".pageBody")
+    .getByRole("button", { exact: true, name: "Unlock" })
+    .click();
+  await unlockWhenAsked(page);
+  await page
+    .getByRole("button", { exact: true, name: "Upload" })
+    .first()
+    .click();
+  const form = dialog(page, /Upload to edge-sfo-01/);
+  await form.getByLabel("To the folder").fill("/srv/app");
+  await form.locator("input[type=file]").setInputFiles({
+    buffer: Buffer.from("hello"),
+    mimeType: "text/plain",
+    name: "note.txt",
+  });
+  await form.getByRole("button", { exact: true, name: "Upload" }).click();
+  await notifications(page)
+    .getByRole("button", { name: "Show transfers" })
+    .click();
+  await expect(page).toHaveURL(/#\/remote\/transfers$/);
+  const note = page.locator("[data-row-id]").filter({ hasText: "note.txt" });
+  await expect(note).toBeVisible();
+
+  // The same from the list of transfers in the file browser.
+  await direction.selectOption("download");
+  await search.fill("nothing like it");
+  await page.goBack();
+  await page.getByRole("button", { name: /^Transfers/ }).first().click();
+  await page.getByRole("link", { name: "All transfers" }).click();
+  await expect(note).toBeVisible();
+  await expect(search).toHaveValue("");
+  await expect(direction).toHaveValue("");
+});
+
+test("an advanced transfer keeps what each direction needs", async ({
+  isMobile,
+  page,
+}) => {
+  test.skip(isMobile, "the rules do not depend on width");
+  await installConsoleApiMock(page, { storedAuthSession: true });
+  await openAddress(page, "/#/remote/transfers");
+  await page.getByRole("button", { name: "Advanced transfer" }).click();
+  const form = dialog(page, "Advanced transfer");
+  await form.getByRole("button", { exact: true, name: "Servers" }).click();
+  await page.getByRole("option", { name: /edge-sfo-01/ }).first().click();
+  await page.keyboard.press("Escape");
+  await form.getByLabel("Server file path").fill("/srv/app/a.bin");
+  await form.getByLabel("Original file").setInputFiles({
+    buffer: Buffer.from("a"),
+    mimeType: "application/octet-stream",
+    name: "a.bin",
+  });
+  const token = form.getByLabel(/^Resume token/);
+  await token.fill("only for the upload");
+  await turn(form, "Download");
+  // One server fits both. A token belongs to one transfer.
+  await expect(
+    form.getByRole("button", { name: /^Remove edge-sfo-01/ }),
+  ).toBeVisible();
+  await expect(form.getByLabel("Server file path")).toHaveValue("/srv/app/a.bin");
+  await expect(token).toHaveValue("");
+  await turn(form, "Upload");
+  await expect(token).toHaveValue("only for the upload");
+  expect(
+    await form
+      .getByLabel("Original file")
+      .evaluate((input: HTMLInputElement) => input.files?.[0]?.name),
+  ).toBe("a.bin");
+});
+
+test("an advanced transfer starts with what the form beside it says", async ({
+  isMobile,
+  page,
+}) => {
+  test.skip(isMobile, "the form beside the list is a desktop layout");
+  await installConsoleApiMock(page, { storedAuthSession: true });
+  const servers = await installRemoteServers(page);
+  await openAddress(page, "/#/remote/transfers");
+  const pane = newTransfer(page);
+  await chooseServer(page, pane, /edge-sfo-01/);
+  await pane.getByLabel("To the folder").fill("/srv/app");
+  await pane.getByRole("button", { name: "Replace them" }).click();
+  await pane.getByLabel("Permissions").fill("0600");
+  await pane.getByLabel(/^User/).fill("www-data");
+  await pane.getByLabel(/Speed limit/).fill("80");
+  const openAdvanced = async () => {
+    await page.getByRole("button", { name: "Advanced transfer" }).click();
+    return dialog(page, "Advanced transfer");
+  };
+
+  // Without a file yet, the path says where it goes.
+  let form = await openAdvanced();
+  const path = form.getByLabel("Server file path");
+  await expect(path).toHaveValue("/srv/app/");
+  await form.getByLabel("Original file").setInputFiles({
+    buffer: Buffer.from("a"),
+    mimeType: "application/octet-stream",
+    name: "other.bin",
+  });
+  await expect(form).toContainText("It becomes /srv/app/other.bin.");
+  await page.keyboard.press("Escape");
+  await page
+    .getByRole("dialog", { name: /^Discard/ })
+    .getByRole("button", { exact: true, name: "Discard" })
+    .click();
+  await expect(form).toHaveCount(0);
+
+  await pane.locator("input[type=file]").setInputFiles({
+    buffer: bytes(3 * PART),
+    mimeType: "application/octet-stream",
+    name: "release.bin",
+  });
+  form = await openAdvanced();
+  await expect(
+    form.getByRole("button", { name: /^Remove edge-sfo-01/ }),
+  ).toBeVisible();
+  await expect(path).toHaveValue("/srv/app/release.bin");
+  expect(
+    await form
+      .getByLabel("Original file")
+      .evaluate((input: HTMLInputElement) => input.files?.[0]?.name),
+  ).toBe("release.bin");
+  await expect(form.getByLabel("File mode")).toHaveValue("0600");
+  await expect(form.getByLabel(/^User/)).toHaveValue("www-data");
+  await expect(form.getByLabel("Replace existing files")).toBeChecked();
+  await expect(
+    form.getByLabel("Speed limit in Kbit/s", { exact: true }),
+  ).toHaveValue("80000");
+  await form.getByRole("button", { name: "Upload and replace" }).click();
+  await unlockWhenAsked(page);
+  await expect(form).toHaveCount(0);
+  await expect
+    .poll(() => sent(servers, "file_transfer_start")[0])
+    .toMatchObject({ mode: 0o600, path: "/srv/app/release.bin" });
+  // The file is on its way, and replacing is asked anew for the next one.
+  await expect(pane.getByRole("list", { name: "Files to upload" })).toHaveCount(0);
+  await expect(
+    pane.getByRole("button", { name: "Keep them" }),
+  ).toHaveAttribute("aria-pressed", "true");
+
+  // The same for a download.
+  await pane
+    .getByRole("group", { name: "Direction" })
+    .getByRole("button", { exact: true, name: "Download" })
+    .click();
+  await pane.getByLabel("File on the server").fill("/srv/app/");
+  form = await openAdvanced();
+  await expect(
+    form
+      .getByRole("group", { name: "Direction" })
+      .getByRole("button", { exact: true, name: "Download" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(path).toHaveValue("/srv/app/");
+  await submit(form, "Download").click();
+  await expect(form.getByRole("alert")).toHaveText(
+    "Enter the path of a file, not of a folder.",
+  );
+});
+
+test("another file in the advanced form goes by its own name", async ({
+  isMobile,
+  page,
+}) => {
+  test.skip(isMobile, "the form beside the list is a desktop layout");
+  await installConsoleApiMock(page, { storedAuthSession: true });
+  const servers = await installRemoteServers(page);
+  await openAddress(page, "/#/remote/transfers");
+  const pane = newTransfer(page);
+  const text = (name: string) => ({
+    buffer: Buffer.from(`this is ${name}`),
+    mimeType: "text/plain",
+    name,
+  });
+  await chooseServer(page, pane, /edge-sfo-01/);
+  await pane.getByLabel("To the folder").fill("/srv/app");
+  await pane.getByRole("button", { name: "Replace them" }).click();
+  await pane.locator("input[type=file]").setInputFiles(text("app-2026.conf"));
+  await pane.getByLabel("Name there").fill("app.conf");
+  await page.getByRole("button", { name: "Advanced transfer" }).click();
+  const form = dialog(page, "Advanced transfer");
+  const path = form.getByLabel("Server file path");
+  const source = form.getByLabel("Original file");
+  await expect(path).toHaveValue("/srv/app/app.conf");
+
+  // Nobody asked for the dump to replace the configuration.
+  await source.setInputFiles(text("dump.sql"));
+  await expect(form).toContainText("It becomes /srv/app/dump.sql.");
+  // A path somebody types says where any file goes.
+  await path.fill("/srv/app/today.sql");
+  await source.setInputFiles(text("night.sql"));
+  await expect(path).toHaveValue("/srv/app/today.sql");
+  await form.getByRole("button", { name: "Upload and replace" }).click();
+  await unlockWhenAsked(page);
+  await expect(form).toHaveCount(0);
+  await expect
+    .poll(() => sent(servers, "file_transfer_start")[0])
+    .toMatchObject({ path: "/srv/app/today.sql" });
 });
 
 /** A transfer whose browser was closed a day ago. */
@@ -543,18 +922,21 @@ test("recovery keeps the original server, file name and transfer identity", asyn
   await expect(form.getByLabel("Transfer session ID")).toHaveValue(
     "81818181-2222-4333-8444-555555555555",
   );
-  await expect(form.getByLabel("Speed limit")).toHaveValue("50000");
+  await expect(
+    form.getByLabel("Speed limit in Kbit/s", { exact: true }),
+  ).toHaveValue("50000");
   await expect(form.getByLabel("Chunk bytes")).toHaveValue(String(PART));
   await form.getByRole("button", { name: "Upload", exact: true }).click();
   await expect(form).toContainText("Enter the original resume token.");
 });
 
 test("advanced download accepts an unfinished path while editing", async ({
+  isMobile,
   page,
 }) => {
   await installConsoleApiMock(page, { storedAuthSession: true });
   await openAddress(page, "/#/remote/transfers");
-  await page.getByRole("button", { name: "Advanced transfer" }).click();
+  await openRareTransferTool(page, isMobile, "Advanced transfer");
   const form = dialog(page, "Advanced transfer");
   await form.getByRole("button", { name: "Download", exact: true }).click();
   expect(await pageProblems(page)).toEqual([]);
@@ -571,8 +953,9 @@ test("advanced download accepts an unfinished path while editing", async ({
 });
 
 test("stopped upload exports no secrets and resumes after reload at the accepted offset", async ({
-  page,
   context,
+  isMobile,
+  page,
 }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await installConsoleApiMock(page, { storedAuthSession: true });
@@ -584,8 +967,7 @@ test("stopped upload exports no secrets and resumes after reload at the accepted
     mimeType: "application/octet-stream",
     buffer: content,
   };
-  await primary(page).click();
-  const upload = dialog(page, "Upload files");
+  const upload = await uploadForm(page, isMobile);
   await upload.locator("input[type=file]").setInputFiles(file);
   await upload.getByRole("button", { name: "Choose a server" }).click();
   await page
@@ -593,9 +975,8 @@ test("stopped upload exports no secrets and resumes after reload at the accepted
     .last()
     .click();
   await upload.getByLabel("To the folder").fill("/srv/app");
-  await upload.getByText("Permissions, owner and speed").click();
   await upload.getByLabel("Permissions", { exact: true }).fill("0600");
-  await upload.getByLabel("User", { exact: false }).fill("operator");
+  await upload.getByLabel(/^User/).fill("operator");
   await upload.getByLabel(/Speed limit/).fill("80");
   let release = () => {};
   const held = new Promise<void>((resolve) => {
@@ -605,17 +986,17 @@ test("stopped upload exports no secrets and resumes after reload at the accepted
     if (operation?.type === "file_transfer_chunk" && operation.offset === PART)
       await held;
   };
-  await upload.getByRole("button", { exact: true, name: "Upload" }).click();
+  await submit(upload).click();
   await unlockWhenAsked(page);
   const row = page
     .locator("[data-row-id]")
     .filter({ hasText: "deploy.conf" })
     .first();
   await expect(row).toContainText(/65.5 KB|66 KB|65 KB/);
-  await row.getByRole("button", { exact: true, name: "Stop" }).click();
+  await row.getByRole("button", { name: /^Stop: / }).click();
   release();
   await expect(row).toContainText("Stopped");
-  await row.click();
+  await row.getByText("deploy.conf").first().click();
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Save recovery file" }).click();
   const recovery = await download;
@@ -643,7 +1024,7 @@ test("stopped upload exports no secrets and resumes after reload at the accepted
   expect(stored).not.toContain(token);
 
   await page.reload();
-  await page.getByRole("button", { name: "Advanced transfer" }).click();
+  await openRareTransferTool(page, isMobile, "Advanced transfer");
   const form = dialog(page, "Advanced transfer");
   await form.getByLabel("Recovery file").setInputFiles(await recovery.path());
   const resume = dialog(page, "Resume transfer");
@@ -653,8 +1034,9 @@ test("stopped upload exports no secrets and resumes after reload at the accepted
   await expect(resume.getByLabel("Server ID")).toHaveValue(EDGE);
   await expect(resume).toContainText("Owner operator.");
   await expect(resume.getByLabel("File mode")).toHaveValue("0600");
-  await expect(resume.getByLabel("Resume token")).toHaveValue("");
-  await resume.getByLabel("Resume token").fill(token);
+  const resumeToken = resume.getByLabel("Resume token", { exact: true });
+  await expect(resumeToken).toHaveValue("");
+  await resumeToken.fill(token);
   const before = servers.requests.length;
   await resume
     .getByLabel("Original file")

@@ -8,10 +8,18 @@ import { StartedBy } from "./startedBy";
 import { SubmittedRequest } from "./SubmittedRequest";
 
 /** What was submitted and the ids behind a job. */
-export function JobFacts({ job }: { job: JobHistoryRecord }) {
+export function JobFacts({
+  job,
+  open = false,
+}: {
+  job: JobHistoryRecord;
+  /** The title of the page does not show all of the command. */
+  open?: boolean;
+}) {
   const load = useLoadJobRequest();
   return (
     <SubmittedRequest
+      open={open}
       load={() =>
         load(job.id, {
           keep: titleNeedsRequest(baseJobType(job.command_type)),

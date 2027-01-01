@@ -160,7 +160,7 @@ export function LogPanel({
               value: String(option.value),
             })),
             ...(customLinesMax
-              ? [{ value: "custom", label: "Custom lines…" }]
+              ? [{ value: "custom", label: "Custom lines" }]
               : []),
           ]}
           value={custom ? "custom" : String(size)}
@@ -210,7 +210,7 @@ export function LogPanel({
         <Notice
           action={
             <Button onClick={() => void read(size)} size="sm">
-              Retry
+              Try again
             </Button>
           }
           title="Could not read the log"

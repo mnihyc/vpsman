@@ -1,5 +1,6 @@
-import { isObject, parsedResult, type JsonObject } from "../../jobData";
+import { parsedResult, type JsonObject } from "../../jobData";
 import { sentence } from "../../jobLabels";
+import { isObject } from "../../jsonObject";
 import type { Tone } from "../../ui/display";
 
 /**

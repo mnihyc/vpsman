@@ -1,18 +1,32 @@
-import { Archive, Download, Upload } from "lucide-react";
+import {
+  Archive,
+  Download,
+  Ellipsis,
+  RefreshCw,
+  Upload,
+} from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { isRestoreCopy } from "../../../backups/restore";
 import {
   ConsoleDataGrid,
+  useMediaQuery,
   type ConsoleDataGridAction,
   type ConsoleDataGridColumn,
 } from "../../../components/ConsoleDataGrid";
 import { useConsole } from "../../../console/ConsoleContext";
 import { useNavigation, useServers } from "../../../console/navigation";
 import { useEvidenceSearch } from "../../../hooks/useEvidenceSearch";
+import { useListMemory, useTableMemory } from "../../../listMemory";
 import type { FileTransferSessionRecord } from "../../../typesFileTransfer";
 import { useByteCountFormatter } from "../../../panelDisplay";
-import { Button, Segmented } from "../../../ui/controls";
-import { Empty, Status, Time } from "../../../ui/display";
+import {
+  Button,
+  IconButton,
+  Menu,
+  Segmented,
+  ToolbarSelect,
+} from "../../../ui/controls";
+import { Empty, Meter, Status, Time } from "../../../ui/display";
 import { PageActions, PageFill, PageSummary } from "../../../ui/page";
 import { LOOK_ONLY, remotePermissionsOf, serverAccess } from "../access";
 import { useRemoteBackground } from "../background";
@@ -25,10 +39,17 @@ import { TransferDetails } from "./TransferDetails";
 import {
   transferRows,
   transferStages,
+  unfinishedPercent,
   type TransferRow,
   type TransferStage,
 } from "./transferRows";
 import { AdvancedTransfer } from "./AdvancedTransfer";
+import {
+  DownloadSheet,
+  NewTransferPane,
+  transferStart,
+  useTransferDraft,
+} from "./NewTransfer";
 import { UploadSheet, type UploadStart } from "./UploadSheet";
 import { useRowActions } from "./useRowActions";
 import { useSaveTransfers } from "./useSaveTransfers";
@@ -49,17 +70,22 @@ export function TransfersPage() {
     scope,
     permissions: { readJobDetails },
   } = useConsole();
-  const { route, setTab } = useNavigation();
+  const { leave, route, setTab } = useNavigation();
   const { byId, name } = useServers();
   const formatBytes = useByteCountFormatter();
   const local = useLocalTransfers(null);
   const { transfers } = useRemoteBackground();
   const { fileTransfers, loadFileTransfers, operator } = dashboard;
   const history = route.tab === "history" && readJobDetails;
+  // The history goes on with what was looked for in the recent transfers.
+  const table = useTableMemory("transfers");
+  const [direction, setDirection] = useListMemory<
+    "" | TransferRow["direction"]
+  >("transfers:direction", "");
   const retained = useEvidenceSearch<FileTransferSessionRecord>(
     "/api/v1/file-transfers/search",
     "Search retained multipart transfers by file, remote path, server, session, SHA-256 or job. Try direction = download && time >= now-7d.",
-    null,
+    direction && `direction = ${direction}`,
     { enabled: history, source: fileTransfers },
   );
   const loadError = history
@@ -73,8 +99,20 @@ export function TransfersPage() {
   const [uploading, setUploading] = useState<UploadStart | null>(null);
   const selectedFile = route.tab?.startsWith("saved:") ? route.tab.slice(6) : null;
   const [showSaved, setShowSaved] = useState(false);
+  // From here on the form for a new transfer fits beside the list.
+  const wide = useMediaQuery("(min-width: 1400px)");
+  const phone = useMediaQuery("(max-width: 720px)");
+  const beside = wide && permissions.operate;
+  const [downloading, setDownloading] = useState(false);
+  const transfer = useTransferDraft();
+  const pane = useRef<HTMLElement>(null);
+  const [filesAsked, setFilesAsked] = useState(0);
+  useEffect(() => {
+    if (filesAsked === 0) return;
+    pane.current?.querySelector<HTMLElement>("[data-choose-files]")?.focus();
+  }, [filesAsked]);
   function closeSaved() {
-    if (selectedFile) setTab(null, { replace: true });
+    if (selectedFile) leave("Remote Operations", "transfers");
     setShowSaved(false);
   }
   const saving = useSaveTransfers();
@@ -108,11 +146,15 @@ export function TransfersPage() {
   const stages = useMemo(() => transferStages(rows, now), [now, rows]);
   const stageOf = (row: TransferRow) => stages.get(row.id) ?? "finished";
   const look = useRowLook(now, stageOf);
-  const count = (stage: TransferStage) =>
-    rows.filter((row) => stageOf(row) === stage).length;
   const filter: Filter = STAGES.find((stage) => stage === route.tab) ?? "all";
-  const visible =
-    filter === "all" ? rows : rows.filter((row) => stageOf(row) === filter);
+  // Each filter counts what it would show beside the other one.
+  const goes = (row: TransferRow) => !direction || row.direction === direction;
+  const isIn = (stage: Filter) => (row: TransferRow) =>
+    stage === "all" || stageOf(row) === stage;
+  const count = (stage: Filter) => rows.filter(goes).filter(isIn(stage)).length;
+  const countOf = (way: TransferRow["direction"]) =>
+    rows.filter(isIn(filter)).filter((row) => row.direction === way).length;
+  const visible = rows.filter(goes).filter(isIn(filter));
 
   /* Keeping the list up to date ----------------------------------------------- */
 
@@ -145,10 +187,17 @@ export function TransfersPage() {
 
   /* Starting something ----------------------------------------------------------- */
 
-  const startUpload = () =>
-    setUploading({ clientId: null, files: [], folder: null });
-  // The command palette opens the form through the address.
-  const asked = route.tab === "new";
+  const startUpload = (added: readonly File[] = []) => {
+    if (!beside) {
+      setUploading({ clientId: null, files: added, folder: null });
+      return;
+    }
+    transfer.turn("upload");
+    transfer.add(added);
+    setFilesAsked((times) => times + 1);
+  };
+  // The form has an address, so that a link can open it.
+  const asked = route.tab === "new" && operator !== null;
   const open = useRef(startUpload);
   open.current = startUpload;
   useEffect(() => {
@@ -202,9 +251,18 @@ export function TransfersPage() {
       },
       header: "File",
       id: "name",
+      minSize: 160,
       searchValue: (row) => `${row.name} ${row.direction}`,
-      size: 260,
+      size: 460,
       sortValue: (row) => row.name.toLocaleLowerCase(),
+      width: "grow",
+    },
+    {
+      cell: (row) => (row.direction === "upload" ? "Upload" : "Download"),
+      header: "Direction",
+      hideBelow: 1040,
+      id: "direction",
+      sortValue: (row) => row.direction,
       width: "fit",
     },
     {
@@ -220,14 +278,19 @@ export function TransfersPage() {
       cell: (row) => {
         const { active, detail, label, tone } = look(row);
         const action = quick(row);
+        const percent = unfinishedPercent(row);
         return (
           <span className="remTransferCell">
             <Status pulse={active} tone={tone}>
               {label}
             </Status>
+            {percent !== null && (
+              <Meter label={`${percent}% of ${row.name}`} value={percent} />
+            )}
             {detail && <span className="muted num">{detail}</span>}
             {action && (
               <Button
+                aria-label={`${action.label}: ${row.name}`}
                 busy={action.busy}
                 disabledReason={action.disabledReason}
                 onClick={(event) => {
@@ -245,10 +308,10 @@ export function TransfersPage() {
       header: "State",
       id: "state",
       // The state and its button side by side; only the progress may be cut.
-      minSize: 260,
+      minSize: 240,
       mobileState: true,
       searchValue: (row) => look(row).label,
-      size: 620,
+      size: 200,
       sortValue: (row) => STAGE_ORDER[stageOf(row)],
       width: "grow",
     },
@@ -261,14 +324,16 @@ export function TransfersPage() {
           <span className="num">{formatBytes(row.sizeBytes)}</span>
         ),
       header: "Size",
+      hideBelow: 960,
       id: "size",
+      mobileValue: true,
       sortValue: (row) => row.sizeBytes ?? -1,
       width: "fit",
     },
     {
-      cell: (row) => <span className="code">{row.path}</span>,
-      header: "Path on the server",
-      hideBelow: 860,
+      cell: (row) => <span className="code">{parentPath(row.path)}</span>,
+      header: "Folder on the server",
+      hideBelow: 1300,
       id: "path",
       searchValue: (row) => row.path,
       size: 320,
@@ -303,10 +368,10 @@ export function TransfersPage() {
     },
   ];
 
-  const moving = count("moving");
-  const broken = count("broken");
-  return (
-    <PageFill>
+  const moving = rows.filter(isIn("moving")).length;
+  const broken = rows.filter(isIn("broken")).length;
+  const page = (
+    <>
       <PageSummary>
         {history
           ? "Recorded multipart transfers by server"
@@ -321,33 +386,63 @@ export function TransfersPage() {
               .join(", ")}
       </PageSummary>
       <PageActions>
-        <Button
-          disabledReason={!permissions.operate && LOOK_ONLY}
-          onClick={() => setAdvanced("new")}
-        >
-          Advanced transfer
-        </Button>
+        {phone ? (
+          <Menu
+            items={[
+              {
+                disabledReason: permissions.operate ? null : LOOK_ONLY,
+                label: "Advanced transfer",
+                onSelect: () => setAdvanced("new"),
+              },
+              { label: "Saved files", onSelect: () => setShowSaved(true) },
+            ]}
+            label="More for transfers"
+            trigger={
+              <IconButton icon={Ellipsis} label="More for transfers" />
+            }
+          />
+        ) : (
+          <>
+            <Button
+              disabledReason={!permissions.operate && LOOK_ONLY}
+              onClick={() => setAdvanced("new")}
+            >
+              Advanced transfer
+            </Button>
+            <Button
+              icon={Archive}
+              onClick={() => setShowSaved(true)}
+              variant="quiet"
+            >
+              Saved files
+            </Button>
+          </>
+        )}
         {readJobDetails &&
           (history || dashboard.fileTransfersTruncated || !!loadError) && (
             <Button onClick={() => setTab(history ? null : "history")}>
               {history ? "Recent transfers" : "Search history"}
             </Button>
           )}
-        <Button
-          icon={Archive}
-          onClick={() => setShowSaved(true)}
-          variant="quiet"
-        >
-          Saved files
-        </Button>
-        <Button
-          disabledReason={permissions.operate ? null : LOOK_ONLY}
-          icon={Upload}
-          onClick={startUpload}
-          variant="primary"
-        >
-          Upload
-        </Button>
+        {!beside && (
+          <>
+            <Button
+              disabledReason={permissions.operate ? null : LOOK_ONLY}
+              icon={Download}
+              onClick={() => setDownloading(true)}
+            >
+              Download
+            </Button>
+            <Button
+              disabledReason={permissions.operate ? null : LOOK_ONLY}
+              icon={Upload}
+              onClick={() => startUpload()}
+              variant="primary"
+            >
+              Upload
+            </Button>
+          </>
+        )}
       </PageActions>
       {loadError && (
         <ToolNotice
@@ -358,7 +453,7 @@ export function TransfersPage() {
               }
               size="sm"
             >
-              Retry
+              Try again
             </Button>
           }
           title="Could not load the list"
@@ -412,6 +507,7 @@ export function TransfersPage() {
         actions={actions}
         columns={columns}
         defaultSorting={[{ desc: true, id: "time" }]}
+        {...table}
         detailSize="md"
         detailTitle={(row) => row.name}
         empty={
@@ -431,14 +527,20 @@ export function TransfersPage() {
                 </Button>
               }
             />
-          ) : (
+          ) : rows.length > 0 ? (
             <Empty
-              title={
-                filter === "all" ? "No uploads or downloads yet" : EMPTY[filter]
+              actions={
+                <Button onClick={() => setTab(null, { fresh: true })}>
+                  Show all transfers
+                </Button>
               }
-            >
-              {filter === "all" &&
-                "Files you upload or download are listed here, with their progress."}
+              title={
+                filter === "all" ? `No ${direction}s here` : EMPTY[filter]
+              }
+            />
+          ) : (
+            <Empty title="No uploads or downloads yet">
+              Files you upload or download are listed here, with their progress.
             </Empty>
           )
         }
@@ -480,40 +582,65 @@ export function TransfersPage() {
         }
         title={history ? "Transfer history" : "Transfers"}
         toolbarActions={
-          history ? (
-            <Button busy={retained.remote.loading} onClick={retained.refresh}>
-              Refresh
-            </Button>
-          ) : (
-            <Segmented
-              label="Show"
-              onChange={(next: Filter) =>
-                setTab(next === "all" ? null : next, { replace: true })
-              }
+          <>
+            {history ? (
+              <IconButton
+                busy={retained.remote.loading}
+                icon={RefreshCw}
+                label="Refresh"
+                onClick={retained.refresh}
+              />
+            ) : (
+              <Segmented
+                label="Show"
+                onChange={(next: Filter) =>
+                  setTab(next === "all" ? null : next, { replace: true })
+                }
+                options={[
+                  {
+                    count: count("all"),
+                    label: dashboard.fileTransfersTruncated ? "Recent" : "All",
+                    value: "all",
+                  },
+                  {
+                    count: count("moving") || undefined,
+                    label: "On the way",
+                    value: "moving",
+                  },
+                  {
+                    count: count("broken") || undefined,
+                    label: "Not finished",
+                    value: "broken",
+                  },
+                  {
+                    count: count("ready") || undefined,
+                    label: "Ready to save",
+                    value: "ready",
+                  },
+                ]}
+                value={filter}
+              />
+            )}
+            <ToolbarSelect
+              idle=""
+              label="Direction"
+              onChange={setDirection}
               options={[
+                { label: "Any", value: "" },
                 {
-                  label: dashboard.fileTransfersTruncated ? "Recent" : "All",
-                  value: "all",
+                  count: history ? undefined : countOf("upload"),
+                  label: "Uploads",
+                  value: "upload",
                 },
                 {
-                  count: moving || undefined,
-                  label: "On the way",
-                  value: "moving",
-                },
-                {
-                  count: broken || undefined,
-                  label: "Not finished",
-                  value: "broken",
-                },
-                {
-                  count: count("ready") || undefined,
-                  label: "Ready to save",
-                  value: "ready",
+                  count: history ? undefined : countOf("download"),
+                  label: "Downloads",
+                  value: "download",
                 },
               ]}
-              value={filter}
+              value={direction}
             />
-          )
+          </>
         }
         truncatedStatus={`The newest ${fileTransfers.length} transfers`}
       />
@@ -522,13 +649,33 @@ export function TransfersPage() {
         onClose={closeSaved}
         onUpload={(file) => {
           closeSaved();
-          setUploading({ clientId: null, files: [file], folder: null });
+          startUpload([file]);
         }}
         open={showSaved || !!selectedFile}
       />
-      {advanced && <AdvancedTransfer row={advanced === "new" ? null : advanced} onClose={() => setAdvanced(null)} />}
+      {advanced && (
+        <AdvancedTransfer
+          onClose={() => setAdvanced(null)}
+          onSent={transfer.sent}
+          row={advanced === "new" ? null : advanced}
+          start={transferStart(transfer)}
+        />
+      )}
       <UploadSheet onClose={() => setUploading(null)} start={uploading} />
-    </PageFill>
+      <DownloadSheet
+        onClose={() => setDownloading(false)}
+        open={downloading}
+        transfer={transfer}
+      />
+    </>
+  );
+  return beside ? (
+    <div className="fill remPanes">
+      <NewTransferPane pane={pane} transfer={transfer} />
+      <div className="fill">{page}</div>
+    </div>
+  ) : (
+    <PageFill>{page}</PageFill>
   );
 }
 

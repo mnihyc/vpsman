@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import {
   fillUnlockDialog,
+  rowBox,
   unlockPrivilegeFromTop,
 } from "./support/consoleNavigation";
 import { fleetOf } from "./support/jobFixtures";
@@ -8,6 +9,7 @@ import { pageProblems } from "./support/pageChecks";
 import {
   answeredBodies,
   answerWith,
+  goTo,
   openAt,
   submittedJobs,
 } from "./support/runHelpers";
@@ -40,21 +42,22 @@ test("updates the agents that are behind, and never all by itself", async ({
     await expect(list.getByText(group, { exact: true })).toBeVisible();
   }
 
-  // A full fleet review and a blank Run form are both available.
+  // A full fleet review and the form with every option are both one click away.
   await expect(
     page.getByRole("button", { name: "Update agents (7 matches)" }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "More update options" }).click();
-  await page.getByRole("menuitem", { name: /Choose servers in Run/ }).click();
+  await page.getByRole("button", { name: "Update options" }).click();
   await expect(page).toHaveURL(/#\/run$/);
   const form = page.getByRole("form", { name: "Run" });
-  await expect(form).toContainText("Choose servers");
-  await expect(form).toContainText("all at once");
+  await expect(form).toContainText("7 servers");
+  await expect(
+    form.getByRole("button", { name: "All at once" }),
+  ).toHaveAttribute("aria-pressed", "true");
   await page.goBack();
 
   test.skip(isMobile, "choosing servers does not depend on the width");
   for (const id of ["v-105", "v-106"]) {
-    await list.getByLabel(`Select Agent versions row ${id}`).check();
+    await rowBox(list, id).check();
   }
   await page
     .getByRole("toolbar", { name: "Selection" })
@@ -140,31 +143,32 @@ test("all search matches go straight to review, including other pages", async ({
   expect(job.rollout).toBeNull();
 });
 
-test("recent updates and the options menu follow the selection before the search", async ({
+test("recent updates and the update options follow the selection before the search", async ({
+  isMobile,
   page,
 }) => {
   await openAt(page, "#/automation/agent-updates", {
     agentListOverride: FLEET as never,
   });
-  await page
-    .getByLabel("Select Agent versions row v-105", { exact: true })
-    .check();
   await answerWith(
     page,
-    { method: "POST", path: /jobs\/search$/ },
+    // Beside the list they are read at once, and again for the selection.
+    { method: "POST", path: /jobs\/search$/, times: 9 },
     { status: 200, body: { rows: [] } },
   );
-  await page.getByRole("button", { name: "Recent updates" }).click();
-  const recent = page.getByRole("dialog", {
-    name: "Recent updates on 1 server",
-  });
+  await rowBox(page, "v-105").check();
+  // They stand beside the list where there is room, and one click away else.
+  const name = "Recent updates on 1 server";
+  if (isMobile) {
+    await page.getByRole("button", { name: "Recent updates" }).click();
+  }
+  const recent = page.getByRole(isMobile ? "dialog" : "region", { name });
   await expect(recent).toContainText("No updates on these servers yet.");
-  expect((await answeredBodies(page))[0]).toMatchObject({
-    target_client_ids: ["v-105"],
-  });
-  await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "More update options" }).click();
-  await page.getByRole("menuitem", { name: /^Update options/ }).click();
+  await expect
+    .poll(async () => (await answeredBodies(page)).at(-1))
+    .toMatchObject({ target_client_ids: ["v-105"] });
+  if (isMobile) await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Update options" }).click();
   const form = page.getByRole("form", { name: "Run" });
   await expect(form).toContainText("sfo-edge-05");
   await expect(form).not.toContainText("sin-edge-06");
@@ -197,9 +201,7 @@ test("one selected server updates directly, even with a case variant in the flee
     agentListOverride: servers as never,
   });
   await unlockPrivilegeFromTop(page);
-  await page
-    .getByLabel("Select Agent versions row v-101", { exact: true })
-    .check();
+  await rowBox(page, "v-101").check();
   await page.getByRole("button", { name: "Update selected" }).click();
   const review = page.getByRole("dialog", {
     name: "Update the agent on 1 server?",
@@ -226,7 +228,7 @@ test("stages are optional and can be set up from a multi-server review", async (
   });
   await unlockPrivilegeFromTop(page);
   for (const id of ["v-105", "v-106"]) {
-    await page.getByLabel(`Select Agent versions row ${id}`).check();
+    await rowBox(page, id).check();
   }
   await page.getByRole("button", { name: "Update selected" }).click();
   await page.getByRole("button", { name: "Set up stages" }).click();
@@ -259,7 +261,7 @@ test("a single server can change its source without having to change the order",
 }) => {
   await openAt(page, "#/automation/agent-updates");
   await unlockPrivilegeFromTop(page);
-  await page.getByLabel("Select Agent versions row agent-sfo-01").check();
+  await rowBox(page, "agent-sfo-01").check();
   await page.getByRole("button", { name: "Update selected" }).click();
   const first = page.getByRole("dialog", {
     name: "Update the agent on 1 server?",
@@ -269,7 +271,9 @@ test("a single server can change its source without having to change the order",
   ).toHaveCount(0);
   await first.getByRole("button", { name: "Update options" }).click();
   const form = page.getByRole("form", { name: "Run" });
-  await expect(form).toContainText("all at once");
+  await expect(
+    form.getByRole("button", { name: "All at once" }),
+  ).toHaveAttribute("aria-pressed", "true");
   const url = "https://updates.example.org/version.json";
   await form.getByLabel("Where to look").fill(url);
   await form.getByRole("button", { name: "Review run on 1 server" }).click();
@@ -290,7 +294,7 @@ test("the shortcut never forces an unprivileged agent without an explicit choice
 }) => {
   await openAt(page, "#/automation/agent-updates");
   await unlockPrivilegeFromTop(page);
-  await page.getByLabel("Select Agent versions row agent-nyc-03").check();
+  await rowBox(page, "agent-nyc-03").check();
   await page.getByRole("button", { name: "Update selected" }).click();
   const review = page.getByRole("dialog", {
     name: "Update the agent on 1 server?",
@@ -330,18 +334,14 @@ test("registers a build without installing it anywhere", async ({ page }) => {
     .getByLabel("Address of the file")
     .fill("https://example.org/vpsman-agent");
   await form.getByLabel("SHA-256 of the file").fill("AB".repeat(32));
-  // A mistake in a closed section opens it, and fixing it does not close it.
-  const more = form.locator("summary", { hasText: /^More/ });
-  await more.click();
+  // Every field is there without opening anything.
+  await expect(form.getByRole("group")).toHaveCount(0);
+  await expect(form.getByLabel("Address", { exact: true })).toBeVisible();
   const channel = form.getByLabel("Channel");
   await channel.fill("a/b");
-  await more.click();
-  await expect(channel).toBeHidden();
   await register.click();
-  await expect(channel).toBeVisible();
   await expect(form).toContainText("No slashes");
   await channel.fill("beta");
-  await expect(channel).toBeVisible();
 
   await answerWith(
     page,
@@ -406,8 +406,10 @@ test("download from the registry carries the file hash but no address or earlier
 }) => {
   await openAt(page, "#/automation/agent-updates/releases");
   await page.getByRole("link", { name: "vpsman-agent 0.1.0" }).click();
-  await page.getByRole("button", { name: "Use on servers" }).click();
-  await page.getByRole("menuitem", { name: /Download this build/ }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Download to servers" })
+    .click();
   const form = page.getByRole("form", { name: "Run" });
   await expect(form.getByLabel("Download from")).toHaveValue("");
   await expect(form.getByLabel("SHA-256")).toHaveValue("d".repeat(64));
@@ -427,15 +429,58 @@ test("a registered build leads to a run that names it", async ({ page }) => {
   await sheet.getByText("Technical details").click();
   await expect(sheet).toContainText("d".repeat(64));
 
-  await sheet.getByRole("button", { name: "Use on servers" }).click();
   await expect(
-    page.getByRole("menuitem", { name: /Roll servers back from it/ }),
+    sheet.getByRole("button", { name: "Roll back" }),
   ).toHaveAttribute("aria-disabled", "true");
-  await page.getByRole("menuitem", { name: /Switch servers to it/ }).click();
+  await sheet.getByRole("button", { name: "Switch servers" }).click();
   await expect(page).toHaveURL(/#\/run$/);
   const form = page.getByRole("form", { name: "Run" });
   await expect(form.getByLabel(/SHA-256/)).toHaveValue("d".repeat(64));
   await expect(form).toContainText("Choose servers");
+});
+
+test("older agents are one filter away, with what happened lately beside them", async ({
+  isMobile,
+  page,
+}) => {
+  test.skip(isMobile, "the two columns are a desktop layout");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openAt(page, "#/automation/agent-updates", {
+    agentListOverride: FLEET as never,
+  });
+  await expect(
+    page.getByRole("region", { name: "Recent updates" }),
+  ).toBeVisible();
+  const only = page.getByLabel("Only", { exact: true });
+  await expect(only.locator("option")).toHaveText([
+    "All servers (7)",
+    "Older versions (2)",
+    "Version not reported (1)",
+    /^Cannot update itself \(\d\)$/,
+  ]);
+  await only.selectOption("older");
+  const list = page.getByRole("group", { name: "Agent versions data grid" });
+  await expect(list.locator("[data-row-id]")).toHaveCount(2);
+  await expect(
+    page.getByRole("button", { name: "Update agents (2 matches)" }),
+  ).toBeVisible();
+  // The builds are another list; coming back finds this one as it was.
+  await goTo(page, "#/automation/agent-updates/releases");
+  await expect(
+    page.getByRole("group", { name: "Registered builds data grid" }),
+  ).toContainText("d".repeat(64));
+  await goTo(page, "#/automation/agent-updates");
+  await expect(only).toHaveValue("older");
+  await expect(list.locator("[data-row-id]")).toHaveCount(2);
+
+  await list
+    .locator('[data-row-id="v-105"]')
+    .getByRole("button", { name: /^Update agent: / })
+    .click();
+  await fillUnlockDialog(page);
+  await expect(
+    page.getByRole("dialog", { name: "Update the agent on 1 server?" }),
+  ).toContainText("sfo-edge-05");
 });
 
 const UPDATE_JOB = "24242424-aaaa-4bbb-8ccc-dddddddddddd";
@@ -574,7 +619,7 @@ test("the filter keeps its suggestions in the page for keyboard and touch", asyn
   await openAt(page, "#/automation/agent-updates");
   const main = page.getByRole("main");
   const input = main.getByPlaceholder("Filter by server or version");
-  await input.fill("edge-sfo-01");
+  await input.fill("country:");
   const suggestions = main.getByRole("listbox", {
     name: "Search servers suggestions",
   });
@@ -591,9 +636,10 @@ test("the filter keeps its suggestions in the page for keyboard and touch", asyn
   await input.press("ArrowUp");
   const option = suggestions.getByRole("option").first();
   await expect(option).toBeInViewport({ ratio: 0.99 });
+  await expect(option).toHaveText("country:US");
   await option.click();
   await expect(suggestions).toBeHidden();
   await expect(
-    main.getByRole("button", { name: "Update agents (1 match)" }),
+    main.getByRole("button", { name: "Update agents (2 matches)" }),
   ).toBeVisible();
 });

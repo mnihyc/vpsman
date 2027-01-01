@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { apiPost } from "../../api";
 import { ServerNames } from "../../components/ServerPicker";
 import { useConsole } from "../../console/ConsoleContext";
@@ -24,8 +24,11 @@ import {
   Time,
   toast,
 } from "../../ui/display";
+import { focusFirstMistake } from "../../ui/firstMistake";
+import { FormNotice } from "../../ui/FormNotice";
 import { Sheet } from "../../ui/overlays";
-import { SubmittedRequest } from "./SubmittedRequest";
+import { Disclosure } from "../../ui/page";
+import { StoredRequest } from "./SubmittedRequest";
 
 const NOTE_MAX_LENGTH = 1024;
 
@@ -42,6 +45,7 @@ export function ApprovalSheet({
   const { dashboard, permissions } = useConsole();
   const { openJob } = useNavigation();
   const once = useOneAtATime();
+  const sheetRef = useRef<HTMLDivElement>(null);
   const [note, setNote] = useState("");
   const [noteMissing, setNoteMissing] = useState(false);
   const [deciding, setDeciding] = useState<"approve" | "reject" | null>(null);
@@ -88,6 +92,7 @@ export function ApprovalSheet({
     const reason = retry ? null : note.trim() || null;
     if (decision === "reject" && !reason) {
       setNoteMissing(true);
+      focusFirstMistake(sheetRef.current);
       return;
     }
     setDeciding(decision);
@@ -156,7 +161,7 @@ export function ApprovalSheet({
       size="lg"
       title={jobTypeLabel(approval.command_type)}
     >
-      <div className="approval">
+      <div className="approval" ref={sheetRef}>
         <Facts
           items={[
             {
@@ -209,13 +214,15 @@ export function ApprovalSheet({
               },
           ]}
         />
-        <SubmittedRequest
+        {/* What is decided on is always in sight. */}
+        <StoredRequest
           load={async () =>
             storedOperation(
               (await dashboard.loadJobApprovalRequest(approval.id)).operation,
             )
           }
-        >
+        />
+        <Disclosure label="Technical details">
           <Facts
             items={[
               {
@@ -256,7 +263,7 @@ export function ApprovalSheet({
               },
             ]}
           />
-        </SubmittedRequest>
+        </Disclosure>
         {pending && permissions.runJobs && (
           <Field
             error={noteMissing ? "Say why it is rejected" : undefined}
@@ -282,7 +289,7 @@ export function ApprovalSheet({
           </Notice>
         )}
         {unknown && (
-          <Notice
+          <FormNotice
             action={
               <Button busy={checking} onClick={() => void checkDecision()}>
                 Check status
@@ -292,17 +299,17 @@ export function ApprovalSheet({
             tone="warn"
           >
             Check its current status before sending it again.
-          </Notice>
+          </FormNotice>
         )}
         {error && !unknown && (
-          <Notice
+          <FormNotice
             tone="bad"
             title={
               retry ? "Dispatch failed" : "The request could not be confirmed"
             }
           >
             {error}
-          </Notice>
+          </FormNotice>
         )}
       </div>
     </Sheet>

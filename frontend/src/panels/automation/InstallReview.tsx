@@ -6,7 +6,6 @@ import { useNavigation, useServers } from "../../console/navigation";
 import { errorText } from "../../errorText";
 import { signJob } from "../../frozenJob";
 import { useJobAttempt } from "../../hooks/useJobAttempt";
-import { durationText } from "../../jobLabels";
 import {
   freezeInstalls,
   installBlocked,
@@ -88,8 +87,6 @@ export function InstallReview({
   const one = ready.length === 1 ? ready[0] : null;
   const total = ready.reduce((n, row) => n + row.plan.packages.length, 0);
   const what = updateCount(total);
-  // Keep the summary short. The complete list is just below it.
-  const preview = one?.plan.packages.slice(0, 12) ?? [];
   const where = one ? name(one.server.id) : serverCount(ready.length);
   const timeout = seconds ?? installLimit(ready);
   const disabled = pending || unanswered;
@@ -182,16 +179,18 @@ export function InstallReview({
       )}
       {one ? (
         <>
-          <p className="autoPackageNames">
-            {preview.map((p) => p.name).join(", ")}
-            {total > preview.length && ` and ${total - preview.length} more`}
+          <p>
+            {systemLabel(one.plan)} (
+            {providerLabel(one.plan.capability?.provider)}
+            ), checked <Time value={one.plan.observed_at} />
           </p>
-          <Disclosure
-            label="Package versions"
-            summary={providerLabel(one.plan.capability?.provider)}
+          <div
+            aria-label="Package versions"
+            className="autoVersions"
+            role="group"
           >
             <PackageList row={one} />
-          </Disclosure>
+          </div>
         </>
       ) : (
         <div
@@ -204,34 +203,25 @@ export function InstallReview({
           ))}
         </div>
       )}
-      <Disclosure
-        label="Options"
-        needed={timeIssue ?? orderIssue}
-        summary={
-          durationText(timeout) +
-          (one ? "" : staged ? ", in stages" : ", all at once")
-        }
+      <fieldset
+        aria-label="Installation options"
+        className="autoInstallOptions runOptions"
+        disabled={disabled}
       >
-        <fieldset
-          aria-label="Installation options"
-          className="autoPart"
-          disabled={disabled}
-        >
-          <Field label="Time limit per server" error={timeIssue}>
-            <DurationInput onChange={setSeconds} value={seconds} />
-          </Field>
-          {!one && (
-            <DeliveryOrder
-              servers={servers}
-              staged={staged}
-              stages={order}
-              stagesProblem={orderIssue}
-              onStagedChange={setStaged}
-              onStagesChange={setOrder}
-            />
-          )}
-        </fieldset>
-      </Disclosure>
+        <Field label="Time limit per server" error={timeIssue}>
+          <DurationInput onChange={setSeconds} value={seconds} />
+        </Field>
+        {!one && (
+          <DeliveryOrder
+            servers={servers}
+            staged={staged}
+            stages={order}
+            stagesProblem={orderIssue}
+            onStagedChange={setStaged}
+            onStagesChange={setOrder}
+          />
+        )}
+      </fieldset>
       {staged && !orderIssue && (
         <p>
           {name(order.firstServer)} runs first.{" "}

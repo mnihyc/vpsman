@@ -9,6 +9,11 @@ import {
 import { useRef, type KeyboardEvent } from "react";
 import { Button, ButtonGroup, IconButton } from "../../../ui/controls";
 import { Dot } from "../../../ui/display";
+import {
+  optionsSummary,
+  optionsText,
+  type TerminalOptions,
+} from "./launchOptions";
 import { isOpenTerminal } from "./sessionModel";
 import type { TerminalTab } from "./terminalTabs";
 
@@ -26,8 +31,9 @@ export function TerminalTabStrip({
   onOpen,
   onPast,
   onSelect,
-  optionsText,
+  options,
   past,
+  pastCount,
   readOnlyCount,
   tabs,
 }: {
@@ -40,11 +46,14 @@ export function TerminalTabStrip({
   /** Moves the keyboard into the terminal itself. */
   onEnter: () => void;
   onFullWindow: () => void;
-  onOpen: () => void;
+  /** Null while the page itself asks how to open one. */
+  onOpen: (() => void) | null;
   onPast: () => void;
   onSelect: (key: string, enter: boolean) => void;
-  optionsText: string;
+  options: TerminalOptions;
   past: boolean;
+  /** How many there are to read, or null while that is not known. */
+  pastCount: number | null;
   readOnlyCount: number;
   tabs: readonly TerminalTab[];
 }) {
@@ -133,25 +142,30 @@ export function TerminalTabStrip({
           ))}
         </div>
       )}
-      <ButtonGroup label="New terminal">
-        <Button
-          disabledReason={blocked}
-          icon={Plus}
-          onClick={onOpen}
-          size="sm"
-          tooltip={optionsText}
-        >
-          New terminal
-        </Button>
-        <IconButton
-          disabledReason={blocked}
-          icon={ChevronDown}
-          label="New terminal with other options"
-          onClick={onChooseOptions}
-          size="sm"
-          variant="default"
-        />
-      </ButtonGroup>
+      {onOpen && (
+        <ButtonGroup label="New terminal">
+          <Button
+            disabledReason={blocked}
+            icon={Plus}
+            onClick={onOpen}
+            size="sm"
+            tooltip={optionsSummary(options)}
+          >
+            New terminal
+          </Button>
+          <Button
+            aria-label={`New terminal with other options: ${optionsText(options)}`}
+            className="remLaunchOptions"
+            disabledReason={blocked}
+            iconOnPhone
+            iconRight={ChevronDown}
+            onClick={onChooseOptions}
+            size="sm"
+          >
+            {optionsText(options)}
+          </Button>
+        </ButtonGroup>
+      )}
       <span className="remSpace" />
       <Button
         icon={History}
@@ -160,7 +174,10 @@ export function TerminalTabStrip({
         size="sm"
         variant="quiet"
       >
-        {readOnlyCount ? "Open and past terminals" : "Past terminals"}
+        {readOnlyCount ? "Open and past terminals" : "Past terminals"}{" "}
+        {pastCount !== null && (
+          <span className="muted num">{pastCount.toLocaleString("en-US")}</span>
+        )}
       </Button>
       <IconButton
         icon={fullWindow ? Minimize2 : Maximize2}

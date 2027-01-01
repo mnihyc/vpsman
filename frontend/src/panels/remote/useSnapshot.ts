@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useConsole } from "../../console/ConsoleContext";
 import { errorText } from "../../errorText";
+import { targetIsFinal, targetReason } from "../../jobLabels";
 import {
   beginSubmission,
   createSubmissionGuard,
@@ -22,11 +23,7 @@ type SnapshotRecord = {
   observed_at: string | null;
 };
 
-export type SnapshotProblem = {
-  detail: string | null;
-  jobId: string | null;
-  text: string;
-};
+export type SnapshotProblem = { jobId: string | null; text: string };
 
 export type Snapshot<T> = {
   data: T | null;
@@ -157,26 +154,23 @@ export function useSnapshot<T extends SnapshotRecord>({
 
 function problemOf(error: unknown): SnapshotProblem {
   return error instanceof ServerJobError
-    ? {
-        detail: error.detail === error.message ? null : error.detail,
-        jobId: error.jobId,
-        text: error.message,
-      }
-    : { detail: null, jobId: null, text: errorText(error) };
+    ? { jobId: error.jobId, text: error.message }
+    : { jobId: null, text: errorText(error) };
 }
 
 /** A refresh that somebody started earlier, perhaps elsewhere, and failed. */
 function failedAttempt(record: SnapshotRecord | null): SnapshotProblem | null {
   const attempt = record?.last_attempt;
-  if (!attempt || attempt.status === "completed") return null;
+  // One that is still running has not failed.
+  if (!attempt || !targetIsFinal(attempt.status)) return null;
+  if (attempt.status === "completed") return null;
   return {
-    detail: attempt.message,
     jobId: attempt.job_id,
-    text: "The last refresh did not work",
+    text: targetReason(attempt) ?? "The last refresh did not work",
   };
 }
 
-export function isOlderThan(
+function isOlderThan(
   record: SnapshotRecord | null,
   seconds: number,
   now = Date.now(),

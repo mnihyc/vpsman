@@ -27,7 +27,6 @@ import {
   wasSkipped,
   type UploadOptions,
 } from "../files/fileActions";
-import { pathName } from "../files/paths";
 import { runServerJob } from "../serverJob";
 import { PlainError } from "../text";
 import { watchJob, type JobWatch } from "../waitingJobs";

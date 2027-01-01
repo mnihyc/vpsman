@@ -1,24 +1,64 @@
+import { Square, SquareTerminal } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 import {
   ConsoleDataGrid,
+  type ConsoleDataGridAction,
   type ConsoleDataGridColumn,
 } from "../../../components/ConsoleDataGrid";
 import { useConsole } from "../../../console/ConsoleContext";
+import { useListMemory, useTableMemory } from "../../../listMemory";
 import { useByteCountFormatter } from "../../../panelDisplay";
 import type { HostProcessRecord } from "../../../types";
-import { Button } from "../../../ui/controls";
-import { CodeBlock, Facts, Status, Time } from "../../../ui/display";
+import { Button, ToolbarSelect } from "../../../ui/controls";
+import {
+  CodeBlock,
+  Empty,
+  Facts,
+  Status,
+  Time,
+  useCopy,
+} from "../../../ui/display";
 import type { ServerAccess } from "../access";
-import { ToolLink } from "../ToolLink";
-import { Freshness, SnapshotEmpty, SnapshotNotices } from "../ToolNotices";
+import { counted } from "../text";
+import { ToolLink, useOpenTool } from "../ToolLink";
+import {
+  Freshness,
+  SnapshotEmpty,
+  SnapshotNotices,
+  ToolSummary,
+} from "../ToolNotices";
 import { useSnapshot } from "../useSnapshot";
 import {
+  matchesProcessFilter,
   parentOf,
   PROCESS_LIMIT,
   processCommand,
   processStateLook,
   processUser,
+  type ProcessFilter,
 } from "./hostProcesses";
+
+const FILTERS: ReadonlyArray<{ label: string; value: ProcessFilter }> = [
+  { label: "All processes", value: "all" },
+  { label: "Run as root", value: "root" },
+  { label: "Other users", value: "others" },
+  { label: "Stuck or ended", value: "attention" },
+];
+
+/** Opens the form with a kill command. Nothing is sent before its review. */
+function useStopWithCommand(clientId: string) {
+  const { openRun } = useConsole();
+  return ({ pid }: HostProcessRecord, force = false) =>
+    openRun({
+      operation: {
+        type: "shell",
+        argv: ["/bin/kill", ...(force ? ["-KILL"] : []), String(pid)],
+        pty: false,
+      },
+      selectorExpression: `id:${clientId}`,
+      fixedClientIds: [clientId],
+    });
+}
 
 /** Everything that runs on one server, the most memory first. */
 export function AllProcesses({
@@ -41,7 +81,20 @@ export function AllProcesses({
     operation: () => ({ type: "process_list", limit: PROCESS_LIMIT }),
   });
   const { data } = snapshot;
-  const rows = data?.processes ?? [];
+  const all = useMemo(() => data?.processes ?? [], [data]);
+  const [filter, setFilter] = useListMemory<ProcessFilter>(
+    "processes:only",
+    "all",
+  );
+  // The managed ones are listed apart, but looked for by the same names.
+  const { onSearchChange, search } = useTableMemory("processes");
+  const rows = useMemo(
+    () => all.filter((process) => matchesProcessFilter(process, filter)),
+    [all, filter],
+  );
+  const stop = useStopWithCommand(clientId);
+  const tools = useOpenTool(clientId);
+  const [, copy] = useCopy();
   const columns = useMemo<ConsoleDataGridColumn<HostProcessRecord>[]>(
     () => [
       {
@@ -56,7 +109,7 @@ export function AllProcesses({
       {
         align: "end",
         cell: (process) => (
-          <span className="num">{formatBytes(process.rss_kib * 1024)}</span>
+          <strong className="num">{formatBytes(process.rss_kib * 1024)}</strong>
         ),
         header: "Memory",
         headerTitle: "Memory in use now (resident set size)",
@@ -80,6 +133,24 @@ export function AllProcesses({
         id: "user",
         searchValue: (process) => `${processUser(process.uid)} ${process.uid}`,
         sortValue: (process) => process.uid,
+        width: "fit",
+      },
+      {
+        cell: (process) => {
+          const parent = parentOf(process, all);
+          return parent ? (
+            <>
+              {parent.name} <span className="muted num">{process.ppid}</span>
+            </>
+          ) : (
+            <span className="muted num">{process.ppid}</span>
+          );
+        },
+        header: "Started by",
+        hideBelow: 1040,
+        id: "parent",
+        searchValue: (process) => process.ppid,
+        sortValue: (process) => process.ppid,
         width: "fit",
       },
       {
@@ -110,10 +181,38 @@ export function AllProcesses({
         width: "grow",
       },
     ],
-    [formatBytes],
+    [all, formatBytes],
   );
+  const rowActions: ConsoleDataGridAction<HostProcessRecord>[] = [
+    {
+      label: "Stop with a command",
+      onSelect: ([process]) => stop(process),
+      quick: Square,
+    },
+    {
+      label: "Force it to stop with a command",
+      onSelect: ([process]) => stop(process, true),
+    },
+    {
+      label: "Open terminal",
+      onSelect: () => tools.open("terminal"),
+      quick: SquareTerminal,
+      separatorBefore: true,
+    },
+    {
+      label: "Copy PID",
+      onSelect: ([process]) => void copy(String(process.pid)),
+    },
+  ];
+  const memory = all.reduce((sum, process) => sum + process.rss_kib, 0);
   return (
     <>
+      {all.length > 0 && (
+        <ToolSummary>
+          {counted(all.length, "process", "processes")},{" "}
+          {formatBytes(memory * 1024)} memory
+        </ToolSummary>
+      )}
       <SnapshotNotices
         access={access}
         observedAt={data?.observed_at}
@@ -121,25 +220,45 @@ export function AllProcesses({
       />
       <ConsoleDataGrid
         columns={columns}
+        onSearchChange={onSearchChange}
+        search={search}
         defaultPageSize={100}
         defaultSorting={[{ desc: true, id: "memory" }]}
         detailSize="md"
         detailTitle={(process) => process.name}
         empty={
-          <SnapshotEmpty
-            access={access}
-            label="Read the processes"
-            snapshot={snapshot}
-          />
+          all.length > 0 ? (
+            <Empty
+              actions={
+                <Button
+                  onClick={() => {
+                    setFilter("all");
+                    onSearchChange("");
+                  }}
+                >
+                  Show all processes
+                </Button>
+              }
+              title="No process is in this group"
+            />
+          ) : (
+            <SnapshotEmpty
+              access={access}
+              label="Read the processes"
+              snapshot={snapshot}
+            />
+          )
         }
         fill
         getRowId={(process) => String(process.pid)}
         itemLabel="processes"
-        loading={rows.length === 0 && (snapshot.loading || snapshot.refreshing)}
-        pageResetKey={clientId}
+        loading={all.length === 0 && (snapshot.loading || snapshot.refreshing)}
+        pageResetKey={`${clientId}:${filter}`}
+        rowActions={rowActions}
+        selectable={false}
         renderExpandedRow={(process) => (
           <ProcessDetails
-            all={rows}
+            all={all}
             clientId={clientId}
             observedAt={data?.observed_at ?? null}
             process={process}
@@ -153,6 +272,20 @@ export function AllProcesses({
         toolbarActions={
           <>
             {toolbar}
+            <ToolbarSelect
+              idle="all"
+              label="Only"
+              onChange={setFilter}
+              options={FILTERS.map((option) => ({
+                ...option,
+                count: data?.observed_at
+                  ? all.filter((process) =>
+                      matchesProcessFilter(process, option.value),
+                    ).length
+                  : undefined,
+              }))}
+              value={filter}
+            />
             <Freshness
               access={access}
               observedAt={data?.observed_at}
@@ -161,7 +294,7 @@ export function AllProcesses({
             />
           </>
         }
-        truncatedStatus={`The ${rows.length} processes with the most memory`}
+        truncatedStatus={`The ${all.length} processes with the most memory`}
       />
     </>
   );
@@ -178,7 +311,7 @@ function ProcessDetails({
   observedAt: string | null;
   process: HostProcessRecord;
 }) {
-  const { openRun } = useConsole();
+  const stop = useStopWithCommand(clientId);
   const formatBytes = useByteCountFormatter();
   const look = processStateLook(process.state);
   const parent = parentOf(process, all);
@@ -186,20 +319,10 @@ function ProcessDetails({
     <div className="remDetails">
       <div className="btnRow">
         <Button
-          onClick={() =>
-            openRun({
-              operation: {
-                type: "shell",
-                argv: ["/bin/kill", String(process.pid)],
-                pty: false,
-              },
-              selectorExpression: `id:${clientId}`,
-              fixedClientIds: [clientId],
-            })
-          }
+          onClick={() => stop(process)}
           tooltip={`Opens Run with kill ${process.pid} filled in. Nothing is sent yet.`}
         >
-          Stop with a command…
+          Stop with a command
         </Button>
         <ToolLink clientId={clientId} tool="terminal">
           Open terminal

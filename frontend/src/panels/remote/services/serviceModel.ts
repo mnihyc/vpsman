@@ -114,7 +114,7 @@ export function serviceActionLabel(action: HostServiceAction): string {
 }
 
 /** "nginx restarted", for the toast. */
-export function serviceActionDone(
+function serviceActionDone(
   action: HostServiceAction,
   service: HostServiceRecord,
 ): string {

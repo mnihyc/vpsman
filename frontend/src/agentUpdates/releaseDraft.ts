@@ -66,7 +66,7 @@ function sizeProblem(text: string): string | null {
     : "A number of bytes, at most 16 MiB";
 }
 
-export function hasRollback(draft: ReleaseDraft): boolean {
+function hasRollback(draft: ReleaseDraft): boolean {
   return Boolean(
     draft.rollbackUrl.trim() ||
       draft.rollbackSha256.trim() ||

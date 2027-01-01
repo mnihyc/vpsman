@@ -11,6 +11,9 @@ import { useConfirm } from "../../../console/confirm";
 import { useConsole } from "../../../console/ConsoleContext";
 import { useNavigation, useUnsavedGuard } from "../../../console/navigation";
 import type { FileBrowserEntry } from "../../../fileBrowser";
+import { keepInStep, keptInStep } from "../../../historyEntryState";
+import { useListMemory } from "../../../listMemory";
+import { useByteCountFormatter } from "../../../panelDisplay";
 import { exactServerExpression } from "../../../serverChoice";
 import { Button, Switch } from "../../../ui/controls";
 import { Empty, LoadingRows, toast } from "../../../ui/display";
@@ -41,7 +44,12 @@ import {
 } from "./filesMemory";
 import { FolderBar } from "./FolderBar";
 import { FolderTree } from "./FolderTree";
-import { hasMoreEntries, listingNote, withEntry } from "./listing";
+import {
+  hasMoreEntries,
+  listingNote,
+  listingSummary,
+  withEntry,
+} from "./listing";
 import { parentPath, pathName, pathOr } from "./paths";
 import { useDownloads } from "./useDownloads";
 import { useFolderChanges } from "./useFolderChanges";
@@ -49,13 +57,17 @@ import { useFolders } from "./useFolders";
 import { useListFocus } from "./useListFocus";
 import { useOpenFile } from "./useOpenFile";
 
+/** Marks the step that opened a file, from the folder it lies in. */
+const FILE_OPENED = "files:opened";
+
 /** The files of one server: folders, a text editor, and transfers. */
 export function ServerFiles({ clientId }: { clientId: string }) {
   const { privilege } = useConsole();
   const access = useServerAccess(clientId);
   const confirm = useConfirm();
   const { go } = useNavigation();
-  const { shells } = useRemoteBackground();
+  const { clipboards, shells } = useRemoteBackground();
+  const formatBytes = useByteCountFormatter();
   const openTool = useOpenTool(clientId);
   const [memory, setMemory] = useState(readFilesMemory);
   const [params, setParams] = usePageParams(["path", "file"]);
@@ -88,8 +100,19 @@ export function ServerFiles({ clientId }: { clientId: string }) {
   });
   const downloads = useDownloads(clientId, access.name);
 
-  const [selected, setSelected] = useState<string[]>([]);
-  const [clipboard, setClipboard] = useState<FileClipboard | null>(null);
+  const [search, setSearch] = useFolderMemory<string>(
+    "files:search",
+    clientId,
+    path,
+    "",
+  );
+  const [selected, setSelected] = useFolderMemory<string[]>(
+    "files:selected",
+    clientId,
+    path,
+    NOTHING,
+  );
+  const [clipboard, setHeld] = useState(() => clipboards.get(clientId) ?? null);
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
   const [details, setDetails] = useState<{
     entry: FileBrowserEntry;
@@ -114,13 +137,28 @@ export function ServerFiles({ clientId }: { clientId: string }) {
 
   const goTo = (next: string) => setParams({ file: null, path: next });
 
+  /** A step of its own, unless the address named the file already. */
+  function showFile(next: string, replace = false) {
+    setParams({ file: next }, { replace });
+    if (!replace) keepInStep(FILE_OPENED, true);
+  }
+
+  /** It waits while another tool or another server is open. */
+  function setClipboard(next: FileClipboard | null) {
+    if (next) clipboards.set(clientId, next);
+    else clipboards.delete(clientId);
+    setHeld(next);
+  }
+
   useEffect(() => {
     if (unlocked) void open(path);
   }, [open, path, unlocked]);
-  useEffect(() => setSelected([]), [path]);
   const loaded = listing !== null;
   useEffect(() => {
     if (!loaded) return;
+    // The address names the folder from now on, for Back: what is remembered
+    // moves on with the next one.
+    if (!params.path) setParams({ path }, { replace: true });
     setMemory(rememberFiles((known) => withLastFolder(known, clientId, path)));
   }, [clientId, loaded, path]);
   // Back leaves the editor. What was typed is kept; the rest is let go.
@@ -140,16 +178,15 @@ export function ServerFiles({ clientId }: { clientId: string }) {
     }
     const wanted = typeof entry === "string" ? entry : entry.path;
     if (file?.document.path === wanted) {
-      setParams({ file: wanted });
+      showFile(wanted);
       return;
     }
     if (edited && !(await giveUpChanges())) return;
     const opened = await opener.open(entry);
     if (!opened) return;
     if (opened.kind === "folder") goTo(opened.path);
-    else if (opened.kind === "text") {
-      setParams({ file: opened.entry.path }, { replace });
-    } else {
+    else if (opened.kind === "text") showFile(opened.entry.path, replace);
+    else {
       setDetails({ entry: opened.entry, reason: opened.reason });
       if (params.file) setParams({ file: null }, { replace: true });
     }
@@ -171,6 +208,7 @@ export function ServerFiles({ clientId }: { clientId: string }) {
   const latest = useRef({ openEntry });
   latest.current = { openEntry };
   useEffect(() => {
+    if (!params.file) asked.current = null;
     if (!params.file || !unlocked) return;
     if (file?.document.path === params.file) {
       asked.current = null;
@@ -179,6 +217,15 @@ export function ServerFiles({ clientId }: { clientId: string }) {
       void latest.current.openEntry(params.file, true);
     }
   }, [file, opener.opening, params.file, unlocked]);
+
+  /** Back to the folder, as the step back where one led here. */
+  function leaveFile() {
+    // Until the browser takes that step, the address still names the file.
+    asked.current = params.file;
+    closeFile();
+    if (keptInStep(FILE_OPENED)) window.history.back();
+    else setParams({ file: null }, { replace: true });
+  }
 
   /* What can be done with entries ------------------------------------------------ */
 
@@ -310,6 +357,7 @@ export function ServerFiles({ clientId }: { clientId: string }) {
         )}
         <FolderBar
           loading={folder?.loading ?? false}
+          onCopy={() => void copyPath(path)}
           onOpen={goTo}
           onPin={() =>
             remember((known) => ({
@@ -322,6 +370,7 @@ export function ServerFiles({ clientId }: { clientId: string }) {
           onRefresh={() => void load(path)}
           path={path}
           pinned={memory.pinned.includes(path)}
+          summary={listing && listingSummary(listing, formatBytes)}
         >
           <TransfersButton clientId={clientId} />
           <Button
@@ -347,7 +396,7 @@ export function ServerFiles({ clientId }: { clientId: string }) {
             edited && !editing && file
               ? {
                   name: pathName(file.document.path),
-                  onOpen: () => setParams({ file: file.document.path }),
+                  onOpen: () => showFile(file.document.path),
                 }
               : null
           }
@@ -395,15 +444,14 @@ export function ServerFiles({ clientId }: { clientId: string }) {
                     onSelect: () => void copyPath(editorEntry.path),
                   },
                   {
-                    label: "Compare with other servers…",
+                    label: "Compare with other servers",
                     onSelect: () => onManyServers(editorEntry),
                   },
                 ]}
                 onClose={() => {
                   void (async () => {
                     if (edited && !(await giveUpChanges())) return;
-                    closeFile();
-                    setParams({ file: null });
+                    leaveFile();
                   })();
                 }}
                 onDownload={() => void downloads.download([editorEntry])}
@@ -413,7 +461,6 @@ export function ServerFiles({ clientId }: { clientId: string }) {
             ) : (
               <div
                 className="fill remFilesList"
-                data-dropping={dropping || undefined}
                 onDragEnter={(event) => {
                   if (event.dataTransfer.types.includes("Files")) {
                     setDropping(true);
@@ -462,12 +509,13 @@ export function ServerFiles({ clientId }: { clientId: string }) {
                           : { file: entry.path, path },
                       )
                     }
-                    loading={false}
                     note={listingNote(listing)}
                     onOpen={(entry) => void openEntry(entry)}
+                    onSearch={setSearch}
                     onSelect={setSelected}
                     path={path}
                     rowActions={menus.single}
+                    search={search}
                     selected={selected}
                     toolbar={
                       <FileListToolbar
@@ -559,4 +607,27 @@ export function ServerFiles({ clientId }: { clientId: string }) {
       />
     </PageFill>
   );
+}
+
+const NOTHING: string[] = [];
+
+/**
+ * What is searched for or ticked in one folder. The next one shows everything
+ * in it, and Back or closing a file shows again what was found before.
+ */
+function useFolderMemory<T extends string | string[]>(
+  slot: string,
+  clientId: string,
+  path: string,
+  first: T,
+): [T, (next: T) => void] {
+  const [kept, keep] = useListMemory<{ folder: string; value: T } | null>(
+    slot,
+    null,
+  );
+  const folder = `${clientId}:${path}`;
+  return [
+    kept?.folder === folder ? kept.value : first,
+    (value) => keep(value.length > 0 ? { folder, value } : null),
+  ];
 }

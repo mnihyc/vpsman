@@ -47,7 +47,7 @@ test("lists what runs on a server, the most memory first", async ({ page }) => {
   await expect(details).toContainText("1000");
   expect(await pageProblems(page)).toEqual([]);
   // Nothing is killed from here; the command is only prepared.
-  await details.getByRole("button", { name: "Stop with a command…" }).click();
+  await details.getByRole("button", { name: "Stop with a command" }).click();
   await expect(page).toHaveURL(/#\/run$/);
   await expect(page.getByRole("textbox", { name: "Command" })).toHaveValue(
     "/bin/kill 4242",
@@ -139,8 +139,15 @@ test("asks all servers for their processes and says who did not answer", async (
 }) => {
   test.skip(isMobile, "the request does not depend on width");
   await openAddress(page, "/#/remote/processes");
-  // Without a server the page shows the managed processes everywhere.
+  // Without a server the page shows the managed processes everywhere, and
+  // beside them the servers, to look at all that runs on one of them.
   await expect(row(page, WORKER)).toContainText("edge-sfo-01");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const servers = page.getByRole("region", { name: "Processes of a server" });
+  await servers.getByRole("option", { name: /core-fra-02/ }).click();
+  await expect(page).toHaveURL(/#\/remote\/processes\/agent-fra-02$/);
+  await page.goBack();
+  await expect(row(page, WORKER)).toBeVisible();
   await page.getByRole("button", { exact: true, name: "Refresh" }).click();
   await unlockWhenAsked(page);
   await expect

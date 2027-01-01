@@ -1,4 +1,4 @@
-import { ArrowUp, Pencil, Pin, PinOff, RefreshCw } from "lucide-react";
+import { ArrowUp, Copy, Pencil, Pin, PinOff, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, IconButton, TextInput } from "../../../ui/controls";
 import { breadcrumbs, normalizePath, parentPath, pathProblem } from "./paths";
@@ -7,19 +7,24 @@ import { breadcrumbs, normalizePath, parentPath, pathProblem } from "./paths";
 export function FolderBar({
   children,
   loading,
+  onCopy,
   onOpen,
   onPin,
   onRefresh,
   path,
   pinned,
+  summary,
 }: {
   children?: ReactNode;
   loading: boolean;
+  onCopy: () => void;
   onOpen: (path: string) => void;
   onPin: () => void;
   onRefresh: () => void;
   path: string;
   pinned: boolean;
+  /** What is in the folder: "5 folders, 12 files, 3.4 MB". */
+  summary: string | null;
 }) {
   const [typing, setTyping] = useState(false);
   return (
@@ -37,7 +42,7 @@ export function FolderBar({
           path={path}
         />
       ) : (
-        <>
+        <div className="remPathBox">
           <nav aria-label="Folder" className="remCrumbs">
             <ol>
               {breadcrumbs(path).map((step) => (
@@ -54,6 +59,8 @@ export function FolderBar({
               ))}
             </ol>
           </nav>
+          {/* The free space takes a typed path, as in every file manager. */}
+          <span className="remPathFree" onClick={() => setTyping(true)} />
           <IconButton
             icon={Pencil}
             label="Type a path"
@@ -61,15 +68,20 @@ export function FolderBar({
             size="sm"
           />
           <IconButton
-            icon={pinned ? PinOff : Pin}
-            label={pinned ? "Unpin this folder" : "Pin this folder"}
-            onClick={onPin}
-            pressed={pinned}
+            icon={Copy}
+            label="Copy the path of this folder"
+            onClick={onCopy}
             size="sm"
           />
-        </>
+        </div>
       )}
-      <span className="remSpace" />
+      <IconButton
+        icon={pinned ? PinOff : Pin}
+        label={pinned ? "Unpin this folder" : "Pin this folder"}
+        onClick={onPin}
+        pressed={pinned}
+      />
+      {summary && <span className="remPathFacts num">{summary}</span>}
       {children}
       <IconButton
         busy={loading}

@@ -36,7 +36,7 @@ export function HostCommands({
     choices.find((command) => command.label === picked) ?? choices[0];
   if (!choice) return null;
   return (
-    <Disclosure label={label}>
+    <Disclosure daily="remote.commands" label={label}>
       <div className="remForm">
         <Field label="Command" hint={choice.hint}>
           <Select
@@ -59,7 +59,7 @@ export function HostCommands({
               })
             }
           >
-            Edit in Run…
+            Edit in Run
           </Button>
           <span className="muted">Review on {access.name} before sending</span>
         </div>

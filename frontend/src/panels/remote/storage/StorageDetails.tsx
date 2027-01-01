@@ -5,7 +5,13 @@ import type {
   HostMountRecord,
   HostStorageInventoryRecord,
 } from "../../../types";
-import { Facts, Status, type Fact } from "../../../ui/display";
+import {
+  Facts,
+  MeterCell,
+  Status,
+  usageTone,
+  type Fact,
+} from "../../../ui/display";
 import { Disclosure } from "../../../ui/page";
 import { HostCommands } from "../HostCommands";
 import { ToolLink } from "../ToolLink";
@@ -17,6 +23,25 @@ import {
   storageCommands,
   type FilesystemRow,
 } from "./storageModel";
+
+/** How full it is, in the colors that every other usage has. */
+export function UsedMeter({
+  path,
+  percent,
+}: {
+  path: string;
+  percent: number;
+}) {
+  return (
+    <span className="remUsed">
+      <MeterCell
+        label={`${path} is ${percent}% full`}
+        tone={usageTone(percent)}
+        value={percent}
+      />
+    </span>
+  );
+}
 
 export function FilesystemDetails({
   clientId,
@@ -43,7 +68,11 @@ export function FilesystemDetails({
           {
             label: "Used",
             value:
-              row.usedPercent === null ? "Not reported" : `${row.usedPercent}%`,
+              row.usedPercent === null ? (
+                "Not reported"
+              ) : (
+                <UsedMeter path={row.mountPoint} percent={row.usedPercent} />
+              ),
           },
           row.availableBytes !== null && {
             label: "Free",
@@ -98,8 +127,13 @@ export function DeviceDetails({
             value: deviceUse(device) || "No filesystem reported",
           },
           device.filesystem_used_percent !== null && {
-            label: "Full",
-            value: `${device.filesystem_used_percent}%`,
+            label: "Used",
+            value: (
+              <UsedMeter
+                path={device.path}
+                percent={device.filesystem_used_percent}
+              />
+            ),
           },
           Boolean(device.parent_path) && {
             label: "Part of",
@@ -266,7 +300,7 @@ function DeviceContext({
   )
     return null;
   return (
-    <Disclosure label="Related devices and mounts">
+    <Disclosure daily="storage.related" label="Related devices and mounts">
       <div className="remForm">
         {device.parent_path && (
           <div>

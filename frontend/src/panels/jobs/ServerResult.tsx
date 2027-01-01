@@ -1,14 +1,9 @@
-import { Download, Ellipsis } from "lucide-react";
+import { Download } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { OutputViewer } from "../../components/OutputViewer";
 import { LazyDetails } from "../../components/RequestDetails";
 import { useConsole } from "../../console/ConsoleContext";
-import {
-  RouteButton,
-  ServerLink,
-  useNavigation,
-  useServers,
-} from "../../console/navigation";
+import { RouteButton, ServerLink, useServers } from "../../console/navigation";
 import { errorText } from "../../errorText";
 import { parseLatestFileStatus } from "../../fileBrowser";
 import { useServerOutput } from "../../hooks/useServerOutput";
@@ -24,19 +19,21 @@ import { outputStreams, type OutputStream } from "../../jobOutput";
 import { serverReach } from "../../runTargets";
 import { saveBlob } from "../../saveBlob";
 import type { JobHistoryRecord, JobTargetRecord } from "../../types";
-import { Button, IconButton, Menu } from "../../ui/controls";
+import { Button } from "../../ui/controls";
 import {
   CopyValue,
   Facts,
   LoadingRows,
   Notice,
   Status,
+  Time,
 } from "../../ui/display";
 import { formatFullTime } from "../../utils";
 import { AgentUpdateResult, readAgentUpdate } from "./AgentUpdateResult";
 import { AppliedSettings } from "./AppliedSettings";
 import { readAppliedSettings } from "./applyResult";
 import { ResultData } from "./ResultData";
+import { secondsTaken } from "./targetFacts";
 import { hasPermission } from "../access/permissions";
 import { restoreAddress } from "../../backups/restoreHistory";
 
@@ -67,7 +64,6 @@ export function ServerResult({
     dashboard,
     permissions: { readJobDetails },
   } = useConsole();
-  const { openServer } = useNavigation();
   const { byId, name } = useServers();
   const [problem, setProblem] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -141,6 +137,16 @@ export function ServerResult({
   const removed = streams.some(
     ({ complete, id }) => !complete && (id === "stdout" || id === "stderr"),
   );
+  const took = secondsTaken(target);
+  const facts = [
+    reason,
+    // A failure without another reason already is its exit code.
+    target.exit_code !== null &&
+      reason !== `Exit code ${target.exit_code}` &&
+      `Exit code ${target.exit_code}`,
+    // The page of a job on one server says how long it took.
+    !footer && took !== null && `took ${durationText(took)}`,
+  ].filter(Boolean);
   return (
     <section aria-label={`Result on ${name(clientId)}`} className="jobResult">
       <header>
@@ -155,7 +161,13 @@ export function ServerResult({
           </Status>
         )}
         <span className="muted">
-          {[reason, !footer && timeTaken(target)].filter(Boolean).join(", ")}
+          {facts.join(", ")}
+          {!footer && target.started_at && (
+            <>
+              {facts.length > 0 ? ", started " : "Started "}
+              <Time value={target.started_at} />
+            </>
+          )}
         </span>
         <div className="btnRow">
           {["restore", "restore_rollback"].includes(baseJobType(command)) &&
@@ -174,24 +186,15 @@ export function ServerResult({
               Save file
             </Button>
           )}
-          <Menu
-            items={[
-              { label: "Open server", onSelect: () => openServer(clientId) },
-              downloadable.length > 0 &&
-                !removed && {
-                  label: "Download output and errors together",
-                  onSelect: () => void download("combined"),
-                },
-            ]}
-            label="More about this server"
-            trigger={
-              <IconButton
-                icon={Ellipsis}
-                label="More about this server"
-                size="sm"
-              />
-            }
-          />
+          {downloadable.length > 1 && !removed && (
+            <Button
+              icon={Download}
+              onClick={() => void download("combined")}
+              size="sm"
+            >
+              Output and errors
+            </Button>
+          )}
         </div>
       </header>
       {problem && (
@@ -266,17 +269,6 @@ export function ServerResult({
 
 function downloads({ complete, id }: OutputStream): boolean {
   return complete && (id === "stdout" || id === "stderr");
-}
-
-function timeTaken({
-  completed_at,
-  started_at,
-}: JobTargetRecord): string | null {
-  if (!started_at || !completed_at) return null;
-  const seconds = (Date.parse(completed_at) - Date.parse(started_at)) / 1000;
-  return Number.isFinite(seconds) && seconds >= 0
-    ? `took ${durationText(seconds)}`
-    : null;
 }
 
 function TargetFacts({ target }: { target: JobTargetRecord }) {

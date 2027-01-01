@@ -525,13 +525,13 @@ test("an answer that arrives while the end of a job is read is not called missin
 
 test.describe("one file for several servers", () => {
   const ids = ["edge-1", "edge-2", "edge-3"];
-  const start = (manager: TransferManager, bytes: Uint8Array, extra: Partial<typeof options> = {}) =>
+  const start = (manager: TransferManager, bytes: Uint8Array) =>
     manager.upload(
       {
         clientId: "edge-1",
         file: new File([bytes], "image.raw"),
         material,
-        options: { ...options, ...extra },
+        options,
         path: "/srv/image.raw",
         plan: { kind: "parts", save: "browser" },
       },

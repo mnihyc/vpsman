@@ -14,6 +14,7 @@ import {
 import type { FileBrowserEntry } from "../../../fileBrowser";
 import { useByteCountFormatter } from "../../../panelDisplay";
 import { Time } from "../../../ui/display";
+import { formatTime } from "../../../utils";
 import { modeText } from "./fileActions";
 
 /** The entries of the open folder. */
@@ -22,12 +23,13 @@ export function FileList({
   empty,
   entries,
   hrefOf,
-  loading,
   note,
   onOpen,
+  onSearch,
   onSelect,
   path,
   rowActions,
+  search,
   selected,
   toolbar,
 }: {
@@ -35,13 +37,14 @@ export function FileList({
   empty: ReactNode;
   entries: FileBrowserEntry[];
   hrefOf: (entry: FileBrowserEntry) => string;
-  loading: boolean;
   /** "Showing 300 of 2,431", or null while everything is on screen. */
   note: string | null;
   onOpen: (entry: FileBrowserEntry) => void;
+  onSearch: (search: string) => void;
   onSelect: (paths: string[]) => void;
   path: string;
   rowActions: ConsoleDataGridAction<FileBrowserEntry>[];
+  search: string;
   selected: string[];
   toolbar: ReactNode;
 }) {
@@ -52,6 +55,7 @@ export function FileList({
         cell: (entry) => <FileName entry={entry} />,
         header: "Name",
         id: "name",
+        rowName: (entry) => entry.name,
         searchValue: (entry) => entry.name,
         size: 200,
         // Folders come first, as in every other file list.
@@ -74,7 +78,7 @@ export function FileList({
         width: "fit",
       },
       {
-        cell: (entry) => <Time value={modifiedAt(entry)} />,
+        cell: (entry) => <ChangedAt value={modifiedAt(entry)} />,
         header: "Changed",
         hideBelow: 480,
         id: "changed",
@@ -114,14 +118,15 @@ export function FileList({
       fill
       getRowId={(entry) => entry.path}
       itemLabel="files"
-      loading={loading}
       onOpenRow={onOpen}
+      onSearchChange={onSearch}
       onSelectedIdsChange={onSelect}
       pageResetKey={path}
       rowActions={rowActions}
       rowHref={hrefOf}
       rows={entries}
       rowsTruncated={note !== null}
+      search={search}
       searchPlaceholder="Search in this folder"
       selectable
       selectedIds={selected}
@@ -146,6 +151,18 @@ function FileName({ entry }: { entry: FileBrowserEntry }) {
         {entry.is_dir ? ", folder" : entry.is_symlink ? ", link" : ""}
       </span>
     </span>
+  );
+}
+
+/** How long ago, and where there is room also when exactly. */
+function ChangedAt({ value }: { value: string | null }) {
+  return (
+    <>
+      <Time value={value} />
+      {value && (
+        <span className="remExactTime num">{formatTime(value)}</span>
+      )}
+    </>
   );
 }
 

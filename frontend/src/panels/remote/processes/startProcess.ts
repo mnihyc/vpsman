@@ -205,26 +205,3 @@ export function startOperation(form: StartProcessForm): StartOperation {
       : {}),
   };
 }
-
-/* What is folded away, in one line ------------------------------------------ */
-
-export function restartSummary(form: StartProcessForm): string {
-  if (form.restart === "never") return "Not restarted when it ends";
-  const when = form.restart === "always" ? "whenever it ends" : "after a crash";
-  return `Restarted ${when}, up to ${form.restartRetries ?? 0} times`;
-}
-
-export function limitsSummary(form: StartProcessForm): string {
-  const parts = [
-    form.memoryMaxMib !== null &&
-      `${form.memoryMaxMib.toLocaleString("en-US")} MiB memory`,
-    form.processesMax !== null &&
-      `${form.processesMax.toLocaleString("en-US")} processes`,
-    form.openFilesMax !== null &&
-      `${form.openFilesMax.toLocaleString("en-US")} open files`,
-    form.cpuShares !== null &&
-      `${form.cpuShares.toLocaleString("en-US")} CPU shares`,
-    form.noNewPrivileges && "no new privileges",
-  ].filter((part): part is string => Boolean(part));
-  return parts.length > 0 ? parts.join(", ") : "None";
-}

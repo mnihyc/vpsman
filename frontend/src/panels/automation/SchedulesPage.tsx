@@ -1,5 +1,5 @@
-import { Plus } from "lucide-react";
-import { useEffect, useMemo, useRef } from "react";
+import { Pencil, Plus } from "lucide-react";
+import { useEffect, useMemo } from "react";
 import { isBackupPlan } from "../../backups/planSchedule";
 import {
   ConsoleDataGrid,
@@ -10,9 +10,14 @@ import {
 import { ScopeEmpty } from "../../console/ScopeEmpty";
 import { useScopedAssignments } from "../../console/useScopedServers";
 import { useConsole } from "../../console/ConsoleContext";
-import { JobLink, useNavigation } from "../../console/navigation";
+import { JobLink, useNavigation, useServers } from "../../console/navigation";
 import { useSteadyRefresh } from "../../hooks/useSteadyRefresh";
-import { jobStatusLook } from "../../jobLabels";
+import { jobStatusLook, jobTypeLabel } from "../../jobLabels";
+import {
+  useAskedChoice,
+  useListMemory,
+  useTableMemory,
+} from "../../listMemory";
 import { serverCount } from "../../runTargets";
 import { cronInList } from "../../schedules/cadence";
 import {
@@ -23,11 +28,23 @@ import {
 } from "../../schedules/scheduleState";
 import { matchingServerIds, sameServers } from "../../schedules/serverLists";
 import { describeSchedule, type WhatRuns } from "../../schedules/whatRuns";
-import type { AgentView, ScheduleRecord } from "../../types";
-import { Button, Segmented } from "../../ui/controls";
-import { Empty, Notice, Status, Time, useCopy } from "../../ui/display";
+import type {
+  AgentView,
+  ScheduleRecord,
+  ScheduleTriggerKind,
+} from "../../types";
+import { Button, Segmented, ToolbarSelect } from "../../ui/controls";
+import {
+  Empty,
+  Notice,
+  Status,
+  Time,
+  TwoLines,
+  useCopy,
+} from "../../ui/display";
 import "../../ui/pages/automation.css";
 import { PageActions, PageSummary } from "../../ui/page";
+import { formatMoment } from "../../utils";
 import {
   useVpsRuleSearchContext,
   type VpsRuleSearchContextValue,
@@ -41,6 +58,12 @@ const REFRESH_MS = 30_000;
 
 type Filter = "all" | "attention" | "on" | "paused";
 const FILTERS: readonly Filter[] = ["all", "on", "paused", "attention"];
+const FILTER_LABELS: Record<Filter, string> = {
+  all: "All",
+  attention: "Needs attention",
+  on: "On",
+  paused: "Paused",
+};
 
 /** What the list shows about a schedule beyond the record itself. */
 export type ScheduleFacts = {
@@ -52,9 +75,15 @@ export type ScheduleFacts = {
 
 export function SchedulesPage() {
   const { agents, dashboard, permissions } = useConsole();
-  const { go, href, route, setTab } = useNavigation();
+  const { go, href, leave, route, setTab } = useNavigation();
+  const { name } = useServers();
   const rules = useVpsRuleSearchContext();
   const actions = useScheduleActions();
+  const table = useTableMemory("schedules");
+  const [trigger, setTrigger] = useListMemory<ScheduleTriggerKind | "">(
+    "schedules:trigger",
+    "",
+  );
   const [, copy] = useCopy();
   const phone = useMediaQuery("(max-width: 720px)");
   const { schedules: allSchedules, schedulesTruncated } = dashboard;
@@ -73,11 +102,14 @@ export function SchedulesPage() {
     [agents, rules, allSchedules],
   );
   // An open schedule takes the filter's place in the address.
-  const lastFilter = useRef<string | null>(null);
-  if (route.item === null && route.tab !== "new") {
-    lastFilter.current = route.tab;
-  }
-  const filter = FILTERS.find((value) => value === lastFilter.current) ?? "all";
+  const filter = useAskedChoice<Filter>(
+    "schedules:view",
+    route.item === null && route.tab !== "new"
+      ? (FILTERS.find((value) => value === route.tab) ?? "all")
+      : undefined,
+    "all",
+  );
+  const listTab = filter === "all" ? null : filter;
   const inFilter = (schedule: ScheduleRecord, value: Filter) => {
     const state = facts.get(schedule.id)?.state;
     if (!state || value === "all") return true;
@@ -85,7 +117,12 @@ export function SchedulesPage() {
     const paused = state.code.startsWith("paused") || !schedule.enabled;
     return value === "paused" ? paused : !paused;
   };
-  const rows = schedules.filter((schedule) => inFilter(schedule, filter));
+  const byTrigger = schedules.filter(
+    (schedule) => !trigger || schedule.trigger_kind === trigger,
+  );
+  const rows = byTrigger.filter((schedule) => inFilter(schedule, filter));
+  const count = (value: Filter) =>
+    byTrigger.filter((schedule) => inFilter(schedule, value)).length;
   const attention = schedules.filter((schedule) =>
     inFilter(schedule, "attention"),
   ).length;
@@ -108,11 +145,8 @@ export function SchedulesPage() {
         replace: true,
       });
   }, [go, planId, route.tab]);
-  // Closing an editor returns to where it was opened from.
-  const cameFromSheet = useRef(true);
 
   function openEditor(schedule: ScheduleRecord, tab: "copy" | "edit") {
-    cameFromSheet.current = route.item !== null;
     if (isBackupPlan(schedule)) {
       go("Backups", "policies", { item: schedule.id, tab });
     } else {
@@ -120,32 +154,30 @@ export function SchedulesPage() {
     }
   }
 
-  function closeEditor() {
-    go("Automation", "schedules", {
-      force: true,
-      item: cameFromSheet.current ? route.item : null,
-      replace: true,
+  const closeEditor = () =>
+    leave("Automation", "schedules", {
+      item: route.item,
+      tab: route.item ? null : listTab,
     });
-  }
+  /** A new one is not in every part of the list. */
+  const showNew = () =>
+    go("Automation", "schedules", { force: true, fresh: true, replace: true });
 
-  function closeSheet() {
-    go("Automation", "schedules", { tab: lastFilter.current });
-  }
+  const closeSheet = () => leave("Automation", "schedules", { tab: listTab });
 
   const rowActions: ConsoleDataGridAction<ScheduleRecord>[] = [
     ...actions.rowActions(),
     {
       description: ([row]) => actions.editDenied(row) ?? "",
       disabled: ([row]) => actions.editDenied(row) !== null,
-      hidden: (chosen) => chosen.length !== 1,
       label: "Edit",
       onSelect: ([schedule]) => openEditor(schedule, "edit"),
+      quick: Pencil,
       separatorBefore: true,
     },
     {
       description: ([row]) => actions.editDenied(row) ?? "",
       disabled: ([row]) => actions.editDenied(row) !== null,
-      hidden: (chosen) => chosen.length !== 1,
       label: "Duplicate",
       onSelect: ([schedule]) => openEditor(schedule, "copy"),
     },
@@ -187,10 +219,11 @@ export function SchedulesPage() {
     },
   ];
 
-  const newSchedule = (
+  const newSchedule = (inHeader = false) => (
     <Button
       disabledReason={actions.denied}
       icon={Plus}
+      iconOnPhone={inHeader}
       onClick={() => go("Automation", "schedules", { tab: "new" })}
       variant="primary"
     >
@@ -202,11 +235,11 @@ export function SchedulesPage() {
     return (
       <>
         {permissions.manageSchedules && (
-          <PageActions>{newSchedule}</PageActions>
+          <PageActions>{newSchedule(true)}</PageActions>
         )}
         <Empty title="Your account may not read schedules" />
         {creating && permissions.manageSchedules && (
-          <ScheduleEditor onClose={closeSheet} />
+          <ScheduleEditor onClose={closeEditor} />
         )}
       </>
     );
@@ -221,7 +254,7 @@ export function SchedulesPage() {
         />
         {mixed && " · Includes servers outside the filter"}
       </PageSummary>
-      <PageActions>{newSchedule}</PageActions>
+      <PageActions>{newSchedule(true)}</PageActions>
       <LoadProblem
         available={dashboard.schedulesKnown}
         error={dashboard.schedulesError}
@@ -252,28 +285,31 @@ export function SchedulesPage() {
           </div>
         )}
         <ConsoleDataGrid
+          {...table}
           actions={bulkActions}
-          columns={columns(facts, phone)}
+          columns={columns(facts, name, phone)}
           defaultColumnVisibility={{ trigger: false, updated: false }}
           defaultSorting={[{ desc: false, id: "next" }]}
           empty={
             outsideScope ? (
               <ScopeEmpty title="No schedules saved for these servers" />
-            ) : filter === "all" ? (
-              <Empty actions={newSchedule} title="No schedules yet">
+            ) : filter === "all" && !trigger ? (
+              <Empty actions={newSchedule()} title="No schedules yet">
                 Run a command at set times, or when an alert changes.
               </Empty>
             ) : (
               <Empty
                 actions={
-                  <Button onClick={() => setTab(null)}>
+                  <Button onClick={() => setTab(null, { fresh: true })}>
                     Show all schedules
                   </Button>
                 }
                 title={
-                  filter === "attention"
-                    ? "Nothing needs attention"
-                    : `No schedules are ${filter === "on" ? "on" : "paused"}`
+                  trigger
+                    ? "No schedule matches these filters"
+                    : filter === "attention"
+                      ? "Nothing needs attention"
+                      : `No schedules are ${filter === "on" ? "on" : "paused"}`
                 }
               />
             )
@@ -285,7 +321,7 @@ export function SchedulesPage() {
           onOpenRow={(schedule) =>
             go("Automation", "schedules", { item: schedule.id })
           }
-          pageResetKey={filter}
+          pageResetKey={`${filter}:${trigger}`}
           rowActions={rowActions}
           rowHref={(schedule) =>
             href("Automation", "schedules", { item: schedule.id })
@@ -296,21 +332,29 @@ export function SchedulesPage() {
           storageKey="vpsman.grid.schedules"
           title="Schedules"
           toolbarActions={
-            <Segmented
-              label="Show"
-              onChange={(value) => setTab(value === "all" ? null : value)}
-              options={[
-                { label: "All", value: "all" },
-                { label: "On", value: "on" },
-                { label: "Paused", value: "paused" },
-                {
-                  count: attention || undefined,
-                  label: "Needs attention",
-                  value: "attention",
-                },
-              ]}
-              value={filter}
-            />
+            <>
+              <Segmented
+                label="Show"
+                onChange={(value) => setTab(value === "all" ? null : value)}
+                options={FILTERS.map((value) => ({
+                  count: count(value),
+                  label: FILTER_LABELS[value],
+                  value,
+                }))}
+                value={filter}
+              />
+              <ToolbarSelect
+                idle=""
+                label="Trigger"
+                onChange={setTrigger}
+                options={[
+                  { label: "Any", value: "" },
+                  { label: "Set times", value: "cron" },
+                  { label: "Alert", value: "event" },
+                ]}
+                value={trigger}
+              />
+            </>
           }
         />
         <ScheduleSheet
@@ -322,19 +366,14 @@ export function SchedulesPage() {
           schedule={opened ?? null}
         />
       </LoadProblem>
-      {creating && (
-        <ScheduleEditor
-          onClose={() =>
-            go("Automation", "schedules", { force: true, replace: true })
-          }
-        />
-      )}
+      {creating && <ScheduleEditor onClose={closeEditor} onSaved={showNew} />}
       {editing && opened && !planId && (
         <ScheduleEditor
           base={route.tab === "edit" ? opened : null}
           copyOf={opened}
           key={`${opened.id}:${route.tab}`}
           onClose={closeEditor}
+          onSaved={route.tab === "copy" ? showNew : closeEditor}
         />
       )}
       {actions.dialogs}
@@ -404,6 +443,7 @@ export function scheduleFacts(
 
 function columns(
   facts: ReadonlyMap<string, ScheduleFacts>,
+  name: (clientId: string) => string,
   /** A card has room for what a narrow table must leave out. */
   phone: boolean,
 ): ConsoleDataGridColumn<ScheduleRecord>[] {
@@ -431,8 +471,10 @@ function columns(
     {
       cell: (schedule) => <When schedule={schedule} />,
       header: "When (UTC)",
+      hideBelow: 671,
       id: "when",
-      minSize: 152,
+      minSize: 140,
+      mobileValue: true,
       searchValue: (schedule) =>
         `${whenText(schedule)} ${schedule.cron_expr ?? ""} ${schedule.event_expression ?? ""}`,
       size: 220,
@@ -442,11 +484,19 @@ function columns(
     {
       cell: (schedule) => {
         const what = of(schedule)?.what;
-        return what?.code ? <code>{what.text}</code> : what?.text;
+        return what?.code ? (
+          <TwoLines below={jobTypeLabel(schedule.command_type)}>
+            <code>{what.text}</code>
+          </TwoLines>
+        ) : (
+          what?.text
+        );
       },
       header: "Runs",
+      hideBelow: 771,
       id: "runs",
-      minSize: 110,
+      minSize: 100,
+      mobileValue: true,
       searchValue: (schedule) =>
         `${of(schedule)?.what.text ?? ""} ${schedule.command_type}`,
       size: 260,
@@ -454,7 +504,16 @@ function columns(
       width: "grow",
     },
     {
-      cell: (schedule) => <Time empty="–" value={nextRunAt(schedule)} />,
+      cell: (schedule) => {
+        const next = nextRunAt(schedule);
+        return next ? (
+          <TwoLines below={formatMoment(next)}>
+            <Time value={next} />
+          </TwoLines>
+        ) : (
+          <span className="muted">–</span>
+        );
+      },
       header: "Next run",
       id: "next",
       sortValue: (schedule) => {
@@ -475,24 +534,36 @@ function columns(
       width: "fit",
     },
     {
-      align: "end",
-      cell: (schedule) => (
-        <>
-          {of(schedule)?.outdated && <span className="muted">outdated </span>}
-          {schedule.target_client_ids.length}
-        </>
-      ),
+      cell: (schedule) => {
+        const ids = schedule.target_client_ids;
+        const [first, second] = ids;
+        return (
+          <TwoLines
+            below={
+              of(schedule)?.outdated ? (
+                <span className="autoOutdated">Matches others now</span>
+              ) : ids.length > 1 ? (
+                `${name(first)}, ${name(second)}${ids.length > 2 ? "…" : ""}`
+              ) : null
+            }
+          >
+            {ids.length === 1 ? name(first) : serverCount(ids.length)}
+          </TwoLines>
+        );
+      },
       header: "Servers",
       hideBelow: phone ? undefined : 1040,
       id: "servers",
+      minSize: 140,
       searchValue: (schedule) =>
         `${schedule.selector_expression} ${schedule.target_client_ids.join(" ")}`,
+      size: 180,
       sortValue: (schedule) => schedule.target_client_ids.length,
       tooltip: (schedule) =>
         of(schedule)?.outdated
           ? "Saved with other servers than its filter matches now"
           : undefined,
-      width: "fit",
+      width: "grow",
     },
     {
       cell: (schedule) =>
@@ -518,12 +589,26 @@ function whenText(schedule: ScheduleRecord): string {
   return cronInList(cron) ?? cron;
 }
 
+/** In words, with the exact expression below them. */
 function When({ schedule }: { schedule: ScheduleRecord }) {
   const text = whenText(schedule);
-  return text === schedule.cron_expr ? <code>{text}</code> : text;
+  if (schedule.trigger_kind === "event") {
+    return (
+      <TwoLines below={<code>{schedule.event_expression}</code>}>
+        {schedule.run_on === "triggered_only"
+          ? "Alert, on its server"
+          : "Alert, on all servers"}
+      </TwoLines>
+    );
+  }
+  return text === schedule.cron_expr ? (
+    <code>{text}</code>
+  ) : (
+    <TwoLines below={<code>{schedule.cron_expr}</code>}>{text}</TwoLines>
+  );
 }
 
-/** When it last ran, linked to the job. How it ended only when that matters. */
+/** How the last run ended, linked to its job, and when that was. */
 export function LastRun({
   schedule,
 }: {
@@ -543,22 +628,12 @@ export function LastRun({
   if (!schedule.last_job_status || !schedule.last_job_id) {
     return <Time value={at} />;
   }
-  if (schedule.last_job_status === "completed") {
-    return (
-      <JobLink id={schedule.last_job_id}>
-        <Time value={at} />
-      </JobLink>
-    );
-  }
   const look = jobStatusLook(schedule.last_job_status);
   return (
-    <span className="autoLastRun">
+    <TwoLines below={<Time value={at} />}>
       <Status pulse={look.active} tone={look.tone}>
         <JobLink id={schedule.last_job_id}>{look.label}</JobLink>
       </Status>
-      <span className="muted">
-        <Time value={at} />
-      </span>
-    </span>
+    </TwoLines>
   );
 }

@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { useCommandLibrary } from "../../hooks/useCommandLibrary";
 import { useConsole } from "../../console/ConsoleContext";
+import { Arguments } from "../../components/Arguments";
 import { ShellScriptField } from "../../components/ShellScriptField";
 import { shellSyntaxIn } from "../../shellScript";
 import { savedForExpression, savedSettings } from "../run/savedCommand";
@@ -9,7 +10,7 @@ import {
   ALERT_PLACEHOLDERS,
   ALERT_SUMMARY_COMMAND,
 } from "../../schedules/alertCommand";
-import type { ScheduleDraft } from "../../schedules/scheduleDraft";
+import { withWhat, type ScheduleDraft } from "../../schedules/scheduleDraft";
 import { describeOperation, parseCommand } from "../../schedules/whatRuns";
 import type { CommandTemplateRecord, JobOperation } from "../../types";
 import {
@@ -23,7 +24,6 @@ import {
   TextArea,
 } from "../../ui/controls";
 import { Notice } from "../../ui/display";
-import { Disclosure } from "../../ui/page";
 
 type What = ScheduleDraft["what"];
 
@@ -93,7 +93,7 @@ export function CommandField({
     <div aria-label="What to run" className="autoPart" role="group">
       <Segmented
         label="What to run"
-        onChange={(what) => onChange({ what })}
+        onChange={(what) => onChange(withWhat(draft, what, selected))}
         options={choices}
         value={draft.what}
       />
@@ -193,6 +193,7 @@ function CommandText({
           value={value}
         />
       </Field>
+      {parsed.argv.length > 0 && <Arguments argv={parsed.argv} />}
       {needsShell && (
         <p className="autoHint">
           Pipes, variables and wildcards need a shell.{" "}
@@ -239,25 +240,6 @@ function CommandText({
             Use an alert summary
           </Button>
         </div>
-      )}
-      {parsed.argv.length > 0 && (
-        <Disclosure
-          label="How it is split"
-          summary={
-            parsed.argv.length === 1
-              ? "Program only"
-              : `Program and ${parsed.argv.length - 1} ${parsed.argv.length === 2 ? "argument" : "arguments"}`
-          }
-        >
-          <ol aria-label="Program and arguments" className="autoArguments">
-            {parsed.argv.map((part, index) => (
-              <li key={index}>
-                <span className="muted">{index === 0 ? "Program" : index}</span>
-                <code>{part || <span className="muted">(empty)</span>}</code>
-              </li>
-            ))}
-          </ol>
-        </Disclosure>
       )}
     </div>
   );
