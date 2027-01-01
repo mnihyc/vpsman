@@ -145,16 +145,23 @@ async fn an_undo_that_stopped_part_way_can_be_repeated() {
     let _ = tokio::fs::remove_dir_all(root).await;
 }
 
-#[tokio::test]
-async fn an_undo_stopped_during_its_checks_is_canceled_and_changes_nothing() {
+#[test]
+fn an_undo_stopped_during_its_checks_is_canceled_and_changes_nothing() {
+    // Files are checked by one thread. It is busy until the operator has
+    // stopped the job, so the first check cannot have ended before.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
     for count in [1, 2] {
         let job_id = uuid::Uuid::new_v4();
         let root = std::env::temp_dir().join(format!("vpsman-restore-stop-undo-{job_id}"));
-        tokio::fs::create_dir_all(&root).await.unwrap();
+        std::fs::create_dir_all(&root).unwrap();
         let mut restored_files = Vec::new();
         for index in 0..count {
             let destination = root.join(format!("created-{index}.txt"));
-            tokio::fs::write(&destination, b"restored").await.unwrap();
+            std::fs::write(&destination, b"restored").unwrap();
             restored_files.push(RestoreRollbackFile {
                 archive_path: format!("/tmp/created-{index}.txt"),
                 destination_path: destination.display().to_string(),
@@ -164,22 +171,28 @@ async fn an_undo_stopped_during_its_checks_is_canceled_and_changes_nothing() {
             });
         }
         let cancel_token = CommandCancelToken::default();
-        let undo = execute_restore_rollback_command(RestoreRollbackCommandInput {
-            job_id,
-            source_restore_job_id: uuid::Uuid::new_v4(),
-            restored_files: &restored_files,
-            max_timeout_secs: 5,
-            cancel_token: cancel_token.clone(),
+        let (stopped, ()) = runtime.block_on(async {
+            let (release, busy) = std::sync::mpsc::channel::<()>();
+            tokio::task::spawn_blocking(move || busy.recv());
+            let undo = execute_restore_rollback_command(RestoreRollbackCommandInput {
+                job_id,
+                source_restore_job_id: uuid::Uuid::new_v4(),
+                restored_files: &restored_files,
+                max_timeout_secs: 5,
+                cancel_token: cancel_token.clone(),
+            });
+            tokio::join!(undo, async {
+                cancel_token.cancel("operator".into());
+                release.send(()).unwrap();
+            })
         });
-        // The first file is being checked when the operator stops the job.
-        let (stopped, ()) = tokio::join!(undo, async { cancel_token.cancel("operator".into()) });
 
         let error = stopped.unwrap_err();
         assert!(error.is::<CommandCanceled>(), "{error:#}");
         for file in &restored_files {
             assert_eq!(std::fs::read(&file.destination_path).unwrap(), b"restored");
         }
-        let _ = tokio::fs::remove_dir_all(root).await;
+        let _ = std::fs::remove_dir_all(root);
     }
 }
 
